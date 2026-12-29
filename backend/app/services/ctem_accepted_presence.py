@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 
 if TYPE_CHECKING:
-    from app.services.ctem_case_unaffected_close import Verdict
+    from app.services.ctem.risks.close_reasons import Verdict
 
 #: The case event holding what the inventory listed: ``evidence`` the :class:`Listed` entries as JSON.
 KIND = "listed_software"
@@ -100,7 +100,7 @@ def _fold(value: Any) -> str:
 
 def _source_list(ref: Ref, software: Sequence[Any], at: datetime | None) -> SourceList:
     """*software* under the readable names the inventory stores (pure, run in a thread)."""
-    from app.services.ctem_cases import as_utc
+    from app.services.ctem.core.clock import as_utc
     from app.services.inventory import asset_identity as identity
     from app.services.inventory.asset_records import MAX_INLINE_SOFTWARE
 
@@ -176,6 +176,7 @@ async def _labels(db: AsyncSession, case: CtemCase) -> list[str]:
     """
     from app.services import ctem_case_gate_products as gate_products
     from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import product_keys
 
     _names, named, _ids = await versions.patch_case_members(db, case)
     products = versions.patch_products(case)
@@ -184,7 +185,7 @@ async def _labels(db: AsyncSession, case: CtemCase) -> list[str]:
     return [
         label
         for label in dict.fromkeys([*(plan if products else named), *gate.labels])
-        if versions.product_keys(label) and not versions.os_family_of(label)
+        if product_keys.product_keys(label) and not product_keys.os_family_of(label)
     ]
 
 
@@ -192,18 +193,17 @@ async def _case_products(
     db: AsyncSession, case: CtemCase, labels: Sequence[str], asset_ids: Sequence[str]
 ) -> dict[str, dict[Ref, Present]]:
     """Per asset id, the ``(product key, version)`` of each of the *labels* listed on it."""
-    from app.services import ctem_case_plan_reads as plan_reads
-    from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import inventory_rows, running_reads
 
     if not labels or not asset_ids:
         return {}
-    _covered, stored = await plan_reads._covered(db, case.organization_id, labels)
-    rows = await versions._read_asset_rows(
+    _covered, stored = await running_reads.covered_products(db, case.organization_id, labels)
+    rows = await inventory_rows.read_asset_rows(
         db, case.organization_id, (), [], None, case.id, stored=stored, asset_ids=asset_ids
     )
     out: dict[str, dict[Ref, Present]] = {}
     for row in rows:
-        label = next((label for label in labels if versions.row_matches(label, row)), None)
+        label = next((label for label in labels if inventory_rows.row_matches(label, row)), None)
         if label is None:
             continue
         new = Present(str(row["product"]), str(row.get("vendor") or ""), bool(row.get("package")), label, set())
@@ -235,8 +235,8 @@ async def _record(
     now: datetime,
 ) -> None:
     """Write on *case* the products its devices list that no earlier sweep read there from the same source."""
-    from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import case_events
 
     have = {entry.key for entry in known}
     seen = {(entry.asset_id, entry.source, _fold(entry.product), entry.version.casefold()) for entry in known}
@@ -256,7 +256,7 @@ async def _record(
                     new.setdefault(entry.key, entry)
     if new:
         rows = [{**vars(entry), "at": now.isoformat()} for _key, entry in sorted(new.items())]
-        db.add(loop._event(case.id, SYSTEM_ACTOR, KIND, now, evidence=json.dumps(rows)))
+        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, KIND, now, evidence=json.dumps(rows)))
 
 
 def removal(
@@ -302,7 +302,7 @@ def covers(known: Sequence[Listed], reported: Reported, products: Sequence[str],
     of the case the signals name was listed, each product with a fix when they name none; so was each version they
     report. The removal of one product says nothing of another.
     """
-    from app.services.ctem_case_versions import matches_case
+    from app.services.ctem.assets.inventory_rows import matches_case
     from app.services.ctem_fixed_version import compare_versions
 
     def read(product: str) -> bool:
@@ -322,12 +322,12 @@ def covers(known: Sequence[Listed], reported: Reported, products: Sequence[str],
 
 async def _reported(db: AsyncSession, case: CtemCase, signals: Sequence[Any], verdict: Verdict) -> Reported:
     """What the *signals* that name the device of *verdict* say of it."""
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem.assets.signal_facts import signal_products, signal_running_version
-    from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_unaffected_close import _names_of
-    from app.services.ctem_cases import as_utc
+    from app.services.ctem.core.clock import as_utc
+    from app.services.ctem.risks.close_reasons import names_of
 
-    named = await _names_of(db, case, list(signals))
+    named = await names_of(db, case, list(signals))
     keys = {asset_key(name) for name in (verdict.name, *verdict.aliases)}
     products: dict[str, None] = {}
     versions: dict[str, None] = {}
@@ -349,6 +349,7 @@ async def _unaffected(db: AsyncSession, case: CtemCase, present: Mapping[Ref, Pr
     A case with a fix compares each version it reads with it already.
     """
     from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import inventory_rows
 
     if not present or versions.patch_products(case):
         return frozenset()
@@ -358,7 +359,7 @@ async def _unaffected(db: AsyncSession, case: CtemCase, present: Mapping[Ref, Pr
     return frozenset(
         key
         for key, one in present.items()
-        if versions.status_on_own_line(one.label, key[1], (), flaw)[0] in ("fixed", versions.NOT_AFFECTED)
+        if versions.status_on_own_line(one.label, key[1], (), flaw)[0] in ("fixed", inventory_rows.NOT_AFFECTED)
     )
 
 
@@ -371,9 +372,9 @@ async def weigh(
     since the signal. What the devices list now is recorded first. Raises when the inventory cannot be read: nothing
     ends on doubt.
     """
-    from app.services.ctem_case_unaffected_close import NOT_AFFECTED
+    from app.services.ctem.core.clock import as_utc
+    from app.services.ctem.risks.close_reasons import NOT_AFFECTED
     from app.services.ctem_case_versions import patch_products
-    from app.services.ctem_cases import as_utc
 
     known = await recorded(db, case.id)
     labels = await _labels(db, case)

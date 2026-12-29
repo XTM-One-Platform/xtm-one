@@ -7,9 +7,9 @@ signal ``to_validate`` (``exposure_not_confirmed``) instead of opening a case. A
 case events of a finished scan never reach it; this module does, with no agent run:
 
 - :func:`stamp_recorded_ports`: a port finding recorded before the asset's own signal is written on it;
-- :func:`note_port_finding`: a port finding on a listed asset writes the port and decides its signal again;
-- :func:`note_finished_scan`: a finished simulation or atomic test marks its port scans as due on every held signal;
-- :func:`settle_held` (a CTEM background pass) reads the due scans on each asset, a bounded number per pass:
+- :func:`~app.services.ctem.cases.exposure_settle.note_port_finding`: a port finding on a listed asset writes the port and decides its signal again;
+- :func:`~app.services.ctem.cases.exposure_settle.note_finished_scan`: a finished simulation or atomic test marks its port scans as due on every held signal;
+- :func:`~app.services.ctem.cases.exposure_settle.settle_held` (a CTEM background pass) reads the due scans on each asset, a bounded number per pass:
   an open port decides the signal again, a scan wide enough with none open settles it ``no_open_port``, and a
   scan with no answer (host down, cut by a timeout, not scanned) settles nothing.
 
@@ -21,21 +21,19 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import Text, and_, cast, func, or_, select
+from sqlalchemy import Text, and_, cast, select
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.json_sql import when_json_parseable
 from app.integrations.providers.openaev import paths
-from app.models.ctem_case import OPEN_STATES
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_exposure_read as facts
@@ -67,10 +65,6 @@ Reader = Callable[[str, str, str, Any], Awaitable[Any]]
 Woken = list[tuple[CtemSignal, Any]]
 
 
-async def _read(integration_id: str, method: str, path: str, body: Any) -> Any:
-    from app.services.ctem_openaev_events import _read_object
-
-    return await _read_object(integration_id, path, method=method, body=body)
 
 
 def _evidence(row: Any) -> dict[str, Any]:
@@ -106,13 +100,13 @@ def _reason(code: str) -> Any:
 
 
 def _held() -> Any:
-    from app.services.ctem_scope_gate import EXPOSURE_NOT_CONFIRMED_CODE
+    from app.services.ctem.scoping.exposure_codes import EXPOSURE_NOT_CONFIRMED_CODE
 
     return and_(CtemSignal.state == "to_validate", _reason(EXPOSURE_NOT_CONFIRMED_CODE))
 
 
 def _settled() -> Any:
-    from app.services.ctem_scope_gate import NO_OPEN_PORT_CODE
+    from app.services.ctem.scoping.exposure_codes import NO_OPEN_PORT_CODE
 
     return and_(CtemSignal.state == "discarded", _reason(NO_OPEN_PORT_CODE))
 
@@ -240,205 +234,24 @@ async def flag_listed(db: AsyncSession, organization_id: uuid.UUID, findings: li
             finding["listed_only"] = finding.get("source_provider") == facts.PROVIDER
 
 
-async def note_port_finding(
-    db: AsyncSession,
-    organization_id: uuid.UUID,
-    provider: str,
-    evidence: Mapping[str, Any],
-    *,
-    integration_id: str | None = None,
-) -> Woken:
-    """Decide again the listed assets a port finding is on. The caller commits, then calls :func:`publish`.
-
-    A failure never refuses the finding: it is logged and nothing is written.
-    """
-    from app.services.ctem_signal_listeners import FINDING_ASSET_IDS
-
-    if provider != facts.PROVIDER:
-        return []
-    found = finding_ports(evidence)
-    asset_ids = [str(i) for i in evidence.get(FINDING_ASSET_IDS) or [] if i]
-    if not found or not asset_ids:
-        return []
-    from app.services.ctem_scope_gate import WEB_PORTS_CAP
-
-    woken: Woken = []
-    try:
-        async with db.begin_nested():
-            rows = await db.execute(
-                select(CtemSignal)
-                .where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.source_external_id.in_(asset_ids),
-                    _listed(),
-                    or_(
-                        CtemSignal.state.in_(_BEFORE_CASE),
-                        _settled(),
-                        and_(
-                            CtemSignal.state == "case_opened",
-                            CtemSignal.decision["severity_capped_by"].astext == WEB_PORTS_CAP,
-                        ),
-                    ),
-                )
-                .order_by(CtemSignal.id)
-                .with_for_update()
-            )
-            for row in rows.scalars().all():
-                if _same_instance(_evidence(row), integration_id):
-                    woken += await _ports_read(db, row, found)
-    except Exception:
-        logger.warning("The listed assets of an OpenAEV port finding were not decided again", exc_info=True)
-        return []
-    return woken
 
 
-async def _ports_read(db: AsyncSession, row: CtemSignal, found: list[dict[str, Any]]) -> Woken:
-    """Write *found* on *row*, then decide it again, or raise the web application case it already opened."""
-    if row.state == "case_opened":
-        return await _raise_web_case(db, row, found)
-    if not _write_ports(row, found):
-        return []
-    return await _decide(db, row)
 
 
-async def _decide(db: AsyncSession, row: CtemSignal) -> Woken:
-    from app.services.ctem_scope_gate_store import evaluate_after_record
-
-    await db.flush()
-    return [(row, await evaluate_after_record(db, row, created=False))]
 
 
-async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[str, Any]]) -> Woken:
-    """Give an open web application case its uncapped severity once a port other than 80 and 443 is read open.
-
-    One scan reports its ports one by one, so the case may open on 443 a moment before 8080 is known.
-    """
-    from app.services import ctem_case_due as case_due
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.organization import profile as org_context
-
-    decision = dict(row.decision or {})
-    severity = decision.get("severity_uncapped")
-    case = await loop.locked_case(db, row.case_id) if row.case_id is not None else None
-    if case is None or case.state not in OPEN_STATES or severity not in loop.DEFAULT_SLA_HOURS:
-        return []
-    if not _write_ports(row, found) or facts.web_ports_only(row.evidence):
-        return []
-    _row, profile = await org_context.current_profile(db, row.organization_id)
-    hours = getattr(profile.prioritization_policy.sla_hours, severity.lower())
-    now = datetime.now(UTC)
-    decision.pop("severity_uncapped", None)
-    decision.pop("severity_capped_by", None)
-    row.decision = {**decision, "severity": severity, "sla_hours": hours}
-    pending = loop.PendingEvents()
-    from app.services.ctem_exposure_title import retitle_drift_case
-
-    if await retitle_drift_case(db, case, now=now):
-        pending.verticals.add(case.vertical)
-        pending.frame(case, "title", now)
-    if case.severity is None or loop.severity_rank(severity) < loop.severity_rank(case.severity):
-        urgency = case_due.urgency_of(case)
-        before, case.severity = case.severity, severity
-        due = now + timedelta(hours=hours)
-        current = rules.as_utc(case.sla_due_at)
-        if current is None or current > due:
-            case_due.move_sla(case, due)
-        if (moved := case_due.moved_event(case, urgency, now)) is not None:
-            db.add(moved)
-        ports = ", ".join(facts.named_ports(row.evidence)[:10])
-        db.add(
-            loop._event(
-                case.id,
-                SYSTEM_ACTOR,
-                "note",
-                now,
-                reason=f"Priority {before} -> {severity}: OpenAEV read more than the web ports open ({ports})",
-            )
-        )
-        pending.verticals.add(case.vertical)
-        pending.frame(case, "note", now)
-    return [(row, pending)]
 
 
-async def publish(db: AsyncSession, woken: Woken) -> None:
-    """Raise the events of the signals decided again; call it after the commit."""
-    from app.services.ctem_case_loop import publish_pending
-    from app.services.ctem_loop_stream import publish_signal_update
-
-    for row, pending in woken:
-        await publish_pending(pending)
-        await publish_signal_update(db, row)
 
 
 async def _pages(reader: Reader, integration_id: str, path: str, filters: dict[str, Any] | None = None) -> Any:
     """The rows of an OpenAEV search, :data:`MAX_PAGES` pages at most; ``GONE`` or ``None`` when unread."""
     from app.integrations.providers.openaev import asset_reads
-    from app.services.ctem_openaev_events import GONE
+    from app.services.ctem.scoping.openaev_injects import GONE
 
     return await asset_reads.pages(reader, integration_id, path, filters, size=PAGE, most=MAX_PAGES, gone=GONE)
 
 
-async def note_finished_scan(
-    event: str, payload: Mapping[str, Any], *, integration_id: str | None, reader: Reader | None = None
-) -> int:
-    """Mark the port scans of a finished simulation or atomic test as due on the held signals. Never raises.
-
-    The scan is noted on every held signal of the instance, whatever it targeted: whether it read an asset is
-    known from the traces scoped to that asset, so a target reached through an asset group is not missed. How
-    many signals were marked.
-    """
-    from app.core.database import async_session
-    from app.services.ctem_exposure_rescan import is_exposure_scan
-    from app.services.ctem_openaev_events import delivered
-
-    resource_id = delivered(payload).get("resource_id", "")
-    if event not in FINISHED_EVENTS or not resource_id or not integration_id:
-        return 0
-    reader = reader or _read
-    statement = (
-        select(CtemSignal)
-        .where(_listed(), or_(_held(), _settled()))
-        .order_by(CtemSignal.last_seen_at.desc())
-        .limit(NOTED_SIGNALS)
-    )
-    try:
-        async with async_session() as db:
-            waiting = [
-                row.id
-                for row in (await db.execute(statement)).scalars()
-                if _same_instance(_evidence(row), integration_id)
-            ]
-        if not waiting:
-            return 0
-        if event == "atomic_test_finished":
-            row = await reader(integration_id, "get", paths.inject(resource_id), None)
-            injects = [{**row, "inject_id": resource_id}] if isinstance(row, dict) else []
-        else:
-            found = await _pages(reader, integration_id, paths.simulation_injects_search(resource_id))
-            injects = found if isinstance(found, list) else []
-        scans = [str(r["inject_id"]) for r in injects if r.get("inject_id") and is_exposure_scan(r)]
-        if not scans:
-            return 0
-        marked = 0
-        async with async_session() as db:
-            rows = await db.execute(
-                select(CtemSignal)
-                .where(CtemSignal.id.in_(waiting), or_(_held(), _settled()))
-                .order_by(CtemSignal.id)
-                .with_for_update()
-            )
-            for signal in rows.scalars():
-                evidence = facts.with_due(_evidence(signal), scans)
-                if evidence is not None:
-                    signal.evidence = evidence
-                    marked += 1
-            await db.commit()
-        return marked
-    except Exception:
-        logger.warning("The port scans of OpenAEV %s %s were not noted", event, resource_id, exc_info=True)
-        return 0
 
 
 @dataclass
@@ -458,8 +271,8 @@ class _Look:
 async def _latest_scans(reader: Reader, integration_id: str, asset_id: str) -> list[str]:
     """The finished port scans OpenAEV lists on an asset, newest first (the read behind a missed delivery)."""
     from app.integrations.providers.openaev import asset_reads
+    from app.services.ctem.scoping.openaev_injects import CLOSED_INJECT_STATUSES, atomic_test_end
     from app.services.ctem_exposure_rescan import is_exposure_scan
-    from app.services.ctem_openaev_events import CLOSED_INJECT_STATUSES, atomic_test_end
 
     body = await asset_reads.asset_injects(reader, integration_id, quote(asset_id, safe=""), size=PAGE)
     rows = body.get("content") if isinstance(body, dict) else None
@@ -501,7 +314,7 @@ async def _open_ports(
 
 async def _look(reader: Reader, integration_id: str, asset_id: str, evidence: Mapping[str, Any]) -> _Look:
     """Read in OpenAEV the scans due on one asset, :data:`SCANS_PER_SIGNAL` at most, the newest first."""
-    from app.services.ctem_openaev_events import GONE
+    from app.services.ctem.scoping.openaev_injects import GONE
 
     look = _Look()
     due = facts.due_scans(evidence)[::-1]
@@ -558,79 +371,5 @@ def apply_look(evidence: Mapping[str, Any], look: _Look, now: datetime) -> dict[
     return out
 
 
-async def _apply(db: AsyncSession, signal_id: uuid.UUID, look: _Look, now: datetime) -> tuple[Woken, str]:
-    """Write *look* on its signal, still held or settled, and decide it again when it changes the answer."""
-    row = (
-        await db.execute(
-            select(CtemSignal).where(CtemSignal.id == signal_id, or_(_held(), _settled())).with_for_update()
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        return [], "moved"
-    held = row.state == "to_validate"
-    unnamed_before = facts.awaits_port_name(_evidence(row))
-    row.evidence = apply_look(_evidence(row), look, now)
-    if look.ports and _write_ports(row, look.ports):
-        return await _decide(db, row), "open"
-    if row.evidence.get(OPEN_PORT_UNNAMED) is True:
-        return await _decide(db, row), "open"
-    unnamed = facts.awaits_port_name(row.evidence)
-    if unnamed != unnamed_before:
-        # The reason on screen says an open port was counted, from the look that counted it to the one that names it.
-        woken = await _decide(db, row)
-        return woken, "waiting" if row.state == "to_validate" else "settled"
-    if held and not unnamed and facts.clean_read(row.evidence) is not None:
-        return await _decide(db, row), "settled"
-    return [], "waiting" if held else "settled"
 
 
-async def settle_held(
-    *, deadline: float | None = None, now: datetime | None = None, reader: Reader | None = None, batch: int = BATCH
-) -> dict[str, int]:
-    """Read the finished scans of the held signals and decide each one its result answers; the counts.
-
-    At most *batch* signals, the longest unread first, each written in its own transaction: no session is open
-    during an OpenAEV read. Stops before the next signal past *deadline*; the rest is read on the next pass.
-    """
-    from app.core.database import async_session
-
-    reader = reader or _read
-    at = now or datetime.now(UTC)
-    looked = func.coalesce(CtemSignal.evidence[listed_assets.SCANS_LOOKED_AT].astext, "")
-    due = CtemSignal.evidence[listed_assets.SCANS_DUE].astext.is_not(None)
-    statement = (
-        select(CtemSignal.id, CtemSignal.source_external_id, CtemSignal.evidence)
-        .where(
-            _listed(),
-            or_(
-                and_(_held(), looked < (at - HELD_REST).isoformat()),
-                and_(_settled(), looked < (at - SETTLED_REST).isoformat()),
-                and_(or_(_held(), _settled()), due, looked < (at - DUE_REST).isoformat()),
-            ),
-        )
-        .order_by(looked, CtemSignal.id)
-        .limit(batch)
-    )
-    async with async_session() as db:
-        waiting = [(i, str(asset or ""), dict(e or {})) for i, asset, e in (await db.execute(statement)).all()]
-    counts: dict[str, int] = {}
-    for signal_id, asset_id, evidence in waiting:
-        if deadline is not None and time.monotonic() >= deadline:
-            break
-        look = _Look()
-        integrations = _integrations(evidence)
-        if asset_id and integrations:
-            try:
-                look = await _look(reader, integrations[0], asset_id, evidence)
-            except Exception:
-                logger.warning("OpenAEV asset %s: its port scans were not read", asset_id, exc_info=True)
-        try:
-            async with async_session() as db:
-                woken, outcome = await _apply(db, signal_id, look, at)
-                await db.commit()
-                await publish(db, woken)
-        except Exception:
-            logger.warning("CTEM signal %s: its port scans were not written", signal_id, exc_info=True)
-            outcome = "failed"
-        counts[outcome] = counts.get(outcome, 0) + 1
-    return counts

@@ -4,7 +4,7 @@
 
 Before #6450 a merge gave the survivor the most urgent severity and SLA of every folded case, one scoped
 ``proven not affected`` included, and nothing could lower them again. The merge's own note
-(``ctem_cases_store.MERGE_PRIORITY_REASON``) holds what the survivor had before.
+(``case_merge.MERGE_PRIORITY_REASON``) holds what the survivor had before.
 
 A case is put back only when all of this holds, else it is left as it is:
 
@@ -57,10 +57,10 @@ _DUE_MOVE = re.compile(r"due date none -> ([^\s;]+)")
 
 
 def _time(value: str) -> datetime | None:
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core import clock
 
     try:
-        return rules.as_utc(datetime.fromisoformat(value))
+        return clock.as_utc(datetime.fromisoformat(value))
     except ValueError:
         return None
 
@@ -94,10 +94,10 @@ async def written_on(db: AsyncSession, note: Any) -> str | None:
     The id as the call gave it: a whole id or its first characters.
     """
     from app.models.llm_trace import LLMSpan
-    from app.services import ctem_cases as rules
-    from app.services.ctem_case_loop import scoping_verdict
+    from app.services.ctem.cases.scoping_verdicts import scoping_verdict
+    from app.services.ctem.core import clock
 
-    at = rules.as_utc(note.at)
+    at = clock.as_utc(note.at)
     if at is None:
         return None
     calls = await db.scalars(
@@ -125,7 +125,7 @@ async def not_affected_notes(db: AsyncSession, notes: list[Any], folded_id: str)
     *notes* are the survivor's verdict notes up to the merge, newest first. The walk stops at the first note
     no stored call explains: before the folded case's newest is found, that proves nothing.
     """
-    from app.services.ctem_case_loop import SCOPING_NOT_AFFECTED, scoping_verdict
+    from app.services.ctem.cases.scoping_verdicts import SCOPING_NOT_AFFECTED, scoping_verdict
 
     found: list[Any] = []
     for note in notes:
@@ -145,8 +145,8 @@ async def _more_urgent_since(
 ) -> bool:
     """Whether a signal that joined *case* after *merged_at* asks for more than *severity* and *sla*."""
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
+    from app.services.ctem.cases import case_severity
+    from app.services.ctem.core import clock
     from app.services.ctem.signals import case_link
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_scoping_origin import event_time
@@ -154,13 +154,13 @@ async def _more_urgent_since(
     joined = {e.issue: event_time(e) for e in history if case_link.signal_joined(e) and event_time(e) > merged_at}
     for signal in await db.scalars(select(CtemSignal).where(CtemSignal.case_id == case.id)):
         at = joined.get(f"{SIGNAL_SOURCE}:{signal.id}")
-        created = rules.as_utc(signal.created_at)
+        created = clock.as_utc(signal.created_at)
         if at is None and created is not None and created > merged_at:
             at = created
         if at is None:
             continue
-        asked, hours, _ = loop.severity_of(signal.decision if isinstance(signal.decision, dict) else None)
-        if asked and loop.severity_rank(asked) < loop.severity_rank(severity):
+        asked, hours, _ = case_severity.severity_of(signal.decision if isinstance(signal.decision, dict) else None)
+        if asked and case_severity.severity_rank(asked) < case_severity.severity_rank(severity):
             return True
         if hours and sla is not None and at + timedelta(hours=hours) < sla:
             return True
@@ -171,10 +171,10 @@ async def _repair_case(db: AsyncSession, case: Any, now: datetime) -> str:
     """Put one case back: ``repaired``, ``changed_since`` or ``not_proven``."""
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_case_due as case_due
-    from app.services import ctem_case_loop as loop
-    from app.services import ctem_cases as rules
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import case_merge, scoping_verdicts
+    from app.services.ctem.core import clock
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.scoping import case_relevance
     from app.services.ctem_case_scoping_origin import MERGED_PREFIX, event_time
 
     history = list(
@@ -183,13 +183,13 @@ async def _repair_case(db: AsyncSession, case: Any, now: datetime) -> str:
         )
     )
     note = next((e for e in history if e.kind == "note" and (e.reason or "").startswith(_PRIORITY_NOTE)), None)
-    if note is None or store.MERGE_PRIORITY_REASON not in (note.reason or ""):
+    if note is None or case_merge.MERGE_PRIORITY_REASON not in (note.reason or ""):
         return "changed_since"
     taken = taken_values(note.reason)
-    merged_at = rules.as_utc(note.at)
+    merged_at = clock.as_utc(note.at)
     if taken is None or merged_at is None:
         return "not_proven"
-    current = {"severity": case.severity, "sla": rules.as_utc(case.sla_due_at)}
+    current = {"severity": case.severity, "sla": clock.as_utc(case.sla_due_at)}
     if any(name in taken and current[name] != taken[name][1] for name in current):
         return "changed_since"
     if any(e.kind in ("merge", "split") and event_time(e) > merged_at for e in history):
@@ -200,7 +200,7 @@ async def _repair_case(db: AsyncSession, case: Any, now: datetime) -> str:
         return "changed_since"
     folded = [str(e.from_value).lower() for e in history if e.kind == "merge" and event_time(e) == merged_at]
     verdicts = [
-        e for e in history if e.kind == "note" and loop.scoping_verdict(e.reason) and event_time(e) <= merged_at
+        e for e in history if e.kind == "note" and scoping_verdicts.scoping_verdict(e.reason) and event_time(e) <= merged_at
     ]
     proven: list[tuple[str, list[Any]]] = []
     for folded_id in folded:
@@ -213,14 +213,14 @@ async def _repair_case(db: AsyncSession, case: Any, now: datetime) -> str:
     for folded_id, notes in proven:
         written = {(n.at, n.actor) for n in notes}
         for event in history:
-            record = event.kind in (loop.RELEVANCE_KIND, loop.EXPOSURE_READ_KIND)
+            record = event.kind in (case_relevance.RELEVANCE_KIND, scoping_verdicts.EXPOSURE_READ_KIND)
             if event in notes or (record and (event.at, event.actor) in written):
                 event.from_value = event.from_value or f"{MERGED_PREFIX}{folded_id}"
     lines: list[str] = []
     if "severity" in taken:
         lines.append(f"priority {case.severity} -> {severity}")
         case.severity = severity
-    if "due" in taken and taken["due"][1] is not None and rules.as_utc(case.due_at) == taken["due"][1]:
+    if "due" in taken and taken["due"][1] is not None and clock.as_utc(case.due_at) == taken["due"][1]:
         lines.append(f"due date {taken['due'][1].isoformat()} -> none")
         case.due_at = None
         case.due_set_by = None
@@ -247,14 +247,14 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     folded case is not shown proven not affected). The caller commits.
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import case_merge
 
     now = now or datetime.now(UTC)
     totals: dict[str, Any] = {"cases": 0, "repaired": 0, "changed_since": 0, "not_proven": 0}
     verticals: set[str] = set()
     raised = select(CtemCaseEvent.case_id).where(
         CtemCaseEvent.kind == "note",
-        CtemCaseEvent.reason.startswith(f"{_PRIORITY_NOTE}{store.MERGE_PRIORITY_REASON}", autoescape=True),
+        CtemCaseEvent.reason.startswith(f"{_PRIORITY_NOTE}{case_merge.MERGE_PRIORITY_REASON}", autoescape=True),
     )
     query = select(CtemCase.id).where(
         CtemCase.id.in_(raised), CtemCase.state.in_(sorted(OPEN_STATES)), CtemCase.demo.is_(False)
@@ -314,7 +314,7 @@ async def run_upgrade_repair() -> dict[str, Any]:
                     totals = await repair(db)
                     await db.commit()
                 if totals["repaired"]:
-                    from app.services.ctem_cases_view import forget_all_views
+                    from app.services.ctem.cases.view_generation import forget_all_views
 
                     for vertical in totals["verticals"]:
                         await forget_all_views(vertical)

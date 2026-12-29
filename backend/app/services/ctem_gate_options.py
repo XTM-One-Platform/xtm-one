@@ -20,14 +20,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-#: The key prefix of the work items whose ask is a CTEM gate card.
-CTEM_KEY_PREFIX = "ctem:"
-
-
-def is_gate_key(correlation_key: object) -> bool:
-    """Whether *correlation_key* names a CTEM gate item (pure)."""
-    return isinstance(correlation_key, str) and correlation_key.strip().startswith(CTEM_KEY_PREFIX)
-
 
 def option_intent(option: Mapping[str, Any]) -> str | None:
     """``cleanup``, ``manual``, ``complete``, ``launch`` or ``None``: what *option* does (pure)."""

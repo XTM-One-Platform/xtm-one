@@ -27,7 +27,7 @@ async def run_upgrade_repair() -> int:
     from app.core.database import async_session
     from app.core.redis import redis_client
     from app.models.ctem_case import CtemCase
-    from app.services.ctem_cases_view import forget_all_views
+    from app.services.ctem.cases.view_generation import forget_all_views
 
     try:
         client: Any = await redis_client()

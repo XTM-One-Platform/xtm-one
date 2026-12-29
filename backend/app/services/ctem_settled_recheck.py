@@ -9,7 +9,7 @@ compared, once; and those an accepted risk holds, each time an entry ends, reach
 No other pass takes these holds: only a new sighting decided them again, and a watchlist signal not seen for the
 retention window is deleted. :func:`recheck_settled_holds` reads each one again with
 :func:`app.services.ctem_settled_relevance.read_hold`, or for a person's decision with
-:func:`app.services.ctem_accepted_risks.covering` then :func:`app.services.ctem_decided_hold.read_decided`:
+:func:`app.services.ctem.scoping.acceptance_cover.covering` then :func:`app.services.ctem_decided_hold.read_decided`:
 
 - held for a device no close or acceptance covered: it goes back through the scope gate, and the case sweep opens or
   joins its case. At most :data:`OPEN_MAX` signals a run, so a run leads to that many new cases at most; several
@@ -19,7 +19,7 @@ retention window is deleted. :func:`recheck_settled_holds` reads each one again 
 - the inventory cannot be read: nothing is decided, the signal waits behind the others.
 
 #6728: the same run then reads, within the same bounds, the members of closed cases a sighting changed the devices of
-before they were compared (:func:`app.services.ctem_member_devices.settle`): the member gets its devices back, and a
+before they were compared (:func:`app.services.ctem.cases.device_settle.settle`): the member gets its devices back, and a
 device its case did not hold goes to the gate as a signal of its own.
 """
 
@@ -37,8 +37,10 @@ from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
 from app.services import ctem_member_devices as members
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import device_settle
+from app.services.ctem.risks.new_facts import HOLD_RULE
 from app.services.ctem.signals import gate_clock
-from app.services.ctem_settled_relevance import HOLD_RULE, read_hold, write_hold
+from app.services.ctem_settled_relevance import read_hold, write_hold
 
 logger = logging.getLogger(__name__)
 
@@ -74,20 +76,20 @@ def settled_holds_select(at: datetime, size: int) -> Any:
 async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
     """Read the hold of *row* again, its reason written when it stands: ``held``, ``new device`` or ``unread``."""
     from app.services import ctem_accepted_device as accepted
-    from app.services import ctem_accepted_risks as ledger
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_decided_hold as decided
+    from app.services.ctem.risks import case_keys
+    from app.services.ctem.scoping import acceptance_cover, admission, fix_resolution
 
-    fix = loop.fix_of(row)
-    keys = (fix.key, loop.canonical_key(fix.key), *fix.aliases)
-    if (row.decision or {}).get("reason_code") == loop.SETTLED_NOT_RELEVANT_CODE:
+    fix = fix_resolution.fix_of(row)
+    keys = (fix.key, case_keys.canonical_key(fix.key), *fix.aliases)
+    if (row.decision or {}).get("reason_code") == admission.SETTLED_NOT_RELEVANT_CODE:
         settled = await read_hold(db, row, vertical="cyber", keys=keys)
         if settled.new_device or settled.unread:
             return "new device" if settled.new_device else "unread"
         if settled.held:
             write_hold(row, settled, at)
         return "held"
-    acceptance = await ledger.covering(db, row, vertical="cyber", now=at)
+    acceptance = await acceptance_cover.covering(db, row, vertical="cyber", now=at)
     if acceptance.held and not acceptance.unread:
         await accepted.write_accepted(db, row, acceptance, at)
         return "held"
@@ -167,7 +169,7 @@ async def recheck_settled_holds(
                 if member is None:
                     reading, sent = await _read_again(db, row, at), row
                 else:
-                    reading, own = await members.settle(db, row, *member, at=at)
+                    reading, own = await device_settle.settle(db, row, *member, at=at)
                     sent = own or row
         except Exception as exc:
             if store.session_unusable(exc):

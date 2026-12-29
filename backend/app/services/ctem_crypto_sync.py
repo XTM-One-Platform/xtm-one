@@ -25,7 +25,6 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.sources import schedule
 from app.services.ctem_signal_sources import CRYPTO_READERS
 
 logger = logging.getLogger(__name__)
@@ -56,13 +55,13 @@ class CryptoRead:
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
     """Read every connected integration of *provider* and store its components once; the counts. Commits."""
     from app.services import ctem_crypto_store
-    from app.services.ctem.sources import connected
+    from app.services.ctem.surface import connected as ctem_connected
 
     counts = {"read": 0, "failed": 0, "components": 0}
     components: list[Any] = []
     partial = False
     reader = importlib.import_module(CRYPTO_READERS[provider])
-    async for source in connected.walk(db, provider, organization_id):
+    async for source in ctem_connected.walk(db, provider, organization_id):
         if not source.token:
             counts["failed"] += 1
             continue
@@ -90,20 +89,5 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     return counts
 
 
-def schedule_of(provider: str) -> schedule.ScheduledRead:
-    """The daily crypto read of *provider*, on while its ``<provider>:sync`` source is (the scanner sync's rule)."""
-    return schedule.ScheduledRead(
-        label=f"{provider} crypto",
-        provider=provider,
-        paths=(TRIGGER_PATH,),
-        slot=f"ctem:crypto-sync:{provider}",
-        task=f"ctem-crypto-sync:{provider}",
-        cadence=CADENCE_HOURS * 3600,
-        backoff=BACKOFF_SECONDS,
-        run=lambda db, organization_id, _paths: sync_provider(db, provider, organization_id),
-    )
 
 
-async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
-    """Start, detached, the crypto read of each provider whose daily slot is free; the providers started."""
-    return [provider for provider in CRYPTO_READERS if await schedule.start(schedule_of(provider))]

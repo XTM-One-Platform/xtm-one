@@ -9,8 +9,8 @@ new signals; this repair cleans the members already stored.
 
 Per open, non-demo upgrade case whose running assets the inventory reads
 (``ctem_case_versions.running_asset_names``), a ``signal`` member whose signal names assets
-(``ctem_case_loop.signal_member_assets``, else every asset a chain hop reached) none of which runs the
-product (``ctem_case_loop.runs_none_of``) is moved out: its member row and its member history rows go,
+(``case_join.signal_member_assets``, else every asset a chain hop reached) none of which runs the
+product (``case_join.runs_none_of``) is moved out: its member row and its member history rows go,
 its signal is released (no case, state ``new``, no decision) for the scope gate to decide again with
 the rules of today (#6309), and one ``note`` on the case names the moved members. Doubt never moves:
 a dependency signal, a signal naming no asset, a case whose running assets cannot be read, and a case
@@ -74,8 +74,9 @@ async def move_out_non_running_members(
     would leave: nothing moved), ``members_before`` / ``members_after`` and ``released`` (the signal
     ids released, for the scope gate). The caller commits, then decides the released signals.
     """
-    from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.scoping import case_join
     from app.services.ctem_case_versions import running_asset_names
 
     now = now or datetime.now(UTC)
@@ -118,7 +119,7 @@ async def move_out_non_running_members(
         running = await running_asset_names(db, case)
         if not running:
             continue
-        wrong = [(issue, signal) for issue, signal in found if loop.runs_none_of(signal, running, reached=True)]
+        wrong = [(issue, signal) for issue, signal in found if case_join.runs_none_of(signal, running, reached=True)]
         if not wrong:
             continue
         if len(wrong) == len(found):
@@ -155,7 +156,7 @@ async def move_out_non_running_members(
             case.pinned_issues = [p for p in case.pinned_issues if p not in gone]
         product = case.product_label or str((case.keys or [""])[0])
         db.add(
-            loop._event(
+            case_events.case_event(
                 case.id,
                 SYSTEM_ACTOR,
                 "note",

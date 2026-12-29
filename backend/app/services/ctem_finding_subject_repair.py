@@ -129,7 +129,8 @@ async def read_location_names(evidence: dict[str, Any], finding_id: str) -> list
     boot). Never raises.
     """
     from app.integrations.providers.openaev._common import parse_finding
-    from app.services.ctem_openaev_events import GONE, read_asset_facts
+    from app.services.ctem.scoping.openaev_injects import GONE
+    from app.services.ctem_openaev_events import read_asset_facts
     from app.services.ctem_openaev_finding_relabel import _integration_of, _read
 
     integration_id = _integration_of(evidence)
@@ -178,7 +179,7 @@ async def repair_finding_subjects(
     """Give the OpenAEV finding signals of *organization_id* their asset subject (#4418). The caller commits."""
     from app.integrations.providers.openaev.deliveries import finding_subject
     from app.services.ctem.assets.finding_reference import FINDING_REF_PREFIX, finding_ref_id
-    from app.services.ctem_case_loop import fix_of
+    from app.services.ctem.scoping.fix_resolution import fix_of
     from app.services.ctem_openaev_finding_relabel import _integration_of
 
     out: dict[str, Any] = {
@@ -267,7 +268,7 @@ async def repair_finding_subjects(
         after = rows[-1].id
     out["verticals"] = sorted(verticals)
     if not dry_run and verticals:
-        from app.services.ctem_cases_view import forget_all_views
+        from app.services.ctem.cases.view_generation import forget_all_views
 
         # The cached case views listed the pseudo row: the next read of each viewer rebuilds them.
         for vertical in sorted(verticals):

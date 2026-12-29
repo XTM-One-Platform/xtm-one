@@ -56,8 +56,10 @@ async def reopen_validation_declared_closes(
     from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_drift_declared as drift
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_topics
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.scoping import case_history, pending_events
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     now = now or datetime.now(UTC)
@@ -94,7 +96,7 @@ async def reopen_validation_declared_closes(
         ]
         if last.from_value != drift.VALIDATING and not retire.validation_pending(before, earlier):
             continue
-        db.add(loop._transition(case, drift.VALIDATING, now, reason=drift.VALIDATION_REOPEN_REASON))
+        db.add(case_history.transition(case, drift.VALIDATING, now, reason=drift.VALIDATION_REOPEN_REASON))
         case.resolution_kind = None
         members = (
             (
@@ -127,7 +129,7 @@ async def reopen_validation_declared_closes(
                 continue
             member.open = True
             db.add(
-                loop._event(
+                case_events.case_event(
                     case.id,
                     SYSTEM_ACTOR,
                     "issue_reopened",
@@ -140,9 +142,9 @@ async def reopen_validation_declared_closes(
         logger.info("CTEM case %s reopened: %s", case.id, drift.VALIDATION_REOPEN_REASON)
         if events is not None:
             events.add(
-                loop.CASE_REOPENED,
-                loop.case_data(case),
-                loop._event_id(loop.CASE_REOPENED, case, f"validation:{last.id}"),
+                case_topics.CASE_REOPENED,
+                pending_events.case_data(case),
+                pending_events.event_id_of(case_topics.CASE_REOPENED, case, f"validation:{last.id}"),
             )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)
@@ -208,7 +210,8 @@ async def _mark_upgrade_done() -> None:
 async def run_upgrade_repair() -> dict[str, int]:
     """#5144: :func:`reopen_validation_declared_closes` once per repair version, one replica at a time. Never raises."""
     from app.core.database import async_session
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     totals = {"cases_reopened": 0}
     try:
@@ -222,11 +225,11 @@ async def run_upgrade_repair() -> dict[str, int]:
                 return totals
             try:
                 for _ in range(_MAX_ROUNDS):
-                    events = loop.PendingEvents()
+                    events = pending_events.PendingEvents()
                     async with async_session() as db:
                         count = await reopen_validation_declared_closes(db, events=events)
                         await db.commit()
-                    await loop.publish_pending(events)
+                    await case_publish.publish_pending(events)
                     totals["cases_reopened"] += count
                     if count < REPAIR_LIMIT:
                         await _mark_upgrade_done()

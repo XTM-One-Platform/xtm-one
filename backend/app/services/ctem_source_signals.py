@@ -7,7 +7,7 @@ The OpenCTI and OpenAEV readers of ``ctem_cases_source`` find open issues
 the case rules can key on a fix becomes one CTEM signal, idempotent on its
 source, its external id and its fix key: a re-read moves ``last_seen_at``,
 never adds a row. The signal goes through the scope gate and a ``case``
-outcome opens or joins the case through ``ctem_case_loop.open_from_signal``,
+outcome opens or joins the case through ``case_open.open_from_signal``,
 on the remediation key the recompute grouped on (``evidence.case_fix``), so
 one fix is still one case. Design: ``dev-docs/ctem-cases.md`` section 4.4.
 

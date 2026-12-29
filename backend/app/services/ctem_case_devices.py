@@ -4,7 +4,7 @@
 
 A coverage title counted the signals of its case while the page counted devices, so one case said
 730 devices in its title and 529 in its list. The count is the page's own: the asset names each signal
-gives (:func:`listed_assets`), folded by inventory identity over the names of the whole case
+gives (:func:`~app.services.ctem.assets.listed_names.listed_assets`), folded by inventory identity over the names of the whole case
 (``ctem_case_assets.fold_found``), counted over the open members (``open_asset_count``) or over all of them
 (``asset_count``, #6683). It reads every member of the case, never what one viewer may see.
 
@@ -33,6 +33,7 @@ from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_case_assets
+from app.services.ctem.assets import asset_keys, listed_names
 from app.services.ctem.assets.source_issue import SourceIssue
 
 logger = logging.getLogger(__name__)
@@ -66,18 +67,6 @@ _NAMES_NO_ASSET = frozenset({"opencti"})
 _RAISED_ON = re.compile(r":(asset|record):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$")
 
 
-def listed_assets(subject_kind: object, subject_ref: object, decision: object, evidence: object) -> tuple[str, ...]:
-    """The asset names a signal gives its case, as the case page lists them (pure).
-
-    Its subject when it is an asset, then the inventory assets its gate decision matched (#2635),
-    read at each count: nothing is stored. An OpenAEV reference is never an affected asset (#4418): the host
-    it stands for is (:func:`~app.services.ctem_object_references.subject_assets`, #6699).
-    """
-    from app.services.ctem_object_references import subject_assets
-    from app.services.ctem_primary_assets import decision_assets
-
-    own = subject_assets(subject_kind, subject_ref, decision, evidence)
-    return tuple(dict.fromkeys([*own, *decision_assets(decision or {})]))
 
 
 @dataclass(frozen=True)
@@ -144,7 +133,7 @@ class CaseDevices:
         """One name per device of the case, sorted; the same spelling at each read."""
         found: dict[str, str] = {}
         for name in sorted({name for issue in self._issues(open_only=open_only) for name in issue.assets}):
-            found.setdefault(ctem_case_assets.asset_key(name), name)
+            found.setdefault(asset_keys.asset_key(name), name)
         found.pop("", None)
         return list(found.values())
 
@@ -162,7 +151,7 @@ class CaseDevices:
         The asset a device id or a former name decided, else the only one its name matches. A name that several
         assets share and nothing settles is one entry with no asset, the same at each read.
         """
-        key = ctem_case_assets.asset_key
+        key = asset_keys.asset_key
         decided: dict[str, set[str]] = {}
         said: dict[str, tuple[str, str]] = {}
         for member in sorted(self.members, key=_issue_key):
@@ -196,10 +185,10 @@ class CaseDevices:
         """The most devices the case can hold (#6683): :meth:`count`, every device an ambiguous name may stand for,
         and the hosts its evidence names that the inventory lacks."""
         names = self.names()
-        listed = {ctem_case_assets.asset_key(name) for name in names}
+        listed = {asset_keys.asset_key(name) for name in names}
         shared = sum(max(len(self.candidates.get(name.strip(), ())) - 1, 0) for name in names)
         issues = self._issues()
-        missing = {ctem_case_assets.asset_key(n) for i in issues for n in i.assets_not_in_inventory} - listed - {""}
+        missing = {asset_keys.asset_key(n) for i in issues for n in i.assets_not_in_inventory} - listed - {""}
         return len(names) + shared + len(missing) + sum(i.assets_not_in_inventory_more for i in issues)
 
     def asset_of(self, signal_id: str) -> str | None:
@@ -288,7 +277,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
             source=SIGNAL_SOURCE,
             external_id=signal_id,
             name=str(row.subject_ref or ""),
-            assets=listed_assets(row.subject_kind, row.subject_ref, row.decision, row.evidence),
+            assets=listed_names.listed_assets(row.subject_kind, row.subject_ref, row.decision, row.evidence),
             assets_not_in_inventory=tuple(decision_unmatched_assets(row.decision or {}, signal)),
             assets_not_in_inventory_more=decision_unmatched_assets_more(row.decision or {}, signal),
             device_id=device_id_of(row.source_provider, row.source_external_id, signal.evidence),

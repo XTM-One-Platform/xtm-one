@@ -182,7 +182,7 @@ async def repair(db: AsyncSession, read: Read, write: Write, *, today: date | No
 async def _case_scenario(db: AsyncSession, case_id: uuid.UUID) -> str | None:
     """The case's validation scenario: its newest ``scenario`` event (#4934)."""
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem_validation_scenario import SCENARIO_KIND
+    from app.services.ctem.cases.decision_notes import SCENARIO_KIND
 
     found = await db.scalar(
         select(CtemCaseEvent.to_value)
@@ -203,7 +203,8 @@ async def _connected_integrations(db: AsyncSession) -> list[str]:
 
 
 def _io(integration_id: str) -> tuple[Read, Write]:
-    from app.services.ctem_openaev_events import GONE, _read_object
+    from app.services.ctem.scoping.openaev_injects import GONE
+    from app.services.ctem_openaev_events import _read_object
 
     async def read(path: str) -> Any:
         found = await _read_object(integration_id, path)

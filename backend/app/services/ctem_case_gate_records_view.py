@@ -23,6 +23,7 @@ from app.models.decision import Decision
 from app.models.group import Group
 from app.models.user import User
 from app.services import ctem_case_gate_records as gates
+from app.services.ctem.cases import gate_keys
 
 
 def _uuid(value: Any) -> uuid.UUID | None:
@@ -84,7 +85,7 @@ async def _items_by_key(
 
 
 async def _gate_items(case_id: str, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
-    keys = gates.item_keys(case_id)
+    keys = gate_keys.item_keys(case_id)
     by_key = await _items_by_key(case_id, set(keys), viewer_id)
     return [{**item, "_gate": gate} for key, gate in keys.items() for item in by_key.get(key, [])]
 
@@ -125,7 +126,7 @@ async def gate_records(
 ) -> list[dict[str, Any]]:
     """The case's gate records for this viewer; ``answer`` of the waiting gate events is extended in place.
 
-    *open_keys* is ``ctem_gate_order.open_gate_item_keys`` when the caller read it already (#3164).
+    *open_keys* is ``open_gates.open_gate_item_keys`` when the caller read it already (#3164).
     """
     items = await _gate_items(case_id, viewer_id)
     by_id = {i["id"]: i for i in items if _uuid(i.get("id"))}
@@ -166,11 +167,12 @@ async def gate_records(
             ids["agent"].add(event["actor"])
     names = await _names(db, ids, viewer_id)
     from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
     from app.services.ctem_case_audit import GATE_PHASE
 
     # Whether each gate's decision exists at all, whoever may read it (#1954): keys only, never content.
     if open_keys is None:
-        open_keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
+        open_keys = await open_gates.open_gate_item_keys(db, case_id)
     filed = {gate: ctem_gate_order.waited_refusal(gate, case_id, open_keys) is None for gate in GATE_PHASE}
     # The open decision of each gate (#4643): the record resolves to it, as get_ctem_case.pending_decisions reads it.
     records = gates.resolve(history, decisions, names=names, filed=filed, open_items=gates.open_gate_items(items))
@@ -183,14 +185,14 @@ async def other_decisions(
 ) -> list[dict[str, Any]]:
     """The open decisions of the case keyed outside the gate catalog that this viewer may read (#2782).
 
-    The keys come from ``ctem_gate_order.open_gate_item_keys`` (whoever reads them; *open_keys*
+    The keys come from ``open_gates.open_gate_item_keys`` (whoever reads them; *open_keys*
     when the caller read it already, #3164); each item is then read with the viewer's own
     work-item visibility, so a decision the viewer may not read is never served.
     """
-    from app.services import ctem_gate_order
+    from app.services.ctem.cases import open_gates
 
     if open_keys is None:
-        open_keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
+        open_keys = await open_gates.open_gate_item_keys(db, case_id)
     keys = sorted(k for k in open_keys if gates.other_key(k, case_id))
     by_key = await _items_by_key(case_id, set(keys), viewer_id, open_only=True)
     items = [i for key in keys for i in by_key.get(key, []) if i.get("needs_human")]

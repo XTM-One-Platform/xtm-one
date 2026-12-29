@@ -3,7 +3,7 @@
 """#6033: re-address, once at upgrade, the open case gates an agent sent to one person.
 
 Before #6033 a case gate an agent filed through ``create_work_item`` (``ctem:production-change:<case>``,
-``ctem:accept-risk:<case>`` and the other :data:`ctem_decision_routing.CASE_GATE_PREFIXES`) took the
+``ctem:accept-risk:<case>`` and the other :data:`decision_route.CASE_GATE_PREFIXES`) took the
 recipient the agent named: a team-owned case's decision waited for one member while the case's route
 (#5151) gives it to the team (``group:<owner_group_id>``). Now the write follows the route.
 
@@ -48,6 +48,7 @@ async def reroute_single_person_gates(db: AsyncSession, *, now: datetime | None 
     from app.models.ctem_case import OPEN_STATES, CtemCase
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services import ctem_decision_routing as routing
+    from app.services.ctem.cases import decision_route
     from app.services.work_item_case_decision_fold import prepend_note
     from app.services.work_item_group_reroute import sync_open_decision
 
@@ -60,7 +61,7 @@ async def reroute_single_person_gates(db: AsyncSession, *, now: datetime | None 
                     WorkItem.needs_human.is_(True),
                     WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
                     WorkItem.waits_for_user_id.is_not(None),
-                    or_(*(WorkItem.correlation_key.like(f"{prefix}%") for prefix in routing.CASE_GATE_PREFIXES)),
+                    or_(*(WorkItem.correlation_key.like(f"{prefix}%") for prefix in decision_route.CASE_GATE_PREFIXES)),
                 )
                 .order_by(WorkItem.created_at)
                 .limit(REPAIR_LIMIT)
@@ -83,16 +84,16 @@ async def reroute_single_person_gates(db: AsyncSession, *, now: datetime | None 
     )
     moved = 0
     for case in cases:
-        route = await routing.route_decision(db, case)
+        route = await decision_route.route_decision(db, case)
         if not route.group_ids:
             # Only a group route widens a single-person card; a person route is the owner's own call.
             continue
-        user_id, group_ids = routing.card_target(route)
+        user_id, group_ids = decision_route.card_target(route)
         for item in by_case.get(case.id, []):
             person = item.waits_for_user_id
             item.waits_for_user_id = user_id
             item.waits_for_group_ids = group_ids
-            item.payload = {**(item.payload or {}), routing.MOVED_AT_KEY: now.isoformat()}
+            item.payload = {**(item.payload or {}), decision_route.MOVED_AT_KEY: now.isoformat()}
             prepend_note(item, MOVE_NOTE.format(recipient=route.recipient, via=route.via, person=person), now)
             await db.flush()
             try:

@@ -107,16 +107,16 @@ async def grouping_placement(
 
 
 def _grouping_page_of(package: dict[str, Any]) -> bool:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import threat_package
 
     url = str(package.get("url") or "").strip()
-    return bool(url) and loop._DRAFT_URL.match(url) is None and loop._GROUPING_URL.match(url) is not None
+    return bool(url) and threat_package.DRAFT_URL.match(url) is None and threat_package.GROUPING_URL.match(url) is not None
 
 
 def _not_approved(review: str | None) -> bool:
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.cases import review_gate
 
-    return review in (view_of.REVIEW_WAITING, view_of.REVIEW_REJECTED, view_of.REVIEW_REPLAN)
+    return review in (review_gate.REVIEW_WAITING, review_gate.REVIEW_REJECTED, review_gate.REVIEW_REPLAN)
 
 
 #: The refusal of a live Grouping the approved review did not cover (#4177).
@@ -137,14 +137,14 @@ def _refuse_unapproved_grouping(
     the case recorded before this one: a Grouping drafted in another draft than
     the approved one (a rebuild under the same id) is refused too.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import threat_package
 
-    bound = loop.parse_package_ref(approved)
-    current = loop.parse_package_ref(loop.package_ref(package))
+    bound = threat_package.parse_package_ref(approved)
+    current = threat_package.parse_package_ref(threat_package.package_ref(package))
     if bound is None or current is None:
         return
     if bound[0] == current[0]:
-        before = loop.parse_package_ref(loop.package_ref(previous))
+        before = threat_package.parse_package_ref(threat_package.package_ref(previous))
         if not bound[1] or before is None or before[0] != current[0] or not before[1] or before[1] == bound[1]:
             return
         current_name, approved_name = f"draft {before[1]}", f"draft {bound[1]}"
@@ -172,13 +172,13 @@ async def _validated_from_approved_draft(
     in another draft than the approved one is never accepted (#4177), whatever
     its standard id.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import threat_package
 
-    bound = loop.parse_package_ref(approved)
-    current = loop.parse_package_ref(loop.package_ref(package))
+    bound = threat_package.parse_package_ref(approved)
+    current = threat_package.parse_package_ref(threat_package.package_ref(package))
     if bound is None or current is None or bound[0] == current[0]:
         return False
-    before = loop.parse_package_ref(loop.package_ref(previous))
+    before = threat_package.parse_package_ref(threat_package.package_ref(previous))
     if before is not None and before[1] and bound[1] and before[1] != bound[1]:
         return False
     try:
@@ -225,7 +225,7 @@ async def verify_package(
     (``drafted``); one OpenCTI cannot place is refused (:class:`CaseRuleError`),
     so a Grouping page is never stored on trust. Anything but a Grouping page
     is returned as given (``record_threat_package`` validates it). *review* is
-    the case's ``ctem_cases_view.review_outcome`` (#1573): while the review
+    the case's ``review_gate.review_outcome`` (#1573): while the review
     waits, was refused or asked for a re-plan, an open draft holding the
     Grouping wins over the live graph, and a Grouping found in none is refused.
     Until the review approved, no gate written yet included (#2089), a package
@@ -360,7 +360,7 @@ async def repair_stored_packages(
     case. A demo copy (#3475) is never read or written: its copied history stays static.
     *dry_run* writes nothing. The caller commits.
     """
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.cases import review_gate
 
     rows = (
         await db.execute(
@@ -386,7 +386,7 @@ async def repair_stored_packages(
     unreadable = 0
     at = now or datetime.now(UTC)
     for row in candidates[:REPAIR_CAP]:
-        review = view_of.review_outcome(gates.get(row.case_id, []))
+        review = review_gate.review_outcome(gates.get(row.case_id, []))
         held = _not_approved(review)
         placement = await grouping_placement(db, user_id, str(row.to_value), draft_first=held)
         if placement.where == UNKNOWN or (placement.where == LIVE and not held):

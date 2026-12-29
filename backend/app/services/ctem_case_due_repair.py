@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_case_due as case_due
-from app.services import ctem_cases as rules
+from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 logger = logging.getLogger(__name__)
@@ -80,9 +80,9 @@ def chosen_by(history: History, case_id: uuid.UUID, due: datetime | None) -> str
 
 def _born_past(case: Any, history: History) -> bool:
     """Whether a split created *case* with an SLA that had already passed, still its own."""
-    from app.services.ctem_cases_store import MERGE_PRIORITY_REASON
+    from app.services.ctem.cases.case_merge import MERGE_PRIORITY_REASON
 
-    sla, created = rules.as_utc(case.sla_due_at), rules.as_utc(case.created_at)
+    sla, created = clock.as_utc(case.sla_due_at), clock.as_utc(case.created_at)
     splits = list(history.origins.get(case.id, {}).values())
     if sla is None or created is None or not splits or sla >= created:
         return False
@@ -95,16 +95,16 @@ def _born_past(case: Any, history: History) -> bool:
 
 def settle(case: Any, history: History) -> dict[str, Any]:
     """The columns of *case* that change, ``{}`` when none does; pure."""
-    from app.services.ctem_case_loop import DEFAULT_SLA_HOURS
+    from app.services.ctem.cases.case_severity import DEFAULT_SLA_HOURS
 
     values: dict[str, Any] = {}
-    sla, due = rules.as_utc(case.sla_due_at), rules.as_utc(case.due_at)
+    sla, due = clock.as_utc(case.sla_due_at), clock.as_utc(case.due_at)
     open_case = case.state in OPEN_STATES
     chosen = case_due.is_chosen(case)
     if not chosen and (actor := chosen_by(history, case.id, due)):
         values["due_set_by"], chosen = actor, True
     if open_case and _born_past(case, history):
-        created = rules.as_utc(case.created_at)
+        created = clock.as_utc(case.created_at)
         hours = DEFAULT_SLA_HOURS.get(case.severity or "")
         if not chosen and due is not None and created is not None and due >= created:
             values["sla_due_at"] = sla = due
@@ -112,7 +112,7 @@ def settle(case: Any, history: History) -> dict[str, Any]:
             values["sla_due_at"] = sla = created + timedelta(hours=hours)
     if not chosen and sla is not None and due != sla:
         values["due_at"] = sla
-    breached_at = rules.as_utc(case.sla_breached_at)
+    breached_at = clock.as_utc(case.sla_breached_at)
     if open_case and not case.demo and breached_at is not None and sla is not None and breached_at < sla:
         values["sla_breached_at"] = None
     return values
@@ -120,7 +120,7 @@ def settle(case: Any, history: History) -> dict[str, Any]:
 
 async def read_history(db: AsyncSession) -> History:
     """The ``due``, ``split`` and merge priority events of every case."""
-    from app.services.ctem_cases_store import MERGE_PRIORITY_REASON
+    from app.services.ctem.cases.case_merge import MERGE_PRIORITY_REASON
 
     history = History()
     columns = (
@@ -152,12 +152,12 @@ async def read_history(db: AsyncSession) -> History:
 
 
 def _utc(at: datetime) -> datetime:
-    return rules.as_utc(at) or at
+    return clock.as_utc(at) or at
 
 
 def _date(value: str | None) -> datetime | None:
     try:
-        return rules.as_utc(datetime.fromisoformat(str(value)))
+        return clock.as_utc(datetime.fromisoformat(str(value)))
     except ValueError:
         return None
 
@@ -194,7 +194,7 @@ async def _repair_batch(
             continue
         totals["repaired"] += 1
         totals["chosen"] += int("due_set_by" in values)
-        sla = rules.as_utc(values.get("sla_due_at", case.sla_due_at))
+        sla = clock.as_utc(values.get("sla_due_at", case.sla_due_at))
         if "sla_breached_at" in values and not case.sla_provisional and sla is not None and sla <= now:
             totals["breaches_owed"] += 1
         if (line := _line(case, values, now)) is not None:
@@ -267,7 +267,7 @@ async def run_upgrade_repair() -> dict[str, Any]:
                 async with async_session() as db:
                     totals = await repair(db)
                 if totals["repaired"]:
-                    from app.services.ctem_cases_view import forget_all_views
+                    from app.services.ctem.cases.view_generation import forget_all_views
 
                     for vertical in totals["verticals"]:
                         await forget_all_views(vertical)

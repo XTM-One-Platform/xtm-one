@@ -89,7 +89,7 @@ async def repair(db: AsyncSession, *, now: datetime | None = None, page: int = P
         after = rows[-1].id
     if out["linked"] or out["unlinked"]:
         from app.models.ctem_case import CtemCase
-        from app.services.ctem_cases_view import forget_all_views
+        from app.services.ctem.cases.view_generation import forget_all_views
 
         # The cached case views carry the old link: the next read of each viewer rebuilds them.
         verticals = {str(v or "cyber") for v in (await db.execute(select(CtemCase.vertical).distinct())).scalars()}

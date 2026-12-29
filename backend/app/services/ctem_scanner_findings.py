@@ -34,8 +34,9 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.sources import connected, schedule
+from app.services.ctem.sources import schedule
 from app.services.ctem.sources.scanner_findings import CVE_ID, ON_PAGE, OPEN_STATES, ScannerReading, strings
+from app.services.ctem.surface import connected as ctem_connected
 from app.services.ctem_code_findings import FindingSpec
 from app.services.ctem_signal_sources import SCANNER_READERS
 
@@ -140,7 +141,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     # #5382: the last run of each integration, read before this pass overwrites it: a cut read is continued.
     previous = await exposure_findings.last_runs(db)
     # #2736: an integration taken off ``<provider>:sync`` in the drawer is never exported nor recorded.
-    async for source in connected.walk(
+    async for source in ctem_connected.walk(
         db, provider, organization_id, keeps=lambda iid: intake.get(str(iid).lower(), True)
     ):
         integration_id = source.integration_id

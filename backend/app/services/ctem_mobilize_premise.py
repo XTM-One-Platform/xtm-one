@@ -41,7 +41,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select
+
+from app.services.ctem.cases import decision_cancel
 
 logger = logging.getLogger(__name__)
 
@@ -136,28 +138,6 @@ async def with_ticketing_premise(db: Any, correlation_key: object, payload: dict
     return payload if premise is None else {**given, PREMISE_KEY: premise}
 
 
-async def _cancel_decision_rows(db: Any, item_id: Any, reason: str) -> None:
-    """Cancel the open decision rows of the item (its card), best effort."""
-    from app.models.decision import Decision, DecisionEvent
-
-    try:
-        async with db.begin_nested():
-            rows = (
-                await db.execute(
-                    update(Decision)
-                    .where(
-                        Decision.source_type == "work_item",
-                        Decision.source_id == item_id,
-                        Decision.status == "open",
-                    )
-                    .values(status="cancelled", updated_at=datetime.now(UTC))
-                    .returning(Decision.id)
-                )
-            ).all()
-            for (decision_id,) in rows:
-                db.add(DecisionEvent(decision_id=decision_id, event="cancelled", detail={"reason": reason}))
-    except Exception:
-        logger.warning("Mobilize decision %s: its card could not be cancelled", item_id, exc_info=True)
 
 
 async def recheck(
@@ -209,7 +189,7 @@ async def recheck(
     item.result = LIFTED_RESULT.format(ticket=ticket["key"])
     item.payload = {**(item.payload or {}), PREMISE_KEY: {**premise, "lifted_by": create_on, "ticket": ticket["key"]}}
     db.add(CtemCaseEvent(case_id=case.id, actor="system", kind="note", at=now, reason=text))
-    await _cancel_decision_rows(db, item.id, "ticketing setting changed")
+    await decision_cancel.cancel_decision_rows(db, item.id, "ticketing setting changed")
     return {"outcome": "lifted", "ticket": ticket["key"]}
 
 

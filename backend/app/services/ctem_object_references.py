@@ -9,7 +9,7 @@ of that name.
 
 - :func:`object_reference` tells a reference from a name;
 - :func:`evidence_names` gives the hosts the signal's evidence names behind the reference;
-- :func:`subject_assets` is what the subject alone adds to the assets of a case, for every reader that
+- :func:`~app.services.ctem.assets.subject_assets.subject_assets` is what the subject alone adds to the assets of a case, for every reader that
   lists them.
 """
 
@@ -41,7 +41,7 @@ def object_reference(ref: object) -> tuple[str, str] | None:
 
 
 def _names(evidence: Mapping[str, Any], key: str) -> list[str]:
-    from app.services.ctem_primary_assets import is_opaque_identifier
+    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
 
     raw = evidence.get(key)
     out: dict[str, str] = {}
@@ -69,24 +69,6 @@ def evidence_names(ref: object, evidence: object) -> list[str]:
     return []
 
 
-def subject_assets(subject_kind: object, subject_ref: object, decision: object, evidence: object) -> tuple[str, ...]:
-    """The asset names the subject of a signal adds to those its gate decision matched (pure).
-
-    A real asset subject is its own name. A reference adds nothing once the decision matched the inventory;
-    before, it gives what its evidence names (:func:`evidence_names`), and :data:`UNNAMED_ASSET` for an asset
-    nothing names, so its case never reads as naming no device. A finding is never an asset (#4418).
-    """
-    if subject_kind != "asset" or not subject_ref:
-        return ()
-    found = object_reference(subject_ref)
-    if found is None:
-        return (str(subject_ref),)
-    from app.services.ctem_primary_assets import decision_assets
-
-    if found[0] == FINDING or decision_assets(decision):
-        return ()
-    names = evidence_names(subject_ref, evidence)
-    return tuple(names) if names or found[0] != ASSET else (UNNAMED_ASSET,)
 
 
 def is_asset_reference(subject_kind: object, subject_ref: object) -> bool:

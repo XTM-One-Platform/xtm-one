@@ -33,7 +33,7 @@ from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
-from app.services.ctem.core import check_results
+from app.services.ctem.core import check_results, clock
 from app.services.ctem.core.check_results import PASSING_RESULTS
 
 #: The measures, in the order the page draws them.
@@ -43,14 +43,14 @@ DECISION_STATES = ("remediating", "in_progress", "accepted_risk")
 
 
 def _hours(start: datetime | None, end: datetime | None) -> float | None:
-    start, end = rules.as_utc(start), rules.as_utc(end)
+    start, end = clock.as_utc(start), clock.as_utc(end)
     if start is None or end is None or end < start:
         return None
     return (end - start).total_seconds() / 3600.0
 
 
 def _first(events: Iterable[CtemCaseEvent], predicate: Any) -> datetime | None:
-    times = [rules.as_utc(e.at) for e in events if e.at is not None and predicate(e)]
+    times = [clock.as_utc(e.at) for e in events if e.at is not None and predicate(e)]
     return min(times) if times else None
 
 
@@ -58,8 +58,8 @@ def case_durations(
     case: CtemCase, events: list[CtemCaseEvent], signal_times: Iterable[datetime | None]
 ) -> dict[str, float | None]:
     """The four durations of one case, in hours; ``None`` where the step has not happened."""
-    created = _first(events, lambda e: e.kind == "created") or rules.as_utc(case.created_at)
-    observed = [rules.as_utc(t) for t in signal_times if t is not None]
+    created = _first(events, lambda e: e.kind == "created") or clock.as_utc(case.created_at)
+    observed = [clock.as_utc(t) for t in signal_times if t is not None]
     return {
         "signal_to_case": _hours(min(observed), created) if observed else None,
         "case_to_validation": _hours(created, _first(events, lambda e: e.kind == "validation")),

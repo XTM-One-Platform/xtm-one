@@ -56,9 +56,10 @@ def named_devices(subject_kind: Any, subject_ref: Any, evidence: Any, decision: 
     """The devices a signal is about (pure)."""
     from app.services.ctem.assets import signal_facts
     from app.services.ctem.assets.finding_reference import finding_ref_id
+    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
     from app.services.ctem.core.declared_signals import ONE_DEVICE_EVENTS
     from app.services.ctem.core.folded_text import fold
-    from app.services.ctem_primary_assets import decision_assets, is_opaque_identifier
+    from app.services.ctem_primary_assets import decision_assets
 
     ev = _dict(evidence)
     subject = [str(subject_ref or "")] if str(subject_kind or "") == "asset" else []

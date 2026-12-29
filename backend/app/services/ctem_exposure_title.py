@@ -15,7 +15,7 @@ A check proves the exposure by the rule the case page reads (``ctem_case_check_e
 conclusive one does, passive or not.
 
 "Nothing read open" is the scope gate's own answer (``awaits_open_port`` and ``records_no_exposure``). A case follows
-what is read later: :func:`retitle_drift_case` when a check is recorded on it, :func:`retitle_open_drift_cases` once
+what is read later: :func:`~app.services.ctem.cases.drift_titles.retitle_drift_case` when a check is recorded on it, :func:`~app.services.ctem.cases.drift_titles.retitle_open_drift_cases` once
 per sweep. Only a title the platform wrote is replaced: it is recognised by building it again from the signal, or by
 the platform's own ``title`` event. A title someone set, or the one of a declared host
 (``ctem_case_drift_declared``), is kept.
@@ -24,25 +24,21 @@ the platform's own ``title`` event. A title someone set, or the one of a declare
 from __future__ import annotations
 
 import logging
-import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_exposure_read as read
 from app.services.ctem.signals import listed_assets
 from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
 
 if TYPE_CHECKING:
-    from app.services.ctem_case_loop import PendingEvents
-    from app.services.ctem_sweep_round import PassRun
+    pass
 
 logger = logging.getLogger(__name__)
 
@@ -283,22 +279,6 @@ def _wanted(case: Any, signals: Sequence[Any], ports: Mapping[str, list[dict[str
     return best
 
 
-async def _replaceable(db: AsyncSession, case: CtemCase, recognised: bool) -> bool:
-    """Whether the title *case* carries is the platform's: built from the signal, or written by this module."""
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-
-    if recognised:
-        return not await loop._title_set_by_someone(db, case)
-    event = CtemCaseEvent
-    query = (
-        select(event.actor, event.to_value, event.reason)
-        .where(event.case_id == case.id, event.kind == "title")
-        .order_by(event.at.desc())
-        .limit(1)
-    )
-    last = (await db.execute(query)).first()
-    return last is not None and tuple(last) == (SYSTEM_ACTOR, case.title, RETITLED)
 
 
 async def _signals_of(db: AsyncSession, case_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, list[CtemSignal]]:
@@ -332,91 +312,5 @@ async def _found_ports(db: AsyncSession, signals: Iterable[CtemSignal]) -> dict[
     return out
 
 
-async def retitle_drift_case(db: AsyncSession, case: CtemCase, *, now: datetime | None = None) -> bool:
-    """Bring the title of *case* to what its checks read; whether it changed. Never raises. The caller commits."""
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem_patch_case_title import set_case_title
-
-    if case.remediation_kind != CLOSE_EXPOSURE or getattr(case, "trigger_path", None) != DRIFT_PATH:
-        return False
-    if case.state not in OPEN_STATES:
-        return False
-    try:
-        await db.flush()
-        async with db.begin_nested():
-            signals = (await _signals_of(db, [case.id])).get(case.id, [])
-            wanted = _wanted(case, signals, await _found_ports(db, signals))
-            if wanted is None or not await _replaceable(db, case, wanted[1]):
-                return False
-            return await set_case_title(
-                db, case, wanted[0], actor=SYSTEM_ACTOR, reason=RETITLED, now=now or datetime.now(UTC)
-            )
-    except Exception:
-        logger.warning("CTEM case %s: its title was not brought to what was read", case.id, exc_info=True)
-        return False
 
 
-async def retitle_open_drift_cases(
-    db: AsyncSession,
-    *,
-    vertical: str,
-    events: PendingEvents | None = None,
-    now: datetime | None = None,
-    deadline: float | None = None,
-    run: PassRun | None = None,
-) -> int:
-    """The sweep's pass: bring the open cases still carrying a platform title to what was read; how many changed.
-
-    A few reads whatever the number of cases, then one lock per title to change. With *deadline* it stops before the
-    next one, each committed, and says so to *run* (#6914): what is left is changed by the next pass. A case another
-    writer holds is skipped.
-    """
-    now = now or datetime.now(UTC)
-    rows = await db.execute(
-        select(CtemCase).where(
-            CtemCase.vertical == vertical,
-            CtemCase.state.in_(OPEN_STATES),
-            CtemCase.demo.is_(False),
-            CtemCase.remediation_kind == CLOSE_EXPOSURE,
-            CtemCase.trigger_path == DRIFT_PATH,
-            or_(*(CtemCase.title.startswith(lead, autoescape=True) for lead in _LEADS)),
-        )
-    )
-    cases = list(rows.scalars())
-    if not cases:
-        return 0
-    signals = await _signals_of(db, [c.id for c in cases])
-    ports = await _found_ports(db, [s for own in signals.values() for s in own])
-    wanted = {c.id: found for c in cases if (found := _wanted(c, signals.get(c.id, []), ports)) is not None}
-    # A title not built from the signal is ours only when this module's own event wrote it: read once for all.
-    unsure = {c.id: c.title for c in cases if c.id in wanted and not wanted[c.id][1]}
-    ours: set[uuid.UUID] = set()
-    ids = list(unsure)
-    for start in range(0, len(ids), CHUNK):
-        written = await db.execute(
-            select(CtemCaseEvent.case_id, CtemCaseEvent.to_value).where(
-                CtemCaseEvent.case_id.in_(ids[start : start + CHUNK]),
-                CtemCaseEvent.kind == "title",
-                CtemCaseEvent.reason == RETITLED,
-            )
-        )
-        ours |= {case_id for case_id, title in written.all() if unsure[case_id] == title}
-    waiting = [case_id for case_id, (_title, recognised) in wanted.items() if recognised or case_id in ours]
-    changed = 0
-    for case_id in waiting:
-        if deadline is not None and time.monotonic() >= deadline:
-            if run is not None:
-                run.cut = True
-            break
-        locked = select(CtemCase).where(CtemCase.id == case_id, CtemCase.state.in_(OPEN_STATES))
-        locked = locked.with_for_update(skip_locked=True).execution_options(populate_existing=True)
-        held = (await db.execute(locked)).scalar_one_or_none()
-        if held is None or not await retitle_drift_case(db, held, now=now):
-            continue
-        changed += 1
-        if events is not None:
-            events.verticals.add(held.vertical)
-            events.frame(held, "title", now)
-        if deadline is not None:
-            await db.commit()
-    return changed

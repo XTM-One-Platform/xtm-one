@@ -7,7 +7,7 @@ whoever's software it starts from. A vulnerability feed imports such edges for t
 name a product the organization does not run: the gate parks them ``to_validate`` / ``subject_unresolved``, and
 each one stood beside the ``world`` signal of the same CVE as if two lenses had seen it inside.
 
-:func:`settled_lens` is the rule the gate store applies after each decision: an OpenCTI ``has`` signal whose
+:func:`~app.services.ctem.scoping.lens_verdict.settled_lens` is the rule the gate store applies after each decision: an OpenCTI ``has`` signal whose
 subject resolved to nothing of the organization is world knowledge (``world``); one that resolved (a stack product,
 an asset, a shipped product) is ``inside``. Any other signal keeps its lens.
 
@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.scoping import lens_verdict
 
 logger = logging.getLogger(__name__)
 
@@ -36,37 +37,27 @@ UPGRADE_REPAIR_VERSION = "6334"
 UPGRADE_MARKER_KEY = f"ctem:has-lens-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-has-lens-repair"
 
-#: The provider and the evidence ``stix_type`` of the signals the rule concerns.
-PROVIDER = "opencti"
-HAS_STIX_TYPE = "relationship:has"
-#: The decision reason of a subject that resolved to nothing of the organization.
-UNRESOLVED_REASON = "subject_unresolved"
 
 
-def settled_lens(provider: object, evidence: object, reason_code: object, lens: str) -> str:
-    """The lens an OpenCTI ``has`` signal takes after its decision; any other signal keeps *lens* (pure)."""
-    if provider != PROVIDER or not isinstance(evidence, dict) or evidence.get("stix_type") != HAS_STIX_TYPE:
-        return lens
-    return "world" if reason_code == UNRESOLVED_REASON else "inside"
 
 
 async def relabel_has_lens(db: AsyncSession) -> dict[str, int]:
-    """Every decided OpenCTI ``has`` signal set to :func:`settled_lens`; the counts moved each way. Commits."""
+    """Every decided OpenCTI ``has`` signal set to :func:`~app.services.ctem.scoping.lens_verdict.settled_lens`; the counts moved each way. Commits."""
     reason = CtemSignal.decision["reason_code"].as_string()
     has = and_(
-        CtemSignal.source_provider == PROVIDER,
-        CtemSignal.evidence["stix_type"].as_string() == HAS_STIX_TYPE,
+        CtemSignal.source_provider == lens_verdict.PROVIDER,
+        CtemSignal.evidence["stix_type"].as_string() == lens_verdict.HAS_STIX_TYPE,
         CtemSignal.decision.isnot(None),
     )
     to_world = await db.execute(
         update(CtemSignal)
-        .where(has, CtemSignal.lens == "inside", reason == UNRESOLVED_REASON)
+        .where(has, CtemSignal.lens == "inside", reason == lens_verdict.UNRESOLVED_REASON)
         .values(lens="world")
         .execution_options(synchronize_session=False)
     )
     to_inside = await db.execute(
         update(CtemSignal)
-        .where(has, CtemSignal.lens == "world", reason.isnot(None), reason != UNRESOLVED_REASON)
+        .where(has, CtemSignal.lens == "world", reason.isnot(None), reason != lens_verdict.UNRESOLVED_REASON)
         .values(lens="inside")
         .execution_options(synchronize_session=False)
     )
@@ -128,5 +119,4 @@ __all__ = [
     "UPGRADE_REPAIR_VERSION",
     "relabel_has_lens",
     "run_upgrade_repair",
-    "settled_lens",
 ]

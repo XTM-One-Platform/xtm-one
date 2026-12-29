@@ -32,14 +32,9 @@ from typing import Any
 
 from app.models.ctem_signal_route import ALL_INTEGRATIONS
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.source_paths import PATH_SOURCES, key_tuple, source_key
 from app.services.ctem.signals.stored_routes import Route
-from app.services.ctem_signal_sources import (
-    PATH_SOURCES,
-    _key_tuple,
-    parse_excluded,
-    parse_excluded_integrations,
-    source_key,
-)
+from app.services.ctem_signal_sources import parse_excluded, parse_excluded_integrations
 
 
 def compatible(path: str, key: str) -> bool:
@@ -63,7 +58,7 @@ def routes_from_profile(profile: Any, connected: Mapping[str, Iterable[str]]) ->
     for path, sources in PATH_SOURCES.items():
         off = excluded.get(path, set())
         for s in sources:
-            if _key_tuple(s.key) in off:
+            if key_tuple(s.key) in off:
                 continue
             if s.provider in NO_INTEGRATION_PROVIDERS:
                 out.add(Route(path, s.key))

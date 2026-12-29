@@ -8,7 +8,7 @@ and the only way to refuse the proposed scope was "reject and close", which clos
 relevant case ``not_relevant`` and cleans up its threat package. This module completes
 the card from ``ctem_validation_scopes.for_assets``:
 
-- :func:`complete_gate_ask` adds "Run on the sample (<group>, N devices)" when the case
+- :func:`~app.services.ctem.reporting.scope_card_ask.complete_gate_ask` adds "Run on the sample (<group>, N devices)" when the case
   serves a sample scope and no option already runs on a sample, and a "Run on another
   scope" option (the person types the scope; the gate is filed again, the case stays
   open) beside the agent's options, within ``decision_ask.MAX_OPTIONS``. The sample is
@@ -31,8 +31,6 @@ import re
 import uuid
 from collections.abc import Mapping
 from typing import Any
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +64,7 @@ _RESCOPE_WORDS = re.compile(
 
 
 def _gate_case(correlation_key: object) -> uuid.UUID | None:
-    from app.services.ctem_gate_order import gate_of
+    from app.services.ctem.cases.open_gates import gate_of
     from app.services.ctem_validation_targets import GATE
 
     found = gate_of(correlation_key)
@@ -184,40 +182,6 @@ def compose(ask: Mapping[str, Any], scopes: Mapping[str, Any] | None, *, held: b
     return out
 
 
-async def complete_gate_ask(
-    db: AsyncSession, correlation_key: object, ask: Any, *, payload: object = None, user_id: object = None
-) -> Any:
-    """*ask* of a validation gate completed with the scopes its case serves (#6272).
-
-    Never fails the write: any other key, an atomic or scoped gate, a case or profile that cannot be read
-    leaves the ask as given.
-    """
-    if not isinstance(ask, Mapping) or not ask:
-        return ask
-    case_id = _gate_case(correlation_key)
-    if case_id is None:
-        return ask
-    from app.services.ctem_validation_scenario import is_atomic_gate, is_scoped_gate
-
-    if is_atomic_gate(payload) or is_scoped_gate(payload, ask):
-        return ask
-    from app.models.ctem_case import CtemCase
-    from app.services import ctem_case_asset_retire, ctem_validation_scopes, ctem_validation_targets
-
-    try:
-        assets = await ctem_validation_targets.case_assets(db, case_id, user_id)
-        if not assets:
-            return ask
-        async with db.begin_nested():
-            case = await db.get(CtemCase, case_id)
-            if case is None or not isinstance(getattr(case, "organization_id", None), uuid.UUID):
-                return ask
-            scopes = await ctem_validation_scopes.for_assets(db, case.organization_id, assets)
-        held = await ctem_case_asset_retire.autonomy_waits(db, case, ctem_validation_targets.GATE)
-    except Exception:  # the card is written whatever the scopes answer
-        logger.info("CTEM validation scope card: scopes unreadable for case %s", case_id, exc_info=True)
-        return ask
-    return compose(ask, scopes, held=held)
 
 
 def answer_scope(option: object) -> dict[str, Any] | None:
@@ -241,7 +205,8 @@ def rescope_close(item: Any, key: str, label: str | None, words: str | None) -> 
     A second answer with the same close, after a first was recorded not applied for that reason, is the
     person's confirmation: it is applied.
     """
-    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY, closes_on_answer
+    from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
+    from app.services.ctem_decision_retarget import closes_on_answer
 
     if _gate_case(getattr(item, "correlation_key", None)) is None or not words or not _RESCOPE_WORDS.search(words):
         return False
@@ -262,7 +227,6 @@ __all__ = [
     "SAMPLE_KEY",
     "SAMPLE_LABEL",
     "answer_scope",
-    "complete_gate_ask",
     "compose",
     "rescope_close",
     "sample_option_label",

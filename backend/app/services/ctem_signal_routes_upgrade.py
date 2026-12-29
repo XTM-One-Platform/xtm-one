@@ -38,11 +38,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_signal_route import ALL_INTEGRATIONS
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.source_paths import PATH_SOURCES
 from app.services.ctem.signals.stored_routes import Route, SourceRef
 from app.services.ctem_added_sources import MAX_SOURCES_PER_CALL, WEBHOOK_PROVIDER
 from app.services.ctem_signal_route_store import MAX_ROUTES_PER_CALL
 from app.services.ctem_signal_routes import routes_from_profile
-from app.services.ctem_signal_sources import PATH_SOURCES, connected_integration_ids
+from app.services.ctem_signal_sources import connected_integration_ids
 
 logger = logging.getLogger(__name__)
 

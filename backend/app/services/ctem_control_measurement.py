@@ -46,6 +46,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.decisions import validation_leads
+
 logger = logging.getLogger(__name__)
 
 #: The keys of the validation gate of a case, each followed by the case id
@@ -55,8 +57,6 @@ GATE_KEY_PREFIXES: tuple[str, ...] = ("ctem:validation:", "ctem:f2:validate:")
 CONTROL_DECAY = "control_decay"
 #: The only OpenAEV expectation types OpenCRQ maps to a control function (detect, prevent).
 MEASURING_EXPECTATIONS: tuple[str, ...] = ("DETECTION", "PREVENTION")
-#: The line every completed card carries, first in its context.
-LINE_LEAD = "OpenCRQ measurement:"
 #: The re-test delay when the profile states none (``EvidenceHealthSettings.max_age_days``).
 DEFAULT_MAX_AGE_DAYS = 30
 _MAX_CONTEXT_CHARS = 800
@@ -79,7 +79,7 @@ _PATCH_RULE = re.compile(r"\bcloses on remediation evidence only\b", re.I)
 _CLAIM_CONNECTOR = re.compile(r",?\s+(?:and|but|then|so)\s+", re.I)
 #: A clause of an option text: a sentence, or a part of one ended by a semicolon or a colon.
 _CLAUSE_END = re.compile(r"(?<=[.;:!?])\s+")
-#: The tail of the platform title of a never_measured case (``ctem_case_loop._CONTROL_DECAY_TITLES``).
+#: The tail of the platform title of a never_measured case (``control_signals.CONTROL_DECAY_TITLES``).
 NEVER_MEASURED_TITLE_TAIL = "for the first time (no test evidence yet)"
 #: What closes a never_measured case (#2461): the evidence OpenCRQ books as a first measurement.
 NEVER_MEASURED_CLOSES = (
@@ -113,7 +113,7 @@ def card_line(max_age_days: int) -> str:
     days = max(int(max_age_days or DEFAULT_MAX_AGE_DAYS), 1)
     period = recurrence(days)["words"]
     return (
-        f"{LINE_LEAD} a permanent control (an integration's continuous scanning or policy, or a recurring "
+        f"{validation_leads.LINE_LEAD} a permanent control (an integration's continuous scanning or policy, or a recurring "
         f"OpenAEV scenario repeating {period}) keeps the control measured; a one-off test counts once and its "
         f"evidence expires after {days} days. OpenCRQ updates the control's technique test result "
         f"(injects with {' or '.join(MEASURING_EXPECTATIONS)} expectations on a covered technique) or the "
@@ -140,7 +140,7 @@ def never_measured_line(max_age_days: int, sources: list[str] | tuple[str, ...] 
     """
     days = max(int(max_age_days or DEFAULT_MAX_AGE_DAYS), 1)
     line = (
-        f"{LINE_LEAD} {NEVER_MEASURED_CLOSES} Each option says whether its pass {CLOSES_WORDS}; a one-off "
+        f"{validation_leads.LINE_LEAD} {NEVER_MEASURED_CLOSES} Each option says whether its pass {CLOSES_WORDS}; a one-off "
         f"test counts once and its evidence expires after {days} days."
     )
     scanners = scanners_line(sources)
@@ -218,7 +218,7 @@ def not_closing_warning(ask: Mapping[str, Any]) -> str | None:
 
 def has_line(ask: Mapping[str, Any] | None) -> bool:
     """Whether an ask already states the measurement line (its context names it)."""
-    return LINE_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
+    return validation_leads.LINE_LEAD.casefold() in str((ask or {}).get("context") or "").casefold()
 
 
 def complete_ask(
@@ -285,7 +285,7 @@ async def complete_gate_ask(
         first = is_never_measured(case)
         warning = not_closing_warning(ask) if first else None
         if warning:
-            from app.services.ctem_validation_healthcheck import add_warning
+            from app.services.ctem.validation.card_warnings import add_warning
 
             add_warning(warning)
         if has_line(ask) and not first:

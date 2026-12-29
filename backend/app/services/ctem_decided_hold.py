@@ -7,14 +7,14 @@ fix: library copies only"), for the devices or subjects its members name. Per-de
 signals from an active source (Defender) keep arriving after that close with the same facts. The
 #5618 hold reads passive sightings only, so before #5961 each such signal opened a new case on the
 same key, with a full loop run, and the person was asked again. The rule, read under the key lock by
-:func:`app.services.ctem_case_loop.open_from_signal` when no open case holds the key and the #5618
+:func:`app.services.ctem.cases.case_open.open_from_signal` when no open case holds the key and the #5618
 and #5902 holds did not apply:
 
 - :func:`decided_case_for_key`: the newest resolved case of the key, when its resolution is
   ``closed_by_decision`` (a newer case resolved another way leaves the key undecided);
 - :func:`decided_members`: what the decided case's members carried: their subjects, devices, facts and fixed versions;
 - :func:`unweighed_fact`: whether the signal brings a fact the decision did not weigh: one
-  :func:`app.services.ctem_settled_relevance.new_relevance_fact` counts (KEV, PIR, proof of exploitation, a CVSS or
+  :func:`app.services.ctem.risks.new_facts.new_relevance_fact` counts (KEV, PIR, proof of exploitation, a CVSS or
   EPSS rise), or a fixed version none of the members recorded (pure);
 - :func:`read_decided`: what the decision covers. About a flaw or its fix, the devices the case held (#6703): the
   devices of every close by decision of the key, back to the last case resolved another way, and of every valid
@@ -39,8 +39,12 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import String, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.risks import decision_subject
+from app.services.ctem.scoping import sighting_events
+
 if TYPE_CHECKING:
-    from app.services.ctem_decision_devices import Decision, Reading
+    from app.services.ctem.risks.decision_subject import Decision
+    from app.services.ctem_decision_devices import Reading
 
 logger = logging.getLogger(__name__)
 
@@ -50,24 +54,10 @@ CLOSED_BY_DECISION = "closed_by_decision"
 SIGHTING_NOTE = "signal on what this case closed by decision, no new fact: case kept resolved (#5961)"
 
 
-def _plain(value: Any) -> str:
-    return str(value or "").strip().lower()
 
 
-def subject_of(kind: Any, ref: Any) -> tuple[str, str]:
-    """The comparable ``(kind, ref)`` of a signal subject, ref normalized (pure)."""
-    from app.services import ctem_case_loop as loop
-
-    return _plain(kind), loop._norm(str(ref or ""))
 
 
-def fixed_version_of(evidence: Any) -> str:
-    """The fixed version a signal's *evidence* names, lower case, ``""`` when none (pure).
-
-    Read from the evidence on both sides (the signal and the decided case's members), so one source
-    of the version is compared with itself.
-    """
-    return _plain(evidence.get("fixed_version")) if isinstance(evidence, dict) else ""
 
 
 def new_decision_fact(signal: Any, members: dict[str, Any], *, weigh_fixed_version: bool = True) -> str:
@@ -76,7 +66,7 @@ def new_decision_fact(signal: Any, members: dict[str, Any], *, weigh_fixed_versi
     *members* is :func:`decided_members` of the decided case. The rule of a decision about a subject; for one about a
     flaw the devices take the place of the subject (:func:`app.services.ctem_decision_devices.coverage`).
     """
-    subject = subject_of(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None))
+    subject = decision_subject.subject_of(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None))
     if not subject[1] or subject not in members.get("subjects", set()):
         return "not a member of the decided case"
     return unweighed_fact(signal, members, weigh_fixed_version=weigh_fixed_version)
@@ -87,12 +77,12 @@ def unweighed_fact(signal: Any, members: Mapping[str, Any], *, weigh_fixed_versi
 
     *weigh_fixed_version* off (#6407, a risk accepted with the fix known) leaves the fixed version out.
     """
-    from app.services.ctem_settled_relevance import new_relevance_fact
+    from app.services.ctem.risks.new_facts import new_relevance_fact
 
     why = new_relevance_fact(signal, members.get("facts") or {})
     if why:
         return why
-    version = fixed_version_of(getattr(signal, "evidence", None)) if weigh_fixed_version else ""
+    version = decision_subject.fixed_version_of(getattr(signal, "evidence", None)) if weigh_fixed_version else ""
     if version and version not in members.get("fixed_versions", set()):
         return f"fixed version {version}, none recorded on the decided case"
     return ""
@@ -103,7 +93,7 @@ async def decided_case_for_key(
 ) -> Any:
     """The newest resolved, non-demo case holding one of *keys*, when a person closed it by decision."""
     from app.models.ctem_case import CtemCase
-    from app.services.ctem_case_loop import join_keys
+    from app.services.ctem.scoping.join_keys import join_keys
 
     wanted = [k for k in dict.fromkeys(keys) if k]
     if not wanted:
@@ -158,10 +148,10 @@ async def read_decided(
     acceptance of the flaw: the devices of all of them add up (#6703). A decision that did not weigh a fact the
     signal brings covers nothing. The devices are compared last, only when nothing else sends the signal on.
     """
-    from app.services import ctem_accepted_device as acceptances
     from app.services import ctem_accepted_risks as ledger
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem_decision_devices import Decision, Reading, compares_devices, coverage
+    from app.services.ctem.risks.decision_subject import Decision
+    from app.services.ctem.scoping import accepted_sightings, fix_resolution
+    from app.services.ctem_decision_devices import Reading, compares_devices, coverage
     from app.services.ctem_settled_relevance import closes_for_key
 
     case = await decided_case_for_key(db, signal.organization_id, vertical, keys)
@@ -187,16 +177,17 @@ async def read_decided(
         decisions.append(Decision(close, members))
     if not decisions:
         return Reading()
-    fix = loop.fix_of(signal)
+    fix = fix_resolution.fix_of(signal)
     accepted = await ledger.decisions_on(db, signal, vertical=vertical, now=now)
-    return await coverage(db, signal, [*decisions, *accepted], acceptances.signal_sides(signal, fix)[1])
+    return await coverage(db, signal, [*decisions, *accepted], accepted_sightings.signal_sides(signal, fix)[1])
 
 
 def write_decided(signal: Any, reading: Reading, now: datetime) -> None:
     """Put *signal* on the watchlist with the reason *reading* gives."""
     from app.models.ctem_signal import HOLD_RULE_KEY
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem_settled_relevance import HOLD_RULE
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.risks.new_facts import HOLD_RULE
+    from app.services.ctem.scoping import admission
 
     case = reading.held[0].case
     closed = getattr(case, "state_since", None)
@@ -209,8 +200,8 @@ def write_decided(signal: Any, reading: Reading, now: datetime) -> None:
         **decision,
         "outcome": "watchlist",
         "state": "watchlist",
-        "reason": f"{where}{', the same devices' if reading.compared else ''}, no new fact"[: loop.COLUMN_MAX],
-        "reason_code": loop.DECIDED_SAME_DEVICES_CODE if reading.compared else loop.DECIDED_NO_NEW_FACT_CODE,
+        "reason": f"{where}{', the same devices' if reading.compared else ''}, no new fact"[: case_events.COLUMN_MAX],
+        "reason_code": admission.DECIDED_SAME_DEVICES_CODE if reading.compared else admission.DECIDED_NO_NEW_FACT_CODE,
         "reason_params": {
             "case_id": str(case.id),
             "resolved": closed.date().isoformat() if isinstance(closed, datetime) else "",
@@ -231,7 +222,7 @@ def fact_params(reading: Reading) -> dict[str, Any]:
 
     Known exploited only when every decision that holds the signal weighed it: else that fact still opens a case.
     """
-    from app.services.ctem_settled_relevance import CVSS_STEP, EPSS_STEP
+    from app.services.ctem.risks.new_facts import CVSS_STEP, EPSS_STEP
 
     params: dict[str, Any] = {"cvss_step": CVSS_STEP, "epss_step": EPSS_STEP}
     if all((d.members.get("facts") or {}).get("kev") for d in reading.held):
@@ -261,22 +252,10 @@ async def hold_on_decided(db: AsyncSession, signal: Any, *, vertical: str, keys:
         if held.case.id is None:
             continue  # An accepted risk of no case.
         note = acceptances.SIGHTING_NOTE if held.accepted else SIGHTING_NOTE
-        db.add(sighting_event(held.case, signal, note, now, accepted=held.accepted))
+        db.add(sighting_events.sighting_event(held.case, signal, note, now, accepted=held.accepted))
     return reading.held[0].case
 
 
-def sighting_event(case: Any, signal: Any, note: str, now: datetime, *, accepted: bool) -> Any:
-    """The history entry of a held signal on the case that holds it: no state change, no member added.
-
-    *accepted*: the case is accepted as a risk, else a person closed it (#6714: the History says which).
-    """
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem.signals.case_link import SIGNAL_HELD_ACCEPTED, SIGNAL_HELD_CLOSED, SIGNAL_SOURCE
-
-    issue = f"{SIGNAL_SOURCE}:{signal.id}"
-    held = SIGNAL_HELD_ACCEPTED if accepted else SIGNAL_HELD_CLOSED
-    return loop._event(case.id, SYSTEM_ACTOR, "signal", now, issue=issue, to_value=held, reason=note)
 
 
 __all__ = [
@@ -286,12 +265,9 @@ __all__ = [
     "decided_case_for_key",
     "decided_members",
     "fact_params",
-    "fixed_version_of",
     "hold_on_decided",
     "new_decision_fact",
     "read_decided",
-    "sighting_event",
-    "subject_of",
     "unweighed_fact",
     "write_decided",
 ]

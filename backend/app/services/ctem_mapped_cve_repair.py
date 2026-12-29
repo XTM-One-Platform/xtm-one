@@ -8,7 +8,7 @@ case kept ``cve_ids: []``, so its header showed no CVSS, KEV or EPSS. Since #626
 ``relevance.mapped_cves`` and ``update_ctem_case`` ``cves`` record it as a ``cve_record`` event.
 
 This repair reads the open cases whose ``relevance`` events hold ``mapped_cves`` and records each CVE
-not already recorded on the case (:func:`ctem_case_loop.record_mapped_cves`), once: a CVE already
+not already recorded on the case (:func:`mapped_cves.record_mapped_cves`), once: a CVE already
 recorded is never written again, so a second run writes nothing. Only an explicit mapping is read,
 never a CVE named in prose or a name match (``name_match_cves`` links a threat, not an advisory).
 
@@ -42,8 +42,8 @@ REPAIR_REASON = "CVEs the relevance analyst mapped the case's advisory id to, re
 
 def relevance_mappings(evidence: str | None) -> list[dict[str, str]]:
     """The ``mapped_cves`` a stored relevance record holds, checked; ``[]`` when none or unreadable (pure)."""
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem.cases import cve_mappings
 
     try:
         record = json.loads(evidence or "")
@@ -53,7 +53,7 @@ def relevance_mappings(evidence: str | None) -> list[dict[str, str]]:
     if not mapped:
         return []
     try:
-        return loop.cve_mappings(mapped, "relevance.mapped_cves")
+        return cve_mappings.cve_mappings(mapped, "relevance.mapped_cves")
     except rules.CaseRuleError:
         return []
 
@@ -62,7 +62,8 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
     """Record the analyst's mapped CVEs on the open cases that lack them; the counts and the verticals
     of the cases written (their cached views to drop). The caller commits."""
     from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import mapped_cves
+    from app.services.ctem.scoping import case_relevance
 
     now = now or datetime.now(UTC)
     totals = {"cases": 0, "recorded": 0, "cves": 0}
@@ -73,7 +74,7 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
                 select(CtemCaseEvent.case_id)
                 .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
                 .where(
-                    CtemCaseEvent.kind == loop.RELEVANCE_KIND,
+                    CtemCaseEvent.kind == case_relevance.RELEVANCE_KIND,
                     CtemCaseEvent.evidence.contains('"mapped_cves"'),
                     CtemCase.state.not_in(sorted(CLOSED_STATES)),
                 )
@@ -93,12 +94,12 @@ async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, 
         )
         mappings: list[dict[str, str]] = []
         for event in history:
-            if event.kind == loop.RELEVANCE_KIND:
+            if event.kind == case_relevance.RELEVANCE_KIND:
                 mappings.extend(relevance_mappings(event.evidence))
         if not mappings:
             continue
         totals["cases"] += 1
-        written = loop.record_mapped_cves(
+        written = mapped_cves.record_mapped_cves(
             db, case, mappings, actor=None, history=history, now=now, reason=REPAIR_REASON
         )
         if written:
@@ -149,7 +150,7 @@ async def run_upgrade_repair() -> dict[str, Any]:
                     totals = await repair(db)
                     await db.commit()
                 if totals["recorded"]:
-                    from app.services.ctem_cases_view import forget_all_views
+                    from app.services.ctem.cases.view_generation import forget_all_views
 
                     for vertical in totals["verticals"]:
                         await forget_all_views(vertical)

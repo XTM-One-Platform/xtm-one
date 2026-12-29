@@ -170,7 +170,7 @@ def assets_block(
     asset. With *base_url* (#5688) each asset the inventory holds links its own page.
     #6865: the line never points to the CSV, which says the assets of the day the ticket was opened.
     """
-    from app.services.ctem_ticketing import asset_url, md_link
+    from app.services.ctem.ticketing.links import asset_url, md_link
 
     groups = [
         (label, [md_link(a.name, asset_url(base_url, a.asset_id) if base_url and a.asset_id else "") for a in rows])
@@ -337,8 +337,8 @@ async def targets_by_name(db: Any, case: Any, behaviors: TicketBehaviors) -> tup
 
     from app.models.ctem_signal import CtemSignal
     from app.models.organization_asset import OrganizationAsset
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem.assets.signal_assets import case_signal_asset_names
-    from app.services.ctem_case_assets import asset_key
 
     case_owner = str(getattr(case, "owner_group_id", None) or "")
     try:

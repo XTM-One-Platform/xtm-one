@@ -8,7 +8,7 @@ after they closed. Before #5618 such a sighting opened a new case with the key o
 platform had just resolved on a conclusive active validation (``not_exposed``), on newer evidence
 (``fixed``) or on its owner's answer (``closed_by_decision``), with a fresh SLA and the same
 validation gate. The rule, read under the key lock by
-:func:`app.services.ctem_case_loop.open_from_signal` when no open case holds the key:
+:func:`app.services.ctem.cases.case_open.open_from_signal` when no open case holds the key:
 
 - :func:`resolved_case_for_key`: the newest resolved case of the key, by its close;
 - :func:`new_fact`: whether the signal brings a fact the resolved case did not weigh. A signal
@@ -67,7 +67,7 @@ def is_passive(signal: Any) -> bool:
 
 
 def _aware(value: Any) -> datetime | None:
-    from app.services.ctem_case_drift_declared import _aware as aware
+    from app.services.ctem.scoping.exposed_service import aware
 
     return aware(value)
 
@@ -107,7 +107,7 @@ def new_fact(signal: Any, case: Any, *, known: list[str], now: datetime, window_
 
     *known* is every exposure entry the case's members recorded (:func:`known_exposure`).
     """
-    from app.services.ctem_case_drift_declared import exposure_of
+    from app.services.ctem.scoping.exposed_service import exposure_of
 
     if not is_passive(signal):
         return "active read"
@@ -134,7 +134,7 @@ async def resolved_case_for_key(
 ) -> Any:
     """The newest resolved, non-demo case holding one of *keys* closed (:data:`HOLDING_RESOLUTIONS`)."""
     from app.models.ctem_case import CtemCase
-    from app.services.ctem_case_loop import join_keys
+    from app.services.ctem.scoping.join_keys import join_keys
 
     wanted = [k for k in dict.fromkeys(keys) if k]
     if not wanted:
@@ -163,7 +163,7 @@ async def resolved_case_for_key(
 async def known_exposure(db: AsyncSession, case: Any) -> list[str]:
     """Every port, service and CVE the members of *case* recorded, each once."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_drift_declared import exposure_of
+    from app.services.ctem.scoping.exposed_service import exposure_of
 
     found: list[str] = []
     rows = (await db.execute(select(CtemSignal.evidence).where(CtemSignal.case_id == case.id))).all()
@@ -198,8 +198,9 @@ async def hold_on_resolved(
 
     Reads only when *signal* is passive. The caller holds the key lock and commits.
     """
-    from app.services import ctem_case_loop as loop
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.scoping import admission
     from app.services.ctem.signals.case_link import SIGNAL_HELD_CLOSED, SIGNAL_SOURCE
 
     if not is_passive(signal):
@@ -219,8 +220,8 @@ async def hold_on_resolved(
         **decision,
         "outcome": "watchlist",
         "state": "watchlist",
-        "reason": f"passive sighting with no new fact on resolved case {case.id}"[: loop.COLUMN_MAX],
-        "reason_code": loop.RESOLVED_NO_NEW_FACT_CODE,
+        "reason": f"passive sighting with no new fact on resolved case {case.id}"[: case_events.COLUMN_MAX],
+        "reason_code": admission.RESOLVED_NO_NEW_FACT_CODE,
         "reason_params": {
             "resolution": case.resolution_kind or "",
             "proven": proof.date().isoformat() if proof else "",
@@ -229,7 +230,7 @@ async def hold_on_resolved(
     }
     signal.updated_at = now
     db.add(
-        loop._event(
+        case_events.case_event(
             case.id,
             SYSTEM_ACTOR,
             "signal",

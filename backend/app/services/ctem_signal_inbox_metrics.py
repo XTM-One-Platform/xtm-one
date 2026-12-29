@@ -279,7 +279,7 @@ async def settled_per_minute(window_minutes: int) -> float | None:
 
 def deferral_reason(last_run: dict[str, Any] | None, depth: int | None) -> str | None:
     """Why the last signal inbox pass left deliveries waiting, from its kept run; ``None`` when none did. Pure."""
-    from app.services import ctem_signal_inbox as inbox
+    from app.services.ctem.scoping import gate_reads
 
     if not depth:
         return None
@@ -296,7 +296,7 @@ def deferral_reason(last_run: dict[str, Any] | None, depth: int | None) -> str |
     if int(outcome.get("deferred") or 0):
         return "pass_budget_reached"
     if not any(int(outcome.get(k) or 0) for k in (*SETTLED_OUTCOMES, "retried")):
-        task = getattr(inbox, "_prepare_task", None)
+        task = getattr(gate_reads, "_prepare_task", None)
         if task is not None and not task.done():
             return "gate_reads_building"
         return "nothing_recorded"

@@ -40,12 +40,12 @@ WEB_GRACE_SECONDS = 90.0
 def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
     from app.services import ctem_family_key_repair, ctem_finding_subject_repair
+    from app.services.ctem.cases.side_finding_record import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_aikido_bare_name_repair import run_upgrade_repair as aikido_bare_name
     from app.services.ctem_case_device_id_repair import run_upgrade_repair as case_device_id
     from app.services.ctem_case_due_repair import run_upgrade_repair as case_due
     from app.services.ctem_case_gate_route_repair import run_upgrade_repair as case_gate_route
     from app.services.ctem_case_issue_fold import run_upgrade_repair as case_issue_fold
-    from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import (
         run_merged_work_cleanup,
         run_priority_fill_repair,

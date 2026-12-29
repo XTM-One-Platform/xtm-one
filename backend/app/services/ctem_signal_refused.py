@@ -11,9 +11,9 @@ Now :func:`keep` stores each refused signal, already normalized, in one Redis ha
 (:data:`KEY`), one field per organization, recorder and dedupe key: the same
 change refused twice is kept once, its latest sighting winning (the recording
 merges evidence as it always does). The hash is bounded (:data:`MAX_KEPT`): past
-it a refusal is not kept and its caller is told to retry, as before. :func:`replay`
-records every kept signal through ``ctem_signals.record_signal`` and the scope gate
-(``ctem_scope_gate_store.evaluate_after_record``), so the case opens or joins as for
+it a refusal is not kept and its caller is told to retry, as before. :func:`~app.services.ctem.cases.refused_replay.replay`
+records every kept signal through ``signal_record.record_signal`` and the scope gate
+(``signal_admission.evaluate_after_record``), so the case opens or joins as for
 a live delivery. The purge job replays right after the delete step lifts the pause;
 the CTEM background passes replay too (``ctem_background_passes``), so a pause a
 lost pod left to its TTL is drained as well. A kept signal a replay refuses for a
@@ -31,10 +31,8 @@ the background pass, and can follow it (``progress``, called with done and total
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -160,101 +158,8 @@ def _input(raw: dict[str, Any]) -> Any:
     )
 
 
-async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
-    from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-    from app.services.ctem_loop_stream import publish_signal_update
-
-    async with sessions() as db:
-        row, created = await ctem_signals.record_signal(
-            db,
-            organization_id=uuid.UUID(str(entry["organization_id"])),
-            signal=_input(entry.get("signal") or {}),
-            recorded_via=str(entry.get("recorded_via") or ""),
-            recorded_by=str(entry.get("recorded_by") or ""),
-            recorded_by_agent_id=entry.get("recorded_by_agent_id") or None,
-            recorded_by_run_id=entry.get("recorded_by_run_id") or None,
-        )
-        pending = await ctem_scope_gate_store.evaluate_after_record(db, row, created=created)
-        await db.commit()
-        await ctem_case_loop.publish_pending(pending)
-        await publish_signal_update(db, row)
 
 
-async def replay(
-    sessions: Any = None,
-    *,
-    key: str = KEY,
-    progress: Callable[[int, int], Awaitable[None]] | None = None,
-    budget: float | None = None,
-    entry_timeout: float | None = None,
-) -> dict[str, int]:
-    """Record every kept signal of *key* now intake is open; ``{recorded, dropped, left}``. Never raises.
-
-    ``dropped``: refused for good (a ``SignalError`` other than the pause, a malformed
-    entry), removed. ``left``: kept for the next replay (a pause back, a transient failure,
-    a recording past *entry_timeout* seconds (:data:`ENTRY_TIMEOUT_SECONDS` by default), or
-    every entry not reached within *budget* seconds, #2959). *progress* is awaited after each
-    entry with the entries handled and the total; a failure of it never stops the replay.
-    """
-    from app.services import ctem_signal_purge as purge
-    from app.services import ctem_signals
-
-    counts = {"recorded": 0, "dropped": 0, "left": 0}
-    if sessions is None:
-        from app.core.database import async_session as sessions
-    try:
-        if await purge.intake_paused():
-            counts["left"] = await kept_count(key)
-            return counts
-        client = await redis_connection.connect()
-        kept = await client.hgetall(key)
-    except Exception:
-        logger.warning("CTEM refused signals: the kept signals could not be read", exc_info=True)
-        return counts
-    fields = list(kept or {})
-    timeout = ENTRY_TIMEOUT_SECONDS if entry_timeout is None else entry_timeout
-    started = time.monotonic()
-    for index, field in enumerate(fields):
-        if index and progress is not None:
-            await _progress(progress, index, len(fields))
-        if budget is not None and time.monotonic() - started >= budget:
-            # Past the caller's budget (#2959): the rest stays kept, the background pass replays it.
-            counts["left"] += len(fields) - index
-            logger.info("CTEM refused signals: %d left for the background pass (budget spent)", len(fields) - index)
-            return counts
-        try:
-            entry = json.loads(kept[field])
-            await asyncio.wait_for(_record_one(sessions, entry), timeout=timeout)
-            counts["recorded"] += 1
-        except ctem_signals.SignalIntakePausedError:
-            # Paused again (another purge): what is left stays kept for the next replay.
-            counts["left"] += len(fields) - index
-            return counts
-        except TimeoutError:
-            # A recording that hangs (#2959): cut, kept for the next replay, never blocking the caller.
-            logger.warning("CTEM refused signals: kept signal %s cut after %ss, left", field, timeout)
-            counts["left"] += 1
-            continue
-        except (ValueError, KeyError, TypeError):
-            # A SignalError (a ValueError) or a malformed entry: refused for good, dropped.
-            logger.warning("CTEM refused signals: kept signal %s dropped, its replay was refused", field, exc_info=True)
-            counts["dropped"] += 1
-        except Exception:
-            # Transient (database, lock, scope gate, publish): kept for the next replay (#2849).
-            logger.warning("CTEM refused signals: kept signal %s left for the next replay", field, exc_info=True)
-            counts["left"] += 1
-            continue
-        try:
-            await client.hdel(key, field)
-        except Exception:
-            logger.info(
-                "CTEM refused signals: %s not removed after its replay (its dedupe key absorbs a repeat)", field
-            )
-    if fields and progress is not None:
-        await _progress(progress, len(fields), len(fields))
-    if counts["recorded"] or counts["dropped"]:
-        logger.info("CTEM refused signals replayed: %s", counts)
-    return counts
 
 
 async def _progress(progress: Callable[[int, int], Awaitable[None]], done: int, total: int) -> None:

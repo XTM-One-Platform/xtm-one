@@ -395,9 +395,9 @@ async def confirm(
     currency = await _currency(db, case.organization_id) if loss is not None else ""
     priced = None
     if loss is not None and len(currency) == 3:
-        from app.services import ctem_case_loop as case_loop
+        from app.services.ctem.cases import change_record
 
-        case_loop.record_risk(
+        change_record.record_risk(
             db,
             case,
             {

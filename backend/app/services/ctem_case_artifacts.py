@@ -67,9 +67,9 @@ def artifacts_of(case_id: str, events: Iterable[Any], created_at: Any = None) ->
     ``case_created_at`` (*created_at*, else the oldest event) tells an object the case
     created from one it adopted.
     """
+    from app.services.ctem.cases.case_facts import threat_package_of
+    from app.services.ctem.cases.decision_notes import SCENARIO_KIND
     from app.services.ctem_case_delete import _package_draft
-    from app.services.ctem_cases_view import threat_package_of
-    from app.services.ctem_validation_scenario import SCENARIO_KIND
 
     rows = [row for row in events if getattr(row, "at", None) is not None]
     touched = max((row.at for row in rows), default=None)

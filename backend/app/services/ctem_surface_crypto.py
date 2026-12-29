@@ -382,7 +382,7 @@ CLASSICAL_ONLY = "classical_only"
 @dataclass(frozen=True)
 class CryptoChange:
     """One crypto change of a port: its detail (part of the signal key), the reason, and whether
-    it flags quantum-vulnerable cryptography (``ctem_case_loop.QUANTUM_VULNERABLE_FACT``)."""
+    it flags quantum-vulnerable cryptography (``finding_families.QUANTUM_VULNERABLE_FACT``)."""
 
     change: str
     reason: str

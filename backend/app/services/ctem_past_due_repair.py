@@ -75,7 +75,7 @@ async def cancel_closed_case_items(db: AsyncSession, *, now: datetime | None = N
     """
     from app.models.ctem_case import CLOSED_STATES, CtemCase
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core import clock
     from app.services.ctem_case_delete import cancel_case_work, filed_at
 
     now = now or datetime.now(UTC)
@@ -107,7 +107,7 @@ async def cancel_closed_case_items(db: AsyncSession, *, now: datetime | None = N
             .all()
         )
         for case in cases:
-            closed_at = rules.as_utc(case.state_since)
+            closed_at = clock.as_utc(case.state_since)
             filed = oldest.get(case.id)
             if closed_at is None or filed is None or filed > closed_at:
                 continue

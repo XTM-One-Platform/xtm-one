@@ -10,7 +10,7 @@ gate of the case is resolved from both sources:
 * the ``decisions`` row (dev-docs/human-gates.md G2) of the gate's work item,
   the source of truth of who answered, when, from which surface, which option
   and with which comment;
-* the case's ``gate`` events (``ctem_case_loop.record_gate``), which say when
+* the case's ``gate`` events (``threat_package.record_gate``), which say when
   the gate was asked, whether it passed automatically and why.
 
 An answered decision is answered whether or not the case event was written
@@ -26,6 +26,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services.ctem.cases import gate_keys
 from app.services.ctem_case_audit import GATE_PHASE
 
 #: Record statuses.
@@ -46,20 +47,6 @@ REASON_KINDS: tuple[str, ...] = (
     "person",
 )
 
-#: The correlation keys of the work item a waiting gate opens, by gate key, for one case id
-#: (``builtin_agents.CTEM_*_GATE_PREFIXES``: the personas and the "Gate answered" trigger use them).
-GATE_ITEM_PREFIXES: dict[str, tuple[str, ...]] = {
-    # #2798: the close at scoping of a case proven not affected, apart from the end-of-loop close.
-    "ctem.scoping.not_relevant": ("ctem:scoping-not-relevant:",),
-    "ctem.analyst_review": ("ctem:review:",),
-    "ctem.validation.non_readonly": ("ctem:validation:", "ctem:f2:validate:"),
-    "ctem.remediation.decision": ("ctem:remediation:",),
-    "ctem.mobilize": ("ctem:f1:case-mobilize:", "ctem:f2:mobilize:"),
-    # #2464: every gate of the catalog has its own key, so its record names its item and the page answers it.
-    "ctem.production_change": ("ctem:production-change:",),
-    "ctem.accept_risk": ("ctem:accept-risk:",),
-    "ctem.close_without_retest": ("ctem:close-without-retest:",),
-}
 
 _DECISION_STATUS = {"open": WAITING, "answered": ANSWERED, "expired": EXPIRED, "cancelled": CANCELLED}
 _EVENT_STATUS = {
@@ -72,19 +59,16 @@ _EVENT_STATUS = {
 _RUNBOOK = re.compile(r"pre-approved runbook (.+?)(?: \([^()]*\))?$", re.I)
 
 
-def item_keys(case_id: str) -> dict[str, str]:
-    """``{correlation key: gate key}`` of every work item a gate of *case_id* may open."""
-    return {prefix + case_id: gate for gate, prefixes in GATE_ITEM_PREFIXES.items() for prefix in prefixes}
 
 
 def other_key(correlation_key: str, case_id: str) -> str | None:
     """The record key of a decision filed outside the gate catalog (#2782): its correlation key without the case id.
 
     ``ctem:evidence:<case id>`` answers ``ctem:evidence``; a key of the catalog
-    (:func:`item_keys`), of another case or outside ``ctem:`` answers ``None``.
+    (:func:`~app.services.ctem.cases.gate_keys.item_keys`), of another case or outside ``ctem:`` answers ``None``.
     """
     key = str(correlation_key or "")
-    if not case_id or not key.startswith("ctem:") or not key.endswith(case_id) or key in item_keys(case_id):
+    if not case_id or not key.startswith("ctem:") or not key.endswith(case_id) or key in gate_keys.item_keys(case_id):
         return None
     return key[: -len(case_id)].rstrip(":") or None
 
@@ -283,7 +267,7 @@ def resolve(
     answer, answered_by, answered_at, surface, deadline, created_at``.
     *names* maps the user, group and agent ids the viewer may see to names.
     *filed* says, by gate key, whether an open decision item of the gate exists
-    for anyone (``ctem_gate_order.open_gate_item_keys``, #1954); a waiting record
+    for anyone (``open_gates.open_gate_item_keys``, #1954); a waiting record
     carries it as ``decision_filed`` (``None`` when unknown).
     *open_items* is :func:`open_gate_items`: a gate with an open item resolves to
     that item and reads waiting (#4643), so an older answered or cancelled row,
@@ -337,7 +321,7 @@ def _launch_title(item: Mapping[str, Any] | None) -> str | None:
 
     The gate's own label names the OpenAEV action, which such a decision never starts.
     """
-    from app.services.ctem_copy_simulation import LAUNCH_KEY
+    from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
 
     payload = (item or {}).get("payload")
     if item is None or not isinstance(payload, Mapping) or not payload.get(LAUNCH_KEY):

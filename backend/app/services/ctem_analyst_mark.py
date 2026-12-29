@@ -29,14 +29,14 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services.ctem.signals import analyst_mark
+
 logger = logging.getLogger(__name__)
 
 #: The tool whose ``create`` action the gate ``ctem.analyst_review`` maps onto.
 COVERAGE_TOOL = "manage_opencti_security_coverage"
 #: The label an analyst sets on the Grouping when the policy names none.
 DEFAULT_MARK_LABEL = "analyst-reviewed"
-#: The OpenCTI object type a threat package is drafted as.
-MARKED_TYPE = "grouping"
 #: The surface stamped on the resolution entry and the decision.
 SURFACE = "opencti_mark"
 #: Most waiting runs one delivery is matched against.
@@ -56,7 +56,7 @@ def mark_label(policy: Any) -> str:
 def marked_grouping(payload: Mapping[str, Any], label: str) -> set[str]:
     """The ids of the Grouping a delivery marks reviewed (empty when it marks nothing). Pure."""
     data = payload.get("data") if isinstance(payload, Mapping) else None
-    if not isinstance(data, Mapping) or _text(data.get("type")).casefold() != MARKED_TYPE:
+    if not isinstance(data, Mapping) or _text(data.get("type")).casefold() != analyst_mark.MARKED_TYPE:
         return set()
     labels = data.get("labels")
     if not isinstance(labels, list) or label not in {_text(lb).casefold() for lb in labels}:
@@ -178,7 +178,7 @@ async def note_event(provider: str, payload: Mapping[str, Any], *, verified: boo
     if provider != "opencti" or not verified or settings.is_copilot_like:
         return []
     data = payload.get("data") if isinstance(payload, Mapping) else None
-    if not isinstance(data, Mapping) or _text(data.get("type")).casefold() != MARKED_TYPE:
+    if not isinstance(data, Mapping) or _text(data.get("type")).casefold() != analyst_mark.MARKED_TYPE:
         return []
     from app.core.database import async_session
     from app.services.ctem_trigger_rules import _primary_profile

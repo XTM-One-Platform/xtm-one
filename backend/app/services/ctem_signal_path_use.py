@@ -28,14 +28,10 @@ from app.services import ctem_added_sources as added_sources
 from app.services import ctem_signal_route_store as store
 from app.services.ctem.signals import stored_routes
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
+from app.services.ctem.signals.source_paths import PATH_SOURCES, key_tuple
 from app.services.ctem.signals.stored_routes import Route, SourceRef
 from app.services.ctem_signal_routes import compatible
-from app.services.ctem_signal_sources import (
-    PATH_SOURCES,
-    _key_tuple,
-    connected_integration_ids,
-    excluded_for,
-)
+from app.services.ctem_signal_sources import connected_integration_ids, excluded_for
 
 
 class SourceUseError(ValueError):
@@ -150,7 +146,7 @@ async def set_source_use(
         )
     profile = await org_context.settings_profile(db, await org_context.current_version(db, organization_id))
     excluded = await excluded_for(db, organization_id, profile)
-    result.used = _key_tuple(key) not in excluded.get(path, set())
+    result.used = key_tuple(key) not in excluded.get(path, set())
     return result
 
 

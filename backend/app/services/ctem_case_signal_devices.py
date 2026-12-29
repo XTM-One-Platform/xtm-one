@@ -17,14 +17,14 @@ names the record it was raised on, and is about the asset that record is on toda
 The rest of a case works on names (its list, its title, its owner ratio, the pass that closes it). So the device
 travels as a name of its own (:func:`label_assets`): the inventory's name, followed by the start of the asset id when
 two devices of the case share it. The page folds its issues with it (``ctem_case_assets.fold_found``); whoever reads
-the signals themselves asks :func:`signal_names`.
+the signals themselves asks :func:`~app.services.ctem.assets.signal_names.signal_names`.
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -170,7 +170,7 @@ async def assets_by_device(
 
 def _same_host(left: str, right: str) -> bool:
     """Whether two names are one host written two ways: spelling, or a hostname and its FQDN (pure)."""
-    from app.services.ctem_case_assets import loose_key
+    from app.services.ctem.assets.asset_keys import loose_key
 
     if loose_key(left) == loose_key(right):
         return True
@@ -192,8 +192,8 @@ def label_assets(
     one (a renamed laptop), so a reader finds it. *pinned* are the ids a device id decided, *apart* the folded names
     the case also gives to a device nobody could tell. A name shared then carries the start of the asset id.
     """
-    from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_primary_assets import is_opaque_identifier
+    from app.services.ctem.assets.asset_keys import asset_key
+    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
 
     base: dict[str, str] = {}
     for asset_id, (name, given) in assets.items():
@@ -221,7 +221,7 @@ class SignalNames:
 
     #: Signal id -> its names, folded.
     names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    #: The folded name of each device an id decided (or a former name, :func:`_renamed`) -> its inventory asset.
+    #: The folded name of each device an id decided (or a former name, :func:`~app.services.ctem.assets.signal_names._renamed`) -> its inventory asset.
     asset_ids: Mapping[str, str] = field(default_factory=dict)
     #: The folded name of such a device -> its other names no other device of the case answers to.
     aliases: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -267,11 +267,11 @@ def name_signals(
     """The names of a case's signals (pure): *given* maps a signal id to its names and its device id.
 
     A device an id decided keeps the first name its signals give it, told apart when another device shares it.
-    *renamed* (:func:`_renamed`) maps a folded name to the computer it alone leads to: it is called by the name the
+    *renamed* (:func:`~app.services.ctem.assets.signal_names._renamed`) maps a folded name to the computer it alone leads to: it is called by the name the
     inventory shows, as on the case page (#6773).
     """
-    from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_primary_assets import is_opaque_identifier
+    from app.services.ctem.assets.asset_keys import asset_key
+    from app.services.ctem.assets.opaque_ids import is_opaque_identifier
 
     renamed = renamed or {}
     pins = {s: devices[device] for s, (names, device) in given.items() if names and device in devices}
@@ -311,69 +311,8 @@ def name_signals(
     )
 
 
-async def signal_names(
-    db: AsyncSession,
-    organization_id: uuid.UUID | None,
-    signals: Iterable[Any],
-    *,
-    strict: bool = False,
-    names_of: Callable[[Any], Sequence[str]] | None = None,
-    former: bool = False,
-) -> SignalNames:
-    """:func:`name_signals` of the *signals* of one case (*names_of* each, ``signal_assets.case_signal_asset_names``).
-
-    An inventory that cannot be read leaves every name as given; *strict* raises instead, for a caller that closes.
-    *former* (#6773) also reads the names of the computers renamed since, for a caller that compares its rows with the
-    case page's.
-    """
-    from app.services.ctem.assets.signal_assets import case_signal_asset_names
-
-    names_of = names_of or case_signal_asset_names
-    given = {_ref(s): (tuple(names_of(s)), device_of(s)) for s in signals}
-    wanted = {device for names, device in given.values() if names and device}
-    devices: dict[str, DeviceAsset] = {}
-    renamed: dict[str, DeviceAsset] = {}
-    if (wanted or former) and organization_id is not None:
-        try:
-            async with db.begin_nested():
-                if wanted:
-                    devices = await assets_by_device(db, organization_id, wanted)
-                if former:
-                    renamed = await _renamed(db, organization_id, given, devices, strict=strict)
-        except Exception:  # the inventory never breaks a case read
-            if strict:
-                raise
-            logger.info("CTEM case signal devices unavailable", exc_info=True)
-            return SignalNames({s: tuple(names) for s, (names, _device) in given.items()})
-    return name_signals(given, devices, renamed)
 
 
-async def _renamed(
-    db: AsyncSession,
-    organization_id: uuid.UUID,
-    given: Mapping[str, tuple[Sequence[str], str]],
-    devices: Mapping[str, DeviceAsset],
-    *,
-    strict: bool,
-) -> dict[str, DeviceAsset]:
-    """Per folded name that leads to a computer renamed since, its asset, by the rules of the case page (#6773).
-
-    The names of ``ctem_case_assets.matches_of_names``; one that is ambiguous is settled as the page settles it
-    (``ctem_case_assets.settle_ambiguous``), never when a device the inventory does not hold gives it.
-    """
-    from app.services.ctem_case_assets import asset_key, matches_of_names, settle_ambiguous
-
-    named = {asset_key(n) for names, device in given.values() if device not in devices for n in names}
-    found = await matches_of_names(db, organization_id, named, shown_first=True, strict=strict) if named else {}
-    certain = {k: (str(rows[0][0]), str(rows[0][1])) for k, rows in found.items() if len(rows) == 1}
-    renamed = {asset_id for key, (asset_id, name) in certain.items() if key != asset_key(name)}
-    if not renamed:
-        return {}
-    unknown = {asset_key(n) for names, device in given.values() if device and device not in devices for n in names}
-    several = {k: [(str(r[0]), str(r[1])) for r in rows] for k, rows in found.items() if len(rows) > 1}
-    held = certain | {f"id:{asset.id}": (asset.id, asset.name) for asset in devices.values()}
-    settled = settle_ambiguous([*held, *several], held, {k: v for k, v in several.items() if k not in unknown})
-    return {k: DeviceAsset(*hit) for k, hit in (certain | settled).items() if hit[0] in renamed}
 
 
 __all__ = [
@@ -387,5 +326,4 @@ __all__ = [
     "name_signals",
     "plain_name",
     "record_ref",
-    "signal_names",
 ]

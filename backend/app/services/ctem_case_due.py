@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases as rules
+from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 #: The case event of an SLA that moved: ``from`` the old date, ``to`` the new one, the reason the severities.
@@ -38,8 +38,8 @@ def is_chosen(case: Any) -> bool:
 def due_of(case: Any) -> datetime | None:
     """The due date of *case*: the one someone chose, else its SLA (else the date stored with no SLA)."""
     if is_chosen(case):
-        return rules.as_utc(case.due_at)
-    return rules.as_utc(case.sla_due_at) or rules.as_utc(case.due_at)
+        return clock.as_utc(case.due_at)
+    return clock.as_utc(case.sla_due_at) or clock.as_utc(case.due_at)
 
 
 def due_source_of(case: Any) -> str | None:
@@ -67,13 +67,13 @@ def move_sla(case: Any, sla: datetime | None) -> bool:
     empty): a date that differs and that nobody is recorded to have chosen is left to ``ctem_case_due_repair``,
     which reads who chose it. A breach recorded before the new SLA passes belongs to an earlier one and is cleared.
     """
-    before = rules.as_utc(case.sla_due_at)
-    after = rules.as_utc(sla)
-    due = rules.as_utc(case.due_at)
+    before = clock.as_utc(case.sla_due_at)
+    after = clock.as_utc(sla)
+    due = clock.as_utc(case.due_at)
     if before != after and not is_chosen(case) and (due is None or due == before):
         case.due_at = sla
     case.sla_due_at = sla
-    breached_at = rules.as_utc(getattr(case, "sla_breached_at", None))
+    breached_at = clock.as_utc(getattr(case, "sla_breached_at", None))
     if breached_at is not None and (after is None or breached_at < after):
         case.sla_breached_at = None
     return before != after
@@ -81,13 +81,13 @@ def move_sla(case: Any, sla: datetime | None) -> bool:
 
 def urgency_of(case: Any) -> tuple[str | None, datetime | None]:
     """The severity and the SLA of *case*, read before a change for :func:`moved_event`."""
-    return case.severity, rules.as_utc(case.sla_due_at)
+    return case.severity, clock.as_utc(case.sla_due_at)
 
 
 def moved_event(case: Any, before: tuple[str | None, datetime | None], at: datetime) -> CtemCaseEvent | None:
     """The history line of an SLA that moved since *before*, ``None`` when it did not or was just set."""
     severity, held = before
-    sla = rules.as_utc(case.sla_due_at)
+    sla = clock.as_utc(case.sla_due_at)
     if held is None or sla is None or sla == held:
         return None
     return CtemCaseEvent(

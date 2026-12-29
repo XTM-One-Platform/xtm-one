@@ -165,8 +165,9 @@ async def mark(
 
     Nothing is read when no row is below the fix. What cannot be read leaves the rows as they are: exposed.
     """
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem.assets.live_devices import stale_after_days
-    from app.services.ctem_case_assets import asset_key, attached_assets
+    from app.services.ctem_case_assets import attached_assets
     from app.services.ctem_case_versions import JOINED_FROM_INVENTORY, patch_case_members
 
     rows = list(rows)

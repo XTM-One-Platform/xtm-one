@@ -13,12 +13,12 @@ will act on. Three windows, keys of ``platform_settings.coordination_retention``
 - ``ctem_signal_watchlist_days`` (default ``CTEM_SIGNAL_WATCHLIST_RETENTION_DAYS``,
   90): a watchlist signal not seen since is deleted. Every new sighting of a
   watchlist signal is decided again by the gate
-  (``ctem_scope_gate_store.evaluate_after_record``).
+  (``signal_admission.evaluate_after_record``).
 - ``ctem_signal_unmatched_days`` (#2726) no longer deletes anything (#4282): a parked
   (``to_validate``) signal is the archive of what the scope gate could not place yet
   (``subject_unresolved``, ``version_not_verified``) and is never deleted by this sweep,
   whatever its age; every profile change decides all of them again
-  (``ctem_scope_gate_store.recheck_parked``).
+  (``parked_recheck.recheck_parked``).
 
 0 turns a rule off. A signal is never deleted when:
 
@@ -99,9 +99,9 @@ async def purge_running() -> bool:
     job lock in Redis. A Redis error answers False for the lock (the pause read fails
     open the same way): a lost store never stops retention for good.
     """
-    from app.services import ctem_signal_purge as purge
+    from app.services.ctem.cases import intake_pause
 
-    return await purge.job_running()
+    return await intake_pause.job_running()
 
 
 async def _delete_batch(db: Any, rules: list[Any], limit: int) -> int:

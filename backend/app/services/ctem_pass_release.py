@@ -86,10 +86,11 @@ def _modules() -> dict[str, Any]:
 async def _purge_running() -> bool:
     """Whether a purge job runs now (its status reads ``running`` or signal intake is paused)."""
     from app.services import ctem_signal_purge as purge
+    from app.services.ctem.cases import intake_pause
 
     try:
         status = await purge.read_status()
-        return bool((status or {}).get("state") == "running" or await purge.intake_paused())
+        return bool((status or {}).get("state") == "running" or await intake_pause.intake_paused())
     except Exception:  # unreadable: release nothing rather than race a purge
         logger.info("CTEM pass release: the purge state could not be read", exc_info=True)
         return True

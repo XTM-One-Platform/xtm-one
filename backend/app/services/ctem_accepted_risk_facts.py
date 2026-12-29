@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from app.services.ctem_decision_devices import Member
+    from app.services.ctem.risks.decision_subject import Member
 
 FLAGS, SCORES = ("kev", "pir"), ("cvss", "epss")
 FIGURES = (*FLAGS, *SCORES)
@@ -46,9 +46,9 @@ class Said:
 
 def said_at(signal: Any, record: Member | None, since: datetime) -> Said:
     """What *signal*, held by its case at *since*, said then; *record* is what the case kept of it."""
-    from app.services import ctem_cases as rules
-    from app.services.ctem_decision_devices import member_of
-    from app.services.ctem_settled_relevance import signal_facts
+    from app.services.ctem.core import clock
+    from app.services.ctem.risks.decision_subject import member_of
+    from app.services.ctem.risks.new_facts import signal_facts
 
     now, label = member_of(signal).facts, str(signal.subject_label or signal.subject_ref)
     if record is not None:
@@ -58,7 +58,7 @@ def said_at(signal: Any, record: Member | None, since: datetime) -> Said:
             if not then.get(f"{name}_source") and then.get(name) == now[name]:
                 then[f"{name}_source"] = now[f"{name}_source"]
         return Said(now, then, label)
-    if signal.seen_count <= 1 or (rules.as_utc(signal.last_seen_at) or since) <= since:
+    if signal.seen_count <= 1 or (clock.as_utc(signal.last_seen_at) or since) <= since:
         return Said(now, now, label)
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     decided = _time(decision.get("decided_at"))
@@ -74,10 +74,10 @@ def said_at(signal: Any, record: Member | None, since: datetime) -> Said:
 
 
 def _time(value: Any) -> datetime | None:
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core import clock
 
     try:
-        return rules.as_utc(datetime.fromisoformat(str(value)))
+        return clock.as_utc(datetime.fromisoformat(str(value)))
     except ValueError:
         return None
 
@@ -87,7 +87,7 @@ def baseline(said: Sequence[Said], names: Collection[str] = FIGURES) -> tuple[di
 
     What was said at the acceptance wins over what is said now. No signal: no flag, so nothing says it was a "no".
     """
-    from app.services.ctem_settled_relevance import add_up, new_score
+    from app.services.ctem.risks.new_facts import add_up, new_score
 
     dated, facts = add_up(s.then for s in said), add_up({**s.now, **s.then} for s in said)
     late: dict[str, Any] = {flag: True for flag in FLAGS if flag in names and facts[flag] and not dated[flag]}

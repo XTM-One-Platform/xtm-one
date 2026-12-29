@@ -140,7 +140,7 @@ async def _person_of(db: AsyncSession, row: CtemAcceptedRisk) -> tuple[uuid.UUID
     """Who is told of *row*, with the page's filter that lists it for them; ``None`` when nobody can read it."""
     from app.models.user import User
     from app.services import ctem_access
-    from app.services.ctem_case_owner import team_member_ids
+    from app.services.ctem.risks.team_members import team_member_ids
 
     owner = f"owner={row.owner_user_id or row.owner_group_id}"
     wanted = [(row.accepted_by_user_id, f"accepted_by={row.accepted_by_user_id}"), (row.owner_user_id, owner)]

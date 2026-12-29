@@ -89,7 +89,9 @@ def scoped_path(signal: Any) -> bool:
     """
     if getattr(signal, "trigger_path", None) not in SCOPED_JOIN_PATHS:
         return False
-    from app.services.ctem_case_loop import PER_ASSET_CONTROL_PREFIX, PER_ASSET_COVERAGE_PREFIX, fix_of
+    from app.services.ctem.scoping.control_signals import PER_ASSET_CONTROL_PREFIX
+    from app.services.ctem.scoping.coverage_causes import PER_ASSET_COVERAGE_PREFIX
+    from app.services.ctem.scoping.fix_resolution import fix_of
 
     return fix_of(signal).key.startswith((PER_ASSET_COVERAGE_PREFIX, PER_ASSET_CONTROL_PREFIX))
 

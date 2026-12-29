@@ -252,9 +252,11 @@ async def record_matches(
     try:
         import httpx
 
-        from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+        from app.services import ctem_signals
+        from app.services.ctem.cases import signal_admission, signal_record
+        from app.services.ctem.cases.code_finding_events import publish_after_commit
         from app.services.ctem.core.product_credentials import user_creds
-        from app.services.ctem_code_findings import _publish_after_commit
+        from app.services.ctem.scoping import pending_events
 
         creds = await user_creds(db, user_id, "opencti")
         if creds is None:
@@ -264,13 +266,13 @@ async def record_matches(
             matches = await read_matches(client, base_url, headers, wanted)
         if not matches:
             return counts
-        pending = ctem_case_loop.PendingEvents()
+        pending = pending_events.PendingEvents()
         for comp, vuln, fixed in matches:
             fields = signal_fields(comp, vuln, fixed)
             if fields is None:
                 continue
             async with db.begin_nested():
-                signal, created = await ctem_signals.record_signal(
+                signal, created = await signal_record.record_signal(
                     db,
                     organization_id=organization_id,
                     signal=ctem_signals.SignalInput(
@@ -287,12 +289,12 @@ async def record_matches(
                     recorded_via="listener",
                     recorded_by=ctem_signals.SYSTEM_ACTOR,
                 )
-            found = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+            found = await signal_admission.evaluate_after_record(db, signal, created=created)
             pending.items.extend(found.items)
             pending.verticals |= found.verticals
             pending.frames.extend(found.frames)
             counts["recorded"] += int(created)
-        _publish_after_commit(db, pending)
+        publish_after_commit(db, pending)
     except Exception:
         logger.warning("CTEM dependency matching not recorded", exc_info=True)
     return counts

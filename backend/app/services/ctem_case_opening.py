@@ -3,8 +3,8 @@
 """The administrator switch that pauses and resumes CTEM case opening (#1951).
 
 A confirmed, in-scope signal opens (or joins) its case on three paths, all
-through ``ctem_case_loop.open_from_signal``: the scope gate's confirmation
-(``ctem_scope_gate_store.evaluate_after_record``), a source read
+through ``case_open.open_from_signal``: the scope gate's confirmation
+(``signal_admission.evaluate_after_record``), a source read
 (``ctem_cases_store._case_of_signal``) and the scheduled sweep
 (``case_sweep.sweep``). While case opening is paused for a vertical, none
 of them opens a case: the signal stays ``confirmed`` with ``case_id`` null and
@@ -35,9 +35,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
@@ -47,12 +44,14 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
+from app.services.ctem.cases import opening_budget
+from app.services.ctem.scoping import opening_pause
 
 logger = logging.getLogger(__name__)
 
 #: The platform event raised when an administrator turns case opening on or off.
 OPENING_CHANGED = "ctem_case.opening_changed"
-#: Most sweep passes one drain runs (a pass opens up to ``ctem_case_loop.SWEEP_BATCH`` signals).
+#: Most sweep passes one drain runs (a pass opens up to ``sweep_pace.SWEEP_BATCH`` signals).
 DRAIN_MAX_PASSES = 100
 #: The advisory lock key prefix that keeps two drain passes of one vertical apart.
 _DRAIN_LOCK = "ctem-case-drain:"
@@ -69,84 +68,26 @@ DRAIN_PASS_PAUSE_SECONDS = 0.5
 #: The drains started by a PUT, held so the event loop never drops one mid-run.
 _DRAINS: set[asyncio.Task[Any]] = set()
 
-#: Most new cases one vertical opens per minute when ``CTEM_CASE_OPEN_PER_MINUTE`` is not set (#2570).
-OPEN_PER_MINUTE_DEFAULT = 10
-#: The Redis key prefix of the per-minute opening budget of a vertical (#2570).
-_BUDGET_KEY = "ctem:cases:open-budget:"
 #: The Redis slot of the paced opening pass the autonomous tick runs once a minute (#2570).
 _PACE_KEY = "ctem:cases:open-pace"
-#: The process-local budget used when Redis is unreachable: never fail open during a storm.
-_LOCAL_BUDGET: dict[str, int] = {}
 
 
-def open_per_minute() -> int:
-    """``CTEM_CASE_OPEN_PER_MINUTE`` (0 or less: no limit), else :data:`OPEN_PER_MINUTE_DEFAULT`."""
-    import os
-
-    try:
-        return int(os.environ.get("CTEM_CASE_OPEN_PER_MINUTE") or OPEN_PER_MINUTE_DEFAULT)
-    except ValueError:
-        return OPEN_PER_MINUTE_DEFAULT
 
 
-def _budget_key(vertical: str, now: float | None = None) -> str:
-    minute = int((time.time() if now is None else now) // 60)
-    return f"{_BUDGET_KEY}{vertical}:{minute}"
 
 
-async def _redis() -> Any:
-    from app.core.redis import redis_client
-
-    return await redis_client()
 
 
-async def opened_this_minute(vertical: str) -> int:
-    """How many new cases *vertical* opened in the current minute (the budget read, nothing taken)."""
-    key = _budget_key(vertical)
-    try:
-        client = await _redis()
-        return int(await client.get(key) or 0)
-    except Exception:
-        return _LOCAL_BUDGET.get(key, 0)
 
 
-async def budget_left(vertical: str) -> int | None:
-    """The new cases *vertical* may still open this minute; None when opening is not rate-limited."""
-    limit = open_per_minute()
-    if limit <= 0:
-        return None
-    return max(0, limit - await opened_this_minute(vertical))
 
 
-async def take_opening_token(vertical: str) -> bool:
-    """Take one new case of the per-minute budget of *vertical* (#2570); False when it is spent.
-
-    Every automatic opening path (scope gate confirmation, source read, sweep, drain, paced pass)
-    goes through ``ctem_case_loop.open_from_signal``, which takes a token before it creates a
-    case: a storm of confirmed signals opens at most the budget per minute, each case keeping its
-    own supervising run, and the rest stays ``confirmed`` and opens on the next passes. A signal
-    that joins an open case takes no token. Redis unreachable: a process-local budget, never none.
-    """
-    limit = open_per_minute()
-    if limit <= 0:
-        return True
-    key = _budget_key(vertical)
-    try:
-        client = await _redis()
-        used = int(await client.incr(key))
-        if used == 1:
-            await client.expire(key, 120)
-    except Exception:
-        for stale in [k for k in _LOCAL_BUDGET if k.startswith(f"{_BUDGET_KEY}{vertical}:") and k != key]:
-            _LOCAL_BUDGET.pop(stale, None)
-        used = _LOCAL_BUDGET[key] = _LOCAL_BUDGET.get(key, 0) + 1
-    return used <= limit
 
 
 async def paced_pass_due() -> bool:
     """Take the slot of the paced opening pass for this minute; True when this tick runs it (or no Redis)."""
     try:
-        client = await _redis()
+        client = await opening_budget.redis()
         return bool(await client.set(_PACE_KEY, "1", nx=True, ex=60))
     except Exception:
         return True
@@ -162,7 +103,7 @@ async def paced_pass(vertical: str = "cyber", *, session_factory: Any = None) ->
     """
     if session_factory is None:
         from app.core.database import async_session as session_factory
-    left = await budget_left(vertical)
+    left = await opening_budget.budget_left(vertical)
     if left == 0:
         return {"opened": 0, "joined": 0, "skipped": 0, "throttled": 1}
     async with session_factory() as db:
@@ -171,67 +112,21 @@ async def paced_pass(vertical: str = "cyber", *, session_factory: Any = None) ->
         return await drain_pass(db, vertical)
 
 
-#: #6221 slice 2: inside :func:`paused_verticals_per_pass`, the switch read once for the decision batch (a one-item
-#: list once read, empty before), never kept past it.
-_PASS_PAUSED: ContextVar[list[set[str]] | None] = ContextVar("ctem_case_opening_pass_paused", default=None)
 
 
-@contextmanager
-def paused_verticals_per_pass() -> Iterator[None]:
-    """#6221 slice 2: inside it, :func:`paused_verticals` reads the switch once, not once per decided signal.
-
-    The recheck's decision batch (``ctem_scope_gate_store.decide_reads_per_pass``) read ``PlatformSettings`` for
-    every held row it joined. Its caller drops the read at each commit (:func:`forget_pass_paused`), so a pause an
-    administrator commits is seen from the batch's next checkpoint on, as a drain sees it from its next pass. Outside
-    the context (a drain, a sweep, a recording) every call reads the switch fresh, as before (#2536).
-    """
-    token = _PASS_PAUSED.set([])
-    try:
-        yield
-    finally:
-        _PASS_PAUSED.reset(token)
 
 
-def forget_pass_paused() -> None:
-    """#6221 slice 2: the batch committed: the next :func:`paused_verticals` reads the switch again."""
-    held = _PASS_PAUSED.get()
-    if held is not None:
-        held.clear()
 
 
-async def paused_verticals(db: AsyncSession) -> set[str]:
-    """The verticals whose case opening an administrator paused (empty: on everywhere)."""
-    held = _PASS_PAUSED.get()
-    if held:
-        return set(held[0])
-    paused = await read_paused_verticals(db)
-    if held is not None:
-        held.append(set(paused))
-    return paused
 
 
-async def read_paused_verticals(db: AsyncSession) -> set[str]:
-    """The stored read behind :func:`paused_verticals` (the unit suite stubs that one; tests/conftest.py)."""
-    from app.models.platform_settings import PlatformSettings
-
-    # A column read, never the session's identity-map copy of the row: a drain or a sweep that holds
-    # its transaction for seconds sees the switch an administrator committed meanwhile (#2536).
-    stored = await db.scalar(
-        select(PlatformSettings.ctem_case_opening)
-        .order_by(PlatformSettings.created_at.asc(), PlatformSettings.id.asc())
-        .limit(1)
-    )
-    return {str(vertical) for vertical, on in (stored or {}).items() if on is False}
 
 
-async def is_on(db: AsyncSession, vertical: str) -> bool:
-    """True when case opening runs for *vertical* (the default)."""
-    return vertical not in await paused_verticals(db)
 
 
 async def may_open_waiting(db: AsyncSession, vertical: str) -> bool:
     """Whether the sweep opens the cases of the waiting signals of *vertical* this pass."""
-    return await is_on(db, vertical)
+    return await opening_pause.is_on(db, vertical)
 
 
 async def waiting_count(db: AsyncSession) -> int:
@@ -246,7 +141,7 @@ async def waiting_count(db: AsyncSession) -> int:
 
 async def state(db: AsyncSession, vertical: str) -> dict[str, Any]:
     """``{vertical, on, waiting}``: what ``GET /ctem-cases/opening`` answers."""
-    return {"vertical": vertical, "on": await is_on(db, vertical), "waiting": await waiting_count(db)}
+    return {"vertical": vertical, "on": await opening_pause.is_on(db, vertical), "waiting": await waiting_count(db)}
 
 
 async def set_opening(db: AsyncSession, *, vertical: str, on: bool, actor: User) -> bool:
@@ -314,21 +209,22 @@ async def drain_pass(db: AsyncSession, vertical: str) -> dict[str, int] | None:
     pass commits and then finds those signals linked, so a fix never opens two cases. None when
     the lock is busy (#2555): nothing was read or written, the caller tries again later.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_open, case_publish
+    from app.services.ctem.scoping import pending_events
 
     counts = {"opened": 0, "joined": 0, "skipped": 0}
     if not await try_vertical_lock(db, vertical):
         await db.rollback()
         return None
-    if not await is_on(db, vertical):
+    if not await opening_pause.is_on(db, vertical):
         await db.rollback()
         return counts
-    events = loop.PendingEvents()
-    throttled = await loop.open_waiting(db, vertical=vertical, events=events, now=datetime.now(UTC), counts=counts)
+    events = pending_events.PendingEvents()
+    throttled = await case_open.open_waiting(db, vertical=vertical, events=events, now=datetime.now(UTC), counts=counts)
     if throttled:
         counts["throttled"] = 1
     await db.commit()
-    await loop.publish_pending(events)
+    await case_publish.publish_pending(events)
     return counts
 
 

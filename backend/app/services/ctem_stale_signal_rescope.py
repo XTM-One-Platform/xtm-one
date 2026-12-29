@@ -2,7 +2,7 @@
 
 """Re-scope the ``stale_asset`` signals that opened no case against today's threshold (#4283).
 
-:func:`app.services.ctem_case_rescope.rescope` decides again the members of open cases (#4181); a
+:func:`app.services.ctem.cases.case_rescope_run.rescope` decides again the members of open cases (#4181); a
 ``stale_asset`` signal the gate left in ``to_validate`` or ``watchlist`` holds no case, so a change
 of ``attack_surface.stale_after_days`` never reached it: it kept the old threshold, its label the old
 text, and its dedupe key silenced the next sighting of the same record or host.
@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_rescope as rules
+from app.services.ctem.cases import case_rescope_run
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ def decide_signal(
 
     *live* (#5625): the live record of each device the records name; a record superseded by one no longer holds.
     """
-    from app.services.ctem_inventory_staleness import _lifecycle_ended
+    from app.services.ctem.cases.device_lifecycle import lifecycle_ended
 
     key = str(signal.dedupe_key or "")
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -92,7 +93,7 @@ def decide_signal(
             if _is_uuid(record_id):
                 return rules.Verdict(False, RECORD_GONE, f"inventory record {record_id} no longer exists")
             return rules.Verdict(True, rules.NOT_READABLE)
-        if _lifecycle_ended(record):
+        if lifecycle_ended(record):
             return rules.Verdict(
                 False, LIFECYCLE_ENDED, f"record {record.name} (source {record.source}) carries a lifecycle tag"
             )
@@ -333,7 +334,7 @@ async def threshold_preview(organization_id: uuid.UUID, change: tuple[int, int])
     try:
         async with async_session() as db:
             signals = await rescope_signals(db, organization_id=organization_id, seconds=PREVIEW_SECONDS)
-            cases = await rules.rescope(
+            cases = await case_rescope_run.rescope(
                 db, organization_id=organization_id, trigger_paths=["stale_asset"], seconds=PREVIEW_SECONDS
             )
     except Exception:

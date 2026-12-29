@@ -10,7 +10,7 @@ loop step that changes where the case stands writes the move itself, as one
 ``state`` event with its actor (the agent id, a user id or ``system``), so the
 case history shows who moved it and why.
 
-Rules here, no I/O; the writers (``ctem_case_loop``, ``ctem_cases_store``)
+Rules here, no I/O; the writers (``ctem/cases``, ``ctem_cases_store``)
 call :func:`move` and add the event it answers:
 
 - :func:`after_triage`: a triage write (exploitation, attack path, threat
@@ -53,7 +53,7 @@ RANK: dict[str, int] = {state: index for index, state in enumerate(OPEN_STATES)}
 #: The status a gate's next step implies once it is answered or passed (CTEM gate catalog,
 #: ``builtin_fleet_docs.CTEM_GATE_KEYS``). ``None``: the gate does not move the case by itself
 #: (accepting risk and closing without a re-test are a person's state change). An answer that
-#: accepts the risk on any gate starts nothing either (``ctem_gate_answer.starts_work``, #5170).
+#: accepts the risk on any gate starts nothing either (``gate_answers.starts_work``, #5170).
 GATE_NEXT: dict[str, str | None] = {
     # #2798: the close at scoping is the agent's own state change, recorded with its reason.
     "ctem.scoping.not_relevant": None,
@@ -200,9 +200,9 @@ def after_evidence_request(
     *pending* are the open requests a person answers (#4849: an agent read never parks a case).
     A case in scoping with one waits on the person asked: ``waiting_decision``.
     A case *parked* there by an evidence request goes back to ``analyzing`` once none is open; when
-    the requests left are agent reads (*agent_read*: the oldest, ``ctem_gate_order.agent_evidence_wait``)
+    the requests left are agent reads (*agent_read*: the oldest, ``evidence_requests.agent_evidence_wait``)
     the reason names the read, its agent and next try instead of a decision. When the requests left are
-    facts no connected source reads (*unreadable*, ``ctem_gate_order.unreadable_evidence``, #4877), the
+    facts no connected source reads (*unreadable*, ``evidence_requests.unreadable_evidence``, #4877), the
     reason says so with the sources checked and the remediation proposed: no person is asked to collect it.
     A case waiting on a gate, or past scoping, is never moved here.
 
@@ -217,7 +217,7 @@ def after_evidence_request(
     if pending and not routed and parked and case.state == "waiting_decision":
         return move(case, "analyzing", at, actor=actor, reason=NO_DECISION_ITEM_REASON)
     if not pending and parked and case.state == "waiting_decision":
-        from app.services.ctem_gate_order import unreadable_reason
+        from app.services.ctem.cases.evidence_requests import unreadable_reason
 
         if agent_read:
             reason = agent_read_reason(agent_read)
@@ -287,7 +287,7 @@ def after_applied_change(
 def after_validation(case: CtemCase, at: datetime, *, result: str, actor: str, evidence: str) -> CtemCaseEvent | None:
     """A pending re-test puts an open case in validation; a failed one on an open case sends it back to remediation.
 
-    Passes and the reopen of a closed case stay with ``ctem_case_loop.record_validation``.
+    Passes and the reopen of a closed case stay with ``validation_record.record_validation``.
     """
     if case.state not in OPEN_STATES:
         return None

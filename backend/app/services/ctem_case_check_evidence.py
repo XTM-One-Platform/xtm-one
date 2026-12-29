@@ -5,7 +5,7 @@
 A case with no version to reach (an exposed port, a control to restore, a leaked credential) is proven and
 closed by the validations recorded on it, never by an installed version. :func:`check_of` reads them for one
 asset and answers the newest entry that speaks for it, as ``ctem_case_asset_table`` draws it and as
-``ctem_case_consistency`` checks it. Nothing here moves a case: ``ctem_case_loop.record_validation`` does.
+``ctem_case_consistency`` checks it. Nothing here moves a case: ``validation_record.record_validation`` does.
 
 The rules, each one the counterpart of what the entry did to the case:
 

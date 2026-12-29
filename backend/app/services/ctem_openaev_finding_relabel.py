@@ -188,7 +188,7 @@ async def _apply(
     """One page read again, relabelled and decided again."""
     from app.integrations.providers.openaev._common import parse_finding
     from app.services import ctem_scope_gate_store as scope_gate
-    from app.services.ctem_openaev_events import GONE
+    from app.services.ctem.scoping.openaev_injects import GONE
 
     reader = evaluator_id or await scope_gate.default_scenario_reader(db)
     counts: dict[str, Any] = {

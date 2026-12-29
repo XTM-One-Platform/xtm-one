@@ -11,9 +11,9 @@ woke only on ``ctem_case.stalled``, 45 minutes later.
 This pass is the safety net: every :data:`CHECK_SECONDS` per ref, each open case
 whose OpenAEV validation is still ``pending`` has its ref read at
 ``/api/atomic-testings/{id}`` through an enabled OpenAEV listener source. Once the
-inject status is closed (``ctem_openaev_events.CLOSED_INJECT_STATUSES``) with an
+inject status is closed (``openaev_injects.CLOSED_INJECT_STATUSES``) with an
 end date, the same delivery the trigger would have made goes through
-``ctem_openaev_events.note_event``: one ``source_event`` history entry, one
+``openaev_deliveries.note_event``: one ``source_event`` history entry, one
 ``ctem_case.validation_finished``, keyed by the run's end date (``occurrence``), so
 the webhook arriving late, or this pass running twice, raises nothing more
 (``ctem_openaev_events.first_move``). A ref that is not an atomic test (a
@@ -123,6 +123,8 @@ async def check(deadline: float) -> dict[str, int]:
     from app.core.config import settings
     from app.core.database import async_session
     from app.services import ctem_openaev_events as aev
+    from app.services.ctem.cases import openaev_deliveries
+    from app.services.ctem.scoping import openaev_injects
 
     counts = {"refs": 0, "read": 0, "finished": 0, "events": 0}
     if settings.is_copilot_like:
@@ -142,12 +144,12 @@ async def check(deadline: float) -> dict[str, int]:
         read += 1
         for integration_id in integrations:
             body = await aev.read_atomic_test(integration_id, ref)
-            if body is None or body is aev.GONE:
+            if body is None or body is openaev_injects.GONE:
                 continue
-            status, end = aev.atomic_test_end(body)
-            if status in aev.CLOSED_INJECT_STATUSES and end:
+            status, end = openaev_injects.atomic_test_end(body)
+            if status in openaev_injects.CLOSED_INJECT_STATUSES and end:
                 counts["finished"] += 1
-                counts["events"] += await aev.note_event(
+                counts["events"] += await openaev_deliveries.note_event(
                     EVENT, delivery(ref, status, end), verified=True, integration_id=integration_id
                 )
             break

@@ -45,7 +45,7 @@ def _newest(events: list[Any], kind: str) -> Any:
 
 def _open_agent_read(events: list[Any]) -> Any:
     """The newest open ``evidence_request`` event of an agent read still open, else ``None``."""
-    from app.services.ctem_gate_order import AGENT_READER, open_evidence_reads
+    from app.services.ctem.cases.evidence_requests import AGENT_READER, open_evidence_reads
 
     reads = [r for r in open_evidence_reads(events) if r.get("reader") == AGENT_READER]
     if not reads:

@@ -3,7 +3,7 @@
 """The title of a CVE patch case follows its CVEs and its devices (#5640).
 
 A patch case opened on one device reads ``Patch <CVE> on <host>``. When a merge
-(``ctem_cases_store.merge_cases``) or a joining signal widens it to many devices,
+(``case_merge.merge_cases``) or a joining signal widens it to many devices,
 or brings a second CVE, that title named one machine and one flaw while the case
 held tens: decision gates were filed and declined over the name. Here the title
 is recomputed from what the case holds:
@@ -15,7 +15,7 @@ is recomputed from what the case holds:
 Only a rule-made patch title is rewritten (``Patch CVE-...`` or ``Patch <N> CVEs``):
 of a title a person or an agent set (``update_ctem_case`` ``title``), the final device
 count alone follows (``ctem_case_title_count``, #6683). A changed title is one ``title``
-event, carried onto the case's open decisions (``ctem_decision_retitle``).
+event, carried onto the case's open decisions (``decision_titles``).
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def recomputed_title(case: Any, cves: Iterable[str], devices: Iterable[str]) -> 
 
 
 def _case_key_cves(case: Any) -> list[str]:
-    from app.services.ctem_case_loop import cve_of_key
+    from app.services.ctem.risks.case_keys import cve_of_key
 
     return [c for k in case.keys or [] if (c := cve_of_key(k))]
 
@@ -218,12 +218,13 @@ def title_version_gap(case: Any) -> dict[str, Any] | None:
     versions, a version that begins a known fix (``26.7`` for ``26.7.3``), one the devices run.
     """
     from app.services import ctem_fixed_version as fixed_versions
+    from app.services.ctem.assets import product_fixes
     from app.services.inventory import systems
 
     title = " ".join(str(getattr(case, "title", None) or "").split())
     if getattr(case, "remediation_kind", None) != "patch" or len(_TITLE_VERSION.findall(title)) != 1:
         return None
-    stored = fixed_versions.product_fixes(getattr(case, "fixed_versions", None))
+    stored = product_fixes.product_fixes(getattr(case, "fixed_versions", None))
     label = " ".join(str(getattr(case, "product_label", None) or "").split())
     one_fix = str(getattr(case, "fixed_version", None) or "").strip()
     for product in sorted({*stored, label} - {""}, key=lambda p: (-len(p), p != label, p)):
@@ -263,7 +264,7 @@ async def set_case_title(db: AsyncSession, case: Any, title: str, *, actor: str,
     Whether it changed; the caller checked :func:`set_title_error` and commits.
     """
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem_decision_retitle import refresh_open_decisions
+    from app.services.ctem.cases.decision_titles import refresh_open_decisions
 
     text = " ".join(title.split())
     old = case.title or ""

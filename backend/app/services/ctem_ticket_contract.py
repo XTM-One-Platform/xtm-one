@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
-from app.services import ctem_case_loop as case_loop
+from app.services.ctem.cases import ticket_record
 from app.services.ctem_ticket_ownership import RemoteBody
 
 #: The rank of each severity in a priority scheme read highest first.
@@ -230,14 +230,14 @@ def map_status(
     """
     raw = (name or "").strip()
     for key, value in (status_map or {}).items():
-        if key.strip().lower() == raw.lower() and value in case_loop.TICKET_STATUSES:
+        if key.strip().lower() == raw.lower() and value in ticket_record.TICKET_STATUSES:
             return value
     by_category = (categories or {}).get(category, "")
     closed = by_category not in ("open", "in_progress")
     resolved = (resolution or "").strip()
     if resolved and closed:
         for key, value in (resolution_map or {}).items():
-            if key.strip().lower() == resolved.lower() and value in case_loop.TICKET_STATUSES:
+            if key.strip().lower() == resolved.lower() and value in ticket_record.TICKET_STATUSES:
                 return value
     if is_cancel_name(raw) or (closed and is_cancel_name(resolved)):
         return "cancelled"

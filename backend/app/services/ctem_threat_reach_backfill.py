@@ -151,13 +151,15 @@ async def run(
     when written, ``pending`` (the case events the caller publishes after its commit).
     """
     from app.services import ctem_case_asset_retire as retire
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_case_rescope as rescope
     from app.services import ctem_cases as rules
+    from app.services.ctem.cases import case_topics
+    from app.services.ctem.cases.close_cancel import answer_open_evidence_requests
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
     from app.services.ctem_case_delete import cancel_case_work
-    from app.services.ctem_cases_store import answer_open_evidence_requests
 
     after = _cursor(cursor)
     size = max(1, min(int(limit or PAGE), PAGE))
@@ -181,7 +183,7 @@ async def run(
     )
     today = at.date()
     by_reader: dict[uuid.UUID | None, gate.ScenarioIndex] = {}
-    pending = loop.PendingEvents()
+    pending = pending_events.PendingEvents()
     closed: list[str] = []
     proposed: list[str] = []
     errors: list[str] = []
@@ -226,21 +228,21 @@ async def run(
                             case,
                             reason=(f"{LEAD}: {REASON}; " + "; ".join(lines))[:300],
                             evidence=LEAD,
-                            resolution=rules.NOT_RELEVANT,
+                            resolution=same_upgrade.NOT_RELEVANT,
                             now=at,
                         )
                     continue
                 if dry_run:
                     closed.append(str(case.id))
                     continue
-                locked = await loop.locked_case(db, case.id)
+                locked = await open_cases.locked_case(db, case.id)
                 if locked is None or locked.state not in STATES:
                     counts["unchanged"] += 1
                     continue
-                if rules.ends_validation_plan(bool(locked.validation_plan), "resolved", rules.NOT_RELEVANT):
+                if rules.ends_validation_plan(bool(locked.validation_plan), "resolved", same_upgrade.NOT_RELEVANT):
                     locked.validation_plan = False
                     db.add(
-                        loop._event(
+                        case_events.case_event(
                             locked.id,
                             who,
                             "note",
@@ -251,7 +253,7 @@ async def run(
                 for member in open_rows:
                     member.open = False
                     db.add(
-                        loop._event(
+                        case_events.case_event(
                             locked.id,
                             who,
                             "issue_closed",
@@ -262,8 +264,8 @@ async def run(
                         )
                     )
                 evidence_text = (f"{LEAD}; decided {at.isoformat()}: " + "; ".join(lines))[:4000]
-                db.add(loop._transition(locked, "resolved", at, reason=REASON, evidence=evidence_text, actor=who))
-                locked.resolution_kind = rules.NOT_RELEVANT
+                db.add(case_history.transition(locked, "resolved", at, reason=REASON, evidence=evidence_text, actor=who))
+                locked.resolution_kind = same_upgrade.NOT_RELEVANT
                 await cancel_case_work(
                     db,
                     locked,
@@ -293,9 +295,9 @@ async def run(
                     row.updated_at = at
                 closed.append(str(locked.id))
                 pending.add(
-                    loop.CASE_RESOLVED,
-                    loop.case_data(locked),
-                    loop._event_id(loop.CASE_RESOLVED, locked, f"threat-reach-backfill:{at.isoformat()}"),
+                    case_topics.CASE_RESOLVED,
+                    pending_events.case_data(locked),
+                    pending_events.event_id_of(case_topics.CASE_RESOLVED, locked, f"threat-reach-backfill:{at.isoformat()}"),
                 )
                 pending.verticals.add(locked.vertical)
                 pending.frame(locked, "state", at)
@@ -385,7 +387,7 @@ async def run_upgrade_repair() -> dict[str, int]:
 
     from app.core.database import async_session
     from app.models.organization import Organization
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_publish
 
     names = ("cases_read", "re_decided", "close_proposed", "unchanged", "skipped_relevant", "skipped_person", "errors")
     totals: dict[str, int] = {"organizations": 0, "would_close": 0, **dict.fromkeys(names, 0)}
@@ -415,7 +417,7 @@ async def run_upgrade_repair() -> dict[str, int]:
                             out = await apply(db, organization_id=org_id, user_id=None, cursor=cursor)
                             pending = out.pop("pending", None)
                             await db.commit()
-                        await loop.publish_pending(pending)
+                        await case_publish.publish_pending(pending)
                         for name in names:
                             totals[name] += int(out.get(name) or 0)
                         cursor = out.get("next_cursor")

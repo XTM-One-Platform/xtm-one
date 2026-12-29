@@ -107,6 +107,7 @@ async def store_inventory(
     """
     from app.models.ctem_crypto_inventory import CtemCryptoInventory
     from app.services import ctem_signals
+    from app.services.ctem.cases import signal_record
 
     at = now or datetime.now(UTC)
     current = by_asset(components)
@@ -158,7 +159,7 @@ async def store_inventory(
             row.components = data
             row.read_at = at
     for ref, items in found.items():
-        await ctem_signals.record_signal(
+        await signal_record.record_signal(
             db,
             organization_id=organization_id,
             signal=ctem_signals.SignalInput(

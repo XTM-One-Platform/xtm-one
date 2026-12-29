@@ -71,10 +71,12 @@ async def reopen_wrong_unaffected_closes(
     """Re-decide the cases the unaffected-close pass resolved; ``(reopened, read, last id read)``. The caller commits."""
     from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_case_status as case_status
     from app.services import ctem_case_unaffected_close as close
+    from app.services.ctem.cases import case_topics
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.risks import case_events
+    from app.services.ctem.scoping import case_history, open_cases, pending_events
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
     now = now or datetime.now(UTC)
@@ -119,7 +121,7 @@ async def reopen_wrong_unaffected_closes(
         signals = list((await db.execute(select(CtemSignal).where(CtemSignal.id.in_(ids)))).scalars().all())
         if not signals:
             continue
-        case = await loop.locked_case(db, case_id)
+        case = await open_cases.locked_case(db, case_id)
         if case is None or case.state != "resolved" or case.resolution_kind != close.RESOLUTION:
             continue
         try:
@@ -139,7 +141,7 @@ async def reopen_wrong_unaffected_closes(
             continue
         reason = REOPEN_REASON.format(why=why)
         evidence = "; ".join(v.line for v in exposed or verdicts)[:4000]
-        db.add(loop._transition(case, case_status.reopen_target(case), now, reason=reason, evidence=evidence))
+        db.add(case_history.transition(case, case_status.reopen_target(case), now, reason=reason, evidence=evidence))
         case.resolution_kind = None
         wanted = {str(s.id) for s in signals}
         members = (
@@ -159,7 +161,7 @@ async def reopen_wrong_unaffected_closes(
         for member in members:
             member.open = True
             db.add(
-                loop._event(
+                case_events.case_event(
                     case.id,
                     SYSTEM_ACTOR,
                     "issue_reopened",
@@ -172,9 +174,9 @@ async def reopen_wrong_unaffected_closes(
         logger.info("CTEM case %s reopened: %s, %d exposed member(s)", case.id, why, len(exposed))
         if events is not None:
             events.add(
-                loop.CASE_REOPENED,
-                loop.case_data(case),
-                loop._event_id(loop.CASE_REOPENED, case, f"{UPGRADE_REPAIR_VERSION}:{last.id}"),
+                case_topics.CASE_REOPENED,
+                pending_events.case_data(case),
+                pending_events.event_id_of(case_topics.CASE_REOPENED, case, f"{UPGRADE_REPAIR_VERSION}:{last.id}"),
             )
             events.verticals.add(case.vertical)
             events.frame(case, "state", now)
@@ -241,7 +243,8 @@ async def _mark_upgrade_done() -> None:
 async def run_upgrade_repair() -> dict[str, int]:
     """:func:`reopen_wrong_unaffected_closes` once per repair version, one replica at a time. Never raises."""
     from app.core.database import async_session
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     totals = {"cases_read": 0, "cases_reopened": 0}
     try:
@@ -256,11 +259,11 @@ async def run_upgrade_repair() -> dict[str, int]:
             try:
                 after: Any = None
                 for _ in range(_MAX_ROUNDS):
-                    events = loop.PendingEvents()
+                    events = pending_events.PendingEvents()
                     async with async_session() as db:
                         count, read, after = await reopen_wrong_unaffected_closes(db, events=events, after=after)
                         await db.commit()
-                    await loop.publish_pending(events)
+                    await case_publish.publish_pending(events)
                     totals["cases_reopened"] += count
                     totals["cases_read"] += read
                     if count < REPAIR_LIMIT:

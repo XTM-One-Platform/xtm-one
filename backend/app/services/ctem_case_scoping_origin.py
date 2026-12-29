@@ -2,7 +2,7 @@
 
 """#6450: which scoping verdict of a case's history is its own, once merges moved other cases' events in.
 
-``ctem_cases_store.merge_cases`` moves every event of a folded case to the survivor and keeps its time, so
+``case_merge.merge_cases`` moves every event of a folded case to the survivor and keeps its time, so
 the newest ``Verdict scoping:`` note of the survivor may be the folded case's. Each scoping event a merge
 moves (the verdict note, its ``relevance`` record, its ``exposure_read`` record) is marked with the case it
 came from, in ``from_value``, which these kinds leave empty otherwise:
@@ -48,13 +48,13 @@ def merged_from(event: Any) -> str | None:
 
 def event_time(event: Any) -> datetime:
     """When *event* was written, in UTC; the earliest time when unknown."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.core import clock
 
-    return rules.as_utc(getattr(event, "at", None)) or datetime.min.replace(tzinfo=UTC)
+    return clock.as_utc(getattr(event, "at", None)) or datetime.min.replace(tzinfo=UTC)
 
 
 def _is_verdict(event: Any) -> bool:
-    from app.services.ctem_case_loop import scoping_verdict
+    from app.services.ctem.cases.scoping_verdicts import scoping_verdict
 
     return getattr(event, "kind", None) == "note" and scoping_verdict(getattr(event, "reason", None)) is not None
 
@@ -70,7 +70,7 @@ def current_scoping(events: Iterable[Any]) -> tuple[Any, list[Any]] | None:
     The events are oldest first, so the ``relevance`` and ``exposure_read`` records of the verdict are read
     from them alone. ``None`` when the case has no verdict (see the module's rule). Pure.
     """
-    from app.services.ctem_case_loop import SCOPING_NOT_AFFECTED, scoping_verdict
+    from app.services.ctem.cases.scoping_verdicts import SCOPING_NOT_AFFECTED, scoping_verdict
 
     rows = list(events)
     own = own_events(rows)
@@ -96,7 +96,8 @@ def current_scoping(events: Iterable[Any]) -> tuple[Any, list[Any]] | None:
 async def _scoping_events(db: AsyncSession, case_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
     """The verdict notes and their records of each of *case_ids*."""
     from app.models.ctem_case import CtemCaseEvent
-    from app.services.ctem_case_loop import EXPOSURE_READ_KIND, RELEVANCE_KIND
+    from app.services.ctem.cases.scoping_verdicts import EXPOSURE_READ_KIND
+    from app.services.ctem.scoping.case_relevance import RELEVANCE_KIND
 
     found: dict[uuid.UUID, list[Any]] = {case_id: [] for case_id in case_ids}
     if not found:
@@ -113,7 +114,7 @@ async def _scoping_events(db: AsyncSession, case_ids: Collection[uuid.UUID]) -> 
 
 async def not_affected_cases(db: AsyncSession, case_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
     """Those of *case_ids* whose scoping verdict is ``proven not affected``: a merge takes no urgency from them."""
-    from app.services.ctem_case_loop import SCOPING_NOT_AFFECTED, scoping_verdict
+    from app.services.ctem.cases.scoping_verdicts import SCOPING_NOT_AFFECTED, scoping_verdict
 
     settled: set[uuid.UUID] = set()
     for case_id, events in (await _scoping_events(db, case_ids)).items():

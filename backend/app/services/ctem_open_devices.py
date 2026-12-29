@@ -4,7 +4,7 @@
 
 A signal keyed by its subject (a CVE) is updated in place by a later sighting, which replaced the devices it names. On
 a member of an open case the device named before left the case, and the case could close while it was never fixed.
-:func:`place_open` reads each such sighting, called by :func:`app.services.ctem_member_devices.place`:
+:func:`place_open` reads each such sighting, called by :func:`app.services.ctem.scoping.device_places.place`:
 
 - the source sent its whole list for this finding (``SignalInput.whole_device_list``): the list replaces the stored
   one. A device it no longer names leaves the case, with a note in the case history. A device listed under another name

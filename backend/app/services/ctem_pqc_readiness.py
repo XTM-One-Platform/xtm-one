@@ -32,6 +32,7 @@ from typing import Any
 
 from app.services import ctem_crypto_inventory as inventory
 from app.services import ctem_surface_crypto as crypto
+from app.services.ctem.cases import crypto_severity
 from app.services.ctem_crypto_inventory import CryptoComponent
 from app.services.ctem_surface_crypto import TlsPosture
 
@@ -56,8 +57,6 @@ CLASSICAL_KEX = "classical_kex"
 LEGACY_TLS = "legacy_tls"
 CERT_DEBT = "cert_debt"
 UNKNOWN = "unknown"
-HIGH = "high"
-MEDIUM = "medium"
 
 
 @dataclass(frozen=True)
@@ -121,9 +120,9 @@ def severity(endpoints: Iterable[Endpoint], components: Iterable[CryptoComponent
             continue
         found.add(CLASSICAL_KEX if item.kind == inventory.PROTOCOL or _is_key_exchange(item.name) else CERT_DEBT)
     if found & {CLASSICAL_KEX, LEGACY_TLS}:
-        return HIGH
+        return crypto_severity.HIGH
     if CERT_DEBT in found:
-        return MEDIUM
+        return crypto_severity.MEDIUM
     return None
 
 
@@ -244,21 +243,8 @@ class ReadinessGroup:
         }
 
 
-#: The case severity a readiness level floors at (the scope gate's decision wins when more urgent).
-CASE_SEVERITY: dict[str, str] = {HIGH: "P2", MEDIUM: "P3"}
-_RANK = {"P1": 0, "P2": 1, "P3": 2}
 
 
-def case_severity(evidence: Any, decided: str | None) -> str | None:
-    """The severity of a readiness case: the gate's *decided* one, raised to the readiness floor (pure)."""
-    data = evidence.get("pqc_readiness") if isinstance(evidence, dict) else None
-    level = data.get("severity") if isinstance(data, dict) else None
-    floor = CASE_SEVERITY.get(str(level or ""))
-    if floor is None:
-        return decided
-    if decided is None or _RANK.get(floor, 9) < _RANK.get(decided, 9):
-        return floor
-    return decided
 
 
 def measured_of(evidence: Any) -> tuple[str, str] | None:

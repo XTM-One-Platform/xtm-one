@@ -27,11 +27,11 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.inventory import systems
+from app.services.ctem.scoping import claimed_devices as ctem_claimed_devices
 
 if TYPE_CHECKING:
+    from app.services.ctem.scoping.pending_events import PendingEvents
     from app.services.ctem_case_devices import CaseDevices
-    from app.services.ctem_case_loop import PendingEvents
     from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
@@ -45,45 +45,6 @@ RECOUNT_CURSOR_KEY = "ctem:cases:title-count-6683:{vertical}"
 RECOUNT_CURSOR_SECONDS = 24 * 3600
 
 _FINAL_COUNT = re.compile(r"( on )(\d{1,9})( device)s?$", re.IGNORECASE)
-_CLAIM = re.compile(r"\b(?:on|across|for)\s+(\d{1,3}(?:,\d{3})+|\d{1,9})\s+(\S+(?:\s+\S+){0,2})", re.IGNORECASE)
-_DEVICE_NOUNS = frozenset(
-    {
-        "devices",
-        "laptops",
-        "servers",
-        "workstations",
-        "computers",
-        "hosts",
-        "endpoints",
-        "machines",
-        "repositories",
-    }
-)
-#: A word that ends the reach of the number: the noun after it is not what the number counts.
-_BREAKS = frozenset(
-    {
-        "a",
-        "across",
-        "affecting",
-        "an",
-        "and",
-        "at",
-        "by",
-        "for",
-        "from",
-        "in",
-        "of",
-        "on",
-        "or",
-        "the",
-        "to",
-        "via",
-        "with",
-    }
-)
-#: The words in ``s`` that qualify a device: the systems it runs and ``wireless``. Any other plural is what the number
-#: counts (``30 days``, ``4 CVEs``).
-_QUALIFIERS = frozenset((*systems.PLATFORM_WORDS, "wireless"))
 
 
 def counted_devices(title: object) -> int | None:
@@ -101,30 +62,11 @@ def recounted_title(title: str, count: int) -> str | None:
     return _FINAL_COUNT.sub(lambda m: f"{m[1]}{count}{m[3]}{'' if count == 1 else 's'}", text)
 
 
-def claimed_devices(title: str) -> int:
-    """The most devices *title* says it is about, 0 when it gives no such number (pure).
-
-    A number right after ``on``, ``across`` or ``for``, with a device noun within three words: ``on 19 Windows
-    laptops`` is 19; ``on Windows 11 laptops`` and ``26 Windows flaws`` are no device count.
-    """
-    claims = [0]
-    for start in re.finditer(r"\b(?:on|across|for)\s", title, re.IGNORECASE):
-        found = _CLAIM.match(title, start.start())
-        if found is None:
-            continue
-        for raw in found[2].lower().split():
-            word = raw.strip(".,;:()[]\"'")
-            if word in _DEVICE_NOUNS:
-                claims.append(int(found[1].replace(",", "")))
-                break
-            if word in _BREAKS or word != raw or (word.endswith("s") and word not in _QUALIFIERS):
-                break
-    return max(claims)
 
 
 def counts_open_devices(case: Any) -> bool:
     """Whether the titles of *case* count its open devices: a coverage case (#6682, pure)."""
-    from app.services.ctem_case_loop import is_coverage_case
+    from app.services.ctem.cases.coverage_case import is_coverage_case
 
     return is_coverage_case(case)
 
@@ -142,7 +84,7 @@ def too_many_devices(title: str, devices: CaseDevices) -> bool:
     Never when the case lists no device or its devices could not all be read. The case is given every device an
     ambiguous name may stand for and the hosts its evidence names outside the inventory.
     """
-    return devices.countable and devices.count() > 0 and claimed_devices(title) > devices.at_most()
+    return devices.countable and devices.count() > 0 and ctem_claimed_devices.claimed_devices(title) > devices.at_most()
 
 
 async def recount_title(db: AsyncSession, case: Any, *, devices: CaseDevices, now: datetime | None = None) -> bool:

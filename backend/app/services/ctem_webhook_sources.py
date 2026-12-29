@@ -73,7 +73,7 @@ def verify(secret: str, body: bytes, header: str | None) -> bool:
 
 
 def source_key(source_id: Any) -> str:
-    """The key a webhook source is counted and named by (``ctem_signal_sources.source_key``)."""
+    """The key a webhook source is counted and named by (``source_paths.source_key``)."""
     return f"{PROVIDER}:{KIND}:{source_id}"
 
 
@@ -254,6 +254,7 @@ async def receive(db: AsyncSession, row: CtemWebhookSource, body: bytes, signatu
     import json
 
     from app.services import ctem_signals
+    from app.services.ctem.cases import signal_record
     from app.services.organizations import primary_for_signal
 
     if len(body) > MAX_BODY_BYTES:
@@ -285,7 +286,7 @@ async def receive(db: AsyncSession, row: CtemWebhookSource, body: bytes, signatu
     evidence: dict[str, Any] = {ctem_signals.SOURCE_KEY_EVIDENCE: source_key(row.id), "webhook_source": row.name}
     if mapped.severity:
         evidence["severity"] = mapped.severity
-    signal, created = await ctem_signals.record_signal(
+    signal, created = await signal_record.record_signal(
         db,
         organization_id=primary.id,
         signal=ctem_signals.SignalInput(

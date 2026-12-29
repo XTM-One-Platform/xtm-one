@@ -27,11 +27,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_cases as rules
+from app.services.ctem.core import clock
 
 #: The parts a split may inherit, in the order the answer lists them.
 PARTS: tuple[str, ...] = ("threat_package", "scenario", "treatment_plan", "risk", "ticket", "validation")
-#: The analyst review gate that decides whether a package may be published (``ctem_cases_view.REVIEW_GATE``).
+#: The analyst review gate that decides whether a package may be published (``review_gate.REVIEW_GATE``).
 REVIEW_GATE = "ctem.analyst_review"
 
 
@@ -66,7 +66,7 @@ class _Part:
 
 
 def _at(row: CtemCaseEvent) -> datetime:
-    return rules.as_utc(row.at) or datetime.min.replace(tzinfo=UTC)
+    return clock.as_utc(row.at) or datetime.min.replace(tzinfo=UTC)
 
 
 def _newest(events: list[CtemCaseEvent], kind: str, gate: str | None = None) -> CtemCaseEvent | None:
@@ -84,7 +84,7 @@ def _dump(value: Any) -> str:
 
 def context_of(case: CtemCase, events: list[CtemCaseEvent]) -> dict[str, _Part]:
     """The parts *case* holds now, each with a signature two cases compare (pure)."""
-    from app.services import ctem_cases_view as view_of
+    from app.services.ctem.cases import review_gate
 
     out: dict[str, _Part] = {}
     package = _newest(events, "threat_package")
@@ -92,7 +92,7 @@ def context_of(case: CtemCase, events: list[CtemCaseEvent]) -> dict[str, _Part]:
         gate = _newest(events, "gate", REVIEW_GATE)
         rows = sorted([r for r in (gate, package) if r is not None], key=_at)
         # Two cases agree on a package when it is the same package under the same review outcome.
-        review = view_of.review_outcome([gate]) if gate is not None else None
+        review = review_gate.review_outcome([gate]) if gate is not None else None
         out["threat_package"] = _Part(_dump([_fields(package), review]), rows)
     for kind in ("scenario", "treatment_plan"):
         row = _newest(events, kind)

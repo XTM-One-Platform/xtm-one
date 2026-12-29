@@ -3,7 +3,7 @@
 """Move the CTEM cases parked on evidence requests at the upgrade (#3887): the data migration's rules.
 
 ``ctem_case_status.after_evidence_request`` moves a case at the write of an evidence request; the
-case sweep (``ctem_case_loop.sweep_evidence_waits``) catches an answer written by another path,
+case sweep (``evidence_waits.sweep_evidence_waits``) catches an answer written by another path,
 200 cases per pass. A case parked before that rule existed would wait for the sweep and be
 stamped at the sweep. :func:`backfill` moves every such case once, at the upgrade, with no cap:
 
@@ -34,7 +34,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
 from app.services import ctem_case_status as case_status
-from app.services.ctem_gate_order import open_evidence_requests
+from app.services.ctem.cases.evidence_requests import open_evidence_requests
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ def _key(what: str) -> str:
 def open_since(events: Iterable[Any]) -> datetime | None:
     """When the oldest evidence request still open was asked (*events* in history order). Pure.
 
-    The same pairing as ``ctem_gate_order.open_evidence_requests``: an ``answered`` request clears
+    The same pairing as ``evidence_requests.open_evidence_requests``: an ``answered`` request clears
     the open one naming the same thing; a request asked again keeps its first open time.
     """
     asked: dict[str, datetime | None] = {}

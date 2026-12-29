@@ -350,34 +350,34 @@ def inventory_staleness_settings(profile: Any) -> dict[str, Any]:
 
 
 def lookup_retry_settings() -> dict[str, Any]:
-    from app.services import ctem_background_passes as passes
     from app.services import ctem_scope_gate_store as store
+    from app.services.ctem.scheduling import pass_budget
 
     return {
         "batch": store.RECHECK_BATCH,
         # #6237: no attempt cap; the backoff doubles this many times, then stays at its last step.
         "backoff_steps": store.LOOKUP_BACKOFF_STEPS,
-        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+        "budget_seconds": pass_budget.PASS_BUDGET_SECONDS,
     }
 
 
 def score_recheck_settings() -> dict[str, Any]:
     """#6320: what the score recheck runs with."""
-    from app.services import ctem_background_passes as passes
     from app.services import ctem_scope_gate_store as store
+    from app.services.ctem.scheduling import pass_budget
 
     return {
         "batch": store.SCORE_MISSING_RECHECK_BATCH,
         "recheck_after_hours": int(store.SCORE_MISSING_RECHECK_AFTER.total_seconds() // 3600),
         "rest_seconds": int(store.SCORE_RECHECK_REST_SECONDS),
-        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+        "budget_seconds": pass_budget.PASS_BUDGET_SECONDS,
     }
 
 
 def parked_recheck_settings() -> dict[str, Any]:
     """#6628: what the parked-signal recheck runs with."""
-    from app.services import ctem_background_passes as passes
     from app.services import ctem_scope_gate_store as store
+    from app.services.ctem.scheduling import pass_budget
 
     return {
         "batch": store.RECHECK_BATCH,
@@ -385,34 +385,34 @@ def parked_recheck_settings() -> dict[str, Any]:
         "scenario_wait_seconds": store.PARKED_SCENARIO_WAIT_SECONDS,
         "retry_seconds": int(store.PARKED_RETRY_SECONDS),
         "rest_seconds": int(store.PARKED_REST_SECONDS),
-        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+        "budget_seconds": pass_budget.PASS_BUDGET_SECONDS,
     }
 
 
 def settled_recheck_settings() -> dict[str, Any]:
     """#6685: what the settled recheck runs with."""
-    from app.services import ctem_background_passes as passes
     from app.services import ctem_settled_recheck as recheck
+    from app.services.ctem.scheduling import pass_budget
 
     return {
         "batch": recheck.READ_BATCH,
         "open_max": recheck.OPEN_MAX,
         "retry_seconds": int(recheck.RETRY_SECONDS),
         "rest_seconds": int(recheck.REST_SECONDS),
-        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+        "budget_seconds": pass_budget.PASS_BUDGET_SECONDS,
     }
 
 
 def new_signal_recheck_settings() -> dict[str, Any]:
-    from app.services import ctem_background_passes as passes
     from app.services import ctem_scope_gate_store as store
+    from app.services.ctem.scheduling import pass_budget
 
     regime, reason = store.new_backlog_regime()
     return {
         "batch": store.RECHECK_NEW_BATCH,
         "grace_minutes": int(store.UNDECIDED_GRACE.total_seconds() // 60),
         "cadence_seconds": store.new_recheck_cadence(),
-        "budget_seconds": store.new_recheck_budget(min(store.RECHECK_NEW_BUDGET_SECONDS, passes.PASS_BUDGET_SECONDS)),
+        "budget_seconds": store.new_recheck_budget(min(store.RECHECK_NEW_BUDGET_SECONDS, pass_budget.PASS_BUDGET_SECONDS)),
         # #4524: the backlog the drain last counted (capped at the threshold + 1), the threshold, and
         # whether it runs on its backlog cadence.
         "backlog_rows": store.new_backlog_count(),
@@ -427,23 +427,22 @@ def new_signal_recheck_settings() -> dict[str, Any]:
 
 def case_sweep_settings() -> dict[str, Any]:
     """#4703: what the case sweep runs with: its budget and grace, the step floor, the cadence."""
-    from app.services import ctem_background_passes as passes
-    from app.services import ctem_case_loop as loop
-    from app.services.ctem.scheduling import case_sweep
+    from app.services.ctem.cases import sweep_pace
+    from app.services.ctem.scheduling import case_sweep, pass_budget
 
     return {
-        "budget_seconds": passes.PASS_BUDGET_SECONDS,
-        "grace_seconds": passes.PASS_GRACE_SECONDS,
+        "budget_seconds": pass_budget.PASS_BUDGET_SECONDS,
+        "grace_seconds": pass_budget.PASS_GRACE_SECONDS,
         "min_steps": 1,
         "steps": len(case_sweep.SWEEP_STEPS),
-        "cadence_seconds": loop.sweep_seconds(),
+        "cadence_seconds": sweep_pace.sweep_seconds(),
     }
 
 
 def signal_inbox_settings() -> dict[str, Any]:
     """#4172: the constants the signal inbox pass drains with."""
-    from app.services import ctem_background_passes as passes
     from app.services import ctem_signal_inbox as inbox
+    from app.services.ctem.scheduling import pass_budget
 
     return {
         "batch": inbox.DRAIN_BATCH,
@@ -456,7 +455,7 @@ def signal_inbox_settings() -> dict[str, Any]:
         "other_share": inbox.OTHER_SHARE,
         "retry_share": inbox.RETRY_SHARE,
         "workers": inbox.drain_workers(),
-        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+        "budget_seconds": pass_budget.PASS_BUDGET_SECONDS,
     }
 
 

@@ -15,7 +15,7 @@ A member is moved only when the platform's own record says the join put it there
 - it is an open issue, not pinned, no other signal folded into it, and nobody but the platform wrote about it in
   the case's history: a member a person or an agent added, moved, closed or reopened stays.
 
-The signal then goes through ``ctem_case_loop.open_from_signal``, as a new one: it joins the open case of its fix,
+The signal then goes through ``case_open.open_from_signal``, as a new one: it joins the open case of its fix,
 or opens it. One ``note`` on each of the two cases says what moved, and the history stays as it was.
 
 The join also gave the case the urgency of the finding. On an open case the severity and the SLA are put back to
@@ -46,9 +46,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.scoping import same_upgrade
 
 if TYPE_CHECKING:
-    from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem.scoping.pending_events import PendingEvents
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ UPGRADE_REPAIR_VERSION = "6828"
 UPGRADE_MARKER_KEY = f"ctem:scoped-join-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-scoped-join-repair"
 #: Passes over the cases of one organization, and the pause between two: opening a case waits for the
-#: per-minute budget of the vertical (``ctem_case_opening.take_opening_token``).
+#: per-minute budget of the vertical (``opening_budget.take_opening_token``).
 MAX_PASSES = 10
 PASS_PAUSE_SECONDS = 60.0
 
@@ -77,25 +78,8 @@ def _member(signal_id: Any) -> str:
     return f"signal:{signal_id}"
 
 
-def _decision(signal: Any) -> dict[str, Any]:
-    decision = getattr(signal, "decision", None)
-    return decision if isinstance(decision, dict) else {}
 
 
-def other_fix(signal: Any, case: Any) -> str | None:
-    """The key of *signal*'s own fix when the scoped join put it on *case*, which does not hold that fix (pure)."""
-    from app.services.ctem_case_loop import canonical_key, fix_of
-    from app.services.ctem_scoped_join import JOINED_SCOPED_CASE_CODE, scoped_path
-
-    joined = _decision(signal).get("joined_case")
-    if not isinstance(joined, dict) or joined.get("reason_code") != JOINED_SCOPED_CASE_CODE:
-        return None
-    params = joined.get("reason_params")
-    if not isinstance(params, dict) or params.get("case_id") != str(case.id) or scoped_path(signal):
-        return None
-    fix = fix_of(signal)
-    held = {canonical_key(str(k)) for k in case.keys or []}
-    return None if held & {canonical_key(k) for k in (fix.key, *fix.aliases)} else fix.key
 
 
 def joined_elsewhere(
@@ -106,16 +90,16 @@ def joined_elsewhere(
     *issues* are the case's issue rows by member id (``signal:<id>``); *written_by_someone* the member ids its
     history names in a line the platform did not write.
     """
-    from app.services.ctem_case_issue_fold import FOLDED_INTO
+    from app.services.ctem.scoping.advisory_members import FOLDED_INTO
 
     signals = list(signals)
-    stays = {*(case.pinned_issues or []), *written_by_someone, *(_decision(s).get(FOLDED_INTO) for s in signals)}
+    stays = {*(case.pinned_issues or []), *written_by_someone, *(same_upgrade.decision_of_signal(s).get(FOLDED_INTO) for s in signals)}
     found: list[tuple[Any, str]] = []
     for signal in signals:
         issue = issues.get(_member(signal.id))
         if issue is None or not issue.open or _member(signal.id) in stays:
             continue
-        key = other_fix(signal, case)
+        key = same_upgrade.other_fix(signal, case)
         if key is not None:
             found.append((signal, key))
     return found
@@ -123,7 +107,7 @@ def joined_elsewhere(
 
 def _asked(asks: Iterable[Mapping[str, Any]], joined_at: Mapping[str, datetime]) -> tuple[list[str], list[datetime]]:
     """The severities and the SLA dates the decisions *asks* (``{member id: decision}`` items) gave a case (pure)."""
-    from app.services.ctem_case_loop import severity_of
+    from app.services.ctem.cases.case_severity import severity_of
 
     severities: list[str] = []
     dues: list[datetime] = []
@@ -158,8 +142,8 @@ def put_back(
     It never becomes more urgent, and stays when no member that stays gives a value to go back to.
     """
     from app.services import ctem_case_due as case_due
-    from app.services import ctem_cases as rules
-    from app.services.ctem_case_loop import severity_rank
+    from app.services.ctem.cases.case_severity import severity_rank
+    from app.services.ctem.core import clock
 
     notes = list(notes)
     gave, gave_dues = _asked(moved, joined_at)
@@ -171,7 +155,7 @@ def put_back(
         if severity_rank(severity) > severity_rank(held):
             lines.append(f"priority {held} -> {severity}")
             case.severity = severity
-    sla = rules.as_utc(case.sla_due_at)
+    sla = clock.as_utc(case.sla_due_at)
     if sla is not None and sla in gave_dues and ask_dues and min(ask_dues) > sla:
         due = min(ask_dues)
         lines.append(f"SLA {sla.isoformat()} -> {due.isoformat()}")
@@ -195,14 +179,15 @@ async def repair_case(
     because no case can open now). A dry run answers what would move, without the urgency. The caller commits,
     then publishes *events*.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_open
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.scoping import open_cases
     from app.services.ctem.signals import case_link
     from app.services.ctem_case_scoping_origin import event_time
 
     now = now or datetime.now(UTC)
     out = dict.fromkeys(_COUNTS, 0)
-    case = await db.get(CtemCase, case_id) if dry_run else await loop.locked_case(db, case_id)
+    case = await db.get(CtemCase, case_id) if dry_run else await open_cases.locked_case(db, case_id)
     if case is None:
         return out
     held = select(CtemSignal).where(CtemSignal.case_id == case_id).order_by(CtemSignal.first_seen_at, CtemSignal.id)
@@ -227,7 +212,7 @@ async def repair_case(
         return out
 
     # What each signal asked of the case, read before it moves: its next case may decide it again.
-    asks = {_member(s.id): {"member": _member(s.id), "decision": dict(_decision(s))} for s in signals}
+    asks = {_member(s.id): {"member": _member(s.id), "decision": dict(same_upgrade.decision_of_signal(s))} for s in signals}
     gone: dict[tuple[str, uuid.UUID | None], list[str]] = {}
     for signal, key in leaving:
         member = _member(signal.id)
@@ -235,9 +220,9 @@ async def repair_case(
             await db.delete(issues[member])
             signal.case_id = None
             signal.state = "confirmed"
-            signal.decision = {k: v for k, v in _decision(signal).items() if k != "joined_case"}
+            signal.decision = {k: v for k, v in same_upgrade.decision_of_signal(signal).items() if k != "joined_case"}
             await db.flush()
-            target = await loop.open_from_signal(db, signal, vertical=case.vertical, events=events, now=now)
+            target = await case_open.open_from_signal(db, signal, vertical=case.vertical, events=events, now=now)
             waits = target is None and signal.state == "confirmed"
             if waits:
                 # Case opening is paused, or its budget for this minute is spent: the finding stays where it is.
@@ -324,13 +309,14 @@ async def repair_organization(
 
     A case that fails is counted ``failed`` and left as it was; the next ones are read.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_publish
+    from app.services.ctem.scoping import pending_events
 
     totals = dict.fromkeys(_COUNTS, 0)
     async with sessions() as db:
         case_ids = await cases_to_read(db, organization_id)
     for case_id in case_ids:
-        events = loop.PendingEvents()
+        events = pending_events.PendingEvents()
         try:
             async with sessions() as db:
                 out = await repair_case(db, case_id, dry_run=dry_run, events=events, now=now)
@@ -341,7 +327,7 @@ async def repair_organization(
             logger.error("CTEM #6828 repair of case %s failed: %s", case_id, format_exception_message(exc))
             continue
         if not dry_run:
-            await loop.publish_pending(events)
+            await case_publish.publish_pending(events)
         for name in _COUNTS:
             totals[name] += out[name]
     logger.info(
