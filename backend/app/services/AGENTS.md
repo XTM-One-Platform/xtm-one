@@ -50,7 +50,7 @@ Business logic and background work; API routes stay thin and call it. Grep the s
 
 ## Adding a new service
 
-Async, `db: AsyncSession` param, `logging.getLogger(__name__)`; called from routes or services. Add its row to the matching `backend-services-*.md`. CTEM: `ctem/<subject>/`, a vendor in its provider package (`test_ctem_layout.py`).
+Async, `db: AsyncSession` param, `logging.getLogger(__name__)`; called from routes or services. Add its row to the matching `backend-services-*.md`. CTEM: `ctem/<layer>/` (`dev-docs/ctem-package.md`), a vendor in its provider package.
 
 ## Tests
 
