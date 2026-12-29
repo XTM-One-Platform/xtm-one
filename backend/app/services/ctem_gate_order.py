@@ -45,6 +45,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.services.ctem.core.evidence_requests import pending_asks, request_key, requests_by_date
 from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
 
 logger = logging.getLogger(__name__)
@@ -826,49 +827,13 @@ def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> s
     )
 
 
-def _evidence_requests(events: Iterable[Any]) -> list[Any]:
-    """The ``evidence_request`` events of *events* by date, an undated one first (#7071). Pure.
-
-    The last event replayed names a request's state, and callers hold a history in either order (the case read
-    newest first, the case list oldest first): every pairing below replays this, never the order it was given.
-    """
-    undated = datetime.min.replace(tzinfo=UTC)
-    requests = [e for e in events if getattr(e, "kind", None) == "evidence_request"]
-    return sorted(requests, key=lambda e: _utc(getattr(e, "at", None)) or undated)
-
-
-def _evidence_key(what: str) -> str:
-    return " ".join(what.lower().split())
-
-
-def _pending_asks(events: Iterable[Any]) -> dict[str, list[Any]]:
-    """The ``open`` events of each request still pending, by the thing asked, oldest request first. Pure.
-
-    The one rule of what is pending: an ``open`` event is cleared by a later ``answered`` one naming the same thing
-    (case and spaces ignored), and the thing asked again after its answer is pending again, from that new ask alone.
-    """
-    pending: dict[str, list[Any]] = {}
-    for event in _evidence_requests(events):
-        key = _evidence_key(str(getattr(event, "reason", "") or ""))
-        if getattr(event, "to_value", None) == "answered":
-            pending.pop(key, None)
-        elif key:
-            pending.setdefault(key, []).append(event)
-    return pending
-
-
-def open_evidence_request_events(events: Iterable[Any]) -> list[Any]:
-    """The ``open`` events of the case's pending evidence requests (#7276), oldest first. Pure."""
-    return _evidence_requests(event for asks in _pending_asks(events).values() for event in asks)
-
-
 def open_evidence_requests(events: Iterable[Any]) -> list[str]:
     """What the case's open evidence requests ask (#2798), oldest first. Pure.
 
     *events* are the case events in any order (``kind``, ``to_value``, ``reason``, ``at``). A request ``open``
     is cleared by a later ``answered`` one naming the same thing (case and spaces ignored).
     """
-    return [str(asks[-1].reason).strip() for asks in _pending_asks(events).values()]
+    return [str(asks[-1].reason).strip() for asks in pending_asks(events).values()]
 
 
 def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | None]]:
@@ -878,7 +843,7 @@ def pending_evidence_requests(events: Iterable[Any]) -> list[dict[str, str | Non
     yet), ``what`` its full text, paired as :func:`open_evidence_requests` pairs them. The case read serves
     them whatever its history page, so an ``answered`` request can name one by its id.
     """
-    newest = [asks[-1] for asks in _pending_asks(events).values()]
+    newest = [asks[-1] for asks in pending_asks(events).values()]
     return [
         {"id": str(event_id) if (event_id := getattr(e, "id", None)) else None, "what": str(e.reason).strip()}
         for e in newest
@@ -930,13 +895,13 @@ def answered_evidence_request(events: Iterable[Any], request: dict[str, Any]) ->
             return found[0]["what"], None
         return None, _unmatched_answer(f"no single open evidence request has the id {wanted_id}", pending)
     text = str(request.get("what") or "").strip()
-    key = _evidence_key(text)
-    exact = [p for p in pending if key and _evidence_key(p["what"] or "") == key]
+    key = request_key(text)
+    exact = [p for p in pending if key and request_key(p["what"] or "") == key]
     if exact:
         return exact[0]["what"], None
-    head = _evidence_key(text.removesuffix("\u2026").removesuffix("..."))
+    head = request_key(text.removesuffix("\u2026").removesuffix("..."))
     if len(head) >= EVIDENCE_PREFIX_MIN:
-        found = [p for p in pending if _evidence_key(p["what"] or "").startswith(head)]
+        found = [p for p in pending if request_key(p["what"] or "").startswith(head)]
         if len(found) == 1:
             return found[0]["what"], None
         if found:
@@ -1009,7 +974,7 @@ def open_evidence_reads(events: Iterable[Any]) -> list[dict[str, str | None]]:
     ``answered`` one clears it, as :func:`open_evidence_requests` pairs them.
     """
     pending: dict[str, dict[str, str | None]] = {}
-    for event in _evidence_requests(events):
+    for event in requests_by_date(events):
         what = str(getattr(event, "reason", "") or "").strip()
         key = " ".join(what.lower().split())
         if getattr(event, "to_value", None) == "answered":
@@ -1132,7 +1097,7 @@ def open_evidence_requests_asked_by(events: Iterable[Any], bound: datetime | Non
         return pending
     limit = _utc(bound)
     opened: dict[str, datetime | None] = {}
-    for event in _evidence_requests(history):
+    for event in requests_by_date(history):
         if getattr(event, "to_value", None) != "answered":
             opened[" ".join(str(getattr(event, "reason", "") or "").lower().split())] = _utc(getattr(event, "at", None))
     return [

@@ -2361,7 +2361,7 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `MAX_DECISION_HOSTS` included (`asked_more`, `more_assets_asked` on the read).
   An open case is never `closable` while one is pending (`closing.asked`), and
   `asset_count_source` is `evidence_request` when they are its only devices.
-  Pending is one rule, `ctem_gate_order.open_evidence_request_events`: an answer
+  Pending is one rule, `ctem/core/evidence_requests.py`: an answer
   clears the request naming the same thing, and asking again opens it again.
 - A sample of the scope gate's matches says so (#7276): a decision keeps its
   first links, so `matched_at_least` gives the highest number of distinct

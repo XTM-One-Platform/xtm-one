@@ -57,6 +57,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.core.card_leads import ASSETS_LEAD
+from app.services.ctem.core.evidence_requests import open_request_events
 
 logger = logging.getLogger(__name__)
 
@@ -626,10 +627,8 @@ def evidence_host_parts(text: Any) -> tuple[list[str], list[str]]:
 
 def _hosts_by_key(events: Iterable[Any]) -> dict[str, str]:
     """Every host the case's pending evidence requests ask about, by folded name, oldest request first (pure)."""
-    from app.services.ctem_gate_order import open_evidence_request_events
-
     out: dict[str, str] = {}
-    for event in open_evidence_request_events(events):
+    for event in open_request_events(events):
         for name in evidence_host_parts(getattr(event, "evidence", ""))[0]:
             out.setdefault(asset_key(name), name)
     return out
@@ -642,7 +641,7 @@ def decision_hosts(events: Iterable[Any]) -> list[str]:
     ``evidence`` of each request still pending (the assets the fact is confirmed on, free text) is read by
     :func:`evidence_host_parts`; a sentence is never read as a host: never guessed, and
     :func:`decision_parts_not_read` names it (#6430). #7276: an answered request gives none, by the one rule of what
-    is pending (``ctem_gate_order.open_evidence_request_events``). :func:`more_decision_hosts` counts the ones past
+    is pending (``ctem.core.evidence_requests``). :func:`more_decision_hosts` counts the ones past
     the cap.
     """
     return list(_hosts_by_key(events).values())[:MAX_DECISION_HOSTS]
@@ -667,10 +666,8 @@ def hosts_asked(request: Any) -> list[str] | None:
 
 def decision_parts_not_read(events: Iterable[Any]) -> list[str]:
     """The parts of the open evidence requests' assets not read as hosts, oldest first, each once (#6430, pure)."""
-    from app.services.ctem_gate_order import open_evidence_request_events
-
     out: dict[str, str] = {}
-    for event in open_evidence_request_events(events):
+    for event in open_request_events(events):
         for part in evidence_host_parts(getattr(event, "evidence", ""))[1]:
             out.setdefault(part.lower(), part)
     return list(out.values())[:MAX_DECISION_HOSTS]
