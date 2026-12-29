@@ -3,9 +3,9 @@
 /**
  * When the activity stream reconnects, and whether it asks first.
  *
- * An `EventSource` never exposes the HTTP status of a failed connection, so a
- * refused session and a restarting server look the same to it. Reconnecting
- * on every error every 5 seconds made a tab whose token had died retry that
+ * The stream reader (`activity-stream.ts`) reports a failed connection
+ * without its HTTP status, so a refused session and a restarting server look
+ * the same to it. Reconnecting on every error every 5 seconds made a tab whose token had died retry that
  * token forever: a hidden tab makes no other request, so the API client's 401
  * handling - the one path that ends a dead session - never ran.
  *

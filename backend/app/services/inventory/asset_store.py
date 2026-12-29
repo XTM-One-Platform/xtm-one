@@ -950,7 +950,8 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
     certificate publisher was read (#4148), or before a trailing ``version <x.y.z>`` left the
     product name (#5870): one rebuild links it, splits the mixed records, renames the
     installations and merges the twins of one product. Assets sharing a serial, a device id or a MAC
-    address that no possible match names (#6616) are named by it too. The all-zero device id stops being a key,
+    address that no possible match names (#6616) are named by it too, and a website merged with a device on a
+    short host name leaves it (#7272). The all-zero device id stops being a key,
     and the records an EDR listed in turn become one asset (#6627). A few bounded probes.
     """
     from app.services.inventory import software_store
@@ -987,13 +988,14 @@ async def has_null_device_id(db: AsyncSession, organization_id: uuid.UUID) -> bo
 
 
 def _stored_source(
-    source: str, external_id: str, identifiers: Any, first_seen: Any, last_seen: datetime | None
+    source: str, external_id: str, identifiers: Any, first_seen: Any, last_seen: datetime | None, category: str | None
 ) -> identity.SourceRecord:
-    """A stored source record as the identity engine compares it: its keys and its dates."""
+    """A stored source record as the identity engine compares it: its keys, its dates and its own category (#7272)."""
     return identity.SourceRecord(
         source=source,
         external_id=external_id,
         identifiers=dict(identifiers or {}),
+        fields={"category": category},
         last_seen=last_seen,
         first_seen=identity._row_last_seen(first_seen),
     )
@@ -1060,6 +1062,7 @@ async def has_unjoined_chain(db: AsyncSession, organization_id: uuid.UUID) -> bo
                 OrganizationAssetSource.identifiers,
                 OrganizationAssetSource.fields["first_seen"].astext,
                 OrganizationAssetSource.last_seen_at,
+                OrganizationAssetSource.fields["category"].astext,
             ).where(OrganizationAssetSource.asset_id.in_(ordered[start : start + WRITE_CHUNK]))
         )
         for asset_id, *stored in rows.all():
@@ -1100,8 +1103,9 @@ async def has_conflicting_hostname_merge(db: AsyncSession, organization_id: uuid
 
     Before #4627 a source that wrote its FQDN only in the hostname field never had it compared,
     so two machines sharing a first label (``worker-017.apac-au...``, ``worker-017.staging...``)
-    were stored as one asset. Only the assets merged on a hostname are read: one query for them,
-    one for their records' identifiers; the rematch itself is in memory.
+    were stored as one asset. Before #7272 a website joined any device named like its first label.
+    Only the assets merged on a hostname are read: one query for them, one for their records'
+    identifiers and categories; the rematch itself is in memory.
     """
     merged = [
         a
@@ -1127,6 +1131,7 @@ async def has_conflicting_hostname_merge(db: AsyncSession, organization_id: uuid
                 # #6627: a replacement chain is told by its dates; without them it would read as a wrong merge.
                 OrganizationAssetSource.fields["first_seen"].astext,
                 OrganizationAssetSource.last_seen_at,
+                OrganizationAssetSource.fields["category"].astext,
             ).where(
                 OrganizationAssetSource.organization_id == organization_id, OrganizationAssetSource.asset_id.in_(merged)
             )
@@ -1188,11 +1193,13 @@ async def has_unnamed_same_machine(db: AsyncSession, organization_id: uuid.UUID)
                 OrganizationAssetSource.identifiers,
                 OrganizationAssetSource.fields["first_seen"].astext,
                 OrganizationAssetSource.last_seen_at,
+                OrganizationAssetSource.fields["category"].astext,
             ).where(OrganizationAssetSource.asset_id.in_(held[start : start + WRITE_CHUNK]))
         )
+        stored: Sequence[Any] = rows.all()
         records += [
-            _stored_source(s, e, identity.with_hostname_fqdns(ids or {}), first, last)
-            for s, e, ids, first, last in rows.all()
+            _stored_source(s, e, identity.with_hostname_fqdns(ids or {}), first, last, category)
+            for s, e, ids, first, last, category in stored
         ]
     decisions = await load_decisions(db, organization_id)
     things = await asyncio.to_thread(identity.match_records, records, key_order=order, decisions=decisions)

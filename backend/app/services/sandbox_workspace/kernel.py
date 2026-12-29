@@ -506,6 +506,37 @@ async def _start_remote_kernel(sandbox: Any, *, idle: float) -> None:
     )
 
 
+async def _send_cell(sandbox: Any, request_id: str, code: str) -> str | None:
+    """Hand the cell to the kernel loop, once; why it could not be, or ``None``.
+
+    The sandbox server creates a file, then sets its mode, while the loop
+    removes a ``.ready`` marker as soon as it lists it: a marker written under
+    that name can be gone before its mode is set, which fails the write of a
+    cell that runs (#7268). The marker is written under a name the loop
+    ignores and renamed, so it appears in one step, complete. A failure is
+    answered at once and the cell is never sent again: it may have side effects.
+    """
+    from opensandbox.models.filesystem import MoveEntry, WriteEntry
+
+    base = f"{REMOTE_KERNEL_DIR}/{request_id}"
+    request = json.dumps({"id": request_id, "code": code}).encode("utf-8")
+    try:
+        await sandbox.files.write_files(
+            [WriteEntry(path=f"{base}.json", data=request), WriteEntry(path=f"{base}.ready.part", data=b"")]
+        )
+    except Exception as exc:
+        return f"The code did not run: it could not be written to the kernel's container ({format_exception_message(exc)})."
+    try:
+        await sandbox.files.move_files([MoveEntry(source=f"{base}.ready.part", destination=f"{base}.ready")])
+    except Exception as exc:
+        # The answer can be lost after the rename was made.
+        return (
+            f"The code could not be announced to the kernel ({format_exception_message(exc)}). It most likely did "
+            "not run, and it was not sent again: check for its effects before running it again."
+        )
+    return None
+
+
 async def _remote_result(sandbox: Any, request_id: str, timeout: float) -> dict | None:
     """The cell's result, polled with a backoff; ``None`` past *timeout*."""
     deadline = time.monotonic() + timeout
@@ -582,7 +613,9 @@ async def execute_in_remote_kernel(
     )
 
     def _refused(error: str) -> dict:
-        call = WorkspaceCall(mode=SESSION, notes=["The call was refused before it ran."])
+        return _not_run(error, WorkspaceCall(mode=SESSION, notes=["The call was refused before it ran."]))
+
+    def _not_run(error: str, call: WorkspaceCall) -> dict[str, Any]:
         return {
             "stdout": "",
             "stderr": "",
@@ -694,10 +727,9 @@ async def execute_in_remote_kernel(
         except Exception as exc:
             call.unavailable = f"its files could not be put in the sandbox ({format_exception_message(exc)})"
         request_id = uuid.uuid4().hex
-        await sandbox.files.write_file(
-            f"{REMOTE_KERNEL_DIR}/{request_id}.json", json.dumps({"id": request_id, "code": code}).encode("utf-8")
-        )
-        await sandbox.files.write_file(f"{REMOTE_KERNEL_DIR}/{request_id}.ready", b"")
+        if (not_sent := await _send_cell(sandbox, request_id, code)) is not None:
+            logger.warning("Cell %s was not handed to the kernel of sandbox %s: %s", request_id, sandbox.id, not_sent)
+            return _not_run(not_sent, call)
         result = await _remote_result(sandbox, request_id, timeout)
         if result is None:
             lost = True

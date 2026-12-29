@@ -65,6 +65,10 @@ an administrator, else nothing is read or changed.
   group, accepted and settled per minute, the estimated drain time, the
   deferral reason, and the first deliveries of the claim order (``head``, no
   payload). Without it the answer carries ``signal_inbox``, the short reading.
+  Since #7273 ``inbox="dead_letters"`` lists the deliveries kept out of the drain
+  past an attempt cap (``ctem_signal_inbox.dead_letters``, ``limit`` rows, no
+  payload, the error through ``readable_error``) and every other ``inbox``
+  reading carries their count (``dead_lettered``, ``null`` when unread).
 - ``run_ctem_findings_reader`` (#5342): ``POST /exposure-findings/intake/{integration_id}/read-now``,
   the findings read of one code findings source integration started now (``ctem_code_findings_sync.start_read_now``);
   a write; refused with the running job while a read of that provider runs.
@@ -107,6 +111,16 @@ COUNT_TIME_BASIS: dict[str, str] = {
 }
 #: The deliveries of the claim order the inbox read answers (#4281).
 INBOX_HEAD = 10
+#: #7273: the ``inbox`` value that lists the dead-lettered deliveries, read alone, and its default rows.
+INBOX_DEAD_LETTERS = "dead_letters"
+DEAD_LETTERS_LIMIT = 50
+DEAD_LETTERS_NOTE = (
+    "kept out of the drain, never deleted; last_error is the first line of the error, values and credentials "
+    "masked; an administrator reads it whole and replays a delivery on the REST route "
+    "/api/v1/ctem-signals/signal-inbox/dead-letters"
+)
+DEAD_LETTERED_UNKNOWN = "the dead-lettered count could not be read: it is unknown, not 0"
+DEAD_LETTERED_APART = "dead-lettered deliveries are not in total, rows or head; inbox=dead_letters lists them"
 CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PURGE_READ_TOOL,
     PURGE_TOOL,
@@ -812,7 +826,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         from .ctem_signals import _since
 
         if inbox:
-            return await inbox_read(inbox)
+            return await inbox_read(inbox, limit)
         wanted = (name or "").strip()
         if wanted:
             # #4703: an id or a display name of any pass get_fleet_health can report cancelled.
@@ -855,14 +869,15 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             logger.warning("CTEM pass outcomes read failed", exc_info=True)
             return "Error: the pass outcomes could not be read right now. Say so; do not guess them."
 
-    async def inbox_read(group_by: Any) -> str:
+    async def inbox_read(group_by: Any, limit: Any = None) -> str:
         """#4281: the signal inbox's composition, rates and claim head for an administrator; read only.
 
         *group_by* names the dimensions (``ctem_signal_inbox_metrics.DIMENSIONS``), comma-separated
-        or a list; ``true`` or ``all`` reads provider and event key.
+        or a list; ``true`` or ``all`` reads provider and event key. #7273: ``dead_letters``, alone,
+        lists the dead-lettered deliveries, at most *limit* rows; the other readings carry their count.
         """
         from app.core.database import async_session, intake_session
-        from app.services import ctem_signal_inbox_metrics
+        from app.services import ctem_signal_inbox, ctem_signal_inbox_metrics
         from app.services.ctem.core import pass_records
 
         if isinstance(group_by, str):
@@ -875,14 +890,33 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 _user, org_id, fact = await _admin(db)
                 if fact or org_id is None:
                     return fact or NOT_ADMIN
+            if INBOX_DEAD_LETTERS in dimensions:
+                if set(dimensions) != {INBOX_DEAD_LETTERS}:
+                    return "Refused: dead_letters is read alone, with no other inbox value. Nothing was read."
+                try:
+                    bound = DEAD_LETTERS_LIMIT if limit is None else int(limit)
+                except (TypeError, ValueError):
+                    bound = DEAD_LETTERS_LIMIT
+                async with intake_session() as db:
+                    listed = await ctem_signal_inbox.dead_letters(db, limit=bound)
+                for row in listed["rows"]:
+                    row["last_error"] = ctem_signal_inbox.readable_error(row["last_error"])
+                return _dump({**listed, "note": DEAD_LETTERS_NOTE})
             async with intake_session() as db:
                 answer = await ctem_signal_inbox_metrics.composition(db, dimensions)
                 answer["head"] = await ctem_signal_inbox_metrics.head(db, INBOX_HEAD)
+            # #7273: an empty queue is not "nothing was lost": the rows kept out of it are counted beside it.
+            dead_lettered = await ctem_signal_inbox.dead_letter_count()
+            answer["dead_lettered"] = dead_lettered
+            if dead_lettered is None:
+                answer["dead_lettered_note"] = DEAD_LETTERED_UNKNOWN
+            elif dead_lettered:
+                answer["dead_lettered_note"] = DEAD_LETTERED_APART
             answer.update(
                 await ctem_signal_inbox_metrics.rates(answer["total"], await pass_records.read("signal_inbox"))
             )
         except ValueError as exc:
-            return f"Refused: {exc}. Nothing was read."
+            return f"Refused: {exc}, or {INBOX_DEAD_LETTERS} alone. Nothing was read."
         except Exception:
             logger.warning("CTEM signal inbox read failed", exc_info=True)
             return "Error: the signal inbox could not be read right now. Say so; do not guess it."
@@ -991,7 +1025,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             name=PASS_OUTCOMES_TOOL,
             effects=Effects.READ,
             answers_data=True,
-            description="Admin: CTEM pass outcomes; since/until history; inbox queue.",
+            description="Admin: CTEM pass outcomes; since/until history; inbox queue or dead_letters.",
             input_schema={
                 "type": "object",
                 "properties": {

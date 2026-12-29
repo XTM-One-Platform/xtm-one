@@ -424,8 +424,8 @@ async def resolve_session_jwt(token: str, db: AsyncSession) -> User:
     """The user a local session JWT authenticates, or a 401.
 
     The one set of session rules: the REST dependency above and every surface
-    that must read its token itself (the activity stream, which an
-    ``EventSource`` opens without an ``Authorization`` header) call this, so a
+    that must read its token itself (the activity stream, a streaming response
+    outside the REST dependency) call this, so a
     token one of them refuses is refused by all. That includes the
     absolute lifetime and the idle timeout (``core/sessions.py``): the
     accepted session is tagged on the user as ``web_session``.

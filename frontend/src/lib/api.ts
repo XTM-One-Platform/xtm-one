@@ -227,6 +227,10 @@ export function followStoredSession(): () => void {
   };
 }
 
+/** The transport of the activity stream (`lib/activity-stream.ts`): the
+ *  browser's `fetch`, here so a component test mocks it with `@/lib/api`. */
+export const streamFetch: typeof fetch = (input, init) => fetch(input, init);
+
 /** Fetch wrapper that translates direct network errors (backend completely
  *  unreachable, no proxy) into BackendUnavailableError. */
 async function doFetch(path: string, init: RequestInit): Promise<Response> {

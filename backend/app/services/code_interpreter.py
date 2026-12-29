@@ -624,7 +624,7 @@ print(json.dumps(_run_cell(_user_code, {"__builtins__": __builtins__, "__name__"
 # its idle timeout, or when its stdin closes (the server process went). In a
 # container (a request directory as third argument) a cell is a
 # ``<id>.json`` file announced by ``<id>.ready``, its result ``<id>.res``
-# (renamed into place, never read half-written), and the files the cell
+# (both renamed into place, never seen half-written), and the files the cell
 # wrote in the working directory are listed with it. The working directory is
 # reset before every cell, so a ``chdir`` never moves the next cell's paths.
 _KERNEL_TRAILER = """\

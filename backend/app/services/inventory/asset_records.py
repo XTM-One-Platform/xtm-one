@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -56,6 +57,8 @@ from app.models.organization_asset_record import (
 )
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
+
+logger = logging.getLogger(__name__)
 
 #: The most records one closure refreshes; past it the organization is rebuilt whole.
 MAX_CLOSURE = 5000
@@ -1848,8 +1851,9 @@ async def _follow_moves(
     records: Sequence[OrganizationAssetRecord],
     was: Mapping[uuid.UUID, uuid.UUID],
     known: Mapping[str, uuid.UUID],
-) -> None:
-    """What hangs on an asset's id or key follows its records when a re-match joins or parts assets (#6627).
+) -> int:
+    """What hangs on an asset's id or key follows its records when a re-match joins or parts assets (#6627);
+    answers how many assets were parted.
 
     *was* is each record's asset before the write, *known* the canonical keys of those assets. An asset that is
     gone hands its owner and its findings to the asset its first record is in now; the findings of an asset whose
@@ -1865,7 +1869,7 @@ async def _follow_moves(
     parted = {old for old, held in now.items() if len(held) > 1}
     lost = {old for old in now if old not in kept}
     if not parted and not lost:
-        return
+        return 0
     from app.services import exposure_finding_assets as finding_links
     from app.services.inventory import asset_owners as owners
 
@@ -1896,6 +1900,7 @@ async def _follow_moves(
     ids = [r.id for r in records if was.get(r.id) in lost]
     for start in range(0, len(ids), IN_CHUNK):
         await _suggest_owners(db, organization_id, ids[start : start + IN_CHUNK])
+    return len(parted)
 
 
 async def _drop_gone_owners(db: AsyncSession, organization_id: uuid.UUID, known: Mapping[str, uuid.UUID]) -> None:
@@ -2157,11 +2162,19 @@ async def rebuild_from_records(db: AsyncSession, organization_id: uuid.UUID, *, 
     written = await _write_things(db, organization_id, records, known)
     await _refresh_possible_matches(db, organization_id, written)
     await _sync_software(db, organization_id)
-    await _follow_moves(db, organization_id, records, was, known)
+    parted = await _follow_moves(db, organization_id, records, was, known)
     # A rebuild checks every owner row of the organization: the orphans an older release left go too.
     from app.services.inventory import asset_owners as owners
 
     await owners.drop_gone_subjects(db, organization_id)
+    # #7272: how many assets the rules of this release split, read on a live platform after an upgrade.
+    logger.info(
+        "Asset store of %s rebuilt: %d asset(s) before, %d after, %d split",
+        organization_id,
+        len(known),
+        len(written),
+        parted,
+    )
     return len(written)
 
 
