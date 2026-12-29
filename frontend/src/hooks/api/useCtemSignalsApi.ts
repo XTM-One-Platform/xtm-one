@@ -75,7 +75,7 @@ interface CtemOpenctiWait {
   last_attempt: string | null;
 }
 
-/** Where a signal's case stands in the loop stages after "Case opened" (`case_progress` in backend/app/services/ctem_signals.py, #4447). */
+/** Where a signal's case stands in the loop stages after "Case opened" (`case_progress` in backend/app/services/ctem/signals/signals.py, #4447). */
 interface CtemSignalCaseProgress {
   stage: "prioritize" | "validate" | "decide" | "mobilize" | "retest" | "close";
   status: "current" | "passed" | "stopped";
@@ -90,7 +90,7 @@ interface CtemSignalCaseProgress {
   case_opened_at?: string | null;
 }
 
-/** One signal as the API answers it (`to_dict` in backend/app/services/ctem_signals.py). */
+/** One signal as the API answers it (`to_dict` in backend/app/services/ctem/signals/signals.py). */
 export interface CtemSignal {
   id: string;
   trigger_path: string;
@@ -137,7 +137,7 @@ export type CtemSignalStateCounts = Partial<Record<CtemSignalFilterState, number
 /**
  * The stage views of the home exposure funnel (#4492): one list filter that keeps several counted
  * states, so the In scope and Validated figures open exactly the rows they count. The backend twin is
- * `SIGNAL_STAGE_VIEWS` in backend/app/services/ctem_signals.py; the funnel reads its stages from here.
+ * `SIGNAL_STAGE_VIEWS` in backend/app/services/ctem/signals/signals.py; the funnel reads its stages from here.
  */
 export const CTEM_SIGNAL_STAGE_VIEWS = {
   in_scope: ["to_validate", "watchlist", "confirmed", "case_opened", CTEM_CASE_CLOSED_COUNT],
@@ -269,7 +269,7 @@ export interface CtemSignalPageQuery {
   limit: number;
 }
 
-/** The table's column keys and the API's sorts (`SIGNAL_SORTS` in backend/app/services/ctem_signals.py). */
+/** The table's column keys and the API's sorts (`SIGNAL_SORTS` in backend/app/services/ctem/signals/signals.py). */
 const SIGNAL_SORT_OF_COLUMN: Record<string, string> = {
   subject: "subject",
   path: "path",
@@ -1454,7 +1454,7 @@ export function useStartCtemSignalPurge() {
   });
 }
 
-/** A dimension `GET /ctem-signals/counts` groups by (`COUNT_DIMENSIONS` of `services/ctem_signals.py`). */
+/** A dimension `GET /ctem-signals/counts` groups by (`COUNT_DIMENSIONS` of `services/ctem/signals/signals.py`). */
 export type CtemSignalCountDimension = "trigger_path" | "state" | "source" | "lens" | "recorded_day" | "recorded_hour";
 
 /**
@@ -1512,7 +1512,7 @@ export function useCtemSignalPaths() {
   });
 }
 
-/** What a person may do to signals from the Signals page (#1505; `TRIAGE_ACTIONS` in ctem_scope_gate_store.py). */
+/** What a person may do to signals from the Signals page (#1505; `TRIAGE_ACTIONS` in scope_gate_store.py). */
 export type CtemSignalTriageAction = "dismiss" | "restore" | "recheck";
 
 /** The body of `POST /ctem-signals/triage`: the selected ids, or every signal one state and path match. */

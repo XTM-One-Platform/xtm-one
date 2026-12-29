@@ -7,7 +7,7 @@
  * with who asked, of whom, when, the wait, the channel and what ran next. A
  * waiting, expired or cancelled gate keeps its sentences: what it means and what
  * happens next. Read from the resolved record `GET /ctem-cases/{id}` serves
- * (`gates`, `ctem_case_gate_records.resolve`). An answered decision always
+ * (`gates`, `case_gate_records.resolve`). An answered decision always
  * reads as answered, whether or not the case recorded the answer yet. Used by
  * Analyst review, Validation and Remediation decision, and exported for the
  * History. Never prints a raw id or a raw option key: a person the viewer may

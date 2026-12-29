@@ -132,7 +132,7 @@ function acceptRiskOption(option: Omit<WorkItemAskOption, "confirm" | "needs_tex
 
 /**
  * Why the server refused an accept-risk answer, translated, from its rule message (ctem_cases.check_transition and
- * ctem_gate_answer.check_acceptance, #5174, UX r1 B2); null for any other failure, which keeps the generic toast. Pure.
+ * gate_answer.check_acceptance, #5174, UX r1 B2); null for any other failure, which keeps the generic toast. Pure.
  */
 export function acceptanceRefusal(message: string | null | undefined, t_i18n: Translate): string | null {
   const text = (message ?? "").toLowerCase();

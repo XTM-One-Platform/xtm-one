@@ -133,7 +133,7 @@ export function stageTrend(history: readonly LifecycleHistoryPoint[], stage: str
 /**
  * The metric each stage column draws as its bullet bar, read from the stage's
  * snapshot metrics (the same keys the stage score is computed from,
- * backend/app/services/ctem_scoring.py). The first key with a value wins.
+ * backend/app/services/ctem/core/scoring.py). The first key with a value wins.
  * Prioritization draws the critical share of the open findings, the
  * complement of the non-critical share its score reads.
  */

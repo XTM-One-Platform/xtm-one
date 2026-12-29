@@ -4,7 +4,7 @@
  * The policy funnel of the loop trace v2 (#1979, Sam 24 Nov 2026: "the real funnel
  * on policy check ... right now it's too little"): one step per check of the
  * decision record's `policy_checks`, in the order the scope gate ran them
- * (backend/app/services/ctem_scope_gate.py), each with the rule in words, the
+ * (backend/app/services/ctem/scoping/scope_gate.py), each with the rule in words, the
  * signal's value against the policy threshold and passed or failed, the steps
  * narrowing down to the gate's outcome and the one threshold with its source.
  *

@@ -11,7 +11,7 @@
  * An automation counts for THIS case only when it can start on it (UX round 1
  * on #1275, B1): it hears `ctem_case.opened` or `ctem_case.reopened`, and its
  * `trigger_config.filter` takes the case event payload
- * (`ctem_case_loop.case_data`: case_id, state, trigger_path, object_type,
+ * (`pending_events.case_data`: case_id, state, trigger_path, object_type,
  * object_id, vertical). The filter grammar is the backend's
  * (`integration_event_filters.payload_filter_reason`); a key this page cannot
  * read (vertical) or an operator it does not evaluate (matches) never drops an
@@ -35,7 +35,7 @@ interface CaseAssignment {
   trigger_config: { event?: unknown; filter?: unknown; role?: unknown } | null;
 }
 
-/** The fields of the case event payload the page knows (`ctem_case_loop.case_data`). */
+/** The fields of the case event payload the page knows (`pending_events.case_data`). */
 export interface CaseEventFacts {
   id: string;
   trigger_path?: string | null;

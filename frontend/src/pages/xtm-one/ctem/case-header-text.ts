@@ -16,7 +16,7 @@
  *   tooltip of the truncated line).
  *
  * The server applies the same rules when it writes and reads these texts
- * (`app/services/ctem_case_header_text.py`), both held to `tests_e2e/fixtures/case-header-texts.json`;
+ * (`app/services/ctem/core/case_header_text.py`), both held to `tests_e2e/fixtures/case-header-texts.json`;
  * this guard covers the values already stored.
  */
 

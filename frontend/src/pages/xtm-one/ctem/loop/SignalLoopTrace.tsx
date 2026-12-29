@@ -197,7 +197,7 @@ function text(value: unknown): string | null {
  * What an Aikido signal's evidence says, in named facts (CTEM-25-UI): the
  * finding type, the repository or container image it sits on, the package
  * with its installed and fixed versions, the SLA breach. Read from the keys
- * the listener writes (backend ctem_signal_listeners._aikido_signal); a key
+ * the listener writes (backend signal_listeners._aikido_signal); a key
  * the delivery did not carry gives no row, and a signal from another source
  * gives none.
  */
@@ -377,7 +377,7 @@ function evidenceHealthRows(fact: EvidenceHealthFact, t_i18n: ReturnType<typeof 
 
 /**
  * The evidence keys the attack surface pass writes (backend
- * services/ctem_attack_surface.py, CTEM-26): the named rows below say them, so
+ * services/ctem/surface/attack_surface.py, CTEM-26): the named rows below say them, so
  * the raw evidence list leaves them out. `reason` is the pass's English
  * sentence, already in the subject label.
  */

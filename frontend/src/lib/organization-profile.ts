@@ -448,7 +448,7 @@ export interface PrioritizationPolicy {
   dev_dependency?: "watchlist" | "case";
 }
 
-/** A case ticket status, as the backend stores it on `case.tickets` (ctem_case_loop.TICKET_STATUSES). */
+/** A case ticket status, as the backend stores it on `case.tickets` (ticket_record.TICKET_STATUSES). */
 export type CaseTicketStatus = "open" | "in_progress" | "done" | "cancelled";
 
 /** How CTEM cases sync with the ticketing target (#917, backend TicketingSync, dev-docs/ctem-ticketing.md). */
@@ -531,7 +531,7 @@ export const CASE_SEVERITIES = ["P1", "P2", "P3"] as const;
 export const CASE_TICKET_STATUSES = ["open", "in_progress", "done", "cancelled"] as const satisfies readonly CaseTicketStatus[];
 
 /**
- * The ServiceNow tables the CTEM case sync writes to (backend ctem_ticketing.target_problem); any other
+ * The ServiceNow tables the CTEM case sync writes to (backend ticketing.target_problem); any other
  * table is refused with a 422 on save, so the form offers these alone.
  */
 export const SERVICENOW_RECORD_TYPES = ["incident", "change_request", "problem"] as const;
@@ -552,7 +552,7 @@ export function isSupportedRecordType(provider: string, recordType: string): boo
   return provider !== "servicenow" || value === "" || (SERVICENOW_RECORD_TYPES as readonly string[]).includes(value);
 }
 
-/** The defaults the backend applies when a field is empty, per provider (ctem_ticketing.DEFAULT_*). */
+/** The defaults the backend applies when a field is empty, per provider (ticketing.DEFAULT_*). */
 export function ticketingDefaults(provider: string): { record_type: string; priority: Record<string, string> } {
   if (provider === "servicenow") return { record_type: "incident", priority: { P1: "1", P2: "2", P3: "3" } };
   return { record_type: "Task", priority: { P1: "Highest", P2: "High", P3: "Medium" } };

@@ -84,7 +84,7 @@ const RESTRICTED = "Restricted";
 export function CaseAttackPath({ reading }: { reading: CtemCaseAttackPath | null | undefined }) {
   const { t_i18n } = useFormatter();
   const name = (asset: string) => (asset === RESTRICTED ? t_i18n("Restricted asset") : asset);
-  // Up to 40 hops per reading (ATTACK_PATH_MAX in ctem_case_loop): folded past five, nearest kept (#1679, point 5).
+  // Up to 40 hops per reading (ATTACK_PATH_MAX in exposure_paths.py): folded past five, nearest kept (#1679, point 5).
   const hops = useCaseFold(reading?.hops ?? []);
   if (useHideEmptySection(!reading, "opencrq")) return null;
 

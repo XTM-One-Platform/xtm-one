@@ -5,7 +5,7 @@
  * (`GateDecisionRecord`) and, while it waits, the open decision on the unified
  * work-item decision card (dev-docs/human-gates.md), never a CTEM card. The
  * item is read by the record's own `work_item_id`, so a gate the backend adds
- * to `ctem_case_gate_records.GATE_ITEM_PREFIXES` shows its decision without a
+ * to `case_gate_records.GATE_ITEM_PREFIXES` shows its decision without a
  * correlation-key prefix written per section; a caller may give the key of an
  * older API that serves no id. A viewer who cannot read the item reads that the
  * decision is in the person's list; a gate with no decision of its own filed

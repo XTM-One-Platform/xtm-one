@@ -9,10 +9,10 @@ import { decisionSentence, nextStepSentence } from "./DecisionReason";
 const t = (id: string) => id;
 const UNKNOWN = "Reason not available in this version";
 
-/** The reason codes a backend source writes: `code="x"`, `*_CODE = "x"`, `code = "x" if ... else "y"`, the tuple returns and the class map. */
-function backendReasonCodes(file: string): Set<string> {
+/** The reason codes the backend sources write: `code="x"`, `*_CODE = "x"`, `code = "x" if ... else "y"`, the tuple returns and the class map. */
+function backendReasonCodes(...files: string[]): Set<string> {
   // vitest runs from frontend/: the backend services sit beside it.
-  const source = readFileSync(join(process.cwd(), "..", "backend", "app", "services", file), "utf8");
+  const source = files.map((file) => readFileSync(join(process.cwd(), "..", "backend", "app", "services", file), "utf8")).join("\n");
   const codes = new Set<string>();
   const patterns = [
     /\bcode="([a-z_]+)"/g,
@@ -31,9 +31,9 @@ function backendReasonCodes(file: string): Set<string> {
 }
 
 describe("reason codes of the loop (#5183)", () => {
-  const gate = backendReasonCodes("ctem_scope_gate.py");
-  const caseLoop = backendReasonCodes("ctem_case_loop.py");
-  const acceptance = backendReasonCodes("ctem_accepted_device.py");
+  const gate = backendReasonCodes("ctem/scoping/scope_gate.py", "ctem/scoping/exposure_codes.py");
+  const caseLoop = backendReasonCodes("ctem/scoping/admission.py", "ctem/cases/case_open.py");
+  const acceptance = backendReasonCodes("ctem/risks/accepted_device.py");
 
   it("reads the codes of both writers", () => {
     expect(gate).toContain("in_scope");
@@ -42,7 +42,9 @@ describe("reason codes of the loop (#5183)", () => {
     expect(gate).toContain("finding_note");
     expect(gate).toContain("pir_desk_hunt");
     expect(gate).toContain("pir_desk_hits_no_case");
+    expect(gate).toContain("no_open_port");
     expect(caseLoop).toContain("joined_open_case");
+    expect(caseLoop).toContain("upgrade_asset_not_running_product");
     expect(acceptance).toContain("accepted_same_devices");
   });
 

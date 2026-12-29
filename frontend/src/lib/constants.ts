@@ -2567,7 +2567,7 @@ export const WORKSPACE_SHARE_PERMISSION_DESCRIPTIONS = {
 
 // ── CTEM Command Center ───────────────────────────────────────────────────────
 /** The five CTEM lifecycle stages, in canonical order. Mirrors STAGE_KEYS in
- *  backend/app/services/ctem_scoring.py. */
+ *  backend/app/services/ctem/core/scoring.py. */
 export const CTEM_STAGE_KEYS = [
   "scoping",
   "discovery",
@@ -2662,7 +2662,7 @@ export const CTEM_STAGE_CONFIG: Record<
   },
 };
 
-/** Posture / sub-score band display config. Mirrors BANDS in ctem_scoring.py.
+/** Posture / sub-score band display config. Mirrors BANDS in scoring.py.
  *  Every band is a level on the red to green scale, so none is drawn in the
  *  accent: the accent is the brand (purple in XTM One, blue in Copilot) and the
  *  colour of links, buttons and data bars, and a Good ring in it read as brand
@@ -2683,7 +2683,7 @@ export const CTEM_BAND_CONFIG: Record<
 };
 
 /** Human-readable CTEM score-band scale, shared by the stage-score tooltip and
- *  the Exposure Posture explanation dialog. Mirrors the BANDS in ctem_scoring.py
+ *  the Exposure Posture explanation dialog. Mirrors the BANDS in scoring.py
  *  (critical < 40, at_risk < 60, fair < 75, good < 90, strong >= 90). */
 export const CTEM_BAND_SCALE_TEXT =
   "0-100, higher is better: under 40 Critical, 40-59 At risk, 60-74 Fair, 75-89 Good, 90+ Strong.";

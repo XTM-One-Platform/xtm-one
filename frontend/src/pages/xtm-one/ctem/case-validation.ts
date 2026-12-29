@@ -2,7 +2,7 @@
 
 /**
  * The validation of a case in words (CTEM-12-UI): the validation references
- * the case holds (`ctem_case_loop.record_validation`: provider, result,
+ * the case holds (`validation_record.record_validation`: provider, result,
  * `run_order`) and gate A (`ctem.validation.non_readonly`, CTEM-34), read from
  * the case's own `gate` events. The platform never classifies an inject
  * (#1810): an old reference that carries `safe_mode` is stored as written and

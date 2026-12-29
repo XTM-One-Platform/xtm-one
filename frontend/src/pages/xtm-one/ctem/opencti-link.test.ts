@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 import { OPENCTI_VULNERABILITIES_PATH, ctemKpiOpenCtiHref, openCtiListHref, toOpenCtiUrlFilterGroup } from "./opencti-link.ts";
 
-/** The backend's `_F_EXPLOITABLE` (ctem_metrics_collector.py), GraphQL shape. */
+/** The backend's `_F_EXPLOITABLE` (metrics_collector.py), GraphQL shape. */
 const EXPLOITABLE = {
   mode: "or",
   filters: [

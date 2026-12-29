@@ -4,7 +4,7 @@
 import type { AcceptedRiskGroup, AcceptedRiskScope } from "@/hooks/api/useCtemAcceptedRisksApi";
 import { utcDayIn } from "./case-acceptance";
 
-/** The prefix of the page's keys in the URL; the notice before the end links with it (`ctem_accepted_risk_notice.py`). */
+/** The prefix of the page's keys in the URL; the notice before the end links with it (`accepted_risk_notice.py`). */
 export const RISKS_URL_KEY = "ar_";
 export const RISKS_SCOPE_PARAM = "ar_scope";
 export const RISKS_GROUP_PARAM = "ar_group";

@@ -3,7 +3,7 @@
 /**
  * Why a CTEM case has its owner (#2571): the info button next to the owner in the
  * case header. The backend answers the routing basis as data (`owner_basis`,
- * ctem_case_owner.owner_details) and this file words it in the reader's language,
+ * case_owner.owner_details) and this file words it in the reader's language,
  * never the sentence stored on the owner event. The other asset group owners who
  * contribute are listed by name. A fallback (instance default, CTEM decider, kept)
  * says where owners are set, so a wrong routing is diagnosable and fixable.

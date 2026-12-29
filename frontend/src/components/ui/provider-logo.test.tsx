@@ -12,7 +12,7 @@ import { ProviderLogo } from "./provider-logo";
 
 const PUBLIC = resolve(process.cwd(), "public");
 const BACKEND = resolve(process.cwd(), "../backend/app");
-const SIGNAL_SOURCES = resolve(BACKEND, "services/ctem_signal_sources.py");
+const SIGNAL_SOURCES = resolve(BACKEND, "services/ctem/signals/signal_sources.py");
 const PROVIDERS = resolve(BACKEND, "integrations/providers");
 
 /** The file a `PROVIDER_LOGOS` entry points at, under `public/`. */

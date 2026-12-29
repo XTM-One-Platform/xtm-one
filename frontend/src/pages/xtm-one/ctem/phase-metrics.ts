@@ -3,7 +3,7 @@
 /**
  * The two metric widgets of each CTEM phase page (#4492, Sam, 9 Dec 2026):
  * how well the phase runs, read from the facts the stage already computes
- * (`ctem_verticals.py`, one label per fact) and the products connected. No new
+ * (`verticals.py`, one label per fact) and the products connected. No new
  * computation: a widget names its facts by label, says which product feeds
  * them, and when a fact is missing or at zero, says what is missing and where
  * to fix it. Pure, so the page and its test read the same thing.
@@ -22,7 +22,7 @@ export interface PhaseMetricSpec {
   question: string;
   /** The product that feeds the facts: missing, the widget asks to connect it. */
   product: PhaseProduct;
-  /** The fact labels, in order (`ctem_verticals.py`). */
+  /** The fact labels, in order (`verticals.py`). */
   facts: string[];
   /** The fact whose gap is the action of the widget; its value is the count still to do. */
   gap?: {

@@ -3,7 +3,7 @@
 /**
  * Pure helpers of the post-quantum compliance card (#3975): the status badge
  * of a requirement and the deadline line under its date. The view itself is
- * computed by the backend (services/ctem_pqc_compliance.py); nothing here
+ * computed by the backend (services/ctem/surface/pqc_compliance.py); nothing here
  * recomputes a status.
  */
 import type { PqcComplianceRequirement, PqcComplianceStatus } from "@/hooks/api/useCtemCasesApi";
@@ -19,7 +19,7 @@ export const PQC_STATUS_LABELS = {
   no_data: "Not read yet",
 } as const satisfies Record<PqcComplianceStatus, string>;
 
-/** The statuses, the most urgent first: the server's own order (ctem_pqc_compliance.STATUSES). */
+/** The statuses, the most urgent first: the server's own order (pqc_compliance.STATUSES). */
 export const PQC_STATUS_ORDER: readonly PqcComplianceStatus[] = ["overdue", "at_risk", "migrating", "ready", "no_data"];
 
 /** The badge variant of each status. */
@@ -42,7 +42,7 @@ export function pqcNothingRead(requirements: PqcComplianceRequirement[]): boolea
 }
 
 /**
- * The short name of each requirement of the catalog (ctem_pqc_compliance.REQUIREMENTS), by its key:
+ * The short name of each requirement of the catalog (pqc_compliance.REQUIREMENTS), by its key:
  * what a `deadline_risk` case event names, never its raw key. @i18n-keys
  */
 export const PQC_REQUIREMENT_LABELS = {
@@ -73,7 +73,7 @@ export interface PqcDeadlineRisk {
 
 /**
  * The risk a `deadline_risk` event carries (#3975): `to` is `<requirement key>:<status>`
- * (ctem_pqc_compliance.risk_marker), the reason ends with `<N> endpoint(s) still owe it`
+ * (pqc_compliance.risk_marker), the reason ends with `<N> endpoint(s) still owe it`
  * (risk_reason). Null for another kind, an unknown requirement or status.
  */
 export function pqcDeadlineRiskOf(event: { kind: string | null; to?: string | null; reason?: string | null }): PqcDeadlineRisk | null {

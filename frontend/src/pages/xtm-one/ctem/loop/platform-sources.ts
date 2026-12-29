@@ -14,7 +14,7 @@ import type {
 } from "@/hooks/api/useCtemSignalsApi";
 import { FIELD_LABELS } from "@/lib/organization-profile";
 
-/** The `provider:kind` sources XTM One provisions on enable (`ctem_platform_sources.PROVISIONED`). */
+/** The `provider:kind` sources XTM One provisions on enable (`platform_sources.PROVISIONED`). */
 const PROVISIONED_SOURCES: ReadonlySet<string> = new Set(["openaev:listener", "opencti:listener", "opencti:pir_playbook"]);
 
 /** Whether a source of a path is switched on, with a run-as, as a platform source. */
@@ -54,7 +54,7 @@ export const PLATFORM_SOURCE_REASON = {
 
 /**
  * What fixes each reason, in the reader's language (UX round 1 on #2653, B2): mirrors the backend's
- * `ctem_platform_sources.FIX_ACTIONS`, whose English `fix` the page never renders. @i18n-keys
+ * `platform_sources.FIX_ACTIONS`, whose English `fix` the page never renders. @i18n-keys
  */
 export const PLATFORM_SOURCE_FIX = {
   no_run_as: "Turn the source on again and pick the user it provisions as.",

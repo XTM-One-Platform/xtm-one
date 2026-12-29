@@ -25,7 +25,7 @@ type Translate = ReturnType<typeof useFormatter>["t_i18n"];
 /** Why an answer is held: signals joined the case, its version moved, or its words ask for another scope. */
 export type HeldAnswerReason = "stale_evidence" | "stale_target" | "rescope_requested";
 
-/** The held answer of a decision, as the inbox and the answer link serve it (`ctem_decision_retarget.held_answer`). */
+/** The held answer of a decision, as the inbox and the answer link serve it (`decision_retarget.held_answer`). */
 export interface HeldAnswer {
   reason: HeldAnswerReason;
   label: string | null;

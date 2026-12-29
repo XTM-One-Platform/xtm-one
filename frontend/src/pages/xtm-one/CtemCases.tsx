@@ -88,7 +88,7 @@ import {
 } from "./ctem/cases-shared";
 import { CTEM_STAGE_CONFIG, CTEM_STAGE_KEYS } from "@/lib/constants";
 
-/** The "Opened by" filter values (#1723), as `ctem_case_delete.origin` answers them. */
+/** The "Opened by" filter values (#1723), as `case_delete.origin` answers them. */
 const CASE_OPENED_BY = ["signal", "split", "legacy"] as const satisfies readonly CtemCaseOpenedBy[];
 /** Filter option labels. @i18n-keys */
 const CASE_OPENED_BY_LABEL = {

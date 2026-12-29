@@ -16,7 +16,7 @@ import { PolicyFunnel } from "./PolicyFunnel";
 const t = (id: string, values?: Record<string, string | number>) =>
   id.replace(/\{(\w+)\}/g, (_, k: string) => String(values?.[k] ?? `{${k}}`));
 
-const GATE = resolve(process.cwd(), "../backend/app/services/ctem_scope_gate.py");
+const GATE = resolve(process.cwd(), "../backend/app/services/ctem/scoping/scope_gate.py");
 
 describe("OpenAEV finding class in words (#4557 UX r1)", () => {
   it("labels every rule the scope gate appends to policy_checks", () => {

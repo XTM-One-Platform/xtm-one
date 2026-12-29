@@ -5,8 +5,8 @@
  * center hero opens, now with both readings.
  *
  * One row per CTEM stage: its weight for the vertical, its measured score
- * (quantitative, `ctem_scoring.score_stage`) and its score in your context
- * (qualitative, `ctem_context_scoring.qualitative_stage_score`), each in its
+ * (quantitative, `scoring.score_stage`) and its score in your context
+ * (qualitative, `context_scoring.qualitative_stage_score`), each in its
  * band colour. Two totals: the measured posture (`compute_posture`) and the
  * posture in your context (`with_context_scores`), each the weighted average
  * of its column renormalised over the stages that have a score in it. Every
