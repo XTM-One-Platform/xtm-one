@@ -312,8 +312,15 @@ async def link_signal(
     row, no new "A signal joined the case" row; the signal is still linked to the case. #6580: a finding
     known by its GHSA id alone folds on its advisory identity.
     """
-    member = None if created else await advisory_members.open_member_like(db, signal, case.id)
-    if member is not None:
+    # #7277: the signal joins again the case where a rollback closed its member: the same row opens again.
+    own = await advisory_members.member_of(db, signal) if signal.case_id == case.id else None
+    member = None if created or own is not None else await advisory_members.open_member_like(db, signal, case.id)
+    if own is not None:
+        own.open = True
+        reason = "seen again after the rollback, confirmed by the scope gate"
+        issue = f"{SIGNAL_SOURCE}:{own.external_id}"
+        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "issue_reopened", now, issue=issue, reason=reason))
+    elif member is not None:
         advisory_members.fold_into_member(member, signal, now=now)
     else:
         db.add(CtemCaseIssue(case_id=case.id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=True))

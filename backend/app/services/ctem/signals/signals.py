@@ -1195,9 +1195,44 @@ async def _note_changed_evidence(
         row, "joined_case", {"case_id": str(case_row.id), "case_state": case_row.state, "back_to_gate": closed}
     )
     if closed:
-        row.state = "new"
-        row.case_id = None
+        _leave_closed_case(row)
     return closed
+
+
+def _leave_closed_case(row: Any) -> None:
+    """*row* goes back to the gate with no case; the closed case keeps its history and its member row."""
+    row.state = "new"
+    row.case_id = None
+
+
+#: #7277: the reason of the ``signal`` event a closed case gets when a pass sees its rolled-back signal again.
+ROLLED_BACK_SEEN_REASON = "signal seen again after the rollback closed this case: it goes back to the scope gate"
+
+
+async def rolled_back_to_gate(db: AsyncSession, row: Any, *, at: datetime) -> None:
+    """#7277: a signal a rollback discarded, seen again, is judged like a new one.
+
+    It leaves its case when that case is closed. On a case another member keeps open it stays named there: the
+    gate's decision comes first, and a confirmed signal then joins it again (``case_open.open_from_signal``).
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+
+    case_row = await db.get(CtemCase, row.case_id) if row.case_id is not None else None
+    if case_row is None or case_row.state in OPEN_STATES:
+        row.state = "new"
+        return
+    db.add(
+        CtemCaseEvent(
+            case_id=case_row.id,
+            actor=SYSTEM_ACTOR,
+            kind="signal",
+            at=at,
+            issue=f"signal:{row.id}",
+            to_value=case_link.SIGNAL_HELD_CLOSED,
+            reason=ROLLED_BACK_SEEN_REASON,
+        )
+    )
+    _leave_closed_case(row)
 
 
 #: A whole CVE id: 4 to 19 digits after the year, as the CVE record format bounds it.

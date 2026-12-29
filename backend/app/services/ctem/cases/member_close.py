@@ -28,7 +28,7 @@ from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
-from app.services.ctem.scoping import case_history, control_signals, pending_events
+from app.services.ctem.scoping import advisory_members, case_history, control_signals, pending_events
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -87,7 +87,7 @@ async def close_signal_members(
             continue
         # The case lock first: two folded signals closing at once must each see the other's mark.
         await ctem_open_cases.locked_case(db, case_id)
-        member = await issue_fold.member_of(db, signal)
+        member = await advisory_members.member_of(db, signal)
         if member is None or not member.open:
             continue
         waiting = await issue_fold.open_at_source(db, member)

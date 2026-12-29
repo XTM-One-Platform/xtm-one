@@ -73,6 +73,7 @@ from app.services.ctem.scoping import (
 )
 from app.services.ctem.signals import case_link, signal_sources
 from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals.rollback import ROLLBACK_EVIDENCE, ROLLBACK_REASON_CODE, seen_since_rollback
 from app.services.ctem.signals.signal_sources import SURFACE_READERS
 from app.services.ctem.surface import crypto_store as ctem_crypto_store
 from app.services.ctem.surface import pqc_readiness
@@ -1063,7 +1064,8 @@ async def _record_findings(
     """Record each finding as an outside-lens signal and hold its key on the host row; the case
     events to publish after the commit. *counts* gains ``recorded``, ``excluded`` and one count per path.
 
-    *hold* (#3950, the per-pass cap): a new signal is put on the watchlist with the reason code
+    *hold* (#3950, the per-pass cap): a new signal, or one seen again since a rollback discarded it (#7277), is put
+    on the watchlist with the reason code
     :data:`CAP_HELD_REASON_CODE`, no gate run and no case opened, counted under ``pass_cap_held`` and
     ``pass_cap_held_by_path``; :func:`release_pass_held` sends them to the gate."""
     pending = pending_events.PendingEvents()
@@ -1101,7 +1103,7 @@ async def _record_findings(
             now=at,
         )
         if hold:
-            if created:
+            if created or seen_since_rollback(signal):
                 signal.state = "watchlist"
                 signal.decision = {
                     "outcome": "watchlist",
@@ -1843,10 +1845,6 @@ async def repair_partial_read_new_hosts(
 
 #: The paths a provider-added pass floods: drift and new exposure (never the post-quantum readiness group).
 ROLLBACK_PATHS: tuple[str, ...] = ("surface_drift", "new_exposure")
-#: The reason code a rollback writes on each signal it discards and each case it closes.
-ROLLBACK_REASON_CODE = "provider_added_pass"
-#: The evidence written on the case members and the cases a rollback closes.
-ROLLBACK_EVIDENCE = "attack-surface provider added"
 #: Most signals one rollback reads.
 ROLLBACK_BATCH = 5000
 
@@ -1911,7 +1909,8 @@ async def rollback_provider_added_pass(
     open evidence requests answered; its signals end ``discarded`` with their ``case_id`` kept,
     and only the signals of a case another member keeps open stay ``case_opened`` (#4204).
     The hosts and ports stay in the baseline, their keys held,
-    so the next pass does not raise them again. The caller commits and publishes ``pending``;
+    so the next pass does not raise them again; a later pass that finds one of them new again
+    sends its signal back to the gate (#7277). The caller commits and publishes ``pending``;
     *dry_run* answers what it would do and writes nothing.
     """
     from app.models.ctem_case import OPEN_STATES, CtemCaseIssue

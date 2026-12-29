@@ -19,7 +19,7 @@ from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, close_reasons
-from app.services.ctem.scoping import acceptance_restore, case_history, pending_events
+from app.services.ctem.scoping import acceptance_restore, advisory_members, case_history, pending_events
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -105,7 +105,7 @@ async def reopen_signal_members(
             continue
         issue_fold.mark_source_state(signal, closed_at=None)
         # #6580: a signal folded into a member reopens that member.
-        member = await issue_fold.member_of(db, signal)
+        member = await advisory_members.member_of(db, signal)
         if member is None or member.open:
             continue
         case = await ctem_open_cases.locked_case(db, case_id)

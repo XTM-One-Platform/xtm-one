@@ -182,3 +182,49 @@ def fold_into_member(member: CtemSignal, signal: CtemSignal, *, now: datetime) -
     member.updated_at = now
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     signal.decision = {**decision, FOLDED_INTO: f"{close_reasons.SIGNAL_SOURCE}:{member.id}"}
+
+
+async def _row_of(db: AsyncSession, case_id: uuid.UUID, external_id: str) -> CtemCaseIssue | None:
+    return (
+        await db.execute(
+            select(CtemCaseIssue).where(
+                CtemCaseIssue.case_id == case_id,
+                CtemCaseIssue.source == close_reasons.SIGNAL_SOURCE,
+                CtemCaseIssue.external_id == external_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def member_of(db: AsyncSession, signal: CtemSignal) -> CtemCaseIssue | None:
+    """The issue row that stands for *signal* on its case: its own, else the one it folded into (#6580).
+
+    A signal release 1.261228.1 folded names no member: it is found by its CVE identity.
+    """
+    case_id = signal.case_id
+    if case_id is None:
+        return None
+    row = await _row_of(db, case_id, str(signal.id))
+    if row is not None:
+        return row
+    ref = str((signal.decision or {}).get(FOLDED_INTO) or "") if isinstance(signal.decision, dict) else ""
+    if ref.startswith(f"{close_reasons.SIGNAL_SOURCE}:"):
+        row = await _row_of(db, case_id, ref.partition(":")[2])
+        if row is not None:
+            return row
+    identity = member_identity(signal)
+    if identity is None:
+        return None
+    found = await db.execute(
+        select(CtemCaseIssue, CtemSignal)
+        .join(CtemSignal, member_join(case_id, open_only=False))
+        .where(func.lower(CtemSignal.source_provider) == identity[0])
+        .order_by(CtemSignal.first_seen_at, CtemSignal.id)
+        .limit(MEMBER_SCAN_LIMIT)
+    )
+    rows = [(issue, other) for issue, other in found.all() if identities_match(member_identity(other), identity)]
+    if not rows:
+        return None
+    devices = await devices_of(db, signal.organization_id, [signal, *(other for _issue, other in rows)])
+    own = member_identity(signal, devices)
+    return next((issue for issue, other in rows if member_identity(other, devices) == own), None)

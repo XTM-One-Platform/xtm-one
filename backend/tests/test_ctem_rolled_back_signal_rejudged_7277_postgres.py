@@ -22,13 +22,14 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_case_loop as loop
-from app.services import ctem_case_opening, ctem_case_owner
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_store as store
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.cases import case_open, case_opening
+from app.services.ctem.cases import case_owner as ctem_case_owner
+from app.services.ctem.scoping import opening_pause, parked_recheck, pending_events
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals.rollback import ROLLBACK_REASON_CODE
+from app.services.ctem.surface import attack_surface as surface
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -95,7 +96,7 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(store, "_scenarios_for", scenarios)
     monkeypatch.setattr(store, "default_scenario_reader", nothing)
     monkeypatch.setattr(store, "_drop_inventory_held", nothing)
-    monkeypatch.setattr(ctem_case_opening, "is_on", is_on)
+    monkeypatch.setattr(opening_pause, "is_on", is_on)
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", no_owner)
     return world
 
@@ -222,7 +223,7 @@ async def test_a_signal_confirmed_while_case_opening_is_paused_waits_for_the_swe
         _world["on"] = False
         row = await _seen_again(session, org)
         assert (row.state, row.case_id) == ("confirmed", case_id)
-        assert await ctem_case_opening.waiting_count(session) == 1
+        assert await case_opening.waiting_count(session) == 1
         if closes:
             case = (await _cases(session))[case_id]
             case.state, case.resolution_kind = "resolved", "fixed"
@@ -230,15 +231,15 @@ async def test_a_signal_confirmed_while_case_opening_is_paused_waits_for_the_swe
 
         _world["on"] = True
         counts = {"opened": 0, "joined": 0, "skipped": 0}
-        events = loop.PendingEvents()
-        await loop.open_waiting(session, vertical="cyber", events=events, now=SEEN_AGAIN, counts=counts)
+        events = pending_events.PendingEvents()
+        await case_open.open_waiting(session, vertical="cyber", events=events, now=SEEN_AGAIN, counts=counts)
         await session.commit()
         session.expire_all()
         row = await _signal(session)
         assert counts == {"opened": int(closes), "joined": int(not closes), "skipped": 0}
         assert row.state == "case_opened" and (row.case_id != case_id) is closes
         assert (await _members(session, case_id))[f"signal:{row.id}"] is not closes
-        assert await ctem_case_opening.waiting_count(session) == 0
+        assert await case_opening.waiting_count(session) == 0
 
 
 async def test_only_a_new_sighting_decides_it_again() -> None:
@@ -249,7 +250,7 @@ async def test_only_a_new_sighting_decides_it_again() -> None:
         session.add(OrganizationProfileRecord(organization_id=org, revision=1, profile={}, source="api"))
         await session.commit()
         assert await store.recheck_held(session, organization_id=org, since=datetime.now(UTC)) == {}
-        assert await store.recheck_parked(session) == {}
+        assert await parked_recheck.recheck_parked(session) == {}
         row = await _signal(session)
         assert (row.state, row.case_id, _code(row)) == ("discarded", case_id, ROLLBACK_REASON_CODE)
         assert set(await _cases(session)) == {case_id}
@@ -288,7 +289,7 @@ async def test_the_cap_of_a_pass_holds_the_rolled_back_signals_too(monkeypatch: 
 
         released = await surface.release_pass_held(session, org, dry_run=False, now=SEEN_AGAIN)
         await store.evaluate_one(session, rows[HOST], evaluator_id=None, now=SEEN_AGAIN)
-        opened = await loop.open_from_signal(session, rows[HOST], now=SEEN_AGAIN)
+        opened = await case_open.open_from_signal(session, rows[HOST], now=SEEN_AGAIN)
         assert released["signals"] == 1 and opened is not None and opened.id != case_id
 
 
@@ -300,6 +301,6 @@ async def test_a_signal_already_seen_again_before_the_fix_is_settled_by_a_rechec
         await session.commit()
         await store.triage(session, [row], action="recheck", actor="Ann", evaluator_id=None, now=SEEN_AGAIN)
         assert (row.state, row.case_id) == ("confirmed", case_id)
-        opened = await loop.open_from_signal(session, row, now=SEEN_AGAIN)
+        opened = await case_open.open_from_signal(session, row, now=SEEN_AGAIN)
         assert opened is not None and opened.id != case_id and row.case_id == opened.id
         assert (await _cases(session))[case_id].state == "resolved"

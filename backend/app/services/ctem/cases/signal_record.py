@@ -20,6 +20,7 @@ from app.services.ctem.signals import member_devices as ctem_member_devices
 from app.services.ctem.signals import open_devices as ctem_open_devices
 from app.services.ctem.signals import signal_refused as ctem_signal_refused
 from app.services.ctem.signals import signals as ctem_signals
+from app.services.ctem.signals.rollback import seen_since_rollback
 
 
 async def record_signal(
@@ -61,6 +62,9 @@ async def record_signal(
     #6728: a sighting of a member of a closed case that names a device the case did not hold is recorded as a
     signal of its own, which is the row answered (:mod:`app.services.ctem.signals.member_devices`). #6739: so is one of a
     member of an open case, unless the source sent its whole list (:mod:`app.services.ctem.signals.open_devices`).
+
+    #7277: a sighting of a signal the rollback of a provider-added pass discarded sends it back to the gate
+    (:func:`~app.services.ctem.signals.signals.rolled_back_to_gate`).
     """
     if recorded_via not in INTAKES:
         raise ctem_signals.SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
@@ -230,14 +234,17 @@ async def record_signal(
     # Transient too, reset: one session may answer the same row twice (a bulk record).
     setattr(stored, "joined_case", None)  # noqa: B010
     back_to_gate = False
+    rolled_back = seen != 1 and seen_since_rollback(stored)
     if seen != 1 and stored.case_id is not None:
         # #6703: the closed case keeps the devices its decision covered, not those this sighting names.
-        await decision_devices.note_covered(db, stored, before, at=at, leaves=claim is not None)
+        await decision_devices.note_covered(db, stored, before, at=at, leaves=claim is not None or rolled_back)
     if claim is not None and seen != 1 and stored.case_id is not None:
         earlier, fresh = claim
         back_to_gate = await ctem_signals._note_changed_evidence(
             db, stored, earlier=earlier, fresh=fresh, actor=recorder, at=at
         )
+    if rolled_back:
+        await ctem_signals.rolled_back_to_gate(db, stored, at=at)
     # #4282: transient, read by evaluate_after_record; never a column.
     setattr(stored, "gate_fields_changed", (changed or back_to_gate) and seen != 1)  # noqa: B010
     return stored, seen == 1

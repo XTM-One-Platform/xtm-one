@@ -23,7 +23,7 @@ name are two. An id the inventory does not hold is compared as it is: two issues
   version, repository, file **and** source entry (:data:`~app.services.ctem.scoping.advisory_members.SOURCE_ENTRY_EVIDENCE`: the source's own id of the
   scanned repository or branch). An entry that differs or is not known folds nothing: two branches of one
   repository are two findings.
-- **At a source close** (:func:`mark_source_state`, :func:`member_of`, :func:`open_at_source`, #6580): a
+- **At a source close** (:func:`mark_source_state`, :func:`~app.services.ctem.scoping.advisory_members.member_of`, :func:`open_at_source`, #6580): a
   member closes only once it and every signal folded into it closed at source.
 """
 
@@ -62,62 +62,6 @@ async def case_ended_unfixed(db: AsyncSession, case_id: uuid.UUID) -> str:
     found = await db.execute(select(ended).where(CtemSignal.case_id == case_id, ended.is_not(None)))
     states = set(found.scalars())
     return next((state for state in ("ignored", "deleted") if state in states), "")
-
-
-async def _row_of(db: AsyncSession, case_id: uuid.UUID, external_id: str) -> CtemCaseIssue | None:
-    return (
-        await db.execute(
-            select(CtemCaseIssue).where(
-                CtemCaseIssue.case_id == case_id,
-                CtemCaseIssue.source == close_reasons.SIGNAL_SOURCE,
-                CtemCaseIssue.external_id == external_id,
-            )
-        )
-    ).scalar_one_or_none()
-
-
-async def member_of(db: AsyncSession, signal: CtemSignal) -> CtemCaseIssue | None:
-    """The issue row that stands for *signal* on its case: its own, else the one it folded into (#6580).
-
-    A signal release 1.261228.1 folded names no member: it is found by its CVE identity.
-    """
-    case_id = signal.case_id
-    if case_id is None:
-        return None
-    row = await _row_of(db, case_id, str(signal.id))
-    if row is not None:
-        return row
-    ref = (
-        str((signal.decision or {}).get(advisory_members.FOLDED_INTO) or "")
-        if isinstance(signal.decision, dict)
-        else ""
-    )
-    if ref.startswith(f"{close_reasons.SIGNAL_SOURCE}:"):
-        row = await _row_of(db, case_id, ref.partition(":")[2])
-        if row is not None:
-            return row
-    identity = advisory_members.member_identity(signal)
-    if identity is None:
-        return None
-    found = await db.execute(
-        select(CtemCaseIssue, CtemSignal)
-        .join(CtemSignal, advisory_members.member_join(case_id, open_only=False))
-        .where(func.lower(CtemSignal.source_provider) == identity[0])
-        .order_by(CtemSignal.first_seen_at, CtemSignal.id)
-        .limit(advisory_members.MEMBER_SCAN_LIMIT)
-    )
-    rows = [
-        (issue, other)
-        for issue, other in found.all()
-        if advisory_members.identities_match(advisory_members.member_identity(other), identity)
-    ]
-    if not rows:
-        return None
-    devices = await advisory_members.devices_of(
-        db, signal.organization_id, [signal, *(other for _issue, other in rows)]
-    )
-    own = advisory_members.member_identity(signal, devices)
-    return next((issue for issue, other in rows if advisory_members.member_identity(other, devices) == own), None)
 
 
 async def open_at_source(db: AsyncSession, member: CtemCaseIssue) -> int:
@@ -187,6 +131,5 @@ async def _ended_findings(db: AsyncSession, signals: list[CtemSignal]) -> int:
 __all__ = [
     "CLOSED_AT_SOURCE",
     "mark_source_state",
-    "member_of",
     "open_at_source",
 ]

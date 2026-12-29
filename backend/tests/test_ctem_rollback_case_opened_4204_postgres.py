@@ -24,6 +24,7 @@ from app.models.ctem_signal import CtemSignal
 from app.models.ctem_surface_pass import CtemSurfacePass
 from app.models.organization import Organization
 from app.services.ctem.scoping import surface_source
+from app.services.ctem.signals.rollback import ROLLBACK_REASON_CODE
 from app.services.ctem.surface import attack_surface as surface
 from tests.scratch_database import ALL_TABLES, scratch_database
 

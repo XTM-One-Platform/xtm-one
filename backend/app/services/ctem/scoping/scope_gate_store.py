@@ -90,6 +90,7 @@ from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping.same_finding import FindingMarks
 from app.services.ctem.signals import gate_clock, signals
+from app.services.ctem.signals.rollback import ROLLED_BACK_EVIDENCE, seen_since_rollback
 
 logger = logging.getLogger(__name__)
 
@@ -3138,8 +3139,10 @@ def no_open_port(row: CtemSignal) -> bool:
 
 
 def re_decided_on_sighting(row: CtemSignal) -> bool:
-    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238, #5777, #6698)."""
-    return row.state in RE_DECIDED_ON_SIGHTING or version_not_affected(row) or asset_not_seen(row) or no_open_port(row)
+    """Whether a new sighting of *row* decides it again (#1505, #2581, #5238, #5777, #6698, #7277)."""
+    if row.state in RE_DECIDED_ON_SIGHTING or seen_since_rollback(row):
+        return True
+    return version_not_affected(row) or asset_not_seen(row) or no_open_port(row)
 
 
 def _scores_unread(profile: Any, facts: gate.SignalFacts) -> bool:
@@ -5054,8 +5057,6 @@ def _adaptive_batch(size: int, previous: LookupRetryProgress | None) -> int:
 
 #: The watchlist reasons an inventory link or a software change can lift (#1591 S3).
 HELD_BY_SCOPE: tuple[str, ...] = ("primary_asset_below_policy", "criticality_unknown", "below_scope_threshold")
-#: #6360: the evidence key a rollback writes on each signal it retracts (``attack_surface.rollback_provider_added_pass``).
-ROLLED_BACK_EVIDENCE = "rolled_back"
 
 
 def not_rolled_back() -> Any:

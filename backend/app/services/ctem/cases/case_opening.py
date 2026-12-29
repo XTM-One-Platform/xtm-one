@@ -46,6 +46,7 @@ from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services.ctem.cases import case_open, case_publish, opening_budget
 from app.services.ctem.scoping import opening_pause, pending_events
+from app.services.ctem.signals.rollback import waits_for_case
 
 logger = logging.getLogger(__name__)
 
@@ -106,12 +107,8 @@ async def may_open_waiting(db: AsyncSession, vertical: str) -> bool:
 
 
 async def waiting_count(db: AsyncSession) -> int:
-    """The confirmed signals that wait for their case (``case_id`` null)."""
-    value = await db.scalar(
-        select(func.count())
-        .select_from(CtemSignal)
-        .where(CtemSignal.state == "confirmed", CtemSignal.case_id.is_(None))
-    )
+    """The confirmed signals that wait for their case."""
+    value = await db.scalar(select(func.count()).select_from(CtemSignal).where(waits_for_case()))
     return int(value or 0)
 
 

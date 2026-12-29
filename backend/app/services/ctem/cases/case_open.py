@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import REMEDIATION_KINDS, CtemCase
+from app.models.ctem_case import OPEN_STATES, REMEDIATION_KINDS, CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import case_versions, fixed_version, product_keys, signal_assets
 from app.services.ctem.cases import (
@@ -61,6 +61,7 @@ from app.services.ctem.scoping import (
 )
 from app.services.ctem.scoping import join_keys as ctem_join_keys
 from app.services.ctem.scoping import open_cases as ctem_open_cases
+from app.services.ctem.signals.rollback import member_closed_by_rollback, waits_for_case
 
 logger = logging.getLogger(__name__)
 
@@ -263,10 +264,17 @@ async def open_from_signal(
     the signal stays confirmed with ``case_id`` null. The switch is read here, fresh, whatever the
     caller checked before (#2536): the single choke point no automatic path can pass.
 
+    A signal that already names a case opens none, unless a rollback closed its member there (#7277): it joins that
+    case again while another member keeps it open, and leaves it for a new one once it is closed.
+
     The caller commits, then calls :func:`publish_pending` with *events*.
     """
     decision = signal.decision or {}
-    if signal.state != "confirmed" or decision.get("outcome") != "case" or signal.case_id is not None:
+    if signal.state != "confirmed" or decision.get("outcome") != "case":
+        return None
+    if signal.case_id is not None and not await db.scalar(
+        select(member_closed_by_rollback()).where(CtemSignal.id == signal.id)
+    ):
         return None
     if not await opening_pause.is_on(db, vertical):
         return None
@@ -300,7 +308,10 @@ async def open_from_signal(
 
     if await accepted_sightings.hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
         return None
-    while True:
+    case = await ctem_open_cases.locked_case(db, signal.case_id) if signal.case_id is not None else None
+    if case is not None and case.state not in OPEN_STATES:
+        signal.case_id = case = None
+    while case is None or case.id != signal.case_id:
         case = await ctem_open_cases.open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
         if case is not None and await case_join.upgrade_join_refused(db, signal, case):
             # #6328: an upgrade case is joined only by a signal whose assets run its product.
@@ -574,7 +585,7 @@ async def open_waiting(
         (
             await db.execute(
                 select(CtemSignal)
-                .where(CtemSignal.state == "confirmed", CtemSignal.case_id.is_(None))
+                .where(waits_for_case())
                 .order_by(CtemSignal.last_seen_at.asc())
                 .limit(sweep_pace.SWEEP_BATCH)
             )
