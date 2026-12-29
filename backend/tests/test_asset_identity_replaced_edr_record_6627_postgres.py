@@ -32,6 +32,7 @@ from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_sensor_coverage as coverage
 from app.services import exposure_finding_assets as links
 from app.services import exposure_findings as ef
+from app.services.ctem.assets import live_devices
 from app.services.inventory import asset_owners as owners
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
@@ -280,12 +281,12 @@ async def test_a_replaced_record_raises_no_stale_asset_and_no_blind_spot() -> No
         for row in page:
             row.sync_id = ""
         since = NOW - timedelta(days=14)
-        live = await staleness.live_devices(session, org, page, since=since)
+        live = await live_devices.live_devices(session, org, page, since=since)
         found, counts = staleness.findings(page, [], now=NOW, stale_days=14, live=live)
         assert found == [] and counts["superseded_by_live_record"] == 3
         # The live record stopped too: it is the only one that is stale.
         late = NOW + timedelta(days=60)
-        live = await staleness.live_devices(session, org, page, since=late - timedelta(days=14))
+        live = await live_devices.live_devices(session, org, page, since=late - timedelta(days=14))
         stale, _counts = staleness.findings(page, [], now=late, stale_days=14, live=live)
         assert {r.external_id for r, _d, _e in stale} == {"d-3", "i-1", "a-1", "q-1", "q-2"}
         devices = await coverage._read_devices(session, org, None, 50)

@@ -45,9 +45,10 @@ from app.models.relay import RelayGroup
 from app.models.template_container import TemplateContainer
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services import ctem_metrics_collector, kb_source_drata, kb_sync, kb_sync_scheduler
+from app.services import kb_source_drata, kb_sync, kb_sync_scheduler
 from app.services import trigger_integration_access as access
 from app.services.builtin_tools.agent_builder import build_agent_builder_tool
+from app.services.ctem.core import product_credentials
 from app.tools.base import ToolCall
 
 pytestmark = pytest.mark.integration
@@ -391,10 +392,10 @@ async def test_ctem_reads_a_restricted_platform_only_for_its_grantees(session, m
         minted.append(integration_id)
         return "https://opencti.example||jwt"
 
-    monkeypatch.setattr(ctem_metrics_collector, "_get_token", _token)
-    monkeypatch.setattr(ctem_metrics_collector, "release_db_connection_before_loop", AsyncMock())
+    monkeypatch.setattr(product_credentials, "_get_token", _token)
+    monkeypatch.setattr(product_credentials, "release_db_connection_before_loop", AsyncMock())
 
-    creds = await ctem_metrics_collector._user_creds(session, str(_ACTORS[actor]), "opencti")
+    creds = await product_credentials.user_creds(session, str(_ACTORS[actor]), "opencti")
 
     assert (creds is not None) is resolves
     assert minted == ([str(row.id)] if resolves else [])

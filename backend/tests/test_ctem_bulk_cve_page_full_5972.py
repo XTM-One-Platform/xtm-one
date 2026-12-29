@@ -74,9 +74,9 @@ def opencti(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     async def _creds(*_a: Any, **_kw: Any) -> tuple[str, dict[str, str]]:
         return "https://octi", {}
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", _opencti(calls))
     monkeypatch.setattr("app.integrations.providers.opencti.capabilities.attach_probe", lambda h, _u: h)
     return calls

@@ -283,13 +283,13 @@ def test_the_sources_that_pause_on_a_lost_token_still_do(source: str) -> None:
 
 
 async def test_openaev_and_opencti_without_a_connection_pause_the_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
     from app.services.inventory import platform_import
 
     async def none(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", none)
+    monkeypatch.setattr(product_credentials, "user_creds", none)
     for source, section in (("openaev", "assets"), ("opencti", "pirs")):
         read = await platform_import.read_source(
             cast("AsyncSession", None), user_id=uuid.uuid4(), section=section, source=source, filters={}

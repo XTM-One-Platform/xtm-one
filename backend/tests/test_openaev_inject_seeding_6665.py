@@ -237,9 +237,9 @@ async def test_an_unreadable_inject_list_adds_nothing_to_the_results() -> None:
 
 async def test_a_gap_reads_which_controls_nothing_can_score(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
-    from app.services import ctem_metrics_collector as collector
     from app.services import ctem_validation_healthcheck as healthcheck
     from app.services import ctem_validation_window as window
+    from app.services.ctem.core import product_credentials
 
     class _Session:
         async def __aenter__(self) -> None:
@@ -264,7 +264,7 @@ async def test_a_gap_reads_which_controls_nothing_can_score(monkeypatch: pytest.
         return _Full(_step("Scan", *NUCLEI_CVE_CONTRACT)), None
 
     monkeypatch.setattr(database, "async_session", _Session)
-    monkeypatch.setattr(collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(healthcheck, "_scope_like_the_tools", _scoped)
     monkeypatch.setattr(_common, "_api", api)
     assert await window.control_measurability("u-1", "i-1") == (set(), set())  # off in the unit suite

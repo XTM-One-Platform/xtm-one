@@ -22,10 +22,11 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSource
 from app.models.user import User
-from app.services import ctem_case_loop, ctem_cases_source
+from app.services import ctem_case_loop
 from app.services import ctem_case_title_count as title_count
 from app.services import ctem_cases_store as store
 from app.services.builtin_tools import build_ctem_case_tools
+from app.services.ctem.assets import identifier_index
 from app.services.ctem_case_devices import case_devices
 from app.services.ctem_patch_case_title import set_case_title
 from app.services.inventory import asset_store
@@ -130,7 +131,7 @@ async def test_two_names_that_become_one_asset_lower_the_count_with_no_new_signa
             source = (await session.execute(select(OrganizationAssetSource))).scalar_one()
             source.identifiers = {"hostname": ["srv-1.corp.example", "the-old-name"]}
             await session.commit()
-        ctem_cases_source._identifier_memo.clear()
+        identifier_index._identifier_memo.clear()
         assert await _sweep(world) == 1
         assert await _title(world) == f"{FLAWS} on 1 device"
 
@@ -220,11 +221,11 @@ async def test_an_unreadable_inventory_writes_nothing_and_refuses_nothing(monkey
 
         with monkeypatch.context() as patched:
             patched.setattr(asset_store, "identifier_index", unreadable)
-            ctem_cases_source._identifier_memo.clear()
+            identifier_index._identifier_memo.clear()
             assert await _sweep(world) == 0
             assert await _recounts(world) == []
             assert '"updated"' in await _update(world, "Check X on 19 Windows laptops")
-        ctem_cases_source._identifier_memo.clear()
+        identifier_index._identifier_memo.clear()
 
 
 async def test_a_coverage_title_an_agent_set_counts_the_open_devices() -> None:

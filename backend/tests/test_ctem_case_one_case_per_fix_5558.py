@@ -19,7 +19,7 @@ import pytest
 
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -245,7 +245,7 @@ async def test_the_sweep_rekeys_the_oldest_per_device_case_on_the_fix_and_keeps_
     assert len(merges) == 1
     call = merges[0]
     assert call["target_id"] == a.id and call["source_ids"] == [b.id]
-    assert call["actor"] == rules.SYSTEM_ACTOR and call["reason"] == loop.FIX_MERGE_REASON
+    assert call["actor"] == SYSTEM_ACTOR and call["reason"] == loop.FIX_MERGE_REASON
     assert loop.FIX_MERGE_REASON == "per-device patch case of the same fix (#5558)"
     fix = _fix()
     assert a.keys == [fix.key, "patch:asset/laptop-a"]

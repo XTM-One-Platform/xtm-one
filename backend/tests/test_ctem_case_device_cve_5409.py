@@ -18,7 +18,7 @@ import pytest
 
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -235,7 +235,7 @@ async def test_the_sweep_folds_a_pre_existing_per_device_case_keeping_the_earlie
     assert len(merges) == 1
     call = merges[0]
     assert call["target_id"] == cve_case.id and call["source_ids"] == [device.id]
-    assert call["actor"] == rules.SYSTEM_ACTOR and call["reason"] == loop.DEVICE_MERGE_REASON
+    assert call["actor"] == SYSTEM_ACTOR and call["reason"] == loop.DEVICE_MERGE_REASON
     assert cve_case.severity == "P1"
     assert cve_case.sla_due_at == NOW + timedelta(hours=10)
     assert "cyber" in events.verticals

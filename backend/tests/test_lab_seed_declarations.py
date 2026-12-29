@@ -2824,7 +2824,7 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
     import typing
 
     from app.api.v1 import organization_profile as route
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
     from app.services.organization import opencti_pirs as organization_opencti_pirs
     from app.services.organization import profile as organization_context
 
@@ -2838,7 +2838,7 @@ def test_the_lab_pir_stub_answers_the_shape_the_route_unpacks(monkeypatch):
     async def current_version(db, organization_id=None):
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
+    monkeypatch.setattr(product_credentials, "user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
     monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1"}) is True
@@ -2855,7 +2855,7 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
     import asyncio
     import types
 
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
     from app.services.organization import opencti_pirs as organization_opencti_pirs
     from app.services.organization import profile as organization_context
 
@@ -2879,7 +2879,7 @@ def test_the_lab_answers_the_pir_picker_from_its_fixture(monkeypatch):
     async def current_version(db, organization_id=None):
         return saved[0]
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
+    monkeypatch.setattr(product_credentials, "user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
     monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1"}) is True

@@ -17,6 +17,7 @@ from app.core.config import settings
 from app.integrations.providers.opencti import vulnerability_reads
 from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
 from app.services import ctem_dependency_matches as dm
+from app.services.ctem.core import package_urls
 
 ORG = uuid.uuid4()
 REPOS = {"77": {"name": "acme/web", "identity_key": "github.com:repository:77"}}
@@ -31,10 +32,10 @@ SOFTWARE = {
 
 
 def test_purl_parts_drops_qualifiers_and_keeps_the_version() -> None:
-    assert dm.purl_parts("pkg:npm/%40babel/core@7.1.0?arch=x#sub") == ("pkg:npm/@babel/core", "7.1.0")
-    assert dm.purl_parts("pkg:maven/org.apache/log4j-core@2.14.1") == ("pkg:maven/org.apache/log4j-core", "2.14.1")
-    assert dm.purl_parts("pkg:npm/@babel/core") == ("pkg:npm/@babel/core", "")
-    assert dm.purl_parts("lodash@4") == ("", "")
+    assert package_urls.purl_parts("pkg:npm/%40babel/core@7.1.0?arch=x#sub") == ("pkg:npm/@babel/core", "7.1.0")
+    assert package_urls.purl_parts("pkg:maven/org.apache/log4j-core@2.14.1") == ("pkg:maven/org.apache/log4j-core", "2.14.1")
+    assert package_urls.purl_parts("pkg:npm/@babel/core") == ("pkg:npm/@babel/core", "")
+    assert package_urls.purl_parts("lodash@4") == ("", "")
 
 
 def test_only_components_with_a_purl_and_a_known_version_are_matched() -> None:
@@ -157,7 +158,8 @@ def xtm_one(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("xtm_one")
 async def test_record_matches_records_through_the_intake(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_code_findings, ctem_metrics_collector
+    from app.services import ctem_code_findings
+    from app.services.ctem.core import product_credentials
 
     recorded: list[Any] = []
 
@@ -177,7 +179,7 @@ async def test_record_matches_records_through_the_intake(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(ctem_signals, "record_signal", _record)
     monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(dm, "read_matches", _read)
     monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
 
@@ -197,19 +199,19 @@ async def test_record_matches_records_through_the_intake(monkeypatch: pytest.Mon
 
 @pytest.mark.usefixtures("xtm_one")
 async def test_no_opencti_or_an_error_records_nothing_and_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def _none(_db: Any, _user: Any, _provider: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _none)
+    monkeypatch.setattr(product_credentials, "user_creds", _none)
     counts = await dm.record_matches(_db(), organization_id=ORG, user_id="u", software=SOFTWARE, repositories=REPOS)
     assert counts == {"components": 2, "recorded": 0}
 
     async def _boom(_db: Any, _user: Any, _provider: Any) -> None:
         raise RuntimeError("down")
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _boom)
+    monkeypatch.setattr(product_credentials, "user_creds", _boom)
     counts = await dm.record_matches(_db(), organization_id=ORG, user_id="u", software=SOFTWARE, repositories=REPOS)
     assert counts["recorded"] == 0
 

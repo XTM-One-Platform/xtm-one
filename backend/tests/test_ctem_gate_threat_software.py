@@ -216,7 +216,7 @@ async def test_threat_software_without_a_reader_reads_nothing() -> None:
 
 @pytest.mark.asyncio
 async def test_threat_software_without_opencti_access_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     seen: dict[str, Any] = {}
 
@@ -224,7 +224,7 @@ async def test_threat_software_without_opencti_access_says_so(monkeypatch: pytes
         seen["release"] = release
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     found = await ctem_threat_software.threat_software(_db(), uuid.uuid4(), THREAT_ID)
     assert found == ((), ctem_cve_software.LOOKUP_NO_ACCESS)
     # The record-time gate decides inside a savepoint: the credential read never releases by default.
@@ -234,7 +234,7 @@ async def test_threat_software_without_opencti_access_says_so(monkeypatch: pytes
 @pytest.mark.asyncio
 async def test_threat_software_times_out_and_records_it(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.opencti import capabilities
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def _creds(db: Any, user_id: Any, provider: Any, *, release: Any = True) -> Any:
         return "https://octi", {}
@@ -243,7 +243,7 @@ async def test_threat_software_times_out_and_records_it(monkeypatch: pytest.Monk
         await asyncio.sleep(1)
         return ["never"]
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(capabilities, "attach_probe", lambda headers, _url: headers)
     monkeypatch.setattr(threat_reads, "read_threat_software", _slow)
     monkeypatch.setattr(ctem_threat_software, "LOOKUP_TIMEOUT_SECONDS", 0.05)

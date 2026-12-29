@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import signal_facts
 
 ORG = uuid.uuid4()
 LAPTOP = uuid.uuid4()
@@ -96,7 +97,7 @@ def test_signal_products_reads_software_products_and_fixes_each_once() -> None:
         subject_ref="CVE-2026-1",
         evidence={"software": ["Microsoft Edge"], "fixes": [{"product": "google chrome", "fixed_version": "1"}]},
     )
-    assert loop.signal_products(signal) == ["Microsoft Edge", "google chrome"]
+    assert signal_facts.signal_products(signal) == ["Microsoft Edge", "google chrome"]
 
 
 # -- Acceptance 2: a row not in the inventory -------------------------------------------------------

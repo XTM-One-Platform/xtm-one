@@ -27,9 +27,9 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
 from app.models.user import User
 from app.services import ctem_case_loop as case_loop
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_ticketing as tk
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_ticket_contract import TicketingError
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -59,8 +59,8 @@ def _gate_opens_a_case(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate_store, "evaluate", evaluate)
 
 
-def _issue(ext: str, cve: str) -> rules.SourceIssue:
-    return rules.SourceIssue(
+def _issue(ext: str, cve: str) -> SourceIssue:
+    return SourceIssue(
         source="opencti",
         external_id=ext,
         name=cve,

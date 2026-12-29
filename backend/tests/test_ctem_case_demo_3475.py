@@ -98,10 +98,10 @@ def test_the_enriched_case_read_answers_a_demo_case_to_administrators_alone() ->
 
 def test_a_listed_demo_case_is_on_the_page_but_in_no_count() -> None:
     """UX round 1 B2 on #3477: ``include_demo`` lists the copies, the counts by state never hold them."""
-    from app.services import ctem_cases as rules
     from app.services import ctem_cases_view as view_of
+    from app.services.ctem.assets.source_issue import SourceIssue
 
-    issue = rules.SourceIssue(source="openaev", external_id="f-1", name="CVE-2026-1", assets=("web-01",))
+    issue = SourceIssue(source="openaev", external_id="f-1", name="CVE-2026-1", assets=("web-01",))
     view = view_of.ViewerView(issues={issue.member_id: issue}, open_ids={issue.member_id})
 
     def case(demo_copy: bool) -> tuple[CtemCase, list[CtemCaseIssue]]:

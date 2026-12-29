@@ -454,11 +454,12 @@ async def test_a_validation_gate_records_its_scenario_activations(monkeypatch: p
         return _Resp([{"inject_id": "a", "inject_enabled": False}, {"inject_id": "b", "inject_enabled": True}]), None
 
     from app.integrations.providers.openaev import _common
-    from app.services import ctem_cases_store, ctem_metrics_collector
+    from app.services import ctem_cases_store
+    from app.services.ctem.core import product_credentials
 
     monkeypatch.setattr(ctem_cases_store, "events_of", events_of)
     monkeypatch.setattr(ctem_validation_scenario, "scenario_of", lambda events: {"scenario_id": "s1"})
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", creds)
+    monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(_common, "_api", api)
     filed = await ctem_validation_scenario.with_filed_activations(_NO_DB, f"ctem:validation:{case_id}", {"x": 1}, "u1")
     assert filed == {"x": 1, "filed_inject_activations": {"a": False, "b": True}}

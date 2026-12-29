@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.services import ctem_case_asset_table as table
+from app.services.ctem.assets import case_products
 from app.services.ctem_case_versions import CaseFlaw
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -300,9 +301,9 @@ def test_the_head_count_is_the_table_count_on_an_open_case() -> None:
 
 
 def test_a_finding_that_names_no_software_is_the_case_products() -> None:
-    assert table.is_case_product({"software_product": None}, ["Google Chrome"]) is True
-    assert table.is_case_product({"software_product": "chrome", "software_vendor": "google"}, ["Google Chrome"])
-    assert not table.is_case_product(
+    assert case_products.is_case_product({"software_product": None}, ["Google Chrome"]) is True
+    assert case_products.is_case_product({"software_product": "chrome", "software_vendor": "google"}, ["Google Chrome"])
+    assert not case_products.is_case_product(
         {"software_product": "edge_webview2", "software_vendor": "microsoft"}, ["Google Chrome"]
     )
 

@@ -130,12 +130,12 @@ def test_a_read_is_bounded_by_the_time_left(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 async def test_a_read_past_the_deadline_is_not_taken(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def _creds(*_a: Any, **_kw: Any) -> Any:
         raise AssertionError("no credential is read past the deadline")
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     reader = uuid.uuid4()
     with ctem_cve_software.read_deadline(time.monotonic() - 1):
         assert await ctem_cve_software.cve_software(None, reader, ["CVE-1"]) == ((), ctem_cve_software.LOOKUP_FAILED)  # type: ignore[arg-type]
@@ -214,7 +214,7 @@ async def test_a_fast_opencti_commits_chunk_by_chunk(no_io: None, monkeypatch: p
 async def test_hanging_reads_never_carry_the_pass_past_its_deadline(
     no_io: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def _creds(*_a: Any, **_kw: Any) -> Any:
         return "http://opencti.invalid", {}
@@ -225,7 +225,7 @@ async def test_hanging_reads_never_carry_the_pass_past_its_deadline(
     async def _remote(db: Any, _row: Any, *_a: Any, **_kw: Any) -> None:
         await ctem_cve_software.cve_software(db, uuid.uuid4(), ["CVE-2023-38646"])
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(cve_reads, "read_cve_software", _hang)
     monkeypatch.setattr(store, "_with_remote_software", _remote)
     monkeypatch.setattr(store, "DECIDE_RESERVE_SECONDS", 0.2)

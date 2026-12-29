@@ -18,12 +18,12 @@ import pytest
 
 from app.models.ctem_case import REMEDIATION_KINDS, RESOLUTION_KINDS, CtemCaseIssue
 from app.services import ctem_case_routing as routing
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_version_match as version_match
 from app.services import ctem_version_missing as version_missing
 from app.services.builtin_tools.ctem_case_list import CASE_KEYS, CASE_SORTS, COMPACT_CASE_KEYS
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests.test_ctem_case_tools import _case, env  # noqa: F401 - fixture
 
 NOON = datetime(2026, 12, 20, 12, tzinfo=UTC)
@@ -51,7 +51,7 @@ OCCASIONAL = {"asset_count_as_of", "asset_count_reason", "version_inventory_unre
 
 def _seed(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, cases: dict[str, dict[str, Any]]) -> None:  # noqa: F811
     issues = {
-        title: rules.SourceIssue(source="opencti", external_id=f"vuln--{n}", name=f"CVE-2026-{n}", cvss=float(n % 10))
+        title: SourceIssue(source="opencti", external_id=f"vuln--{n}", name=f"CVE-2026-{n}", cvss=float(n % 10))
         for n, title in enumerate(cases)
     }
     listed = [

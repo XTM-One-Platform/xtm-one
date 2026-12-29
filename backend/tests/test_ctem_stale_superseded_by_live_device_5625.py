@@ -14,6 +14,8 @@ import pytest
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_stale_signal_rescope as caseless
+from app.services.ctem.assets import live_devices
+from app.services.ctem.assets.live_devices import LiveRecord
 
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -31,10 +33,10 @@ def _record(days: int, *, device: str = "", source: str = "microsoft_defender", 
     )
 
 
-def _live(*records: Any) -> dict[str, staleness.LiveRecord]:
-    out: dict[str, staleness.LiveRecord] = {}
+def _live(*records: Any) -> dict[str, LiveRecord]:
+    out: dict[str, LiveRecord] = {}
     for r in records:
-        out[staleness.device_key(r)] = staleness.LiveRecord(id=r.id, source=r.source, last_seen_at=r.last_seen_at)
+        out[live_devices.device_key(r)] = LiveRecord(id=r.id, source=r.source, last_seen_at=r.last_seen_at)
     return out
 
 
@@ -79,13 +81,13 @@ def test_a_twin_itself_past_the_threshold_spares_nothing() -> None:
 
 def test_a_record_is_never_its_own_twin() -> None:
     old = _record(60, device=DEVICE)
-    assert staleness.live_twin(old, _live(old), NOW - timedelta(days=90)) is None
+    assert live_devices.live_twin(old, _live(old), NOW - timedelta(days=90)) is None
 
 
 def test_no_device_id_or_the_null_guid_names_no_device() -> None:
-    assert staleness.device_key(_record(60)) == ""
-    assert staleness.device_key(_record(60, device="00000000-0000-0000-0000-000000000000")) == ""
-    assert staleness.device_key(_record(60, device=DEVICE)) == DEVICE.lower()
+    assert live_devices.device_key(_record(60)) == ""
+    assert live_devices.device_key(_record(60, device="00000000-0000-0000-0000-000000000000")) == ""
+    assert live_devices.device_key(_record(60, device=DEVICE)) == DEVICE.lower()
 
 
 def test_a_hostname_match_alone_never_spares_a_record() -> None:
@@ -100,7 +102,7 @@ async def test_live_devices_reads_nothing_without_a_device_id() -> None:
         async def execute(self, _statement: Any) -> Any:
             raise AssertionError("no read expected")
 
-    assert await staleness.live_devices(_NoDb(), ORG, [_record(60)], since=NOW) == {}  # type: ignore[arg-type]
+    assert await live_devices.live_devices(_NoDb(), ORG, [_record(60)], since=NOW) == {}  # type: ignore[arg-type]
 
 
 # ── the case rule ───────────────────────────────────────────────────────

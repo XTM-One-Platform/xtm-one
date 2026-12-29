@@ -13,6 +13,7 @@ import pytest
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_gate_products as gate_products
 from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import case_products
 from app.services.ctem_program_names import program_key
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -36,7 +37,7 @@ FIX = "24.22.1"
 )
 def test_one_program_spelled_two_ways_is_one_product(label: str, vendor: str, product: str) -> None:
     assert versions.matches_case(label, vendor, product)
-    assert table.is_case_product({"software_vendor": vendor, "software_product": product}, [label])
+    assert case_products.is_case_product({"software_vendor": vendor, "software_product": product}, [label])
     assert product in versions.covered_keys((product, "firefox"), versions.product_keys(label))
     assert product in versions.matching_product_keys((product, "firefox"), [label])
 
@@ -66,17 +67,17 @@ def test_two_packages_apart_by_a_separator_stay_two(label: str, product: str) ->
     assert versions.matches_case(label, "", label, package=True)
     assert not versions.row_matches(label, {"product": product, "package": True})
     for marker in ({"software_purl": f"pkg:npm/{product}@1.0.0"}, {"software_ecosystem": "npm"}):
-        assert not table.is_case_product({"software_product": product, **marker}, [label])
-    assert not table.is_case_product({"software_product": product}, [label], package=True)
+        assert not case_products.is_case_product({"software_product": product, **marker}, [label])
+    assert not case_products.is_case_product({"software_product": product}, [label], package=True)
     # The version answers of a dependency CVE, and a row that carries a purl, read the name as written.
     groups = [("", product, "1.0.0", [uuid.uuid4()], True, True)]
     assert versions.inventory_version_answers(groups, {}, [label]) == ({}, {})
 
 
 def test_a_word_of_the_label_is_tested_on_the_label_as_written() -> None:
-    assert table.is_case_product({"software_product": "chrome"}, ["Google Chrome"])
+    assert case_products.is_case_product({"software_product": "chrome"}, ["Google Chrome"])
     for product, label in (("node", "node-fetch"), ("react", "react-dom"), ("lodash", "lodash.merge")):
-        assert not table.is_case_product({"software_product": product}, [label]), label
+        assert not case_products.is_case_product({"software_product": product}, [label]), label
     # The words a label is cut at are its own: no bare "js" or "fetch".
     assert versions.product_keys("Node.js") == ("node.js",)
     assert versions.product_keys("node-fetch") == ("node-fetch",)

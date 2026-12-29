@@ -18,7 +18,7 @@ import pytest
 
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
-from app.services import ctem_cases as rules
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -256,7 +256,7 @@ async def test_merge_open_duplicates_merges_a_seeded_pair_into_the_oldest(monkey
     assert len(merges) == 1
     call = merges[0]
     assert call["target_id"] == first.id and call["source_ids"] == [second.id]
-    assert call["actor"] == rules.SYSTEM_ACTOR and call["reason"] == loop.DUPLICATE_MERGE_REASON
+    assert call["actor"] == SYSTEM_ACTOR and call["reason"] == loop.DUPLICATE_MERGE_REASON
     assert "cyber" in events.verticals
 
 

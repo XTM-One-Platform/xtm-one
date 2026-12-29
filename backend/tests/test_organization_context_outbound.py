@@ -251,7 +251,7 @@ def test_ai_target_in_step_is_not_updated():
 @pytest.mark.asyncio
 async def test_an_ai_target_outbound_run_writes_openaev_and_records_ids(monkeypatch):
     from app.integrations.providers.openaev import _common as oaev
-    from app.services import ctem_metrics_collector as cmc
+    from app.services.ctem.core import product_credentials
 
     calls: list[tuple[str, str]] = []
 
@@ -276,7 +276,7 @@ async def test_an_ai_target_outbound_run_writes_openaev_and_records_ids(monkeypa
             profile={"name": "Acme", "assets_exposure": [{"name": "Bot", "category": "ai_target"}]},
         )
 
-    monkeypatch.setattr(cmc, "_user_creds", creds)
+    monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(inventory_reads, "_openaev_search", search)
     monkeypatch.setattr(oaev, "_api", api)
     monkeypatch.setattr(oc, "current_version", current_version)
@@ -401,7 +401,7 @@ def test_ai_target_plan_honours_the_outbound_filter():
 @pytest.mark.asyncio
 async def test_an_asset_group_outbound_run_reads_before_writing_and_records_ids(monkeypatch):
     from app.integrations.providers.openaev import _common as oaev
-    from app.services import ctem_metrics_collector as cmc
+    from app.services.ctem.core import product_credentials
 
     calls: list[tuple[str, str, Any]] = []
 
@@ -435,7 +435,7 @@ async def test_an_asset_group_outbound_run_reads_before_writing_and_records_ids(
             },
         )
 
-    monkeypatch.setattr(cmc, "_user_creds", creds)
+    monkeypatch.setattr(product_credentials, "user_creds", creds)
     monkeypatch.setattr(oaev, "_api", api)
     monkeypatch.setattr(oc, "current_version", current_version)
     sync = SimpleNamespace(

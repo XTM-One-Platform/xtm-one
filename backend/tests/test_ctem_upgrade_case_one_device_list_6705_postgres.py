@@ -22,10 +22,10 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSoftware, OrganizationAssetSource
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_version_match as match
 from app.services import ctem_version_missing as missing
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests.test_ctem_unaffected_close_hold_6661_postgres import DECIDED, NOW, _asset, _database, _hop, _org
 
 pytestmark = pytest.mark.integration
@@ -266,7 +266,7 @@ async def test_the_marker_and_the_case_read_agree(session: Any, version: str | N
     b = await _device(session, org, B, version)
     case = await _case(session, org, assets=[], primary_assets=_hops(B))
     await session.commit()
-    member = rules.SourceIssue(
+    member = SourceIssue(
         source="signal", external_id="s1", name="s1", cve="CVE-2026-1001", assets=(A, B), products=("7-Zip",)
     )
     marks = missing.marks_of([member], [member], products=["7-Zip"])

@@ -25,6 +25,7 @@ import pytest
 
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS
 
 NOW = datetime(2026, 12, 9, 8, 0, tzinfo=UTC)
 BUDGET = 20.0
@@ -194,7 +195,7 @@ async def test_slow_remote_reads_still_commit_rows_within_the_budget(
         return facts
 
     async def _evaluate(_db: Any, row: Any, **_kw: Any) -> None:
-        timings = store._EVALUATE_TIMINGS.get()
+        timings = EVALUATE_TIMINGS.get()
         assert timings is not None
         seconds = 1.5 if row.id == "row-001" else 0.2
         clock.t += seconds

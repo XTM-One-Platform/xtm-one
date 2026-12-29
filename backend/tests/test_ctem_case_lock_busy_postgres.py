@@ -25,16 +25,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.organization import Organization
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import build_ctem_case_tools
+from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem_case_audit import readable_note
 from app.tools.base import ToolCall
 
 pytestmark = pytest.mark.integration
 
-ISSUE = rules.SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
+ISSUE = SourceIssue(source="opencti", external_id="vuln--1", name="CVE-2026-1", cvss=9.8)
 
 
 @asynccontextmanager
@@ -161,7 +161,7 @@ async def test_a_recompute_committed_per_case_never_holds_a_case_an_agent_writes
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#4592: mid-pass, a case already written and a case not yet reached both take an agent's write at once."""
-    other = rules.SourceIssue(source="opencti", external_id="vuln--2", name="CVE-2026-2", cvss=9.8)
+    other = SourceIssue(source="opencti", external_id="vuln--2", name="CVE-2026-2", cvss=9.8)
 
     async def _viewer(_db: object, _user_id: object, _vertical: object, **_kw: object) -> view_of.ViewerView:
         both = {ISSUE.member_id: ISSUE, other.member_id: other}

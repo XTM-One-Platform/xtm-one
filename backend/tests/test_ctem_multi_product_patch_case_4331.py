@@ -22,6 +22,7 @@ from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions as versions
 from app.services import ctem_ticketing
+from app.services.ctem.assets import signal_facts
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 CVE = "CVE-2026-13579"
@@ -124,9 +125,9 @@ def test_a_listed_label_is_never_replaced_by_one_of_its_products() -> None:
 
 
 def test_the_fix_map_stays_bounded() -> None:
-    many = {CVE: [{"product": f"Product {i}", "fixed_version": f"{i}.0"} for i in range(loop.MAX_FIXED_PLATFORMS)]}
+    many = {CVE: [{"product": f"Product {i}", "fixed_version": f"{i}.0"} for i in range(signal_facts.MAX_FIXED_PLATFORMS)]}
     fixes = loop.case_product_fixes({EDGE: EDGE_FIX}, [_signal(uuid.uuid4())], many)
-    assert len(fixes) == loop.MAX_FIXED_PLATFORMS
+    assert len(fixes) == signal_facts.MAX_FIXED_PLATFORMS
     assert EDGE in fixes  # the product the case holds is never dropped
 
 

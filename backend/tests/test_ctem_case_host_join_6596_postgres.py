@@ -32,6 +32,7 @@ from app.services import ctem_case_owner as owner_of
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source, ctem_cases_view
 from app.services import exposure_findings as ef
+from app.services.ctem.assets import identifier_index
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
@@ -54,9 +55,9 @@ def _alone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(ctem_cases_view, "_revalidate", lambda *_a, **_k: None)
     monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
     monkeypatch.delenv("CTEM_CASE_DEFAULT_OWNER", raising=False)
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
     yield
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
 
 
 def _case(org: uuid.UUID, owner: uuid.UUID, title: str) -> CtemCase:

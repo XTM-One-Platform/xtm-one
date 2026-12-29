@@ -20,6 +20,7 @@ from app.core.database import get_db
 from app.integrations.providers.openaev import _common as openaev_common
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
+from app.services.ctem.assets.source_issue import SourceIssue
 
 
 def _write_db() -> SimpleNamespace:
@@ -188,8 +189,8 @@ async def test_recompute_writes_nothing_when_a_product_cannot_answer(monkeypatch
 @pytest.mark.parametrize("complete", [True, False], ids=["complete", "capped"])
 async def test_recompute_merges_and_resolves_only_what_the_reader_confirms_closed(monkeypatch, complete):
     """#11613: the caller's closed members are passed on; a capped read resolves nothing."""
-    issue = rules.SourceIssue(source="opencti", external_id="v-1", name="CVE-2026-1", product="Tomcat")
-    gone = rules.SourceIssue(source="opencti", external_id="v-9", name="CVE-2026-9")
+    issue = SourceIssue(source="opencti", external_id="v-1", name="CVE-2026-1", product="Tomcat")
+    gone = SourceIssue(source="opencti", external_id="v-9", name="CVE-2026-9")
     asked: list = []
 
     async def read(db, user_id, vertical, *, now=None, members=None, remap=False):
@@ -282,7 +283,7 @@ async def test_openaev_findings_search_filters_only_on_keys_finding_accepts(monk
 @pytest.mark.asyncio
 async def test_recompute_applies_when_opencti_and_openaev_answer(monkeypatch):
     """#12134: with both products answering, the OpenAEV source is not missing and the recompute writes."""
-    octi_issue = rules.SourceIssue(source="opencti", external_id="v-1", name="CVE-2026-1", product="Tomcat")
+    octi_issue = SourceIssue(source="opencti", external_id="v-1", name="CVE-2026-1", product="Tomcat")
 
     async def stack(db):
         return STACK
@@ -307,7 +308,7 @@ async def test_recompute_applies_when_opencti_and_openaev_answer(monkeypatch):
 
     db = _write_db()
     monkeypatch.setattr(source, "_organization_software", stack)
-    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "user_creds", creds)
     monkeypatch.setattr(source, "_read_opencti", read_opencti)
     monkeypatch.setattr(source, "attach_probe", lambda headers, base_url: headers)
     monkeypatch.setattr(openaev_common, "_api", _aev_findings_api([]))

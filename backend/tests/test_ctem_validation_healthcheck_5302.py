@@ -190,26 +190,26 @@ async def test_a_recovered_healthcheck_drops_its_line(monkeypatch: pytest.Monkey
 
 async def test_scenario_errors_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     # #5507: a healthcheck that cannot be read is None (unread), never [] (healthy).
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     assert await healthcheck.scenario_errors(None, None, _SCENARIO_ID) is None  # type: ignore[arg-type]
 
     async def _boom(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("OpenAEV gone")
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _boom)
+    monkeypatch.setattr(product_credentials, "user_creds", _boom)
     assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) is None  # type: ignore[arg-type]
 
     async def _no_access(*_a: Any, **_k: Any) -> Any:
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _no_access)
+    monkeypatch.setattr(product_credentials, "user_creds", _no_access)
     assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) is None  # type: ignore[arg-type]
 
 
 async def test_scenario_errors_reads_the_scenario_healthchecks(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.openaev import _common
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
 
     async def _creds(_db: Any, user_id: str, provider: str, *, release: bool = True) -> Any:
         assert (user_id, provider, release) == ("u-1", "openaev", False)
@@ -225,6 +225,6 @@ async def test_scenario_errors_reads_the_scenario_healthchecks(monkeypatch: pyte
         assert (method, path) == ("get", f"/api/scenarios/{_SCENARIO_ID}/healthchecks")
         return _Resp(), None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", _creds)
+    monkeypatch.setattr(product_credentials, "user_creds", _creds)
     monkeypatch.setattr(_common, "_api", _api)
     assert await healthcheck.scenario_errors(None, "u-1", _SCENARIO_ID) == ["security_system_collector"]  # type: ignore[arg-type]

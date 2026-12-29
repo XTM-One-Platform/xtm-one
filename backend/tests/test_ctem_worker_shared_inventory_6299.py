@@ -68,12 +68,12 @@ class _Session:
 
 @pytest.fixture(autouse=True)
 def _lane(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.core import cpu_lanes
 
     async def inline(work: Any, *, lane: str = "gate") -> Any:
         return work()
 
-    monkeypatch.setattr(ctem_scope_gate_store, "run_in_cpu_lane", inline)
+    monkeypatch.setattr(cpu_lanes, "run_in_cpu_lane", inline)
 
 
 async def _load(organization_id: uuid.UUID = ORG, **fleet: int) -> pa.PrimaryAssetIndex:

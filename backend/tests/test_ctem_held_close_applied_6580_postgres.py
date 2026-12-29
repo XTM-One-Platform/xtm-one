@@ -31,6 +31,7 @@ from app.services import ctem_decision_retarget as retarget
 from app.services import ctem_gate_answer
 from app.services import ctem_held_close as held
 from app.services.company_managed_writes import agent_writer, person_writer
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from tests.test_ctem_held_close_6580_postgres import (
     CLOSE,
     ENTRY_B,
@@ -110,7 +111,7 @@ class Held:
             query = select(CtemCaseEvent.reason).where(
                 CtemCaseEvent.case_id == self.case_id,
                 CtemCaseEvent.kind == "note",
-                CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
+                CtemCaseEvent.actor == SYSTEM_ACTOR,
             )
             return [str(reason) for reason in (await session.execute(query)).scalars()]
 

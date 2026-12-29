@@ -379,7 +379,7 @@ def test_pir_names_are_unique_unless_the_same_name_switch_is_on(monkeypatch):
 
 
 def test_the_pir_stub_answers_the_same_name_pair_when_asked(monkeypatch):
-    from app.services import ctem_metrics_collector
+    from app.services.ctem.core import product_credentials
     from app.services.organization import opencti_pirs as organization_opencti_pirs
     from app.services.organization import profile as organization_context
 
@@ -392,7 +392,7 @@ def test_the_pir_stub_answers_the_same_name_pair_when_asked(monkeypatch):
     async def current_version(db, organization_id=None):
         return None
 
-    monkeypatch.setattr(ctem_metrics_collector, "_user_creds", user_creds)
+    monkeypatch.setattr(product_credentials, "user_creds", user_creds)
     monkeypatch.setattr(organization_context, "current_version", current_version)
     monkeypatch.setattr(organization_opencti_pirs, "list_pirs", original)
     assert module.stub_opencti_pirs({"LAB_OPENCTI_PIRS": "1", "LAB_OPENCTI_PIRS_SAME_NAME": "on"}) is True

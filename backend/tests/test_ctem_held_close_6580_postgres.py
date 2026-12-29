@@ -34,6 +34,7 @@ from app.services import ctem_decision_retarget as retarget
 from app.services import decision_router
 from app.services.channel_notices import notice
 from app.services.company_managed_writes import person_writer
+from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
 from app.services.decision_cards import held_answer_key
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_waiting_for_person_postgres import _row
@@ -325,7 +326,7 @@ async def test_a_folded_signal_closed_before_the_mark_existed_is_read_from_its_f
         session.add(repeat)
         await session.flush()
         assert await loop.join_case(session, repeat, case, now=NOW)
-        assert fold.CLOSED_AT_SOURCE not in (repeat.decision or {})
+        assert CLOSED_AT_SOURCE not in (repeat.decision or {})
         for n, state in enumerate(states):
             session.add(
                 ExposureFinding(

@@ -20,8 +20,8 @@ from app.services import ctem_accepted_risk_edit as edits
 from app.services import ctem_accepted_risk_fill as fill
 from app.services import ctem_accepted_risk_view as views
 from app.services import ctem_accepted_risks as ledger
-from app.services import ctem_cases as rules
 from app.services import ctem_gate_answer as answers
+from app.services.ctem.assets.source_issue import SourceIssue
 from tests import test_ctem_accepted_risk_page_6744_postgres as pages
 from tests import test_ctem_accepted_risk_tools_6744_postgres as agents
 from tests import test_ctem_decision_devices_6703_postgres as devices
@@ -47,12 +47,12 @@ async def _accepted(world: Any, *hosts: str, key: str = "srv-a") -> tuple[uuid.U
     return case_id, f"signal:{signal}", entry
 
 
-def _issue(member: str, **facts: Any) -> rules.SourceIssue:
+def _issue(member: str, **facts: Any) -> SourceIssue:
     source, _, ref = member.partition(":")
-    return rules.SourceIssue(source=source, external_id=ref, name=A, cve=A, cves=(A,), **facts)
+    return SourceIssue(source=source, external_id=ref, name=A, cve=A, cves=(A,), **facts)
 
 
-def _view(*issues: rules.SourceIssue) -> Any:
+def _view(*issues: SourceIssue) -> Any:
     held = {issue.member_id: issue for issue in issues}
     return SimpleNamespace(issues=held, open_ids=set(held))
 

@@ -16,12 +16,12 @@ from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_check_evidence as checks
 from app.services import ctem_case_loop as loop
-from app.services import ctem_case_owner as owner
 from app.services import ctem_cases_view as view
 from app.services import ctem_exposure_rescan as rescan
 from app.services import ctem_object_references as references
 from app.services import ctem_scope_gate_store as gate_store
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.assets import signal_assets
 from app.services.ctem_case_devices import listed_assets
 from app.services.ctem_decision_devices import member_of
 from app.services.ctem_primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
@@ -82,7 +82,7 @@ def test_a_matched_asset_is_the_only_row() -> None:
     signal = _signal(decision=MATCHED, asset_name="Server One", asset_hostname=HOST)
     assert signal.subject_ref == REF
     assert _listed(signal) == (HOST,)
-    assert owner.asset_names(signal) == owner.case_signal_asset_names(signal) == [HOST]
+    assert signal_assets.asset_names(signal) == signal_assets.case_signal_asset_names(signal) == [HOST]
     assert view.signal_detail(signal)["assets"] == []
     # Its other name is that asset, never a host missing from the inventory.
     assert decision_unmatched_assets(MATCHED, signal) == []
@@ -91,7 +91,7 @@ def test_a_matched_asset_is_the_only_row() -> None:
 def test_a_name_and_a_hostname_that_differ_are_one_row_without_a_match() -> None:
     signal = _signal(decision=UNMATCHED, asset_name="Server One", asset_hostname=HOST, asset_ips=["8.8.8.8"])
     assert _listed(signal) == (HOST,)
-    assert owner.case_signal_asset_names(signal) == [HOST]
+    assert signal_assets.case_signal_asset_names(signal) == [HOST]
     assert decision_unmatched_assets(UNMATCHED, signal) == []
     more = {"reconcile": {**UNMATCHED["reconcile"], "unmatched_assets_more": 2}}
     assert decision_unmatched_assets_more(more, signal) == 0
@@ -140,7 +140,7 @@ def test_no_openaev_reference_is_listed(
     signal = _signal(event, kind, **facts)
     assert signal.subject_ref.startswith("openaev ")
     assert _listed(signal) == expected
-    assert owner.case_signal_asset_names(signal) == list(expected)
+    assert signal_assets.case_signal_asset_names(signal) == list(expected)
 
 
 def test_a_finding_reference_and_real_hosts_stay_as_they_were() -> None:
@@ -350,7 +350,7 @@ async def test_the_cached_views_are_retired_once(monkeypatch: pytest.MonkeyPatch
 
 
 def test_the_fold_by_inventory_identity_keeps_one_name() -> None:
-    from app.services.ctem_cases import SourceIssue
+    from app.services.ctem.assets.source_issue import SourceIssue
 
     signal = _signal(decision=MATCHED, asset_name="Server One", asset_hostname=HOST)
     issues = {"s": SourceIssue(source="signal", external_id="s", name="n", assets=_listed(signal))}

@@ -37,6 +37,7 @@ from app.services import (
     ctem_cases_view,
     ctem_version_match,
 )
+from app.services.ctem.assets import identifier_index
 from app.services.inventory import asset_store
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
@@ -64,9 +65,9 @@ def _alone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(ctem_cases_view, "_redis", own_redis)
     monkeypatch.setattr(ctem_cases_view, "_revalidate", lambda *_a, **_k: None)
     monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
     yield
-    ctem_cases_source._identifier_memo.clear()
+    identifier_index._identifier_memo.clear()
 
 
 def _name(n: int) -> str:
@@ -280,17 +281,17 @@ async def test_a_stale_index_answers_and_is_read_again_behind(monkeypatch: pytes
             world = await _world(session)
         assert await ctem_cases_source.warm_identifier_index() is True
         key = str(world["org"])
-        read_at, first = ctem_cases_source._identifier_memo[key]
-        ctem_cases_source._identifier_memo[key] = (read_at - ctem_cases_source._REACH_MEMO_SECONDS - 1, first)
+        read_at, first = identifier_index._identifier_memo[key]
+        identifier_index._identifier_memo[key] = (read_at - identifier_index.REACH_MEMO_SECONDS - 1, first)
         async with db.sessions() as session:
             asset = (
                 await session.execute(select(OrganizationAsset).where(OrganizationAsset.id == world["assets"][0].id))
             ).scalar_one()
             asset.name = "renamed.corp.example"
             await session.commit()
-        assert await ctem_cases_source.held_identifier_index(world["org"]) is first
-        await ctem_cases_source._IDENTIFIER_READS[key]
-        second = await ctem_cases_source.held_identifier_index(world["org"])
+        assert await identifier_index.held_identifier_index(world["org"]) is first
+        await identifier_index._IDENTIFIER_READS[key]
+        second = await identifier_index.held_identifier_index(world["org"])
         assert second is not first
         assert second.assets[world["assets"][0].id].name == "renamed.corp.example"
 
@@ -306,4 +307,4 @@ async def test_an_index_that_cannot_be_read_leaves_the_page_answering(monkeypatc
         body = await _open(db, world)
         # Looked up as asked: the names still fold.
         assert {a for i in body["issues"] for a in i.get("assets") or []} == {_name(n) for n in range(3)}
-        assert ctem_cases_source._identifier_memo == {}
+        assert identifier_index._identifier_memo == {}

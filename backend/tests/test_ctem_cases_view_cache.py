@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
+from app.services.ctem.assets.source_issue import SourceIssue
 
 
 class FakeRedis:
@@ -114,7 +114,7 @@ def judged(monkeypatch):
 
     async def read_view(db, user_id, vertical):
         calls.append(user_id)
-        issue = rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
+        issue = SourceIssue(source="opencti", external_id="a", name="CVE-1")
         return view_of.ViewerView(issues={"opencti:a": issue}, unavailable={"openaev:b"})
 
     async def signal_members(db: Any, user_id: Any, **_kw: Any) -> set[str]:
@@ -123,12 +123,12 @@ def judged(monkeypatch):
     async def source_signal_members(db: Any, seen: Any, **_kw: Any) -> set[str]:
         return set()
 
-    async def signal_member_issues(db: Any, user_id: str, ids: list[str]) -> list[rules.SourceIssue]:
+    async def signal_member_issues(db: Any, user_id: str, ids: list[str]) -> list[SourceIssue]:
         return []  # a signal member the cached view lacks is read fresh (#2839): none readable here
 
     async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
         calls.append(f"case:{user_id}")
-        issues = {m: rules.SourceIssue(source="opencti", external_id=m.split(":", 1)[1], name=m) for m in members}
+        issues = {m: SourceIssue(source="opencti", external_id=m.split(":", 1)[1], name=m) for m in members}
         return view_of.ViewerView(issues={m: i for m, i in issues.items() if m.startswith("opencti:")})
 
     monkeypatch.setattr("app.services.ctem_cases_source.read_view", read_view)
@@ -245,7 +245,7 @@ async def test_a_restricted_member_the_older_view_judged_answers_from_it(
 
     async def read_view(db: Any, user_id: str, vertical: str) -> view_of.ViewerView:
         calls.append(user_id)
-        issue = rules.SourceIssue(source="opencti", external_id="a", name="CVE-1")
+        issue = SourceIssue(source="opencti", external_id="a", name="CVE-1")
         return view_of.ViewerView(issues={"opencti:a": issue}, judged={"opencti:a", "opencti:hidden"})
 
     async def read_case_view(db: Any, user_id: str, vertical: str, members: list[str]) -> view_of.ViewerView:
@@ -361,7 +361,7 @@ async def test_a_list_read_answers_the_view_another_pod_writes_during_the_wait(
     redis: Any, judged: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#2232: another pod holds the build, so this pod's task ends at once; the read still finds its view."""
-    built = view_of.ViewerView(issues={"opencti:a": rules.SourceIssue(source="opencti", external_id="a", name="x")})
+    built = view_of.ViewerView(issues={"opencti:a": SourceIssue(source="opencti", external_id="a", name="x")})
 
     async def nothing() -> None:
         return None
