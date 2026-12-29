@@ -424,8 +424,8 @@ async def _assets_of(db: AsyncSession, case: Any) -> dict[str, Any] | None:
         return None
     from app.services import ctem_case_asset_table as table
 
-    issues, _signals = await table.signal_issues(db, case)
-    return await table.affected_for_case(db, case, {"issues": issues})
+    rendered, _signals = await table.case_input(db, case)
+    return await table.affected_for_case(db, case, rendered)
 
 
 async def report(
