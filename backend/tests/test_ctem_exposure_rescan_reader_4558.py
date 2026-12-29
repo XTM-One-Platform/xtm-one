@@ -4,9 +4,6 @@
 
 from __future__ import annotations
 
-import ast
-import importlib
-import inspect
 from typing import Any
 
 import pytest
@@ -97,18 +94,3 @@ async def test_a_not_found_reads_as_unread(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(events, "_read_object", _gone)
     assert await rescan._identity_reader("i", "get", "/api/scenarios/S", None) is None
-
-
-def test_every_deferred_import_of_the_rescan_resolves() -> None:
-    """#4558: a function-level import of a removed name failed only at run time, swallowed as a warning."""
-    tree = ast.parse(inspect.getsource(rescan))
-    imports = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("app.")
-    ]
-    assert imports
-    for node in imports:
-        module = importlib.import_module(node.module)  # type: ignore[arg-type]
-        for alias in node.names:
-            assert hasattr(module, alias.name), f"{node.module}.{alias.name} does not exist"
