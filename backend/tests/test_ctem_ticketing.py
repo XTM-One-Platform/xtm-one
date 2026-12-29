@@ -21,6 +21,7 @@ from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticket_state, ticket_sync
 from app.services.ctem_ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
 
@@ -589,7 +590,7 @@ async def test_a_failed_create_is_kept_on_the_case_with_its_fix_and_no_ticket_ev
     assert entry["sync"]["state"] == "error"
     assert entry["sync"]["fix_code"] == "fix_ticketing_project"
     assert entry["sync"]["attempts"] == 1
-    assert entry["sync"]["next_retry_at"] == (NOW + tk.RETRY_FIRST).isoformat()
+    assert entry["sync"]["next_retry_at"] == (NOW + ticket_state.RETRY_FIRST).isoformat()
     # Not a ticket: no managed ticket, no ticket event, the case does not move.
     assert tk.managed_ticket(case) is None and db.added == [] and case.state == "remediating"
     # A second failure replaces the entry and doubles the back-off.
@@ -607,7 +608,7 @@ def test_the_retry_back_off_doubles_and_is_capped_2888():
 
 @pytest.mark.asyncio
 async def test_the_scheduled_pass_retries_a_failed_creation_to_exactly_one_ticket_2888(monkeypatch):
-    from app.services import ctem_case_loop as case_loop
+    from app.services.ctem.scoping import pending_events
     from app.services.organization import profile as oc
 
     org = uuid.uuid4()
@@ -625,21 +626,21 @@ async def test_the_scheduled_pass_retries_a_failed_creation_to_exactly_one_ticke
     monkeypatch.setattr(oc, "current_version", _current)
     monkeypatch.setattr(tk, "adapter_for", _adapter)
     db = _SyncSession([decided, undecided])
-    events = case_loop.PendingEvents()
+    events = pending_events.PendingEvents()
     # The Mobilize decision was answered: the gated create is refused by Jira.
     refused = await tk.sync_case(db, decided, adapter, SYNC, integration="i", create=True, now=NOW)
     assert refused.error and tk.pending_creation(decided) is not None
     # Within the back-off the pass does not call the system again.
-    counts = await tk.sync_cases(db, events=events, now=NOW + timedelta(minutes=1))
+    counts = await ticket_sync.sync_cases(db, events=events, now=NOW + timedelta(minutes=1))
     assert counts["created"] == 0 and counts["errors"] == 0
     # Still refused after the back-off: one more attempt, still pending, counted as an error.
-    counts = await tk.sync_cases(db, events=events, now=NOW + timedelta(minutes=6))
+    counts = await ticket_sync.sync_cases(db, events=events, now=NOW + timedelta(minutes=6))
     assert counts["errors"] == 1 and tk.pending_creation(decided)["sync"]["attempts"] == 2
     # Access granted: the next due pass creates the ticket, and repeated passes keep it to one.
     adapter.refuse = False
     later = NOW + timedelta(hours=1)
     for _ in range(3):
-        await tk.sync_cases(db, events=events, now=later)
+        await ticket_sync.sync_cases(db, events=events, now=later)
     assert adapter.created == 1
     assert tk.pending_creation(decided) is None
     assert [t["key"] for t in decided.tickets] == ["ITS-1"]
@@ -680,7 +681,7 @@ class _SyncSession(FakeSession):
 
 @pytest.mark.asyncio
 async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_retest_once(monkeypatch):
-    from app.services import ctem_case_loop as case_loop
+    from app.services.ctem.scoping import pending_events
     from app.services.organization import profile as oc
 
     org = uuid.uuid4()
@@ -699,9 +700,9 @@ async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_ret
     monkeypatch.setattr(oc, "current_version", _current)
     monkeypatch.setattr(tk, "adapter_for", _adapter)
     db = _SyncSession([mobilized, waiting, low])
-    events = case_loop.PendingEvents()
+    events = pending_events.PendingEvents()
     # The pass opens no ticket: only the Mobilization role's gated call does (gate ctem.mobilize).
-    counts = await tk.sync_cases(db, events=events, now=NOW)
+    counts = await ticket_sync.sync_cases(db, events=events, now=NOW)
     assert counts["created"] == 0 and adapter.created == 0
     assert (await tk.sync_case(db, mobilized, adapter, SYNC, integration="i", now=NOW)).notes == [
         "no ticket yet: propose one through the Mobilize gate, or a person opens it from the case"
@@ -710,20 +711,20 @@ async def test_scheduled_pass_never_creates_then_pulls_pushes_and_raises_the_ret
     assert created.action == "created" and adapter.created == 1
     assert waiting.tickets == [] and low.tickets == []
     adapter.tickets["ITS-1"] = tk.RemoteTicket(key="ITS-1", url="u", status="done", external_status="Done")
-    counts = await tk.sync_cases(db, events=events, now=NOW)
+    counts = await ticket_sync.sync_cases(db, events=events, now=NOW)
     assert counts["retest"] == 1
     assert [name for name, _data, _id in events.items] == [tk.CASE_RETEST_REQUESTED]
     assert events.items[0][1]["ticket_key"] == "ITS-1"
-    counts = await tk.sync_cases(db, events=events, now=NOW)
+    counts = await ticket_sync.sync_cases(db, events=events, now=NOW)
     assert counts["retest"] == 0 and len(events.items) == 1
     mobilized.state = "resolved"
-    counts = await tk.sync_cases(db, events=events, now=NOW)
+    counts = await ticket_sync.sync_cases(db, events=events, now=NOW)
     assert counts["pushed"] == 0  # already done: nothing to push
     # The re-test failed after the ticket was done: the case reopens, so does the ticket.
     mobilized.state = "new"
     mobilized.validations = [{"result": "failed", "at": (NOW + timedelta(minutes=5)).isoformat()}]
     later = NOW + timedelta(minutes=10)
-    counts = await tk.sync_cases(db, events=events, now=later)
+    counts = await ticket_sync.sync_cases(db, events=events, now=later)
     assert counts["pushed"] == 1 and adapter.tickets["ITS-1"].status == "open"
 
 
@@ -811,7 +812,7 @@ async def test_scheduled_pass_with_no_ticketing_does_nothing(monkeypatch):
         return None
 
     monkeypatch.setattr(oc, "current_version", _none)
-    counts = await tk.sync_cases(_SyncSession([_case()]), now=NOW)
+    counts = await ticket_sync.sync_cases(_SyncSession([_case()]), now=NOW)
     assert counts == {
         "created": 0,
         "pulled": 0,
@@ -883,7 +884,7 @@ def test_the_ticket_creation_is_never_paused_by_the_mobilize_gate() -> None:
 
 @pytest.mark.asyncio
 async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_once(monkeypatch):
-    from app.services import ctem_case_loop as case_loop
+    from app.services.ctem.scoping import pending_events
     from app.services.organization import profile as oc
 
     org = uuid.uuid4()
@@ -898,7 +899,7 @@ async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_on
 
     monkeypatch.setattr(oc, "current_version", _current)
     db = _SyncSession([other, case])
-    events = case_loop.PendingEvents()
+    events = pending_events.PendingEvents()
     moved = await tk.apply_inbound_status(
         db,
         provider="jira",
@@ -1402,7 +1403,7 @@ async def test_a_pass_cut_at_its_deadline_keeps_the_pulls_already_committed(monk
     clock = iter([0.0, 0.0, 10.0, 10.0, 10.0])
     monkeypatch.setattr(tk, "_monotonic", lambda: next(clock))
 
-    counts = await tk.sync_cases(db, now=NOW + timedelta(minutes=5), deadline=5.0, commit_each=True)
+    counts = await ticket_sync.sync_cases(db, now=NOW + timedelta(minutes=5), deadline=5.0, commit_each=True)
 
     assert counts["pulled"] == 2 and counts["deferred"] == 2
     assert len(db.commits) == 2
@@ -1427,7 +1428,7 @@ async def test_the_next_pass_resumes_after_the_last_case_committed(monkeypatch: 
     clock = iter([0.0, 0.0, 10.0])
     monkeypatch.setattr(tk, "_monotonic", lambda: next(clock, 0.0))
 
-    await tk.sync_cases(db, now=NOW, deadline=5.0, commit_each=True)
+    await ticket_sync.sync_cases(db, now=NOW, deadline=5.0, commit_each=True)
     assert store["cursor"] == ordered[1]
 
     monkeypatch.setattr(tk, "_monotonic", lambda: 0.0)
@@ -1439,7 +1440,7 @@ async def test_the_next_pass_resumes_after_the_last_case_committed(monkeypatch: 
         return await read(key)
 
     monkeypatch.setattr(adapter, "read_status", _tracking)
-    await tk.sync_cases(db, now=NOW, deadline=5.0, commit_each=True)
+    await ticket_sync.sync_cases(db, now=NOW, deadline=5.0, commit_each=True)
     keys = {c.id: c.tickets[0]["key"] for c in db.cases}
     # The third and fourth cases first, then the walk wraps to the first two.
     assert pulled[:2] == [keys[ordered[2]], keys[ordered[3]]]
@@ -1456,7 +1457,7 @@ async def test_without_commit_each_the_caller_commits_and_no_cursor_is_read(monk
     store = _cursor_world(monkeypatch, org, adapter)
     store["cursor"] = uuid.UUID(int=2**128 - 1)
     db = _CommitSession([case])
-    counts = await tk.sync_cases(db, now=NOW)
+    counts = await ticket_sync.sync_cases(db, now=NOW)
     assert counts["pulled"] == 1 and db.commits == []
 
 

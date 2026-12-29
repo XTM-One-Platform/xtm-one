@@ -24,6 +24,7 @@ from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services import ctem_gate_order
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
+from app.services.ctem.cases import remediation_preconditions
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 16, 16, 0, tzinfo=UTC)
@@ -47,7 +48,7 @@ def _no_gate(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(ctem_gate_order, "waits_on_gate", _never)
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _scope)
-    monkeypatch.setattr(tk, "remediation_preconditions", _none)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _none)
     monkeypatch.setattr(tk, "approved_steps", _none)
     monkeypatch.setattr(tk, "unapproved_steps", _none)
 
@@ -305,7 +306,7 @@ async def test_a_shared_ticket_left_with_one_case_gets_its_full_own_body_back(mo
     async def _steps(db: object, case_id: object) -> list[str]:
         return ["Apply KB5034439 on every web farm node"]
 
-    monkeypatch.setattr(tk, "remediation_preconditions", _preconditions)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _preconditions)
     monkeypatch.setattr(tk, "approved_steps", _steps)
     # B and C left the ticket: A alone follows it, and its own body comes back whole and stamped.
     written = await tk.render_shared(

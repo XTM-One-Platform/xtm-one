@@ -19,9 +19,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_status as status
-from app.services import ctem_gate_order as order
+from app.services.ctem.cases import evidence_requests, evidence_waits
 
 _T0 = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
 _WHAT = "Confirm tar is installed on build-01 at its source"
@@ -77,7 +76,7 @@ def _history(case: CtemCase) -> list[CtemCaseEvent]:
 
 
 def _item(case: CtemCase, item_status: str, filed: datetime) -> tuple[str, str, Any, datetime]:
-    return (f"{loop.EVIDENCE_ITEM_PREFIX}{case.id}", item_status, {}, filed)
+    return (f"{evidence_waits.EVIDENCE_ITEM_PREFIX}{case.id}", item_status, {}, filed)
 
 
 def _session(db: _SweepDb) -> AsyncSession:
@@ -88,15 +87,15 @@ def _session(db: _SweepDb) -> AsyncSession:
 async def test_a_cancelled_question_never_parks_its_case_again() -> None:
     case = _case("analyzing")
     db = _SweepDb([case], [_item(case, "cancelled", _T0 + timedelta(seconds=5))], _history(case))
-    moved = await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=3))
+    moved = await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=3))
     assert moved == 0
     assert case.state == "analyzing"
     assert not [r for r in db.rows if r.kind == "state"]
     answers = [r for r in db.rows if r.kind == "evidence_request"]
     assert [(a.to_value, a.reason, a.evidence, a.actor) for a in answers] == [
-        ("answered", _WHAT, loop.WITHDRAWN_EVIDENCE_REQUEST, "system")
+        ("answered", _WHAT, evidence_waits.WITHDRAWN_EVIDENCE_REQUEST, "system")
     ]
-    assert order.open_evidence_requests([*_history(case), *answers]) == []
+    assert evidence_requests.open_evidence_requests([*_history(case), *answers]) == []
 
 
 @pytest.mark.asyncio
@@ -105,10 +104,10 @@ async def test_a_case_parked_on_a_withdrawn_question_goes_back_to_analysis() -> 
     case = _case("waiting_decision")
     history = _history(case)[:2]
     db = _SweepDb([case], [_item(case, "cancelled", _T0 + timedelta(seconds=5))], history)
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(days=1)) == 1
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(days=1)) == 1
     assert case.state == "analyzing"
     again = _SweepDb([case], [_item(case, "cancelled", _T0 + timedelta(seconds=5))], [*history, *db.rows])
-    assert await loop.sweep_evidence_waits(_session(again), now=_T0 + timedelta(days=2)) == 0
+    assert await evidence_waits.sweep_evidence_waits(_session(again), now=_T0 + timedelta(days=2)) == 0
     assert again.rows == []
 
 
@@ -116,8 +115,8 @@ async def test_a_case_parked_on_a_withdrawn_question_goes_back_to_analysis() -> 
 async def test_an_open_question_item_keeps_the_case_waiting() -> None:
     case = _case("analyzing")
     items = [_item(case, "cancelled", _T0 - timedelta(days=1)), _item(case, "blocked", _T0 + timedelta(seconds=5))]
-    db = _SweepDb([case], items, _history(case)[:1], decisions=[f"{loop.EVIDENCE_ITEM_PREFIX}{case.id}"])
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
+    db = _SweepDb([case], items, _history(case)[:1], decisions=[f"{evidence_waits.EVIDENCE_ITEM_PREFIX}{case.id}"])
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 1
     assert case.state == "waiting_decision"
     assert not [r for r in db.rows if r.kind == "evidence_request"]
 
@@ -127,7 +126,7 @@ async def test_a_request_with_no_question_item_ever_filed_never_parks() -> None:
     """#6222: a request no open decision item asks parks nothing; the case stays in analysis."""
     case = _case("analyzing")
     db = _SweepDb([case], [], _history(case)[:1])
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 0
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=1)) == 0
     assert case.state == "analyzing"
     assert not db.rows
 
@@ -137,9 +136,9 @@ async def test_a_request_asked_after_the_withdrawn_question_stays_open() -> None
     case = _case("analyzing")
     later = "Confirm the version on build-02"
     history = [*_history(case), _event(case, "evidence_request", "open", _T0 + timedelta(hours=4), later)]
-    decision = [f"{loop.EVIDENCE_ITEM_PREFIX}{case.id}"]
+    decision = [f"{evidence_waits.EVIDENCE_ITEM_PREFIX}{case.id}"]
     db = _SweepDb([case], [_item(case, "cancelled", _T0 + timedelta(seconds=5))], history, decisions=decision)
-    assert await loop.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=5)) == 1
+    assert await evidence_waits.sweep_evidence_waits(_session(db), now=_T0 + timedelta(hours=5)) == 1
     answered = [r.reason for r in db.rows if r.kind == "evidence_request"]
     assert answered == [_WHAT]
     assert case.state == "waiting_decision"
@@ -152,5 +151,5 @@ def test_the_bound_keeps_a_request_asked_again_after_it() -> None:
         _event(case, "evidence_request", "open", _T0, _WHAT),
         _event(case, "evidence_request", "open", _T0 + timedelta(hours=1), _WHAT.upper()),
     ]
-    assert order.open_evidence_requests_asked_by(events, _T0 + timedelta(minutes=5)) == []
-    assert order.open_evidence_requests_asked_by(events, None) == [_WHAT.upper()]
+    assert evidence_requests.open_evidence_requests_asked_by(events, _T0 + timedelta(minutes=5)) == []
+    assert evidence_requests.open_evidence_requests_asked_by(events, None) == [_WHAT.upper()]

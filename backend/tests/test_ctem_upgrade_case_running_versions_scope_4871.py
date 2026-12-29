@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_versions as versions
+from app.services.ctem.assets import inventory_rows
 
 OLD = datetime(2026, 12, 1, tzinfo=UTC)
 NEW = datetime(2026, 12, 10, tzinfo=UTC)
@@ -62,7 +63,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, found: list[dict[str, Any]], scope: 
     async def ids(*_a: Any, **_k: Any) -> set[str]:
         return scope
 
-    monkeypatch.setattr(versions, "_read_asset_rows", read)
+    monkeypatch.setattr(inventory_rows, "read_asset_rows", read)
     monkeypatch.setattr(versions, "_read_scope_ids", ids)
     return seen
 

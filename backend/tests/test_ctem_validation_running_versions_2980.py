@@ -15,11 +15,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_version_match as version_match
 from app.services.builtin_tools import ctem_cases as case_tools
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import validation_record
 
 NOW = datetime(2026, 11, 29, 7, 0, tzinfo=UTC)
 CHROME = [{"asset": "host-a", "product": "Chrome", "version": "156.0.8078.79"}]
@@ -79,7 +79,7 @@ def _row(case: CtemCase, issue: SourceIssue) -> dict:
 async def _record(case: CtemCase, **kw) -> _Session:
     db = _Session()
     base = dict(provider="openaev", kind="validation", ref="sim-1", result="failed", now=NOW)
-    await loop.record_validation(db, case, **{**base, **kw})  # type: ignore[arg-type]
+    await validation_record.record_validation(db, case, **{**base, **kw})  # type: ignore[arg-type]
     return db
 
 
@@ -209,9 +209,9 @@ def test_running_version_rows_drop_versionless_rows_dedupe_and_cap() -> None:
         "not a row",
         *({"asset": f"h{i}", "version": "1.0"} for i in range(40)),
     ]
-    rows = loop.running_version_rows(raw)
+    rows = validation_record.running_version_rows(raw)
     assert rows[0] == {"asset": "host-a", "product": "Chrome", "version": "156.0"}
-    assert len(rows) == loop.MAX_VALIDATION_RUNNING_VERSIONS
+    assert len(rows) == validation_record.MAX_VALIDATION_RUNNING_VERSIONS
 
 
 def test_the_tool_schema_takes_running_versions_optionally() -> None:

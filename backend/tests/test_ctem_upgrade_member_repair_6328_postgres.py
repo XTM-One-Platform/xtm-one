@@ -26,9 +26,9 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_versions
 from app.services import ctem_upgrade_member_repair as repair
+from app.services.ctem.scoping import case_join
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -130,12 +130,12 @@ async def _org(session: Any) -> Organization:
 def test_the_name_hop_is_read_by_the_repair_only() -> None:
     org = uuid.uuid4()
     signal = _repository_signal(org)
-    assert loop.signal_member_assets(signal) == []
-    assert loop.reached_assets(signal) == [REPO]
-    assert loop.runs_none_of(signal, [WORKSTATION]) is False, "the join never refuses on a name hop alone"
-    assert loop.runs_none_of(signal, [WORKSTATION], reached=True) is True
-    assert loop.runs_none_of(_workstation_signal(org), ["ws-001"], reached=True) is False
-    assert loop.runs_none_of(signal, [], reached=True) is False, "no running asset read: doubt keeps"
+    assert case_join.signal_member_assets(signal) == []
+    assert case_join.reached_assets(signal) == [REPO]
+    assert case_join.runs_none_of(signal, [WORKSTATION]) is False, "the join never refuses on a name hop alone"
+    assert case_join.runs_none_of(signal, [WORKSTATION], reached=True) is True
+    assert case_join.runs_none_of(_workstation_signal(org), ["ws-001"], reached=True) is False
+    assert case_join.runs_none_of(signal, [], reached=True) is False, "no running asset read: doubt keeps"
 
 
 async def test_the_repository_leaves_the_windows_case_once(running: list[str]) -> None:

@@ -14,11 +14,11 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as unaffected
 from app.services import ctem_sweep_round as rounds
 from app.services.ctem.core import deadline as ctem_deadline
 from app.services.ctem.scheduling import case_sweep
+from app.services.ctem.scoping import pending_events
 from tests import test_ctem_accepted_risk_fixed_6841_postgres as accepted
 from tests.test_ctem_case_asset_retire import NOW, _case_on, _database, _org, _record
 from tests.test_ctem_pass_deadlines_4063 import _Redis
@@ -59,7 +59,7 @@ async def _retired_step(world: Any, clock: _Clock, redis: _Redis, days: float, *
 
             session.commit = commit
         await case_sweep.sweep(
-            session, events=loop.PendingEvents(), now=accepted._at(days), deadline=time.monotonic() - 1, min_steps=1
+            session, events=pending_events.PendingEvents(), now=accepted._at(days), deadline=time.monotonic() - 1, min_steps=1
         )
 
 

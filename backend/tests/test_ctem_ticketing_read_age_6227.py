@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_ticketing as tk
+from app.services.ctem.ticketing import ticket_sync
 from tests.test_ctem_ticketing import NOW, FakeAdapter, _ticketed
 from tests.test_ctem_ticketing_sync_reach import _session, _TicketedSession, _world
 
@@ -110,6 +111,6 @@ async def test_the_scheduled_pass_records_its_lap_when_the_walk_wraps(monkeypatc
 
     monkeypatch.setattr(tk, "read_sync_lap", _read_lap)
     monkeypatch.setattr(tk, "write_sync_lap", _write_lap)
-    counts = await tk.sync_cases(_session(_TicketedSession(cases)), now=NOW, commit_each=True)
+    counts = await ticket_sync.sync_cases(_session(_TicketedSession(cases)), now=NOW, commit_each=True)
     assert counts["lap_complete"] == 1
     assert laps["lap"] == tk.SyncLap(started_at=NOW, last_seconds=30 * 60)

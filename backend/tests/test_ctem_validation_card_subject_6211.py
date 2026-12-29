@@ -16,6 +16,7 @@ from typing import Any, cast
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.decisions import validation_leads
 from app.services.decision_ask import MAX_CONTEXT_CHARS, fit_sentences, lead_then_fit
 
 _QUESTION = "Run the FortiOS SSL VPN emulation on the edge firewalls to prove the exposure is closed?"
@@ -128,9 +129,9 @@ def test_every_platform_line_stands_alone() -> None:
         if line.startswith(leads):
             # A platform line holds no sentence of the agent's text.
             assert _SECOND not in line and _WHY_NOW not in line, line
-    partial = next(line for line in _lines(_card()) if line.startswith(scenario_mod.PARTIAL_LEAD))
+    partial = next(line for line in _lines(_card()) if line.startswith(validation_leads.PARTIAL_LEAD))
     assert partial.endswith("techniques are playable; 1 will not be tested: 1 without a payload.") or (
-        partial.startswith(f"{scenario_mod.PARTIAL_LEAD} 3 of 4 techniques are playable") and partial.count(".") == 1
+        partial.startswith(f"{validation_leads.PARTIAL_LEAD} 3 of 4 techniques are playable") and partial.count(".") == 1
     ), partial
 
 

@@ -20,6 +20,7 @@ from typing import Any, cast
 import pytest
 
 from app.services import ctem_cases_source as source
+from app.services import ctem_cases_view
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.core import own_session
 
@@ -95,7 +96,7 @@ async def test_the_index_is_read_while_the_products_answer(monkeypatch: pytest.M
     events: list[str] = []
     _wire(monkeypatch, events)
 
-    view = await source.read_view(NO_DB, "user-1", "cyber")
+    view = await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")
 
     assert events.index("index start") < events.index("products end")
     assert events.count("index start") == 1, "the reach waits on the read already started, never a second one"
@@ -108,7 +109,7 @@ async def test_a_failed_product_read_cancels_the_index_read(monkeypatch: pytest.
     _wire(monkeypatch, events, products_fail=True)
 
     with pytest.raises(RuntimeError, match="product read failed"):
-        await source.read_view(NO_DB, "user-1", "cyber")
+        await ctem_cases_view.read_view(NO_DB, "user-1", "cyber")
 
     assert "index cancelled" in events
     assert "reach" not in events

@@ -14,6 +14,7 @@ import pytest
 from app.integrations.providers.snyk import signals as snyk
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000cc")
@@ -117,7 +118,7 @@ def test_the_spec_records_on_path_3_lens_inside_subject_code() -> None:
 
 
 def test_the_snyk_source_is_on_path_3_off_by_default_and_bound_when_connected() -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["code_flaw"] if s.provider == "snyk"]
+    (source,) = [s for s in source_paths.PATH_SOURCES["code_flaw"] if s.provider == "snyk"]
     assert source.kind == "sync" and source.default_on is False
     assert ("snyk", "sync") in sources.sync_pairs({"snyk": {"i-1"}})
     assert ctem_signals.provider_name("snyk") == "Snyk"

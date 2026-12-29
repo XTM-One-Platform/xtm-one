@@ -24,11 +24,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1 import ctem_cases as api
 from app.core.config import settings
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_loop
 from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.cases import case_publish
 from tests import test_ctem_ticket_leave_shared_6692 as shared
 from tests.test_ctem_case_tools import env  # noqa: F401
 from tests.test_ctem_ticket_edited_parts_6865 import World, _pass
@@ -163,7 +163,7 @@ async def _detach_by_page(world: shared.World, env: Any, monkeypatch: pytest.Mon
     monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
     monkeypatch.setattr(api, "visible_case", _visible)
     monkeypatch.setattr(api, "require_acts_on", _none)
-    monkeypatch.setattr(ctem_case_loop, "publish_pending", _none)
+    monkeypatch.setattr(case_publish, "publish_pending", _none)
     user = SimpleNamespace(id=case.id, is_admin=False, ctem_vertical=None)
     await api.detach_ctem_case_ticket(case.id, None, cast(Any, Db(world.cases)), cast(Any, user))
 

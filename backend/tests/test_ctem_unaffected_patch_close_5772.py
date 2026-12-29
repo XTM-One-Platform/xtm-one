@@ -9,6 +9,7 @@ import pytest
 
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_case_versions as versions
+from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
 Row = dict[str, Any]
@@ -24,7 +25,7 @@ def _seen(days: int) -> tuple[str, datetime]:
     return ("intune", NOW - timedelta(days=days))
 
 
-def _verdicts(rows: list[Row], seen: Seen, live: tuple[str, ...] = ()) -> list[close.Verdict]:
+def _verdicts(rows: list[Row], seen: Seen, live: tuple[str, ...] = ()) -> list[close_reasons.Verdict]:
     answer: Row = {"version_source": "inventory", "assets": rows, "asset_count": len(rows), "exposed_count": len(rows)}
     versions.set_apart_unaffected(answer)
     # set_apart_unaffected lists the affected rows first: the verdicts are compared in name order.
@@ -50,7 +51,7 @@ def _case_rows() -> tuple[list[Row], Seen]:
 def test_two_not_affected_and_two_stale_members_settle_with_four_evidence_lines() -> None:
     rows, seen = _case_rows()
     verdicts = _verdicts(rows, seen)
-    assert [v.verdict for v in verdicts] == [close.NOT_AFFECTED, close.NOT_AFFECTED, close.STALE, close.STALE]
+    assert [v.verdict for v in verdicts] == [close_reasons.NOT_AFFECTED, close_reasons.NOT_AFFECTED, close.STALE, close.STALE]
     assert close.settles(verdicts)
     assert len([v.line for v in verdicts]) == 4
     assert "ws-4: stale past 30 days, last seen 2026-10-07 by intune (70 days); signal s-ws-4" in [

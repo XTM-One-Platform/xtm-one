@@ -26,6 +26,7 @@ from app.services import (
 )
 from app.services import ctem_signal_sources as sources
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import scanner_findings, schedule
 
 ORG = uuid.uuid4()
@@ -88,11 +89,11 @@ def test_a_gap_of_an_integration_taken_off_the_source_is_not_a_failure() -> None
 def test_every_findings_reader_covers_a_source_and_no_other_provider_does() -> None:
     covered = {
         s.provider
-        for path, row in sources.PATH_SOURCES.items()
+        for path, row in source_paths.PATH_SOURCES.items()
         for s in row
         if exposure_finding_inventory.reader_covers(s.provider, path, s.name)
     }
-    listed = {s.provider for row in sources.PATH_SOURCES.values() for s in row}
+    listed = {s.provider for row in source_paths.PATH_SOURCES.values() for s in row}
     assert covered == exposure_finding_inventory.reader_providers() & listed
 
 

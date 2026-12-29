@@ -22,6 +22,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -52,7 +53,7 @@ async def _seeded(session: AsyncSession) -> uuid.UUID:
         kind = "vulnerability" if path == "new_vulnerability" else "asset"
         for _ in range(count):
             n += 1
-            row, _ = await signals.record_signal(
+            row, _ = await signal_record.record_signal(
                 session,
                 organization_id=org.id,
                 signal=signals.SignalInput(
@@ -159,7 +160,7 @@ async def test_a_cves_world_and_inside_signals_read_as_two_rows_with_lens_and_pr
             ("world", {"cve": "CVE-2026-1"}, "new_vulnerability:opencti:v1"),
             ("inside", {"cve": "CVE-2026-1", "software": ["dcs for windows"]}, "CVE-2026-1|dcs for windows"),
         ):
-            await signals.record_signal(
+            await signal_record.record_signal(
                 session,
                 organization_id=org.id,
                 signal=signals.SignalInput(

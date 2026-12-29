@@ -27,10 +27,11 @@ from app.models.organization_asset import OrganizationAsset, OrganizationAssetSo
 from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_table as asset_table
 from app.services import ctem_case_gate_products as gate_products
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_case_versions as versions
 from app.services import ctem_unaffected_close_repair as repair
+from app.services.ctem.cases import evidence_waits, product_fix_repair, relevance_record
+from app.services.ctem.scoping import case_relevance
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -144,9 +145,9 @@ async def _case(
 
 def _scope(session: Any, case: CtemCase, verdict: str, **relevance: Any) -> None:
     base = {"case_id": case.id, "actor": AGENT, "at": VERDICT_AT}
-    record = loop.relevance_record({"score": 45, "bar": 50, **relevance})
+    record = relevance_record.relevance_record({"score": 45, "bar": 50, **relevance})
     session.add(CtemCaseEvent(**base, kind="note", reason=f"Verdict scoping: {verdict}."))
-    session.add(CtemCaseEvent(**base, kind=loop.RELEVANCE_KIND, evidence=json.dumps(record)))
+    session.add(CtemCaseEvent(**base, kind=case_relevance.RELEVANCE_KIND, evidence=json.dumps(record)))
 
 
 async def _settle(session: Any, case: CtemCase, now: datetime = NOW) -> bool:
@@ -190,7 +191,7 @@ async def test_the_product_the_gate_verified_keeps_its_member_exposed_for_every_
         # The "set apart" note names no member: the signal's own subject is the asset here.
         signal = (await session.execute(select(CtemSignal))).scalar_one()
         signal.subject_kind, signal.subject_ref = "asset", "srv-1"
-        assert await loop._record_set_apart(session, case, [signal], now=NOW) == 0
+        assert await product_fix_repair._record_set_apart(session, case, [signal], now=NOW) == 0
 
 
 async def test_a_gate_name_brings_no_other_asset_into_the_case() -> None:
@@ -294,7 +295,7 @@ async def test_a_scoping_not_settled_holds_the_close(settled: bool, hosts: str |
             for minutes, status in ((1, "open"), (2, "answered")):
                 at = VERDICT_AT + timedelta(minutes=minutes)
                 request = {"what": "the running build", "assets": hosts, "status": status}
-                loop.record_evidence_request(session, case, request, actor=AGENT, now=at)
+                evidence_waits.record_evidence_request(session, case, request, actor=AGENT, now=at)
         assert await _settle(session, case) is closes
         assert (f"{close.HELD}: {close.HELD_UNSETTLED}" in await _notes(session, case)) is not closes
 

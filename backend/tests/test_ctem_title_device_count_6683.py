@@ -10,6 +10,7 @@ import pytest
 
 from app.services import ctem_case_title_count as title_count
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.scoping import claimed_devices
 from app.services.ctem_case_devices import CaseDevices
 
 
@@ -57,7 +58,7 @@ def test_only_a_final_device_count_is_rewritten(title: str, count: int, expected
     ],
 )
 def test_a_number_is_a_device_count_only_right_before_a_device_noun(title: str, claimed: int) -> None:
-    assert title_count.claimed_devices(title) == claimed
+    assert claimed_devices.claimed_devices(title) == claimed
 
 
 def _devices(

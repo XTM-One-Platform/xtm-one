@@ -27,6 +27,8 @@ from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS, CtemSignal
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
 from app.services.builtin_tools import CTEM_SIGNAL_TOOL_NAMES, build_ctem_signal_tools, offers_ctem_signal_tools
+from app.services.ctem.cases import signal_record, source_events
+from app.services.ctem.signals import listener
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
@@ -291,7 +293,7 @@ def test_a_has_relationship_with_neither_keeps_the_stix_id() -> None:
 
 def test_a_vulnerability_object_and_a_relationship_on_one_cve_share_the_subject_and_the_case_key() -> None:
     """#2524: one CVE delivered both ways is one subject, so related signals and the case key match."""
-    from app.services.ctem_case_loop import fix_of
+    from app.services.ctem.scoping.fix_resolution import fix_of
 
     vuln = {
         "type": "create",
@@ -331,7 +333,7 @@ def _malware(stix_id: str, name: str, *, internal: str | None = "5b7f1c2e-intern
     return {"type": "update", "data": data}
 
 
-def _matched(event: str, payload: dict[str, Any]) -> tuple[listeners.Listener, dict[str, Any]]:
+def _matched(event: str, payload: dict[str, Any]) -> tuple[listener.Listener, dict[str, Any]]:
     found = listeners.match("opencti", event, payload)
     assert found is not None
     return found
@@ -347,7 +349,7 @@ async def test_an_opencti_entity_whose_standard_id_changes_stays_one_signal(stor
         assert fields["evidence"]["stix_id"] == stix_id
         assert fields["evidence"]["stix_ids"] == ["malware--older"]
         recorded.append(
-            await signals.record_signal(
+            await signal_record.record_signal(
                 no_db,
                 organization_id=ORG,
                 signal=signals.SignalInput(
@@ -434,9 +436,9 @@ async def test_a_close_at_source_on_the_internal_id_reaches_the_signal_from_befo
 
     monkeypatch.setattr("app.core.database.async_session", _session)
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
-    monkeypatch.setattr("app.services.ctem_case_loop.close_signal_members", _close)
-    monkeypatch.setattr("app.services.ctem_case_loop.publish_pending", _publish)
-    assert await listeners.close_at_source("opencti", after["external_id"]) == 1
+    monkeypatch.setattr("app.services.ctem.cases.member_close.close_signal_members", _close)
+    monkeypatch.setattr("app.services.ctem.cases.case_publish.publish_pending", _publish)
+    assert await source_events.close_at_source("opencti", after["external_id"]) == 1
     assert asked == [("opencti", "5b7f1c2e-internal")]
 
 
@@ -519,11 +521,11 @@ async def test_an_aikido_closed_issue_closes_its_members_and_records_nothing(mon
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(listeners, "close_at_source", _close)
+    monkeypatch.setattr(source_events, "close_at_source", _close)
     payload = _aikido("issue.closed", issue_id=42)
-    assert await listeners.note_event("aikido", "issue_closed", payload, verified=False) is False
+    assert await source_events.note_event("aikido", "issue_closed", payload, verified=False) is False
     assert closed == []
-    assert await listeners.note_event("aikido", "issue_closed", payload, verified=True) is False
+    assert await source_events.note_event("aikido", "issue_closed", payload, verified=True) is False
     assert closed == [("aikido", "42")]
 
 
@@ -578,14 +580,14 @@ async def test_a_fixed_or_dismissed_dependabot_alert_closes_its_members(monkeypa
     from app.integrations.providers.github import dependabot_close_guard
 
     monkeypatch.setattr(dependabot_close_guard, "_fetcher", lambda _integration_id: _gone)
-    monkeypatch.setattr(listeners, "close_at_source", _close)
+    monkeypatch.setattr(source_events, "close_at_source", _close)
     for action in ("fixed", "dismissed"):
         assert (
-            await listeners.note_event("github", f"dependabot_alert.{action}", _dependabot(action), verified=True)
+            await source_events.note_event("github", f"dependabot_alert.{action}", _dependabot(action), verified=True)
             is False
         )
     assert closed == [("github", "991:12"), ("github", "991:12")]
-    assert await listeners.note_event("github", "dependabot_alert.fixed", _dependabot("fixed"), verified=False) is False
+    assert await source_events.note_event("github", "dependabot_alert.fixed", _dependabot("fixed"), verified=False) is False
     assert len(closed) == 2
 
 
@@ -670,23 +672,23 @@ async def test_note_event_records_through_the_store_as_system(monkeypatch):
 
     monkeypatch.setattr("app.core.database.async_session", _session)
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
-    monkeypatch.setattr(signals, "record_signal", _record)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
     payload = {"type": "create", "data": {"type": "vulnerability", "id": "vulnerability--1", "name": "CVE-1"}}
-    assert await listeners.note_event("opencti", "create", payload, verified=False) is False
+    assert await source_events.note_event("opencti", "create", payload, verified=False) is False
     assert seen == {}
-    assert await listeners.note_event("opencti", "create", payload, verified=True) is True
+    assert await source_events.note_event("opencti", "create", payload, verified=True) is True
     assert seen["recorded_via"] == "listener"
     assert seen["recorded_by"] == "system"
     assert seen["organization_id"] == ORG
     assert seen["committed"]
     note = {"type": "create", "data": {"type": "note"}}
-    assert await listeners.note_event("opencti", "create", note, verified=True) is False
+    assert await source_events.note_event("opencti", "create", note, verified=True) is False
 
 
 async def test_note_event_never_raises_and_stays_off_in_copilot(monkeypatch):
     payload = {"type": "create", "data": {"type": "vulnerability", "id": "vulnerability--1", "name": "CVE-1"}}
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)
-    assert await listeners.note_event("opencti", "create", payload, verified=True) is False
+    assert await source_events.note_event("opencti", "create", payload, verified=True) is False
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
 
     @asynccontextmanager
@@ -695,7 +697,7 @@ async def test_note_event_never_raises_and_stays_off_in_copilot(monkeypatch):
         yield  # pragma: no cover
 
     monkeypatch.setattr("app.core.database.async_session", _broken)
-    assert await listeners.note_event("opencti", "create", payload, verified=True) is False
+    assert await source_events.note_event("opencti", "create", payload, verified=True) is False
 
 
 # ── a fake store shared by the API and tool tests ─────────────────────────
@@ -851,7 +853,7 @@ CAROL = str(uuid.uuid4())  # no CTEM right (#2441)
 def store(monkeypatch):
     fake = _Store()
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
-    monkeypatch.setattr(signals, "record_signal", fake.record)
+    monkeypatch.setattr(signal_record, "record_signal", fake.record)
     monkeypatch.setattr(signals, "list_signals", fake.list)
     monkeypatch.setattr(signals, "get_signal", fake.get)
     monkeypatch.setattr(signals, "counts_by_path", fake.counts_by_path)
@@ -1226,12 +1228,12 @@ async def test_the_tool_records_one_signal_for_each_of_the_12_paths_idempotently
 
 async def test_the_bulk_tool_records_a_sweep_in_one_call_and_one_commit(tools, monkeypatch):
     """#1726: a list in, one result per row out, idempotent on the dedupe key, a bad row refused alone."""
-    from app.services import ctem_scope_gate_store
+    from app.services.ctem.cases import signal_admission
 
     async def _no_gate(_db, _row, *, created):
         return None
 
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _no_gate)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _no_gate)
     defs, call = tools(ALICE)
     bulk = next(d for d in defs if d.name == "record_ctem_signals")
     assert bulk.input_schema["required"] == ["signals"]

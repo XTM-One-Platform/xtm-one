@@ -25,6 +25,7 @@ from app.core.gc_policy import GcPolicy
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_findings as ef
+from app.services.ctem.cases import source_events
 
 pytestmark = pytest.mark.asyncio
 
@@ -44,7 +45,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch, *, accept_fails: bool = False) -> dic
         return False
 
     monkeypatch.setattr(inbox, "accept", accept)
-    monkeypatch.setattr(listeners, "note_event", note_event)
+    monkeypatch.setattr(source_events, "note_event", note_event)
     from app.core.config import settings
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _self: False), raising=False)
@@ -119,7 +120,7 @@ async def test_the_three_routes_hand_deliveries_to_the_queueing_helper() -> None
     ):
         source = inspect.getsource(route)
         assert "_note_ctem_delivery(" in source
-        assert "ctem_signal_listeners.note_event(" not in source
+        assert "source_events.note_event(" not in source
 
 
 # ── the finding write of one delivery ───────────────────────────────────────

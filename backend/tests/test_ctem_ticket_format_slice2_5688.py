@@ -19,6 +19,8 @@ from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.cases import remediation_preconditions
+from app.services.ctem.ticketing import links
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
@@ -70,8 +72,8 @@ def _link_texts(doc: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def test_md_link_escapes_brackets_and_keeps_a_bare_name_without_url() -> None:
-    assert tk.md_link("[a] b", "https://x.example/1") == "[\\[a\\] b](https://x.example/1)"
-    assert tk.md_link("[a] b", "") == "[a] b"
+    assert links.md_link("[a] b", "https://x.example/1") == "[\\[a\\] b](https://x.example/1)"
+    assert links.md_link("[a] b", "") == "[a] b"
 
 
 def test_a_bracketed_case_title_keeps_its_link_on_every_tracker() -> None:
@@ -145,10 +147,10 @@ def test_asset_url_takes_the_base_path(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "base_path", "/xtm-one")
-    assert tk.asset_url(BASE, "a1") == f"{BASE}/xtm-one/ctem/inventory/assets/a1"
+    assert links.asset_url(BASE, "a1") == f"{BASE}/xtm-one/ctem/inventory/assets/a1"
     monkeypatch.setattr(settings, "base_path", "")
-    assert tk.asset_url(BASE, "a1") == f"{BASE}/ctem/inventory/assets/a1"
-    assert tk.asset_url("", "a1") == "" and tk.asset_url(BASE, "") == ""
+    assert links.asset_url(BASE, "a1") == f"{BASE}/ctem/inventory/assets/a1"
+    assert links.asset_url("", "a1") == "" and links.asset_url(BASE, "") == ""
 
 
 # --- One-time rewrite of the open tickets ----------------------------------------------
@@ -213,7 +215,7 @@ def _no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
         return ["Patch OpenSSL"]
 
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _scope)
-    monkeypatch.setattr(tk, "remediation_preconditions", _empty)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _empty)
     monkeypatch.setattr(tk, "approved_steps", _steps)
     monkeypatch.setattr(tk, "unapproved_steps", _empty)
 

@@ -2,7 +2,7 @@
 
 """#4363: an alert GitHub reopens or reintroduces reopens the case member a source close closed.
 
-``ctem_case_loop.reopen_signal_members`` is the mirror of ``close_signal_members``:
+``member_reopen.reopen_signal_members`` is the mirror of ``close_signal_members``:
 the closed member of each signal recorded for the id opens again with one
 ``issue_reopened`` event; a case resolved by a source close (a passing provider
 re-scan, written by the system) reopens and raises ``ctem_case.reopened``; a
@@ -25,10 +25,11 @@ import pytest
 from app.integrations.providers.github import deliveries as github
 from app.integrations.providers.github import dependabot_gone as gone
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_loop as loop
 from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.cases import case_publish, case_topics, member_close, member_reopen, source_events
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.scoping import pending_events
 from tests.test_ctem_case_loop import CloseSession, FakeSession, _Rows, _signal
 
 NOW = datetime(2026, 12, 8, 21, 0, tzinfo=UTC)
@@ -87,12 +88,12 @@ async def test_close_then_reintroduced_reopens_the_member_once() -> None:
     member = _member(case, signal, open_=True)
     other = _member(case, _signal(case_id=case.id), open_=True)
     closing = CloseSession([signal], [member], [(other.external_id,)], case)
-    assert await loop.close_signal_members(closing, organization_id=ORG, provider="github", external_id="1:775") == 1
+    assert await member_close.close_signal_members(closing, organization_id=ORG, provider="github", external_id="1:775") == 1
     assert member.open is False and case.state == "analyzing"
 
     db = ReopenSession([signal], [member], case)
-    events = loop.PendingEvents()
-    reopened = await loop.reopen_signal_members(
+    events = pending_events.PendingEvents()
+    reopened = await member_reopen.reopen_signal_members(
         db, organization_id=ORG, provider="github", external_id="1:775", events=events, now=NOW, note="reintroduced"
     )
     assert reopened == 1 and member.open is True and other.open is True
@@ -106,21 +107,21 @@ async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved() -> No
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = _member(case, signal, open_=True)
     closing = CloseSession([signal], [member], [None], case)
-    await loop.close_signal_members(
-        closing, organization_id=ORG, provider="github", external_id="1:775", events=loop.PendingEvents(), now=NOW
+    await member_close.close_signal_members(
+        closing, organization_id=ORG, provider="github", external_id="1:775", events=pending_events.PendingEvents(), now=NOW
     )
     assert case.state == "resolved" and case.validations[-1]["kind"] == RESCAN_KIND
 
     db = ReopenSession([signal], [member, _state_event(SYSTEM_ACTOR)], case)
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     assert (
-        await loop.reopen_signal_members(
+        await member_reopen.reopen_signal_members(
             db, organization_id=ORG, provider="github", external_id="1:775", events=events, now=NOW
         )
         == 1
     )
     assert member.open is True and case.state == "new" and case.resolution_kind is None
-    assert [name for name, _, _ in events.items] == [loop.CASE_REOPENED]
+    assert [name for name, _, _ in events.items] == [case_topics.CASE_REOPENED]
     assert db.events("state")[-1].to_value == "new"
 
 
@@ -128,13 +129,13 @@ async def test_a_reopened_alert_whose_member_is_open_writes_nothing() -> None:
     case = _case(state="analyzing")
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     db = ReopenSession([signal], [_member(case, signal, open_=True)], case)
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     assert (
-        await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)
+        await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)
         == 0
     )
     assert db.added == [] and events.items == []
-    assert await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="") == 0
+    assert await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="") == 0
 
 
 async def test_a_persons_close_is_never_undone() -> None:
@@ -142,9 +143,9 @@ async def test_a_persons_close_is_never_undone() -> None:
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = _member(case, signal, open_=False)
     db = ReopenSession([signal], [member], case)
-    events = loop.PendingEvents()
+    events = pending_events.PendingEvents()
     assert (
-        await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)
+        await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775", events=events)
         == 1
     )
     # The member counts under open_at_source_count; the decision stands.
@@ -157,7 +158,7 @@ async def test_a_resolve_by_a_person_after_the_rescan_is_never_undone() -> None:
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = _member(case, signal, open_=False)
     db = ReopenSession([signal], [member, _state_event("user-1")], case)
-    assert await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775") == 1
+    assert await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775") == 1
     assert member.open is True and case.state == "resolved"
 
 
@@ -166,7 +167,7 @@ async def test_a_case_resolved_by_a_proving_check_is_never_undone() -> None:
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = _member(case, signal, open_=False)
     db = ReopenSession([signal], [member], case)
-    assert await loop.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775") == 1
+    assert await member_reopen.reopen_signal_members(db, organization_id=ORG, provider="github", external_id="1:775") == 1
     assert case.state == "resolved"
 
 
@@ -203,13 +204,13 @@ async def test_the_listener_reopens_before_the_re_sighting(
     from app.core.config import settings
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
-    monkeypatch.setattr(listeners, "_reopen_at_source", _reopen)
+    monkeypatch.setattr(source_events, "_reopen_at_source", _reopen)
     monkeypatch.setattr(listeners, "match", _no_match)
-    await listeners.note_event("github", event_key, payload, verified=True)
+    await source_events.note_event("github", event_key, payload, verified=True)
     expected = external_id or github.scanning_alert_id(payload)
     assert expected and asked == [("github", expected, f"reopened at source: {event_key} {expected}")]
     asked.clear()
-    await listeners.note_event("github", event_key, payload, verified=True, replay=True)
+    await source_events.note_event("github", event_key, payload, verified=True, replay=True)
     assert asked == []  # a resync replay never reopens
 
 
@@ -245,11 +246,11 @@ async def test_reopen_at_source_commits_and_publishes(monkeypatch: pytest.Monkey
         calls.append("publish")
 
     monkeypatch.setattr("app.services.organizations.get_primary", _primary)
-    monkeypatch.setattr(loop, "reopen_signal_members", _reopen)
-    monkeypatch.setattr(loop, "publish_pending", _publish)
-    assert await listeners._reopen_at_source("github", "1:775", session_factory=_session) == 1
+    monkeypatch.setattr(member_reopen, "reopen_signal_members", _reopen)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
+    assert await source_events._reopen_at_source("github", "1:775", session_factory=_session) == 1
     assert calls == ["reopen github 1:775", "commit", "publish"]
-    assert await listeners._reopen_at_source("github", "", session_factory=_session) == 0
+    assert await source_events._reopen_at_source("github", "", session_factory=_session) == 0
 
 
 # ── the daily pass ─────────────────────────────────────────────────────────
@@ -295,7 +296,7 @@ async def test_the_daily_pass_reopens_a_closed_member_whose_alert_is_open(monkey
 
     monkeypatch.setattr(gone, "open_members", _open)
     monkeypatch.setattr(gone, "closed_members", _closed)
-    monkeypatch.setattr(loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     counts = await gone.run_pass(_Db(), ORG, _get, reopen=_reopen)  # type: ignore[arg-type]
     assert reopened == [("1:775", f"alert open again at GitHub: {REPO} alert 775")]
     assert counts["reopened"] == 1 and counts["closed"] == 0 and counts["errors"] == 0
@@ -323,6 +324,6 @@ async def test_the_daily_pass_reopens_nothing_when_the_listing_fails(monkeypatch
 
     monkeypatch.setattr(gone, "open_members", _open)
     monkeypatch.setattr(gone, "closed_members", _closed)
-    monkeypatch.setattr(loop, "publish_pending", _publish)
+    monkeypatch.setattr(case_publish, "publish_pending", _publish)
     counts = await gone.run_pass(_Db(), ORG, _get, reopen=_reopen)  # type: ignore[arg-type]
     assert counts["reopened"] == 0 and counts["errors"] == 1

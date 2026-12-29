@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_has_lens_repair as lens_repair
+from app.services.ctem.scoping import lens_verdict
 from app.services.health import platform_checks as checks
 
 HAS = {"stix_type": "relationship:has", "software": ["acme router firmware"]}
@@ -36,7 +36,7 @@ HAS = {"stix_type": "relationship:has", "software": ["acme router firmware"]}
 def test_the_lens_of_a_has_signal_follows_its_resolution(
     provider: str, evidence: Any, reason: str, lens: str, expected: str
 ) -> None:
-    assert lens_repair.settled_lens(provider, evidence, reason, lens) == expected
+    assert lens_verdict.settled_lens(provider, evidence, reason, lens) == expected
 
 
 def test_the_recommendation_names_only_the_causes_the_check_can_tell() -> None:

@@ -20,13 +20,14 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_delete, ctem_cases_store
-from app.services import ctem_case_loop as loop
+from app.services import ctem_case_delete
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as policy
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_settled_relevance as settled
 from app.services import ctem_threat_reach_backfill as backfill
+from app.services.ctem.cases import case_topics, close_cancel
+from app.services.ctem.scoping import open_cases
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 ORG = uuid.uuid4()
@@ -172,9 +173,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(store, "read_scenarios", _scenarios)
     monkeypatch.setattr(retire, "_gate_holds", _holds)
     monkeypatch.setattr(retire, "propose_close", _propose)
-    monkeypatch.setattr(loop, "locked_case", _locked)
+    monkeypatch.setattr(open_cases, "locked_case", _locked)
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
-    monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
+    monkeypatch.setattr(close_cancel, "answer_open_evidence_requests", _answer)
     monkeypatch.setattr(settled, "settled_record", _relevance)
     return w
 
@@ -201,7 +202,7 @@ async def test_an_unverified_threat_case_resolves_not_relevant_with_the_6008_rea
         assert signal.decision["reason_params"]["kind"] == backfill.THREAT_REACH_KIND
         assert signal.decision["backfill"]["by"] == backfill.REASON_CODE
         assert signal.evidence["rescoped"] == backfill.REASON_CODE
-    assert out["pending"].items and out["pending"].items[0][0] == loop.CASE_RESOLVED
+    assert out["pending"].items and out["pending"].items[0][0] == case_topics.CASE_RESOLVED
 
 
 @pytest.mark.parametrize(

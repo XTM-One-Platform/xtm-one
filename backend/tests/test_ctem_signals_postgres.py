@@ -24,6 +24,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.services import ctem_signals as signals
+from app.services.ctem.cases import signal_record
 from tests.scratch_database import scratch_database, with_referenced_tables
 
 pytestmark = pytest.mark.integration
@@ -66,11 +67,11 @@ def _leak(**kw) -> signals.SignalInput:
 async def test_the_same_key_twice_is_one_row_with_last_seen_moved_forward_only():
     async with _database() as sessions, sessions() as session:
         org = await _org(session, "A")
-        first, created = await signals.record_signal(
+        first, created = await signal_record.record_signal(
             session, organization_id=org, signal=_leak(observed_at=T0), recorded_via="api", recorded_by="u1"
         )
         await session.commit()
-        later, again = await signals.record_signal(
+        later, again = await signal_record.record_signal(
             session,
             organization_id=org,
             signal=_leak(observed_at=T0 + timedelta(hours=2), evidence={"link": "https://x"}),
@@ -78,7 +79,7 @@ async def test_the_same_key_twice_is_one_row_with_last_seen_moved_forward_only()
             recorded_by="u1",
         )
         await session.commit()
-        older, _ = await signals.record_signal(
+        older, _ = await signal_record.record_signal(
             session,
             organization_id=org,
             signal=_leak(observed_at=T0 - timedelta(days=1)),
@@ -100,7 +101,7 @@ async def test_the_same_key_twice_is_one_row_with_last_seen_moved_forward_only()
 async def test_another_recorder_with_the_same_key_never_reaches_the_first_row():
     async with _database() as sessions, sessions() as session:
         org = await _org(session, "A")
-        first, _ = await signals.record_signal(
+        first, _ = await signal_record.record_signal(
             session,
             organization_id=org,
             signal=_leak(evidence={"note": "u1"}, subject_label="Deploy account"),
@@ -110,7 +111,7 @@ async def test_another_recorder_with_the_same_key_never_reaches_the_first_row():
         )
         first.state = "watchlist"
         await session.commit()
-        other, created = await signals.record_signal(
+        other, created = await signal_record.record_signal(
             session,
             organization_id=org,
             signal=_leak(evidence={"note": "u2"}, subject_label="forged"),
@@ -130,13 +131,13 @@ async def test_another_recorder_with_the_same_key_never_reaches_the_first_row():
 async def test_a_new_sighting_keeps_the_state_decision_and_case_of_the_next_steps():
     async with _database() as sessions, sessions() as session:
         org = await _org(session, "A")
-        row, _ = await signals.record_signal(
+        row, _ = await signal_record.record_signal(
             session, organization_id=org, signal=_leak(), recorded_via="api", recorded_by="u1", now=T0
         )
         row.state = "watchlist"
         row.decision = {"outcome": "watchlist", "reason": "below the scope threshold"}
         await session.commit()
-        again, created = await signals.record_signal(
+        again, created = await signal_record.record_signal(
             session, organization_id=org, signal=_leak(), recorded_via="tool", recorded_by="u1", now=T0
         )
         await session.commit()
@@ -149,10 +150,10 @@ async def test_two_organizations_never_share_or_see_each_others_signals():
     async with _database() as sessions, sessions() as session:
         org_a = await _org(session, "A")
         org_b = await _org(session, "B")
-        a, _ = await signals.record_signal(
+        a, _ = await signal_record.record_signal(
             session, organization_id=org_a, signal=_leak(), recorded_via="api", recorded_by="u1"
         )
-        b, created_b = await signals.record_signal(
+        b, created_b = await signal_record.record_signal(
             session, organization_id=org_b, signal=_leak(), recorded_via="api", recorded_by="u1"
         )
         await session.commit()
@@ -172,7 +173,7 @@ async def test_list_filters_by_state_path_lens_and_recorder():
             ("blind_spot", "asset", "runner-7", "u2"),
             ("new_vulnerability", "vulnerability", "CVE-1", "system"),
         ):
-            await signals.record_signal(
+            await signal_record.record_signal(
                 session,
                 organization_id=org,
                 signal=signals.SignalInput(path, "manual", kind, ref),
@@ -203,7 +204,7 @@ async def test_the_constraints_refuse_an_unknown_path_and_a_case_opened_signal_w
     async with _database() as sessions:
         async with sessions() as session:
             org = await _org(session, "A")
-            row, _ = await signals.record_signal(
+            row, _ = await signal_record.record_signal(
                 session, organization_id=org, signal=_leak(), recorded_via="api", recorded_by="u"
             )
             await session.commit()
@@ -243,11 +244,11 @@ async def test_a_listener_sighting_keeps_the_pir_evidence_and_floor_of_a_playboo
     listener = {"pir_floor_met": False, "stix_id": "malware--2", signals.SOURCE_KEY_EVIDENCE: "opencti:listener"}
     async with _database() as sessions, sessions() as session:
         org = await _org(session, "A")
-        first, created = await signals.record_signal(
+        first, created = await signal_record.record_signal(
             session, organization_id=org, signal=_threat(playbook), recorded_via="listener", recorded_by="system"
         )
         await session.commit()
-        again, created_again = await signals.record_signal(
+        again, created_again = await signal_record.record_signal(
             session, organization_id=org, signal=_threat(listener), recorded_via="listener", recorded_by="system"
         )
         await session.commit()
@@ -273,7 +274,7 @@ async def test_a_later_pir_sighting_with_a_higher_score_replaces_the_lower_one()
             ([{"pir_id": "pir-a", "score_at_delivery": 40}, {"pir_id": "pir-b", "score_at_delivery": 90}], False),
             ([{"pir_id": "pir-a", "score_at_delivery": 80}, {"pir_id": "pir-b", "score_at_delivery": 30}], True),
         ):
-            await signals.record_signal(
+            await signal_record.record_signal(
                 session,
                 organization_id=org,
                 signal=_threat({"pir": pirs, "pir_floor_met": floor}),

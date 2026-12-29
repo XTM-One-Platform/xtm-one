@@ -17,6 +17,7 @@ import pytest
 
 from app.services import ctem_case_opening as case_opening
 from app.services import platform_events as pe
+from app.services.ctem.cases import opening_budget
 
 TESTS_CASE_OPENING_BUDGET = True
 
@@ -49,17 +50,17 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> FakeRedis:
     async def _redis() -> FakeRedis:
         return client
 
-    monkeypatch.setattr(case_opening, "_redis", _redis)
+    monkeypatch.setattr(opening_budget, "redis", _redis)
     monkeypatch.setenv("CTEM_CASE_OPEN_PER_MINUTE", "10")
     return client
 
 
 async def test_a_burst_of_1400_openings_takes_ten_tokens_a_minute(redis: FakeRedis) -> None:
-    taken = [await case_opening.take_opening_token("cyber") for _ in range(1400)]
+    taken = [await opening_budget.take_opening_token("cyber") for _ in range(1400)]
     assert taken.count(True) == 10
-    assert await case_opening.budget_left("cyber") == 0
+    assert await opening_budget.budget_left("cyber") == 0
     # Another vertical has its own budget.
-    assert await case_opening.take_opening_token("ot") is True
+    assert await opening_budget.take_opening_token("ot") is True
 
 
 async def test_the_budget_is_per_minute(redis: FakeRedis, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -68,28 +69,28 @@ async def test_the_budget_is_per_minute(redis: FakeRedis, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(time, "time", lambda: clock[0])
     for _ in range(10):
-        assert await case_opening.take_opening_token("cyber")
-    assert not await case_opening.take_opening_token("cyber")
+        assert await opening_budget.take_opening_token("cyber")
+    assert not await opening_budget.take_opening_token("cyber")
     clock[0] += 60
-    assert await case_opening.take_opening_token("cyber")
+    assert await opening_budget.take_opening_token("cyber")
 
 
 async def test_zero_turns_the_limit_off(redis: FakeRedis, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CTEM_CASE_OPEN_PER_MINUTE", "0")
-    assert all([await case_opening.take_opening_token("cyber") for _ in range(50)])
-    assert await case_opening.budget_left("cyber") is None
+    assert all([await opening_budget.take_opening_token("cyber") for _ in range(50)])
+    assert await opening_budget.budget_left("cyber") is None
 
 
 async def test_without_redis_the_budget_is_kept_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
     async def down() -> Any:
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr(case_opening, "_redis", down)
+    monkeypatch.setattr(opening_budget, "redis", down)
     monkeypatch.setenv("CTEM_CASE_OPEN_PER_MINUTE", "3")
-    case_opening._LOCAL_BUDGET.clear()
-    assert [await case_opening.take_opening_token("cyber") for _ in range(5)] == [True, True, True, False, False]
-    assert await case_opening.budget_left("cyber") == 0
-    case_opening._LOCAL_BUDGET.clear()
+    opening_budget._LOCAL_BUDGET.clear()
+    assert [await opening_budget.take_opening_token("cyber") for _ in range(5)] == [True, True, True, False, False]
+    assert await opening_budget.budget_left("cyber") == 0
+    opening_budget._LOCAL_BUDGET.clear()
 
 
 async def test_a_drain_stops_when_the_budget_is_spent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -106,7 +107,7 @@ async def test_a_drain_stops_when_the_budget_is_spent(monkeypatch: pytest.Monkey
 
 async def test_the_paced_pass_skips_the_database_when_the_budget_is_spent(redis: FakeRedis) -> None:
     for _ in range(10):
-        await case_opening.take_opening_token("cyber")
+        await opening_budget.take_opening_token("cyber")
 
     def no_session() -> Any:
         raise AssertionError("no session when the budget is spent")
@@ -121,10 +122,11 @@ async def test_the_paced_pass_runs_once_a_minute(redis: FakeRedis) -> None:
 
 
 async def test_open_waiting_stops_on_a_spent_budget(redis: FakeRedis, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem.cases import case_open
+    from app.services.ctem.scoping import pending_events
 
     for _ in range(10):
-        await case_opening.take_opening_token("cyber")
+        await opening_budget.take_opening_token("cyber")
 
     class Result:
         def scalars(self) -> Result:
@@ -140,9 +142,9 @@ async def test_open_waiting_stops_on_a_spent_budget(redis: FakeRedis, monkeypatc
     async def never(*_a: Any, **_k: Any) -> None:
         raise AssertionError("no opening past the budget")
 
-    monkeypatch.setattr(loop, "open_from_signal", never)
+    monkeypatch.setattr(case_open, "open_from_signal", never)
     counts = {"opened": 0, "joined": 0, "skipped": 0}
-    throttled = await loop.open_waiting(Db(), vertical="cyber", events=loop.PendingEvents(), now=None, counts=counts)  # type: ignore[arg-type]
+    throttled = await case_open.open_waiting(Db(), vertical="cyber", events=pending_events.PendingEvents(), now=None, counts=counts)  # type: ignore[arg-type]
     assert throttled is True and counts == {"opened": 0, "joined": 0, "skipped": 0}
 
 

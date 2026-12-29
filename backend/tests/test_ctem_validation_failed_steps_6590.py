@@ -19,10 +19,10 @@ from typing import Any, cast
 
 import pytest
 
-from app.services import ctem_case_loop as loop
-from app.services import ctem_cases_store as store
 from app.services import ctem_validation_scenario as scenario_mod
 from app.services import ctem_validation_window as window_mod
+from app.services.ctem.cases import case_publish, validation_record
+from app.services.ctem.scoping import case_history, pending_events
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 
 _SCENARIO_ID = "5a2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b6590"
@@ -101,7 +101,7 @@ def _parts(steps: list[Step], ids: list[str], **kwargs: Any) -> dict[str, list[s
     return dict(scenario_mod.coverage_parts(events, kwargs.pop("ref", _SIM), ids, **kwargs))
 
 
-async def _no_publish(_pending: loop.PendingEvents) -> None:
+async def _no_publish(_pending: pending_events.PendingEvents) -> None:
     return None
 
 
@@ -122,9 +122,9 @@ def record(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Any:  # noq
         async def _read(_db: Any, _user: str, _simulation: str | None) -> tuple[Any, bool]:
             return (_executions(steps), False) if read is None else read
 
-        monkeypatch.setattr(store, "events_of", _history)
+        monkeypatch.setattr(case_history, "events_of", _history)
         monkeypatch.setattr(window_mod, "executions_at_record", _read)
-        monkeypatch.setattr(loop, "publish_pending", _no_publish)
+        monkeypatch.setattr(case_publish, "publish_pending", _no_publish)
         given = {"provider": "openaev", "ref": _SIM, "result": "failed", "note": "Verdict.", **args}
         answer = await env.call("record_ctem_case_validation", case_id=str(env.case.id), **given)
         return env.case.validations[-1], json.loads(answer)
@@ -206,12 +206,12 @@ async def test_every_step_executed_leaves_the_pass_as_it_is(record: Any) -> None
 
 
 def test_the_store_keeps_the_named_rows_and_drops_the_unnamed_ones() -> None:
-    kept = loop._not_executed_row({"technique": "bogus", "status": "error", "inject_id": "inj-C", "title": "a\n b"})
+    kept = validation_record._not_executed_row({"technique": "bogus", "status": "error", "inject_id": "inj-C", "title": "a\n b"})
     assert kept == {"status": "ERROR", "inject_id": "inj-C", "title": "a b"}
-    mapped = loop._not_executed_row({"technique": "t1113", "status": "ERROR"})
+    mapped = validation_record._not_executed_row({"technique": "t1113", "status": "ERROR"})
     assert mapped == {"technique": "T1113", "status": "ERROR"}
-    assert loop._not_executed_row({"status": "ERROR"}) is None
-    assert loop._not_executed_row("T1113") is None
+    assert validation_record._not_executed_row({"status": "ERROR"}) is None
+    assert validation_record._not_executed_row("T1113") is None
 
 
 async def test_a_listed_inject_with_no_technique_matched_the_launch(record: Any) -> None:

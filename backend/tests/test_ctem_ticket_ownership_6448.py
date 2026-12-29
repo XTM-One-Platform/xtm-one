@@ -33,6 +33,7 @@ from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.cases import remediation_preconditions
 from app.services.organization.profile import TicketingSync
 
 NOW = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
@@ -178,7 +179,7 @@ def _no_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     UNAPPROVED.clear()
     monkeypatch.setattr(ctem_gate_order, "waits_on_gate", _no_gate)
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _scope)
-    monkeypatch.setattr(tk, "remediation_preconditions", _empty)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _empty)
     monkeypatch.setattr(tk, "approved_steps", _steps)
     monkeypatch.setattr(tk, "unapproved_steps", _unapproved)
 

@@ -21,11 +21,11 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_status as status
 from app.services import ctem_gate_order as order
 from app.services import ctem_gate_state_repair as repair
 from app.services import ctem_remediation_decision as rd
+from app.services.ctem.cases import change_record
 
 T0 = datetime(2026, 12, 11, 11, 0, tzinfo=UTC)
 NOW = datetime(2026, 12, 12, 4, 0, tzinfo=UTC)
@@ -76,7 +76,7 @@ def _change() -> dict[str, Any]:
 def test_a_plan_under_an_open_gate_is_recorded_and_the_case_stays_waiting() -> None:
     case = _case("waiting_decision")
     db = _Recorder()
-    loop.record_treatment_plan(cast(Any, db), case, {"id": PLAN_ID, "name": "Patch"}, None, now=T0, gated=True)
+    change_record.record_treatment_plan(cast(Any, db), case, {"id": PLAN_ID, "name": "Patch"}, None, now=T0, gated=True)
     assert case.state == "waiting_decision"
     assert db.states() == []
     assert [r.kind for r in db.rows] == ["treatment_plan"]
@@ -85,7 +85,7 @@ def test_a_plan_under_an_open_gate_is_recorded_and_the_case_stays_waiting() -> N
 def test_an_applied_change_under_an_open_gate_is_recorded_and_the_case_stays_waiting() -> None:
     case = _case("waiting_decision")
     db = _Recorder()
-    loop.record_applied_change(cast(Any, db), case, _change(), now=T0, gated=True)
+    change_record.record_applied_change(cast(Any, db), case, _change(), now=T0, gated=True)
     assert case.state == "waiting_decision"
     assert db.states() == []
     assert [r.kind for r in db.rows] == ["applied_change"]
@@ -95,7 +95,7 @@ def test_an_applied_change_under_an_open_gate_is_recorded_and_the_case_stays_wai
 def test_without_an_open_gate_a_plan_still_moves_the_case_to_remediating(state: str) -> None:
     case = _case(state)
     db = _Recorder()
-    loop.record_treatment_plan(cast(Any, db), case, {"id": PLAN_ID, "name": "Patch"}, None, now=T0, gated=False)
+    change_record.record_treatment_plan(cast(Any, db), case, {"id": PLAN_ID, "name": "Patch"}, None, now=T0, gated=False)
     assert case.state == "remediating"
     assert [(e.from_value, e.to_value, e.reason) for e in db.states()] == [
         (state, "remediating", "remediation decided")
@@ -105,7 +105,7 @@ def test_without_an_open_gate_a_plan_still_moves_the_case_to_remediating(state: 
 def test_without_an_open_gate_an_applied_change_still_moves_the_case_to_remediating() -> None:
     case = _case("analyzing")
     db = _Recorder()
-    loop.record_applied_change(cast(Any, db), case, _change(), now=T0)
+    change_record.record_applied_change(cast(Any, db), case, _change(), now=T0)
     assert case.state == "remediating"
 
 

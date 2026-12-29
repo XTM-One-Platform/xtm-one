@@ -22,11 +22,12 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSource
 from app.models.user import User
-from app.services import ctem_case_loop
 from app.services import ctem_case_title_count as title_count
 from app.services import ctem_cases_store as store
 from app.services.builtin_tools import build_ctem_case_tools
 from app.services.ctem.assets import identifier_index
+from app.services.ctem.cases import case_merge, case_open, title_author
+from app.services.ctem.scoping import pending_events
 from app.services.ctem_case_devices import case_devices
 from app.services.ctem_patch_case_title import set_case_title
 from app.services.inventory import asset_store
@@ -148,8 +149,8 @@ async def test_a_join_a_merge_and_a_split_move_the_count_at_once() -> None:
             }
             session.add(joining)
             await session.flush()
-            joined = await ctem_case_loop.open_from_signal(
-                session, joining, events=ctem_case_loop.PendingEvents(), now=NOW
+            joined = await case_open.open_from_signal(
+                session, joining, events=pending_events.PendingEvents(), now=NOW
             )
             assert joined is not None and joined.id == world.case
             other = _case(world.org, "Another", "upgrade:y@1")
@@ -159,7 +160,7 @@ async def test_a_join_a_merge_and_a_split_move_the_count_at_once() -> None:
         assert await _title(world) == f"{FLAWS} on 2 devices"
         moved = await world.join("host-2", on=other.id)
         async with world.sessions() as session:
-            await store.merge_cases(
+            await case_merge.merge_cases(
                 session,
                 organization_id=world.org,
                 vertical="cyber",
@@ -240,7 +241,7 @@ async def test_a_coverage_title_an_agent_set_counts_the_open_devices() -> None:
         assert len(await _recounts(world)) == 1
         # Recounted, it is still the title an agent set.
         async with world.sessions() as session:
-            assert await ctem_case_loop._title_set_by_someone(session, await world.stored())
+            assert await title_author.title_set_by_someone(session, await world.stored())
 
 
 async def test_a_pass_is_bounded_and_the_next_one_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:

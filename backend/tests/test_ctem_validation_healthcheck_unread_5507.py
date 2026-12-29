@@ -22,6 +22,7 @@ import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
 from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.validation import scenario_ask
 
 _NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -69,7 +70,7 @@ async def _gate(
     ask: Any = None,
     payload: Any = None,
 ) -> Any:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     case = SimpleNamespace(id=uuid.uuid4(), validations=[], remediation_kind=None)
 
@@ -79,9 +80,9 @@ async def _gate(
     async def _errors(_db: Any, _user: object, _scenario_id: object) -> list[str] | None:
         return None if answer is None else healthcheck.failing_types(answer)
 
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     monkeypatch.setattr(healthcheck, "scenario_errors", _errors)
-    return await scenario_mod.complete_gate_ask(
+    return await scenario_ask.complete_gate_ask(
         _Db(case),  # type: ignore[arg-type]
         f"ctem:validation:{case.id}",
         _ASK if ask is None else ask,

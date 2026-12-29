@@ -22,6 +22,7 @@ from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.ticketing import ticket_state, ticket_sync
 from tests.test_ctem_ticketing import NOW, FakeAdapter, _case, _CommitSession, _ticketed
 
 #: The adapter latency of the acceptance test: each ticket read costs this much of the pass clock.
@@ -142,7 +143,7 @@ async def test_one_pass_pulls_every_ticket_of_500_cases_within_its_budget(
     clock = _slow(monkeypatch, adapter)
     db = _TicketedSession(_five_hundred(org, adapter))
 
-    counts = await tk.sync_cases(_session(db), now=NOW + timedelta(minutes=5), deadline=BUDGET, commit_each=True)
+    counts = await ticket_sync.sync_cases(_session(db), now=NOW + timedelta(minutes=5), deadline=BUDGET, commit_each=True)
 
     assert counts["pulled"] == 20 and counts["deferred"] == 0
     assert counts["walked"] == 20 and counts["lap_complete"] == 1
@@ -164,10 +165,10 @@ async def test_a_wont_do_ticket_is_detached_by_the_next_scheduled_run(monkeypatc
     key = target.tickets[0]["key"]
     adapter.tickets[key] = tk.RemoteTicket(key=key, url="u", status="cancelled", external_status="Won't Do")
 
-    counts = await tk.sync_cases(_session(db), now=NOW + timedelta(minutes=5), deadline=BUDGET, commit_each=True)
+    counts = await ticket_sync.sync_cases(_session(db), now=NOW + timedelta(minutes=5), deadline=BUDGET, commit_each=True)
 
     assert counts["deferred"] == 0
-    assert tk.managed_ticket(target) is None and tk.is_detached(target.tickets[0])
+    assert tk.managed_ticket(target) is None and ticket_state.is_detached(target.tickets[0])
 
 
 @pytest.mark.asyncio
@@ -178,11 +179,11 @@ async def test_adapter_for_is_resolved_once_per_target_per_pass(monkeypatch: pyt
     monkeypatch.setattr(tk, "_monotonic", _Clock())
     db = _TicketedSession(_five_hundred(org, adapter))
 
-    counts = await tk.sync_cases(_session(db), now=NOW, deadline=BUDGET, commit_each=True)
+    counts = await ticket_sync.sync_cases(_session(db), now=NOW, deadline=BUDGET, commit_each=True)
     assert counts["pulled"] == 20 and calls["adapter_for"] == 1
 
     calls["adapter_for"] = 0
-    await tk.sync_cases(_session(db), now=NOW, deadline=BUDGET, commit_each=True)
+    await ticket_sync.sync_cases(_session(db), now=NOW, deadline=BUDGET, commit_each=True)
     assert calls["adapter_for"] == 1
 
 
@@ -212,13 +213,13 @@ async def test_cases_without_a_ticket_are_never_routed_by_the_scheduled_pass(mon
     # The plain session answers every case, as an unfiltered read would: the step itself sets them aside.
     db = _CommitSession([bare, detached, waiting, live])
 
-    counts = await tk.sync_cases(_session(db), now=NOW, deadline=BUDGET, commit_each=True)
+    counts = await ticket_sync.sync_cases(_session(db), now=NOW, deadline=BUDGET, commit_each=True)
 
     assert calls["routed"] == [live.id]
     assert counts["walked"] == 4 and counts["skipped_no_ticket"] == 3 and counts["pulled"] == 1
     # The back-off ran out: the retry is routed again.
     calls["routed"].clear()
-    await tk.sync_cases(_session(db), now=NOW + timedelta(hours=2), deadline=BUDGET, commit_each=True)
+    await ticket_sync.sync_cases(_session(db), now=NOW + timedelta(hours=2), deadline=BUDGET, commit_each=True)
     assert waiting.id in calls["routed"] and bare.id not in calls["routed"] and detached.id not in calls["routed"]
 
 

@@ -9,7 +9,8 @@ import pytest
 from app.core.config import settings
 from app.integrations.providers.wiz import webhooks as wiz_webhooks
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import source_events
+from app.services.ctem.signals import source_paths
 
 _RESOURCE = {
     "id": "a1b2c3d4-0000-4000-8000-000000000001",
@@ -110,7 +111,7 @@ def test_an_internet_exposure_issue_is_path_5_and_a_threat_detection_is_nothing(
 
 
 def test_every_wiz_source_is_off_until_switched_on() -> None:
-    every = [s for row in sources.PATH_SOURCES.values() for s in row if s.provider == "wiz"]
+    every = [s for row in source_paths.PATH_SOURCES.values() for s in row if s.provider == "wiz"]
     assert all(not s.default_on for s in every)
     rows = [s for s in every if s.kind == "listener"]
     assert {s.name for s in rows} == {"vulnerability", "secret", "exposure", "configuration"}
@@ -126,10 +127,10 @@ async def test_a_resolved_finding_closes_its_members_and_records_nothing(monkeyp
         closed.append((provider, external_id))
         return 1
 
-    monkeypatch.setattr(listeners, "close_at_source", _close)
+    monkeypatch.setattr(source_events, "close_at_source", _close)
     payload = _vuln(trigger=trigger)
     key = wiz_webhooks.event_key(payload)
-    assert await listeners.note_event("wiz", key, payload, verified=False) is False
+    assert await source_events.note_event("wiz", key, payload, verified=False) is False
     assert closed == []
-    assert await listeners.note_event("wiz", key, payload, verified=True) is False
+    assert await source_events.note_event("wiz", key, payload, verified=True) is False
     assert closed == [("wiz", "vf-77")]

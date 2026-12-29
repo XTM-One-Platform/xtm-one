@@ -25,6 +25,7 @@ from app.services import ctem_gate_order
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.ticketing import ticket_state
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticketing_routed import NOW, FakeAdapter, FakeSession, _case, _profile, wired  # noqa: F401
 
@@ -77,7 +78,7 @@ async def test_the_sync_routes_an_unowned_asset_by_the_case_owner(wired: dict[st
     db, case = FakeSession(), _case(owner_group_id=None)
     case.owner_group_id = GROUP_INFRA  # type: ignore[assignment]
     out = await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
-    assert out.created and [tk.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
+    assert out.created and [ticket_state.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
 
 
 # --- Move -----------------------------------------------------------------------
@@ -88,7 +89,7 @@ async def test_move_opens_the_named_team_ticket_and_sets_the_old_one_aside(wired
     wired["facts"].append(tt.AssetFacts("hyperv.dev"))
     db, case = FakeSession(), _case()
     await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
-    assert [tk.ticket_target(t) for t in tk.managed_tickets(case)] == [tb.DEFAULT_ID]
+    assert [ticket_state.ticket_target(t) for t in tk.managed_tickets(case)] == [tb.DEFAULT_ID]
     out = await tk.move_case_ticket(db, case, _profile(), to="Infra", by_person=True, now=NOW)  # type: ignore[arg-type]
     assert out.action == "moved" and out.created
     infra, default = wired["adapters"]["infra"], wired["adapters"]["default"]
@@ -99,7 +100,7 @@ async def test_move_opens_the_named_team_ticket_and_sets_the_old_one_aside(wired
     # The old ticket is closed with a pointer to the new one and retired from the sync.
     assert default.tickets["DEFAULT-1"].status == "cancelled"
     assert "https://t/INFRA-1" in default.comments[-1][1] and "moved to Infra" in default.comments[-1][1]
-    assert [tk.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
+    assert [ticket_state.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
     assert tk.managed_ticket(case, "infra")["sync"]["pinned"] is True  # type: ignore[index]
 
 
@@ -116,7 +117,7 @@ async def test_move_is_idempotent_and_the_scheduled_pass_never_moves_it_back(
     # The asset still routes to the Default, yet the pinned ticket stays with infra, past the damping.
     later = NOW + tk.MOVE_DAMPING + timedelta(hours=1)
     await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=later)  # type: ignore[arg-type]
-    assert [tk.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
+    assert [ticket_state.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
     assert len(wired["adapters"]["default"].drafts) == 1
 
 
@@ -141,7 +142,7 @@ async def test_the_pin_survives_a_pull_and_a_push_between_two_routing_passes(
     assert sync["pinned"] is True and sync["moved_from"] == "DEFAULT-1"
     later = NOW + tk.MOVE_DAMPING + timedelta(hours=1)
     await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=later)  # type: ignore[arg-type]
-    assert [tk.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
+    assert [ticket_state.ticket_target(t) for t in tk.managed_tickets(case)] == ["infra"]
     assert len(wired["adapters"]["default"].drafts) == 1
 
 

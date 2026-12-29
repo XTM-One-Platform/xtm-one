@@ -11,6 +11,7 @@ import pytest
 
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_unaffected_close_repair as repair
+from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
 
@@ -49,8 +50,8 @@ def _db(case: Any, last: Any, issues: list[str], signals: list[Any], members: li
     return SimpleNamespace(execute=execute, add=added.append, flush=flush, begin_nested=_Nested, added=added)
 
 
-def _setup(monkeypatch: pytest.MonkeyPatch, verdicts: list[close.Verdict]) -> tuple[Any, Any]:
-    from app.services import ctem_case_loop as loop
+def _setup(monkeypatch: pytest.MonkeyPatch, verdicts: list[close_reasons.Verdict]) -> tuple[Any, Any]:
+    from app.services.ctem.scoping import open_cases
 
     case_id = uuid.uuid4()
     case = SimpleNamespace(
@@ -73,14 +74,14 @@ def _setup(monkeypatch: pytest.MonkeyPatch, verdicts: list[close.Verdict]) -> tu
     async def locked(_db: Any, _id: Any) -> Any:
         return case
 
-    async def decide(*_a: Any, **_kw: Any) -> list[close.Verdict]:
+    async def decide(*_a: Any, **_kw: Any) -> list[close_reasons.Verdict]:
         return verdicts
 
     async def stale(*_a: Any, **_kw: Any) -> int:
         return 30
 
     monkeypatch.setattr(repair, "_candidates", candidates)
-    monkeypatch.setattr(loop, "locked_case", locked)
+    monkeypatch.setattr(open_cases, "locked_case", locked)
     monkeypatch.setattr(close, "decide_case", decide)
     monkeypatch.setattr(close, "_stale_days", stale)
     monkeypatch.setattr("app.services.ctem.core.system_actor.SYSTEM_ACTOR", "system", raising=False)
@@ -91,7 +92,7 @@ def _setup(monkeypatch: pytest.MonkeyPatch, verdicts: list[close.Verdict]) -> tu
 async def test_a_case_with_an_exposed_member_reopens(monkeypatch: pytest.MonkeyPatch) -> None:
     db, (case, member) = _setup(
         monkeypatch,
-        [close.Verdict("lapt-fili-0028", close.EXPOSED, "lapt-fili-0028: exposed, finding open at Defender")],
+        [close_reasons.Verdict("lapt-fili-0028", close.EXPOSED, "lapt-fili-0028: exposed, finding open at Defender")],
     )
     reopened, read, _last = await repair.reopen_wrong_unaffected_closes(db, now=NOW)
     assert (reopened, read) == (1, 1)
@@ -101,7 +102,7 @@ async def test_a_case_with_an_exposed_member_reopens(monkeypatch: pytest.MonkeyP
 
 async def test_a_case_still_not_affected_stays_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     db, (case, member) = _setup(
-        monkeypatch, [close.Verdict("lapt-fili-7618", close.NOT_AFFECTED, "lapt-fili-7618: not affected, on the fix")]
+        monkeypatch, [close_reasons.Verdict("lapt-fili-7618", close_reasons.NOT_AFFECTED, "lapt-fili-7618: not affected, on the fix")]
     )
     reopened, read, _last = await repair.reopen_wrong_unaffected_closes(db, now=NOW)
     assert (reopened, read) == (0, 1)

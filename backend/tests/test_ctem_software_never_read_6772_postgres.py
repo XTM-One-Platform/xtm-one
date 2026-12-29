@@ -15,10 +15,10 @@ from app.models.ctem_case import CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSoftware
 from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_case_versions as versions
 from app.services import ctem_unaffected_close_repair as repair
+from app.services.ctem.cases import product_fix_repair
 from tests.test_ctem_unaffected_close_hold_6661_postgres import (
     NOW,
     READ_SINCE,
@@ -122,9 +122,9 @@ async def test_the_history_names_no_member_with_no_software_listed_as_set_apart(
         case = await _member(session, *software, case=EDITOR)
         signal = (await session.execute(select(CtemSignal))).scalar_one()
         signal.subject_kind, signal.subject_ref = "asset", "host-1"
-        await loop._record_set_apart(session, case, [signal], now=NOW)
+        await product_fix_repair._record_set_apart(session, case, [signal], now=NOW)
         await session.flush()
-        query = select(CtemCaseEvent.to_value).where(CtemCaseEvent.reason == loop.SET_APART_REASON)
+        query = select(CtemCaseEvent.to_value).where(CtemCaseEvent.reason == product_fix_repair.SET_APART_REASON)
         assert (await session.execute(query)).scalar_one_or_none() == noted
 
 

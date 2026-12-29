@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from app.services import ctem_case_unaffected_close as close
+from app.services.ctem.risks import close_reasons
 
 NOW = datetime(2026, 12, 18, 9, 48, tzinfo=UTC)
 STALE_DAYS = 30
@@ -33,7 +34,7 @@ def _row(name: str = "desk-1", asset_id: str = "a1") -> dict[str, Any]:
     return {"name": name, "asset_id": asset_id, "in_inventory": True}
 
 
-def _verdict(row: dict[str, Any], seen: dict[str, tuple[str, datetime]], signals: list[Any]) -> close.Verdict:
+def _verdict(row: dict[str, Any], seen: dict[str, tuple[str, datetime]], signals: list[Any]) -> close_reasons.Verdict:
     rows = close.fold_sightings([row], seen, close._signal_sightings(signals))
     return close.member_verdict(rows[0], now=NOW, stale_days=STALE_DAYS, seen=seen)
 

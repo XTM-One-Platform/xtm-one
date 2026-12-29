@@ -22,13 +22,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_case_loop as loop
 from app.services import ctem_gate_order as order
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services.builtin_tools import ctem_signals as tools
 from app.services.ctem.assets import stated_versions
+from app.services.ctem.cases import evidence_waits
+from app.services.ctem.scoping import case_relevance
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 
@@ -174,7 +175,7 @@ def _note(text: str, at: datetime) -> SimpleNamespace:
 
 def _relevance(score: int, bar: int, at: datetime) -> SimpleNamespace:
     record = {"score": score, "bar": bar, "relevant": score >= bar}
-    return SimpleNamespace(kind=loop.RELEVANCE_KIND, reason=None, at=at, evidence=json.dumps(record))
+    return SimpleNamespace(kind=case_relevance.RELEVANCE_KIND, reason=None, at=at, evidence=json.dumps(record))
 
 
 def _history(verdict: str = "unproven", score: int = 30, bar: int = 50) -> list[SimpleNamespace]:
@@ -211,7 +212,7 @@ def _unreadable_request() -> dict[str, object]:
 def test_an_unreadable_fact_on_a_below_bar_unproven_case_is_written() -> None:
     rows: list[object] = []
     db = SimpleNamespace(add=rows.append)
-    loop.record_evidence_request(db, _case(), _unreadable_request(), history=_history())  # type: ignore[arg-type]
+    evidence_waits.record_evidence_request(db, _case(), _unreadable_request(), history=_history())  # type: ignore[arg-type]
     assert "evidence_request" in {getattr(r, "kind", None) for r in rows}
 
 
@@ -223,12 +224,12 @@ def test_the_warning_states_the_fact_only_below_the_bar_and_unproven() -> None:
 
 
 async def test_a_mobilize_card_on_an_unconfirmed_case_answers_the_warning(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     async def _events(_db: object, ids: list[object]) -> dict[object, list[SimpleNamespace]]:
         return {ids[0]: _history()}
 
-    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(case_history, "events_of", _events)
     card = {"question": "Install the latest update on the dev server?"}
     warnings = await order.unconfirmed_mobilize_warnings(object(), MOBILIZE_KEY, card)
     assert warnings == [order.unconfirmed_warning(_history())]

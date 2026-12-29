@@ -16,6 +16,7 @@ from app.services import ctem_inventory_staleness as staleness
 from app.services import ctem_stale_signal_rescope as caseless
 from app.services.ctem.assets import live_devices
 from app.services.ctem.assets.live_devices import LiveRecord
+from app.services.ctem.cases import case_rescope_run
 
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -143,8 +144,9 @@ def test_the_caseless_signal_superseded_by_a_live_record_no_longer_holds() -> No
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from app.services import ctem_case_delete, ctem_case_loop, ctem_cases_store
-    from app.services import ctem_case_side_findings as side_findings
+    from app.services import ctem_case_delete
+    from app.services.ctem.cases import close_cancel, side_finding_record
+    from app.services.ctem.scoping import open_cases, pending_events
     from app.services.organization import profile as org_context
 
     state = SimpleNamespace(cases=[], members={}, signals={}, records={}, live={}, cancelled=[], gate=True)
@@ -202,11 +204,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(rescope, "_sync_ids", _syncs)
     monkeypatch.setattr(rescope, "_release", _release)
     monkeypatch.setattr(rescope, "_gate_holds", _gate)
-    monkeypatch.setattr(side_findings, "record_pending_before_close", _no_side_findings)
-    monkeypatch.setattr(ctem_case_loop, "locked_case", _locked)
-    monkeypatch.setattr(ctem_case_loop, "case_data", lambda case: {"id": str(case.id)})
+    monkeypatch.setattr(side_finding_record, "record_pending_before_close", _no_side_findings)
+    monkeypatch.setattr(open_cases, "locked_case", _locked)
+    monkeypatch.setattr(pending_events, "case_data", lambda case: {"id": str(case.id)})
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
-    monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
+    monkeypatch.setattr(close_cancel, "answer_open_evidence_requests", _answer)
     return state
 
 
@@ -249,7 +251,7 @@ async def test_an_open_case_of_that_shape_resolves_not_relevant_through_its_held
     new = _record(0, device=DEVICE)
     world.live = _live(new)
     case = _case(world, old)
-    out = await rescope.rescope(_Db(), organization_id=ORG, now=NOW, dry_run=False)  # type: ignore[arg-type]
+    out = await case_rescope_run.rescope(_Db(), organization_id=ORG, now=NOW, dry_run=False)  # type: ignore[arg-type]
     assert out["closed"] == 1
     assert case.state == "resolved" and case.resolution_kind == "not_relevant"
     assert world.cancelled == [case.id]
@@ -258,6 +260,6 @@ async def test_an_open_case_of_that_shape_resolves_not_relevant_through_its_held
 async def test_the_same_case_without_a_live_twin_stays_open(world: SimpleNamespace) -> None:
     old = _record(60, device=DEVICE)
     case = _case(world, old)
-    out = await rescope.rescope(_Db(), organization_id=ORG, now=NOW, dry_run=False)  # type: ignore[arg-type]
+    out = await case_rescope_run.rescope(_Db(), organization_id=ORG, now=NOW, dry_run=False)  # type: ignore[arg-type]
     assert out.get("closed", 0) == 0
     assert case.state == "waiting_decision" and world.cancelled == []

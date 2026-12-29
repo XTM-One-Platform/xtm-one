@@ -21,11 +21,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_loop as case_loop
 from app.services import ctem_gate_order
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.ticketing import ticket_state, ticket_sync
 from tests.test_ctem_ticketing import NOW, SYNC, FakeSession, _case, _SyncSession
 from tests.test_ctem_ticketing_relink_3174 import _GoneAdapter
 
@@ -79,7 +80,7 @@ async def _relinked(adapter: _GoneAdapter, *, legacy: bool) -> Any:
             else t
             for t in case.tickets
         ]
-        assert tk.is_retired(_entry(case, "ITS-1"))
+        assert ticket_state.is_retired(_entry(case, "ITS-1"))
     assert [t["key"] for t in tk.followed_tickets(case)] == ["ITS-1"]
     adapter.tickets["ITS-1"] = tk.RemoteTicket(key="ITS-1", url="u1", status="done", external_status="Done")
     return case
@@ -95,7 +96,7 @@ def _its1_events(db: FakeSession) -> list[tuple[str, str]]:
 
 def _assert_done_reached(case: Any, db: FakeSession) -> None:
     old = _entry(case, "ITS-1")
-    assert old["status"] == "done" and not tk.is_retired(old) and old["sync"]["followed"] is True
+    assert old["status"] == "done" and not ticket_state.is_retired(old) and old["sync"]["followed"] is True
     assert "retired_at" not in old["sync"]
     assert _its1_events(db) == [("ticket", "i:ITS-1"), ("retest_requested", "i:ITS-1")]
 
@@ -106,7 +107,7 @@ async def test_the_routed_pass_reads_a_followed_ticket_and_its_done_reaches_the_
     adapter: _GoneAdapter, legacy: bool
 ) -> None:
     case = await _relinked(adapter, legacy=legacy)
-    db, events = FakeSession(), case_loop.PendingEvents()
+    db, events = FakeSession(), pending_events.PendingEvents()
 
     outcome = await tk.sync_case_routed(db, case, _routed(), events=events, now=NOW)
 
@@ -144,11 +145,11 @@ async def test_the_scheduled_pass_on_a_routed_organization_reads_the_followed_ti
     _routed_organization(monkeypatch, case)
 
     db = _SyncSession([case])
-    await tk.sync_cases(db, events=case_loop.PendingEvents(), now=NOW)
+    await ticket_sync.sync_cases(db, events=pending_events.PendingEvents(), now=NOW)
 
     _assert_done_reached(case, db)
     again = _SyncSession([case])
-    await tk.sync_cases(again, events=case_loop.PendingEvents(), now=NOW)
+    await ticket_sync.sync_cases(again, events=pending_events.PendingEvents(), now=NOW)
     assert _its1_events(again) == []
 
 
@@ -161,7 +162,7 @@ async def test_sync_one_on_a_routed_organization_reads_the_followed_ticket(
     _routed_organization(monkeypatch, case)
     db = FakeSession()
 
-    answer = await tk.sync_one(db, case, events=case_loop.PendingEvents(), now=NOW)
+    answer = await tk.sync_one(db, case, events=pending_events.PendingEvents(), now=NOW)
 
     assert answer["connected"] is True
     _assert_done_reached(case, db)

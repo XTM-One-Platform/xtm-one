@@ -19,9 +19,11 @@ import pytest
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_consistency as consistency
 from app.services import ctem_case_unaffected_close as unaffected
-from app.services import ctem_not_relevant_close as not_relevant
 from app.services import ctem_version_match as matching
 from app.services import ctem_version_missing as missing
+from app.services.ctem.assets import validated_versions
+from app.services.ctem.cases import not_relevant_hold
+from app.services.ctem.risks import close_reasons
 
 PRODUCT, FIX, BELOW = "Acme Library", "2.17.1", "2.15.0"
 HOST, OTHER = "srv-01", "srv-02"
@@ -368,13 +370,13 @@ def test_a_version_nothing_proved_gone_is_still_running(newest: dict[str, Any]) 
 
 async def test_the_marks_and_the_close_hold_answer_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
     checks = [_failed(), _passed()]
-    assert [r["version"] for r in matching.validated_versions(checks)] == [BELOW]
+    assert [r["version"] for r in validated_versions.validated_versions(checks)] == [BELOW]
     assert missing._validation_readings(checks) == missing._validation_readings([_failed()]) != []
 
     since = datetime.fromisoformat(_day(13))
-    hold = SimpleNamespace(fact=not_relevant.CHECK_FACT, since=since, proven_at=since)
-    monkeypatch.setattr(not_relevant, "holds_of", lambda *_a, **_k: [hold])
-    monkeypatch.setattr(not_relevant, "scoping_of", lambda _rows: {})
+    hold = SimpleNamespace(fact=not_relevant_hold.CHECK_FACT, since=since, proven_at=since)
+    monkeypatch.setattr(not_relevant_hold, "holds_of", lambda *_a, **_k: [hold])
+    monkeypatch.setattr(not_relevant_hold, "scoping_of", lambda _rows: {})
 
     async def _read(*_a: Any) -> dict[str, Any]:
         return {HOST: datetime.fromisoformat(_day(20))}
@@ -383,8 +385,8 @@ async def test_the_marks_and_the_close_hold_answer_as_before(monkeypatch: pytest
         return False, None
 
     monkeypatch.setattr(unaffected, "_read_times", _read)
-    monkeypatch.setattr("app.services.ctem_close_decision.not_relevant_answer", _no_answer)
-    undated = unaffected.Verdict(HOST, unaffected.NOT_AFFECTED, "on the fix", on_fix=True, read_at=None)
+    monkeypatch.setattr("app.services.ctem.cases.close_answers.not_relevant_answer", _no_answer)
+    undated = close_reasons.Verdict(HOST, close_reasons.NOT_AFFECTED, "on the fix", on_fix=True, read_at=None)
 
     async def _held(validations: list[dict[str, Any]]) -> str | None:
         case = SimpleNamespace(validations=validations)

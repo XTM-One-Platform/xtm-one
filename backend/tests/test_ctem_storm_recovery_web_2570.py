@@ -26,6 +26,7 @@ from app.main import ConcurrencyLimitMiddleware
 from app.services import assignment_engine as ae
 from app.services import ctem_cases_view as view_of
 from app.services import ctem_signal_inbox as inbox
+from app.services.ctem.cases import inbox_drain
 
 
 def test_the_signal_source_webhook_queues_instead_of_recording() -> None:
@@ -43,7 +44,7 @@ def test_the_signal_source_webhook_queues_instead_of_recording() -> None:
     from app.services import ctem_signal_source_admission
 
     admission = inspect.getsource(ctem_signal_source_admission)
-    assert "ctem_signal_listeners.note_event" not in receiver.split('"""', 2)[2] + delivery
+    assert "source_events.note_event" not in receiver.split('"""', 2)[2] + delivery
     for code in (receiver + delivery, admission):
         assert "status_code=429" not in code and "status_code=503" not in code
         assert "HTTP_429" not in code and "HTTP_503" not in code
@@ -81,17 +82,18 @@ async def test_record_hands_a_delivery_to_its_recorders(monkeypatch: pytest.Monk
     async def stamp(event_key, payload, *, integration_id, verified):
         calls.append("stamp")
 
-    from app.services import ctem_analyst_mark, ctem_openaev_events, ctem_signal_listeners
+    from app.services import ctem_analyst_mark, ctem_openaev_events
+    from app.services.ctem.cases import openaev_deliveries, source_events
 
-    monkeypatch.setattr(ctem_signal_listeners, "note_event", listeners)
+    monkeypatch.setattr(source_events, "note_event", listeners)
     monkeypatch.setattr(ctem_analyst_mark, "note_event", mark)
-    monkeypatch.setattr(ctem_openaev_events, "note_event", aev_note)
+    monkeypatch.setattr(openaev_deliveries, "note_event", aev_note)
     monkeypatch.setattr(ctem_openaev_events, "stamp_reachability_assertion", stamp)
 
-    assert await inbox.record("opencti", "i", "create", {}, verified=True) is True
+    assert await inbox_drain.record("opencti", "i", "create", {}, verified=True) is True
     assert calls == ["signal:opencti", "mark"]
     calls.clear()
-    await inbox.record("openaev", "i", "expectation", {}, verified=True)
+    await inbox_drain.record("openaev", "i", "expectation", {}, verified=True)
     assert calls == ["stamp", "signal:openaev", "aev"]
 
 
@@ -156,14 +158,14 @@ async def test_drain_records_deletes_retries_and_dead_letters(monkeypatch: pytes
     async def retry(row_id, _error):
         retried.append(row_id)
 
-    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox_drain, "record", record)
     # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=delete: asyncio.gather(*(_one(i) for i in ids)))
     monkeypatch.setattr(inbox, "_dead_letter", dead_letter)
     monkeypatch.setattr(inbox, "_retry", retry)
 
-    counts = await inbox.drain()
+    counts = await inbox_drain.drain()
     assert counts == {
         "recorded": 1,
         "recorded_noop": 0,

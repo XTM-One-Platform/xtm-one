@@ -21,6 +21,8 @@ import pytest
 
 from app.services import ctem_decision_groups as groups
 from app.services import ctem_decision_retarget as retarget
+from app.services.ctem.cases import decision_group_cards, decision_notes, decision_recheck
+from app.services.ctem.scoping import stale_decisions
 
 NOW = datetime(2026, 12, 2, 20, 0, tzinfo=UTC)
 
@@ -48,7 +50,7 @@ def _member(case_id: uuid.UUID, group_id: uuid.UUID, payload: dict[str, Any] | N
         description="Measure it?",
         status="blocked",
         blocked_on=[str(group_id)],
-        blocked_reason=f"{groups.GROUPED_REASON_LEAD}{group_id}",
+        blocked_reason=f"{stale_decisions.GROUPED_REASON_LEAD}{group_id}",
         claimed_by_agent_id=None,
         claimed_by_run_id=None,
         claimed_at=None,
@@ -60,7 +62,7 @@ def _member(case_id: uuid.UUID, group_id: uuid.UUID, payload: dict[str, Any] | N
 
 
 def _stale(old: str, new: str) -> dict[str, Any]:
-    return {retarget.FILED_FOR_KEY: old, retarget.STALE_KEY: True, retarget.RETARGETED_TO_KEY: new}
+    return {decision_notes.FILED_FOR_KEY: old, decision_recheck.STALE_KEY: True, decision_notes.RETARGETED_TO_KEY: new}
 
 
 def _group(group_id: uuid.UUID, items: list[SimpleNamespace], case_ids: list[uuid.UUID]) -> SimpleNamespace:
@@ -75,10 +77,10 @@ def _group(group_id: uuid.UUID, items: list[SimpleNamespace], case_ids: list[uui
         }
         for n, (i, c) in enumerate(zip(items, case_ids, strict=True))
     ]
-    spec = {"kind": groups.FIRST_MEASURE, "recipient": "user-1", "members": members, "option_keys": sorted(AGENT_SET)}
+    spec = {"kind": decision_group_cards.FIRST_MEASURE, "recipient": "user-1", "members": members, "option_keys": sorted(AGENT_SET)}
     return SimpleNamespace(
         id=group_id,
-        correlation_key=groups.group_key(groups.FIRST_MEASURE, "user-1", sorted(AGENT_SET)),
+        correlation_key=groups.group_key(decision_group_cards.FIRST_MEASURE, "user-1", sorted(AGENT_SET)),
         payload={"group": spec},
         status="blocked",
         needs_human=True,
@@ -153,7 +155,7 @@ async def test_an_unflagged_decision_is_never_stale_and_costs_no_read() -> None:
 
     case_id = uuid.uuid4()
     assert await retarget.stale_retarget(_NoRead(), _member(case_id, uuid.uuid4())) is None
-    fresh = _member(case_id, uuid.uuid4(), {retarget.FILED_FOR_KEY: "11.0.8"})
+    fresh = _member(case_id, uuid.uuid4(), {decision_notes.FILED_FOR_KEY: "11.0.8"})
     assert await retarget.stale_retarget(_NoRead(), fresh) is None
 
 
@@ -169,7 +171,7 @@ def test_a_recorded_stale_answer_never_lets_an_agent_lift_the_decision() -> None
     stale = SimpleNamespace(
         needs_human=True,
         status="blocked",
-        payload={"answer": {**answer, retarget.NOT_APPLIED_KEY: retarget.NOT_APPLIED_STALE}},
+        payload={"answer": {**answer, decision_recheck.NOT_APPLIED_KEY: retarget.NOT_APPLIED_STALE}},
     )
     with pytest.raises(ValueError, match=DECISION_LIFT_REFUSAL[:40]):
         _refuse_lifting_decision_without_answer(stale, "open")  # type: ignore[arg-type]
@@ -186,7 +188,7 @@ def test_a_recorded_stale_answer_never_lets_an_agent_lift_the_decision() -> None
 async def test_approve_all_fans_out_to_current_members_only(old: str, new: str) -> None:
     group_id = uuid.uuid4()
     current_case, stale_case = uuid.uuid4(), uuid.uuid4()
-    current = _member(current_case, group_id, {retarget.FILED_FOR_KEY: new})
+    current = _member(current_case, group_id, {decision_notes.FILED_FOR_KEY: new})
     stale = _member(stale_case, group_id, _stale(old, new))
     group = _group(group_id, [current, stale], [current_case, stale_case])
     cases = {current_case: SimpleNamespace(fixed_version=new), stale_case: SimpleNamespace(fixed_version=new)}
@@ -194,8 +196,8 @@ async def test_approve_all_fans_out_to_current_members_only(old: str, new: str) 
     answered, waiting = await groups.fan_out(
         _Db([[current, stale]], cases),  # type: ignore[arg-type]
         group,
-        option=groups.APPROVE_ALL,
-        answer={"option": groups.APPROVE_ALL},
+        option=decision_group_cards.APPROVE_ALL,
+        answer={"option": decision_group_cards.APPROVE_ALL},
         note="ANSWERED",
     )
 
@@ -203,7 +205,7 @@ async def test_approve_all_fans_out_to_current_members_only(old: str, new: str) 
     assert current.payload["answer"]["option"] == "install_agent" and current.status == "open"
     # The stale member keeps its block on a card of its own and its retarget flag, with no answer.
     assert "answer" not in stale.payload
-    assert stale.payload[retarget.STALE_KEY] is True
+    assert stale.payload[decision_recheck.STALE_KEY] is True
     assert stale.needs_human is True and stale.status == "blocked" and stale.blocked_reason is None
     assert stale.waits_for_user_id == group.waits_for_user_id
     assert f"retargeted from {old} to {new}" in stale.description.splitlines()[0]
@@ -220,11 +222,11 @@ async def test_a_group_whose_members_are_all_stale_is_closed(old: str, new: str)
     items = [_member(c, group_id, _stale(old, new)) for c in cases]
     group = _group(group_id, items, cases)
 
-    released = await groups.release_stale_members(_Db([group.correlation_key, group]), items, now=NOW)  # type: ignore[arg-type]
+    released = await decision_group_cards.release_stale_members(_Db([group.correlation_key, group]), items, now=NOW)  # type: ignore[arg-type]
 
     assert released == 2
     assert group.status == "cancelled" and group.needs_human is False
-    assert group.result == groups.RETARGETED_GROUP_RESULT and group.completed_at == NOW
+    assert group.result == decision_group_cards.RETARGETED_GROUP_RESULT and group.completed_at == NOW
     for item in items:
         assert item.needs_human is True and item.blocked_on is None and item.blocked_reason is None
         assert f"retargeted from {old} to {new}" in item.description.splitlines()[0]
@@ -240,7 +242,7 @@ async def test_a_mixed_group_keeps_its_current_members_and_rewrites_its_card(old
     current_b = _member(cases[2], group_id)
     group = _group(group_id, [current_a, stale, current_b], cases)
 
-    released = await groups.release_stale_members(
+    released = await decision_group_cards.release_stale_members(
         _Db([group.correlation_key, group]),  # type: ignore[arg-type]
         [stale],
         now=NOW,
@@ -252,7 +254,7 @@ async def test_a_mixed_group_keeps_its_current_members_and_rewrites_its_card(old
     assert kept == [str(current_a.id), str(current_b.id)]
     assert group.title.startswith("CTEM: 2 decision(s) grouped")
     assert "2" in group.ask["question"]
-    assert current_a.blocked_reason == f"{groups.GROUPED_REASON_LEAD}{group_id}"
+    assert current_a.blocked_reason == f"{stale_decisions.GROUPED_REASON_LEAD}{group_id}"
     assert stale.needs_human is True and stale.blocked_reason is None
 
 
@@ -260,11 +262,11 @@ async def test_a_mixed_group_keeps_its_current_members_and_rewrites_its_card(old
 async def test_an_ungrouped_or_finished_group_member_is_left_alone() -> None:
     lone = _member(uuid.uuid4(), uuid.uuid4())
     lone.blocked_reason = None
-    assert await groups.release_stale_members(_Db([]), [lone], now=NOW) == 0  # type: ignore[arg-type]
+    assert await decision_group_cards.release_stale_members(_Db([]), [lone], now=NOW) == 0  # type: ignore[arg-type]
     grouped = _member(uuid.uuid4(), uuid.uuid4(), _stale("1.0.0", "1.0.1"))
     # The group is no longer open: nothing to release from.
-    finished = await groups.release_stale_members(
-        _Db([groups.group_key(groups.FIRST_MEASURE, "user-1"), None]),  # type: ignore[arg-type]
+    finished = await decision_group_cards.release_stale_members(
+        _Db([groups.group_key(decision_group_cards.FIRST_MEASURE, "user-1"), None]),  # type: ignore[arg-type]
         [grouped],
         now=NOW,
     )
@@ -275,7 +277,7 @@ async def test_an_ungrouped_or_finished_group_member_is_left_alone() -> None:
 async def test_the_retarget_releases_the_flagged_grouped_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
     case_id = uuid.uuid4()
     group_id = uuid.uuid4()
-    item = _member(case_id, group_id, {retarget.FILED_FOR_KEY: "11.0.1"})
+    item = _member(case_id, group_id, {decision_notes.FILED_FOR_KEY: "11.0.1"})
     item.correlation_key = f"ctem:validation:{case_id}"
     seen: list[list[Any]] = []
 
@@ -286,9 +288,9 @@ async def test_the_retarget_releases_the_flagged_grouped_decisions(monkeypatch: 
         seen.append(list(flagged))
         return len(flagged)
 
-    monkeypatch.setattr(retarget, "open_decisions", _open)
-    monkeypatch.setattr(groups, "release_stale_members", _release)
-    flagged = await retarget.flag_open_decisions(None, SimpleNamespace(id=case_id), old="11.0.1", new="11.0.8", now=NOW)
+    monkeypatch.setattr(stale_decisions, "open_decisions", _open)
+    monkeypatch.setattr(decision_group_cards, "release_stale_members", _release)
+    flagged = await decision_recheck.flag_open_decisions(None, SimpleNamespace(id=case_id), old="11.0.1", new="11.0.8", now=NOW)
     assert flagged == [item] and seen == [[item]]
 
 
@@ -314,7 +316,7 @@ async def test_the_release_runs_under_a_savepoint_rolled_back_on_a_database_erro
     from sqlalchemy.exc import OperationalError
 
     case_id = uuid.uuid4()
-    item = _member(case_id, uuid.uuid4(), {retarget.FILED_FOR_KEY: "11.0.1"})
+    item = _member(case_id, uuid.uuid4(), {decision_notes.FILED_FOR_KEY: "11.0.1"})
 
     class _Failing(_SavepointDb):
         async def execute(self, *_a: Any, **_k: Any) -> _Result:
@@ -322,10 +324,10 @@ async def test_the_release_runs_under_a_savepoint_rolled_back_on_a_database_erro
 
     db = _Failing([])
     with pytest.raises(OperationalError):
-        await groups.release_stale_members(db, [item], now=NOW)  # type: ignore[arg-type]
+        await decision_group_cards.release_stale_members(db, [item], now=NOW)  # type: ignore[arg-type]
     assert db.savepoints == ["rolled back"]
     lone = _member(case_id, uuid.uuid4())
     lone.blocked_reason = None
     ungrouped = _SavepointDb([])
-    assert await groups.release_stale_members(ungrouped, [lone], now=NOW) == 0  # type: ignore[arg-type]
+    assert await decision_group_cards.release_stale_members(ungrouped, [lone], now=NOW) == 0  # type: ignore[arg-type]
     assert ungrouped.savepoints == []

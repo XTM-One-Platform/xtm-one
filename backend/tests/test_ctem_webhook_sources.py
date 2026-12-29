@@ -13,6 +13,7 @@ import pytest
 from app.core.security import encrypt_value
 from app.services import ctem_signals
 from app.services import ctem_webhook_sources as webhooks
+from app.services.ctem.cases import signal_record
 
 SECRET = "s" * 43
 
@@ -42,7 +43,7 @@ def recorded(monkeypatch) -> list:
     async def get_primary(_db):
         return SimpleNamespace(id=uuid.uuid4())
 
-    monkeypatch.setattr(ctem_signals, "record_signal", record_signal)
+    monkeypatch.setattr(signal_record, "record_signal", record_signal)
     monkeypatch.setattr("app.services.organizations.get_primary", get_primary)
     return calls
 

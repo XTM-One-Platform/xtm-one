@@ -21,13 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.integrations.providers.securityscorecard import signals as ctem_supplier_ratings
 from app.services import (
-    ctem_case_loop,
     ctem_code_findings,
-    ctem_scope_gate_store,
     ctem_signals,
     ctem_source_reopen,
 )
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
+from app.services.ctem.scoping import pending_events
+from app.services.ctem.signals import source_paths
 from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
@@ -164,7 +165,7 @@ def test_a_rating_without_its_organization_is_no_signal() -> None:
 
 
 def test_the_securityscorecard_source_is_on_path_11_off_by_default() -> None:
-    (source,) = [s for s in sources.PATH_SOURCES["third_party_event"] if s.provider == "securityscorecard"]
+    (source,) = [s for s in source_paths.PATH_SOURCES["third_party_event"] if s.provider == "securityscorecard"]
     assert (source.kind, source.default_on) == ("sync", False)
     assert ("securityscorecard", "sync") in sources.sync_pairs({"securityscorecard": {"i-1"}})
     assert ctem_signals.provider_name("securityscorecard") == "SecurityScorecard"
@@ -202,8 +203,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch, recorded: list[Any], closed: list[str
         recorded.append(kw)
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
-        return ctem_case_loop.PendingEvents()
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> pending_events.PendingEvents:
+        return pending_events.PendingEvents()
 
     async def _stored(_db: Any, _org: Any, _groups: set[str], provider: str) -> set[str]:
         assert provider == "securityscorecard"
@@ -216,12 +217,12 @@ def _wire(monkeypatch: pytest.MonkeyPatch, recorded: list[Any], closed: list[str
     async def _excluded(_db: Any, _org: Any) -> dict[str, Any]:
         return excluded
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _record)
-    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(signal_record, "record_signal", _record)
+    monkeypatch.setattr(signal_admission, "evaluate_after_record", _gate)
     monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
-    monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
+    monkeypatch.setattr(member_close, "close_signal_members", _close)
     monkeypatch.setattr(ctem_source_reopen, "reopen_listed", AsyncMock(return_value=0))
-    monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
+    monkeypatch.setattr(code_finding_events, "publish_after_commit", lambda _db, _p: None)
     monkeypatch.setattr(sources, "excluded_sources", _excluded)
 
 

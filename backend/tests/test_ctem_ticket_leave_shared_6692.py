@@ -29,6 +29,8 @@ from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.cases import remediation_preconditions
+from app.services.ctem.ticketing import ticket_state
 from app.services.organization import profile as oc
 from app.services.organization.profile import TicketingSync
 
@@ -265,7 +267,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
 
     monkeypatch.setattr(ctem_gate_order, "waits_on_gate", _no)
     monkeypatch.setattr(ctem_case_versions, "ticket_scope", _none)
-    monkeypatch.setattr(tk, "remediation_preconditions", _empty)
+    monkeypatch.setattr(remediation_preconditions, "remediation_preconditions", _empty)
     monkeypatch.setattr(tk, "approved_steps", _steps)
     monkeypatch.setattr(tk, "unapproved_steps", _empty)
     monkeypatch.setattr(tk, "policy_refusal", _none)
@@ -393,7 +395,7 @@ async def test_a_new_ticket_is_opened_by_the_behavior_of_the_one_it_replaces(wor
     issue = await _share_with_team(world, pinned=pinned)
     answer = await world.one(a, recreate=True, steps=[STEPS["A"]])
     assert answer["action"] == "created" and answer["ticket"]["key"] == "INFRA-2" and world.its.issues == {}
-    assert answer["ticket"]["integration"] == "int-infra" and tk.ticket_target(answer["ticket"]) == "infra"
+    assert answer["ticket"]["integration"] == "int-infra" and ticket_state.ticket_target(answer["ticket"]) == "infra"
     assert bool(_record(a).get("pinned")) is pinned
     new = world.infra.issues["INFRA-2"]
     assert new.labels == ["xtm-ctem"]
@@ -600,7 +602,7 @@ async def test_a_case_that_moves_leaves_a_shared_ticket_open(world: World, by: s
         world.facts.append(tt.AssetFacts("alpha", owner_group="g-infra"))
         later = NOW + tk.MOVE_DAMPING + timedelta(hours=1)
         await tk.sync_case_routed(world.db, a, BEHAVIORS, create=True, by_person=True, base_url=BASE, now=later)
-    assert [(t["key"], tk.ticket_target(t)) for t in tk.managed_tickets(a)] == [("INFRA-1", "infra")]
+    assert [(t["key"], ticket_state.ticket_target(t)) for t in tk.managed_tickets(a)] == [("INFRA-1", "infra")]
     assert "https://t/INFRA-1" in world.issue.comments[0]
     _assert_off(world.issue, a, b, c)
     await world.others_stay(b, c)
@@ -627,7 +629,7 @@ async def test_a_move_never_takes_the_shared_ticket_back_by_the_case_label(
 
     monkeypatch.setattr(tk, "adapter_for", _one_tracker)
     await world.one(a, move_to="Default")
-    assert [(t["key"], tk.ticket_target(t)) for t in tk.managed_tickets(a)] == [("INFRA-2", tb.DEFAULT_ID)]
+    assert [(t["key"], ticket_state.ticket_target(t)) for t in tk.managed_tickets(a)] == [("INFRA-2", tb.DEFAULT_ID)]
     assert world.infra.issues["INFRA-1"].status == "open"
 
 

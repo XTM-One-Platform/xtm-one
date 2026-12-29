@@ -16,6 +16,7 @@ import pytest
 from app.models.ctem_signal import PARKED_WHERE, CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
+from app.services.ctem.cases import signal_admission
 
 
 def _row(state: str, reason_code: str | None) -> CtemSignal:
@@ -46,7 +47,7 @@ def test_re_sighting_decides_a_version_not_affected_discard_again(
 
 
 def test_evaluate_after_record_uses_the_re_sighting_rule() -> None:
-    source = inspect.getsource(store.evaluate_after_record)
+    source = inspect.getsource(signal_admission.evaluate_after_record)
     assert "re_decided_on_sighting(row)" in source
 
 

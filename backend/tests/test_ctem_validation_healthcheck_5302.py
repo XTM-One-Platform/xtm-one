@@ -19,7 +19,8 @@ from typing import Any
 import pytest
 
 from app.services import ctem_validation_healthcheck as healthcheck
-from app.services import ctem_validation_scenario as scenario_mod
+from app.services.ctem.decisions import validation_leads
+from app.services.ctem.validation import scenario_ask
 
 _NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -124,7 +125,7 @@ async def _gate(
     figures: str = "2/2",
     ask: Any = None,
 ) -> Any:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.scoping import case_history
 
     case = SimpleNamespace(id=uuid.uuid4(), validations=[], remediation_kind=None)
     read: list[tuple[object, object]] = []
@@ -138,9 +139,9 @@ async def _gate(
             raise answer
         return healthcheck.failing_types(answer) if user else []
 
-    monkeypatch.setattr(store, "events_of", _events_of)
+    monkeypatch.setattr(case_history, "events_of", _events_of)
     monkeypatch.setattr(healthcheck, "scenario_errors", _errors)
-    out = await scenario_mod.complete_gate_ask(
+    out = await scenario_ask.complete_gate_ask(
         _Db(case),  # type: ignore[arg-type]
         f"ctem:validation:{case.id}",
         _BROAD if ask is None else ask,
@@ -175,8 +176,8 @@ async def test_a_re_completed_card_is_unchanged_whatever_its_platform_lines(
     assert thrice == twice
     full = str(twice.get("context_full") or twice["context"])
     assert full.count(healthcheck.HEALTHCHECK_LEAD) == 1
-    assert full.count(scenario_mod.NOT_PLAYABLE_LEAD) <= 1
-    assert full.count(scenario_mod.PARTIAL_LEAD) <= 1
+    assert full.count(validation_leads.NOT_PLAYABLE_LEAD) <= 1
+    assert full.count(validation_leads.PARTIAL_LEAD) <= 1
 
 
 @pytest.mark.parametrize("figures", ["1/2", "2/2"])
