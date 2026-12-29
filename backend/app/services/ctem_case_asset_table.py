@@ -2143,6 +2143,11 @@ def fold(
         row.pop("_closed_readings")
         if row["state"] != "fix_unknown" or row["state_reason"] != _undecided_reason(row):
             row["unconfirmed_fix"] = None
+        elif (row["unconfirmed_fix"] or {}).get("kind") == "build":
+            # #7280: the fix beside a system is its own, never the one of the product a source closed.
+            unread = row["unconfirmed_fix"]["systems"]
+            own = [f for p, fix_ in product_fixes if any(systems.same(p, s) for s in unread) for f in _fixes(fix_)]
+            row["fixed_version"] = " or ".join(dict.fromkeys(own)) or None
         of_closed = row.pop("_status_of_closed")
         # A state that rests on the closed version alone keeps it, so the row never contradicts itself.
         rests_on_it = of_closed and row["state"] == "exposed" and row["state_reason"].endswith(_BELOW_FIX)

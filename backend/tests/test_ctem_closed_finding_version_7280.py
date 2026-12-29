@@ -74,6 +74,14 @@ def test_a_closed_findings_version_is_never_listed_as_running(
     assert (row["sources"][0]["state"], row["sources"][0]["installed_version"]) == ("fixed", OLD)
 
 
+def test_a_system_with_no_build_shows_its_own_fix_never_the_closed_findings() -> None:
+    row = _fold(_finding(), products=TWO, status="not_comparable", reads=["Windows 23H2"])
+    assert (row["unconfirmed_fix"], row["fixed_version"]) == (
+        {"kind": "build", "systems": ["Windows 23H2"]},
+        BUILD_FIX,
+    )
+
+
 def test_a_source_that_closed_its_finding_on_a_fixed_version_is_what_the_reason_names() -> None:
     row = _fold(_finding(version=TODAY))
     assert (row["running_versions"], row["version_status"]) == ([], "not_read")
