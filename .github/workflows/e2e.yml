@@ -140,7 +140,7 @@ jobs:
       # Given a base, the selection measures the commit the shards test (its
       # tooling included); otherwise the run's own commit, so a full run of an
       # older ref needs nothing this job's tooling added since.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -155,7 +155,7 @@ jobs:
 
       # The selection reads the backend with the standard library alone, but
       # parses it with the interpreter it is written for.
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -243,7 +243,7 @@ jobs:
 
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
@@ -402,7 +402,7 @@ jobs:
           docker compose up -d --no-build \
             rustfs postgres redis scripted-llm platform worker
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
@@ -420,7 +420,7 @@ jobs:
       # Browser tool jobs' apt packages among them.
       - name: Restore Yarn dependencies
         id: yarn-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.yarn-cache-dir.outputs.dir }}
           key: ${{ runner.os }}-yarn-${{ hashFiles('frontend/yarn.lock') }}
@@ -433,14 +433,14 @@ jobs:
 
       - name: Save Yarn dependencies
         if: github.ref == 'refs/heads/main' && steps.yarn-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.yarn-cache-dir.outputs.dir }}
           key: ${{ runner.os }}-yarn-${{ hashFiles('frontend/yarn.lock') }}
 
       - name: Restore Playwright browsers
         id: playwright-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/yarn.lock') }}
@@ -471,7 +471,7 @@ jobs:
 
       - name: Save Playwright browsers
         if: github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/yarn.lock') }}
@@ -686,13 +686,13 @@ jobs:
       actions: read
     steps:
       - *limit-git-fetch
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         env:
           PATH: ${{ steps.limited-git.outputs.path }}
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 

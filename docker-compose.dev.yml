@@ -236,7 +236,7 @@ services:
   # front of any RedisInsight reachable beyond your machine.
   # ---------------------------------------------------------------------------
   redisinsight:
-    image: docker.io/redis/redisinsight:3.10
+    image: docker.io/redis/redisinsight:3.12
     profiles: ["tools"]
     restart: unless-stopped
     ports:
