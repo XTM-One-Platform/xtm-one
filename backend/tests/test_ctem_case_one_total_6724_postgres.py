@@ -21,7 +21,7 @@ from fastapi import Response
 from app.api.v1 import ctem_cases as api
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.models.user import User
-from app.services import ctem_case_consistency, ctem_cases_view, ctem_version_match
+from app.services import ctem_case_asset_table, ctem_case_consistency, ctem_cases_view, ctem_version_match
 from app.services import ctem_case_versions as versions
 from app.services.builtin_tools.ctem_cases import build_ctem_case_tools
 from app.services.ctem.assets import identifier_index
@@ -171,10 +171,13 @@ async def test_a_host_a_pending_evidence_request_names_is_the_device_of_the_case
             session.add(CtemCaseEvent(**asked, at=NOW + timedelta(minutes=1), to_value="answered"))
         page, agent = await _both(db, session, case, admin)
         report = await ctem_case_consistency._assets_of(session, case)
+        weighed = await ctem_case_asset_table.device_rows(session, case)
 
     expected = "host-03" if answered else "lab-9"
     assert [a["name"] for a in page["assets"]] == ([] if answered else ["lab-9"])
     assert _names(page) == _names(agent) == {expected}
+    # #7279: the close reads the same device, and a host no source and no reading proves exposed holds no close.
+    assert weighed is not None and [(d.name, d.exposed) for d in weighed if d.row["on_case"]] == [(expected, False)]
     assert report is not None
     assert [a["name"] for a in report["inferred_assets" if answered else "asked_assets"]] == [expected]
     assert (page["asset_table"]["inferred_count"], page["asset_table"]["asked_count"]) == (

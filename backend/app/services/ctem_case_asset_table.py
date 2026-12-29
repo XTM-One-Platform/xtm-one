@@ -2601,17 +2601,40 @@ async def signal_issues(
     return [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)], {str(s.id): s for s in signals}
 
 
+async def case_input(
+    db: AsyncSession, case: Any, *, sighted: uuid.UUID | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What :func:`affected_for_case` reads of *case* with no viewer, and its signals by id (:func:`signal_issues`).
+
+    #7276: with the hosts its pending evidence requests ask about, as the case read gives them to the page's table.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_case_assets as case_assets
+
+    issues, signals = await signal_issues(db, case, sighted=sighted)
+    asked = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
+    events = (await db.execute(asked)).scalars().all()
+    attached = case_assets.attached_assets(case.validations)
+    rendered = {
+        "issues": issues,
+        "assets": case_assets.merged_assets(issues, attached, case_assets.decision_hosts(events)),
+        "more_assets_asked": case_assets.more_decision_hosts(events),
+    }
+    return rendered, signals
+
+
 async def device_rows(db: AsyncSession, case: Any, *, sighted: uuid.UUID | None = None) -> list[CaseDevice] | None:
     """The devices of *case* and which are still exposed (#7279), read off its table with no viewer; ``None``: unread.
 
-    An OpenCTI member names no device: OpenCTI may relate a flaw to a version nobody runs.
+    An OpenCTI member names no device: OpenCTI may relate a flaw to a version nobody runs. A host an evidence request
+    asks about (#7276) is a device of the case too, exposed only when a source or a reading proves it.
     """
     from app.services.ctem_case_devices import NAMES_NO_ASSET
 
     try:
         async with db.begin_nested():
-            issues, signals = await signal_issues(db, case, sighted=sighted)
-            affected = await affected_for_case(db, case, {"issues": issues})
+            rendered, signals = await case_input(db, case, sighted=sighted)
+            affected = await affected_for_case(db, case, rendered)
         answer = (await read(db, case, affected))["asset_table"]
     except Exception:  # the caller says the devices were not read, never that none is exposed
         logger.warning("CTEM case devices unread for case %s", getattr(case, "id", None), exc_info=True)
@@ -2620,7 +2643,7 @@ async def device_rows(db: AsyncSession, case: Any, *, sighted: uuid.UUID | None 
         return None
     listed: dict[str, str] = {}
     aliases: dict[str, set[str]] = {}
-    for issue in issues:
+    for issue in rendered["issues"]:
         signal = signals[issue["external_id"]]
         for name in issue["assets"]:
             key = folded_text.fold(name)
