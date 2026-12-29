@@ -112,6 +112,9 @@ class _Cases:
     def __init__(self, cases: list[CtemCase]) -> None:
         self.cases = cases
 
+    async def get(self, _model: object, case_id: object, **_options: object) -> CtemCase | None:
+        return next((c for c in self.cases if c.id == case_id), None)
+
     async def execute(self, *_a: object, **_k: object) -> SimpleNamespace:
         cases = self.cases
         return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: cases))

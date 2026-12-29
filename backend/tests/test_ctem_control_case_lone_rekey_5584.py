@@ -163,6 +163,11 @@ async def test_a_lone_case_is_re_keyed_retitled_and_its_card_refiled(monkeypatch
         joined.append(fix.key)
         return 3
 
+    async def held(_db: Any, _case: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(loop, "_held_for_rekey", held)
+
     monkeypatch.setattr(ctem_decision_retitle, "refresh_open_decisions", retitle)
     monkeypatch.setattr(loop, "supersede_after_fold", supersede)
     monkeypatch.setattr(loop, "_join_loose_control_signals", join)

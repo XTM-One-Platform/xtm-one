@@ -310,7 +310,8 @@ async def _fold_key(db: AsyncSession, case: CtemCase, rows: list[CtemSignal]) ->
     if key in (case.keys or []):
         return False
     await loop.hold_key_lock(db, case.organization_id, case.vertical, key)
-    case.keys = [*(case.keys or []), key]
+    if not await loop._add_keys(db, case, key):
+        return False
     old = case.title or ""
     case.title = title
     if old != title:

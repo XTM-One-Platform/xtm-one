@@ -204,6 +204,17 @@ def demo_hidden_from(case: Any, user: Any) -> bool:
     return bool(getattr(case, "demo", False)) and not bool(getattr(user, "is_admin", False))
 
 
+async def _busy(db: AsyncSession, exc: DBAPIError, case_id: object) -> HTTPException:
+    """The 409 of a write whose case row another transaction held past the lock timeout (#2517): retryable.
+
+    Any other database error is raised again as it is.
+    """
+    if not store.is_lock_wait(exc):
+        raise exc
+    await db.rollback()
+    return HTTPException(status_code=409, detail=await store.busy_answer_now(case_id))
+
+
 async def visible_case(
     db: AsyncSession,
     case_id: uuid.UUID,
@@ -224,11 +235,7 @@ async def visible_case(
     try:
         found = await store.get_case(db, case_id, organization_id=organization_id, for_update=for_update)
     except DBAPIError as exc:
-        # Another transaction held the case row past the lock timeout (#2517): busy, retryable.
-        if not store.is_lock_wait(exc):
-            raise
-        await db.rollback()
-        raise HTTPException(status_code=409, detail=await store.busy_answer_now(case_id)) from exc
+        raise await _busy(db, exc, case_id) from exc
     if found is None:
         return None
     case, rows, events = found
@@ -953,6 +960,8 @@ async def split_ctem_case(
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DBAPIError as exc:
+        raise await _busy(db, exc, store.SPLIT_SOURCE) from exc
     await db.commit()
     await case_loop.publish_pending(pending)
     shown = await visible_case(db, case.id, str(user.id), vertical)
@@ -998,6 +1007,8 @@ async def merge_ctem_cases(
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DBAPIError as exc:
+        raise await _busy(db, exc, body.target_id) from exc
     await db.commit()
     shown = await visible_case(db, body.target_id, str(user.id), vertical)
     if shown is None:
