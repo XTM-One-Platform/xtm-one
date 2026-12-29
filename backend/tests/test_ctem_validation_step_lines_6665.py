@@ -18,11 +18,11 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import expectation_coverage as cov
-from app.services import ctem_validation_healthcheck as healthcheck
-from app.services import ctem_validation_scenario as scenario_mod
-from app.services import ctem_validation_window as window
 from app.services.ctem.core import card_leads
 from app.services.ctem.validation import card_warnings
+from app.services.ctem.validation import validation_healthcheck as healthcheck
+from app.services.ctem.validation import validation_scenario as scenario_mod
+from app.services.ctem.validation import validation_window as window
 from app.services.decision_ask import MAX_CONTEXT_CHARS
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_detection_gap_dedupe_4380 import _propose, items, validated  # noqa: F401 (fixtures)

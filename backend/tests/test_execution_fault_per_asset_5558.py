@@ -25,10 +25,10 @@ from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
 from app.models import decision_hooks
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
-from app.services import ctem_execution_failure_link as link
 from app.services import work_item as wi_service
 from app.services.company_managed_writes import person_writer
 from app.services.ctem.decisions import execution_failure_cases
+from app.services.ctem.validation import execution_failure_link as link
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.work_item_owner import add_owner, owner_of
 

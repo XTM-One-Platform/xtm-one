@@ -11,10 +11,10 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.ticketing import ticket_behaviors as tb
 from app.services.ctem.ticketing import ticket_state
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 
 NOW = datetime(2026, 12, 12, 14, 0, tzinfo=UTC)
 LEGACY = "11111111-1111-1111-1111-111111111111"

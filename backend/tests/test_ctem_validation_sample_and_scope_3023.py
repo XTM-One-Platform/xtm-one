@@ -19,8 +19,8 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.services import ctem_cases as rules
 from app.services.builtin_tools.ctem_cases import _validation_scope
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import validation_record
 from app.services.organization import profile as oc
 
@@ -169,7 +169,7 @@ def test_the_tool_scope_object_maps_to_the_record_keywords() -> None:
 
 async def test_the_sample_run_answered_on_a_bounded_case_records_scope_sample() -> None:
     """#6272: the scope stamped on the answer of the card's sample run is what the validation entry keeps."""
-    from app.services.ctem_validation_scope_card import answer_scope
+    from app.services.ctem.validation.validation_scope_card import answer_scope
 
     stamped = answer_scope({"key": "SAMPLE", "label": "Run on the sample (Windows sample, 1 device)"})
     assert stamped is not None

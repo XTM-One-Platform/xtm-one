@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 @pytest.fixture(autouse=True)

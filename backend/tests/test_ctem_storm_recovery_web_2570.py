@@ -24,9 +24,9 @@ import pytest
 
 from app.main import ConcurrencyLimitMiddleware
 from app.services import assignment_engine as ae
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_signal_inbox as inbox
 from app.services.ctem.cases import inbox_drain
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.signals import signal_inbox as inbox
 
 
 def test_the_signal_source_webhook_queues_instead_of_recording() -> None:
@@ -41,7 +41,7 @@ def test_the_signal_source_webhook_queues_instead_of_recording() -> None:
     assert "ctem_signal_inbox.accept" in delivery
     # OpenCTI never retries a webhook: nothing on this path records inline, nothing answers
     # 429/503, the admission of #4354 included (a burst waits, never refused).
-    from app.services import ctem_signal_source_admission
+    from app.services.ctem.sources import signal_source_admission as ctem_signal_source_admission
 
     admission = inspect.getsource(ctem_signal_source_admission)
     assert "source_events.note_event" not in receiver.split('"""', 2)[2] + delivery
@@ -82,8 +82,9 @@ async def test_record_hands_a_delivery_to_its_recorders(monkeypatch: pytest.Monk
     async def stamp(event_key, payload, *, integration_id, verified):
         calls.append("stamp")
 
-    from app.services import ctem_analyst_mark, ctem_openaev_events
     from app.services.ctem.cases import openaev_deliveries, source_events
+    from app.services.ctem.cases import openaev_events as ctem_openaev_events
+    from app.services.ctem.scoping import analyst_mark as ctem_analyst_mark
 
     monkeypatch.setattr(source_events, "note_event", listeners)
     monkeypatch.setattr(ctem_analyst_mark, "note_event", mark)
@@ -201,7 +202,7 @@ async def test_only_a_ctem_case_event_is_checked_for_its_case(context: Any) -> N
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exists", [False, True])
 async def test_a_ctem_case_event_of_a_deleted_case_is_gone(monkeypatch: pytest.MonkeyPatch, exists: bool) -> None:
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import cases_store as store
 
     case_id = uuid.uuid4()
 

@@ -22,8 +22,8 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.services import ctem_signals as signals
 from app.services.ctem.cases import signal_record
+from app.services.ctem.signals import signals
 from app.services.ctem.signals.case_link import COVERED_KIND
 from tests.scratch_database import scratch_database, with_referenced_tables
 

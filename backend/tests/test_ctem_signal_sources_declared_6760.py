@@ -16,11 +16,11 @@ import pytest
 
 from app.integrations import signal_sources as registry
 from app.integrations.signal_sources import SignalSource, attack_surface_sources, register_signal_sources
-from app.services import ctem_added_sources as added
-from app.services import ctem_signal_routes as routes
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.signals import source_paths
 from app.services.ctem.signals.stored_routes import Route
+from app.services.ctem.sources import added_sources as added
+from app.services.ctem.sources import signal_routes as routes
 from app.services.organization.profile import SignalSourcesSettings
 
 #: ``~`` marks a source off by default.

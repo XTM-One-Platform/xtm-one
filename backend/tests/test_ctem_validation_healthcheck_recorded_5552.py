@@ -20,9 +20,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_validation_healthcheck as healthcheck
 from app.services.ctem.core import card_leads
 from app.services.ctem.validation import scenario_ask
+from app.services.ctem.validation import validation_healthcheck as healthcheck
 
 _NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 _SCENARIO_ID = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"

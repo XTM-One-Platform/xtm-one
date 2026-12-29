@@ -17,8 +17,8 @@ from datetime import date
 
 import pytest
 
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
+from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 12)

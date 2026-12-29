@@ -14,8 +14,8 @@ from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
 from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.opencti import signal_resync as opencti_resync
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_resync as resync
+from app.services.ctem.signals import signal_listeners as listeners
 
 NOW = datetime(2026, 11, 27, 16, 0, tzinfo=UTC)
 

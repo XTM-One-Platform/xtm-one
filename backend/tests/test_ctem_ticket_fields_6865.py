@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
-from app.services import ctem_ticketing as tk
-from app.services.ctem_ticket_contract import TicketDraft, TicketingError
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing.ticket_contract import TicketDraft, TicketingError
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticket_ownership_6448 import NOW, Session, _case, _no_reads, _record  # noqa: F401
 

@@ -18,9 +18,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_retire, ctem_case_unaffected_close
-from app.services import ctem_sweep_round as rounds
 from app.services.ctem.cases import acceptance_close
+from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
+from app.services.ctem.cases import case_unaffected_close as ctem_case_unaffected_close
+from app.services.ctem.core import sweep_round as rounds
 from app.services.ctem.scheduling import case_sweep
 from app.services.ctem.scoping import pending_events
 from tests.test_ctem_pass_deadlines_4063 import _Clock, _Db, _Redis, _steps
@@ -118,10 +119,10 @@ async def test_a_pass_that_ends_its_list_past_the_deadline_is_not_cut(
 @pytest.mark.parametrize(
     ("step", "target"),
     [
-        ("declared", "app.services.ctem_case_drift_declared.close_declared_drift_cases"),
+        ("declared", "app.services.ctem.cases.case_drift_declared.close_declared_drift_cases"),
         ("merge", "app.services.ctem.cases.duplicate_merge.merge_open_duplicates"),
         ("data context", "app.services.ctem.scheduling.case_sweep._sweep_data_context"),
-        ("titles", "app.services.ctem_case_title_count.recount_open_titles"),
+        ("titles", "app.services.ctem.cases.case_title_count.recount_open_titles"),
     ],
 )
 async def test_every_bounded_step_cut_keeps_the_sweep_open(

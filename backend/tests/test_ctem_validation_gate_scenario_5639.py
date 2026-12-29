@@ -19,10 +19,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_validation_healthcheck as healthcheck
-from app.services import ctem_validation_scenario as scenario_mod
 from app.services.ctem.core import card_leads
 from app.services.ctem.validation import scenario_ask
+from app.services.ctem.validation import validation_healthcheck as healthcheck
+from app.services.ctem.validation import validation_scenario as scenario_mod
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _S1 = "11111111-1111-4111-8111-111111111111"

@@ -14,8 +14,8 @@ import pytest
 
 from app.integrations.providers.github import signal_resync as github_resync
 from app.integrations.providers.openaev import signal_resync as openaev_resync
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signal_resync as resync
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.scheduling import signal_resync as resync
 
 NOW = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
 GH = SimpleNamespace(id="11111111-1111-1111-1111-111111111111", name="Corp GitHub", extra_config_enc=None)

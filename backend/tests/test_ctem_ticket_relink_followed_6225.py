@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_ticketing as tk
 from app.services.ctem.cases import ticket_record
 from app.services.ctem.scoping import pending_events
 from app.services.ctem.ticketing import ticket_state
+from app.services.ctem.ticketing import ticketing as tk
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 from tests.test_ctem_ticketing_relink_3174 import _case_with_deleted_ticket, _GoneAdapter
 

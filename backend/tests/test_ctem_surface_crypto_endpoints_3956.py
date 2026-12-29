@@ -12,9 +12,9 @@ from typing import Any
 
 from app.integrations.providers.censys.surface import CensysSurfaceReader
 from app.integrations.providers.shodan.surface import ShodanSurfaceReader
-from app.services import ctem_attack_surface as surface
-from app.services import ctem_surface_crypto as crypto
 from app.services.ctem.cases import observed_hosts
+from app.services.ctem.surface import attack_surface as surface
+from app.services.ctem.surface import surface_crypto as crypto
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 12, 5, 7, 0, tzinfo=UTC)

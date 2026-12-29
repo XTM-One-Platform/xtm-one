@@ -18,9 +18,9 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_versions as versions
-from app.services import ctem_ticketing
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.cases import ticket_record
+from app.services.ctem.ticketing import ticketing as ctem_ticketing
 
 NOW = datetime(2026, 12, 11, 8, 0, tzinfo=UTC)
 

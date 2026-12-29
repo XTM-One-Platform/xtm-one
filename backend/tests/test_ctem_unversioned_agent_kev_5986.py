@@ -22,14 +22,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import ctem_gate_order as order
-from app.services import ctem_primary_assets as pa
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_backfill as backfill
 from app.services.builtin_tools import ctem_signals as tools
+from app.services.ctem.assets import primary_assets as pa
 from app.services.ctem.assets import stated_versions
 from app.services.ctem.cases import evidence_waits
+from app.services.ctem.decisions import gate_order as order
+from app.services.ctem.repairs import scope_gate_backfill as backfill
 from app.services.ctem.scoping import case_relevance
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 

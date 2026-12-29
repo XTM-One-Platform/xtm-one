@@ -14,12 +14,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_platform_sources as sources
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_sources as catalog
 from app.services import opencti_trigger_provisioning as prov
 from app.services.ctem.cases import inbox_drain
+from app.services.ctem.signals import signal_inbox as inbox
+from app.services.ctem.signals import signal_sources as catalog
 from app.services.ctem.signals import source_status
+from app.services.ctem.sources import platform_sources as sources
 from app.services.organization.profile import SignalSourcesSettings
 
 from .test_ctem_platform_sources import INTEGRATION, NOW, RUN_AS, FakeDb
@@ -145,8 +145,8 @@ def test_the_receiver_names_the_tracked_organizations_of_a_delivery() -> None:
 
 
 async def test_the_drain_records_path_11_for_the_named_organizations(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_analyst_mark
     from app.services.ctem.cases import source_events
+    from app.services.ctem.scoping import analyst_mark as ctem_analyst_mark
 
     seen: dict[str, Any] = {}
 

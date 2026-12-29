@@ -14,11 +14,11 @@ from sqlalchemy import select, update
 from app.models.ctem_case import CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSoftware
-from app.services import ctem_case_asset_table as asset_table
-from app.services import ctem_case_unaffected_close as close
-from app.services import ctem_case_versions as versions
-from app.services import ctem_unaffected_close_repair as repair
+from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table as asset_table
+from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.cases import product_fix_repair
+from app.services.ctem.repairs import unaffected_close_repair as repair
 from tests.test_ctem_unaffected_close_hold_6661_postgres import (
     NOW,
     READ_SINCE,
@@ -141,7 +141,7 @@ async def test_the_upgrade_repair_does_not_reopen_a_case_closed_on_such_a_device
 
 
 async def test_the_software_of_another_organization_says_nothing() -> None:
-    from app.services.ctem_case_gate_products import with_software_listed
+    from app.services.ctem.assets.case_gate_products import with_software_listed
 
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)

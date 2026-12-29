@@ -15,14 +15,14 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.integration import Integration
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import ctem_added_sources as added
-from app.services import ctem_signal_path_use as path_use
-from app.services import ctem_signal_route_store as store
-from app.services import ctem_signal_routes_upgrade as upgrade
-from app.services import ctem_signal_sources as sources
+from app.services.ctem.repairs import signal_routes_upgrade as upgrade
+from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.signals import source_paths, stored_routes
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.stored_routes import Route, SourceRef
+from app.services.ctem.sources import added_sources as added
+from app.services.ctem.sources import signal_path_use as path_use
+from app.services.ctem.sources import signal_route_store as store
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 

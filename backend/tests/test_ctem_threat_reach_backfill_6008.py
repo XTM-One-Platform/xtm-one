@@ -19,15 +19,15 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_retire as retire
-from app.services import ctem_case_delete
-from app.services import ctem_scope_gate as gate
-from app.services import ctem_scope_gate_backfill as policy
-from app.services import ctem_scope_gate_store as store
-from app.services import ctem_settled_relevance as settled
-from app.services import ctem_threat_reach_backfill as backfill
+from app.services.ctem.cases import case_asset_retire as retire
+from app.services.ctem.cases import case_delete as ctem_case_delete
 from app.services.ctem.cases import case_topics, close_cancel
+from app.services.ctem.repairs import scope_gate_backfill as policy
+from app.services.ctem.repairs import threat_reach_backfill as backfill
 from app.services.ctem.scoping import open_cases
+from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.scoping import settled_relevance as settled
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 ORG = uuid.uuid4()
@@ -302,7 +302,7 @@ def test_the_shape_reader_is_pure() -> None:
 
 
 def test_the_backfill_runs_with_the_upgrade_repairs() -> None:
-    from app.services import ctem_upgrade_repairs
+    from app.services.ctem.repairs import upgrade_repairs as ctem_upgrade_repairs
 
     names = [name for name, _ in ctem_upgrade_repairs._repairs()]
     assert names.index("ctem-threat-reach-backfill") < names.index("ctem-vulnerability-backfill")

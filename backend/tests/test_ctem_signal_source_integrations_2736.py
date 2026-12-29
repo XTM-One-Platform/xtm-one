@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_sources as sources
 from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signal_sources as sources
 from app.services.organization.profile import SignalSourcesSettings
 
 PROD = str(uuid.uuid4())

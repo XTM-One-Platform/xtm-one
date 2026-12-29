@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.ticketing import ticket_behaviors as tb
+from app.services.ctem.ticketing import ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
 
 JIRA = str(uuid.uuid4())

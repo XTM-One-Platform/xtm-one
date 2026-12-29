@@ -14,8 +14,8 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.jira import ticketing as jira_tk
-from app.services import ctem_ticketing as tk
 from app.services.ctem.ticketing import ticket_state
+from app.services.ctem.ticketing import ticketing as tk
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 

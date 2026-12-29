@@ -21,11 +21,11 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_status as status
-from app.services import ctem_gate_order as order
-from app.services import ctem_gate_state_repair as repair
-from app.services import ctem_remediation_decision as rd
+from app.services.ctem.cases import case_status as status
 from app.services.ctem.cases import change_record
+from app.services.ctem.decisions import gate_order as order
+from app.services.ctem.decisions import remediation_decision as rd
+from app.services.ctem.repairs import gate_state_repair as repair
 
 T0 = datetime(2026, 12, 11, 11, 0, tzinfo=UTC)
 NOW = datetime(2026, 12, 12, 4, 0, tzinfo=UTC)

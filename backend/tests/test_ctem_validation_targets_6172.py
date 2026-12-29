@@ -9,12 +9,12 @@ from typing import Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_cases_store as store
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_validation_scopes as scopes
-from app.services import ctem_validation_targets as targets
+from app.services.ctem.assets import case_assets
+from app.services.ctem.cases import cases_store as store
+from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.reporting import validation_target_checks
+from app.services.ctem.validation import validation_scopes as scopes
+from app.services.ctem.validation import validation_targets as targets
 
 ORG = uuid.uuid4()
 CASE_ID = uuid.uuid4()

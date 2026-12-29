@@ -11,12 +11,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_rescope as rescope
-from app.services import ctem_inventory_staleness as staleness
-from app.services import ctem_stale_signal_rescope as caseless
 from app.services.ctem.assets import live_devices
 from app.services.ctem.assets.live_devices import LiveRecord
+from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import case_rescope_run
+from app.services.ctem.cases import inventory_staleness as staleness
+from app.services.ctem.cases import stale_signal_rescope as caseless
 
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
 ORG = uuid.uuid4()
@@ -144,7 +144,7 @@ def test_the_caseless_signal_superseded_by_a_live_record_no_longer_holds() -> No
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from app.services import ctem_case_delete
+    from app.services.ctem.cases import case_delete as ctem_case_delete
     from app.services.ctem.cases import close_cancel, side_finding_record
     from app.services.ctem.scoping import open_cases, pending_events
     from app.services.organization import profile as org_context

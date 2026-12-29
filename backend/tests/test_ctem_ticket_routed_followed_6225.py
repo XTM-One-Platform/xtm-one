@@ -21,12 +21,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_gate_order
-from app.services import ctem_ticket_behaviors as tb
-from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
+from app.services.ctem.decisions import gate_order as ctem_gate_order
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.ticketing import ticket_behaviors as tb
 from app.services.ctem.ticketing import ticket_state, ticket_sync
+from app.services.ctem.ticketing import ticketing as tk
+from app.services.ctem.ticketing import ticketing_targets as tt
 from tests.test_ctem_ticketing import NOW, SYNC, FakeSession, _case, _SyncSession
 from tests.test_ctem_ticketing_relink_3174 import _GoneAdapter
 

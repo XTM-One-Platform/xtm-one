@@ -15,11 +15,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_version_match as version_match
 from app.services.builtin_tools import ctem_cases as case_tools
+from app.services.ctem.assets import version_match
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import validation_record
+from app.services.ctem.reporting import cases_view as view_of
 
 NOW = datetime(2026, 11, 29, 7, 0, tzinfo=UTC)
 CHROME = [{"asset": "host-a", "product": "Chrome", "version": "156.0.8078.79"}]

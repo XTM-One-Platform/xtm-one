@@ -17,10 +17,12 @@ from typing import Any
 
 import pytest
 
-from app.services import background_role, ctem_signal_inbox, ctem_signal_inbox_metrics
-from app.services import ctem_background_passes as passes
+from app.services import background_role
 from app.services.ctem.cases import inbox_drain
+from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
+from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 
 @pytest.fixture
@@ -44,7 +46,7 @@ def drains(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     async def track(_name: str, _settings: Any, work: Any) -> Any:
         return await work
 
-    monkeypatch.setattr("app.services.ctem_background_passes.ctem_pass_runs.track", track)
+    monkeypatch.setattr("app.services.ctem.scheduling.background_passes.ctem_pass_runs.track", track)
     return calls
 
 
@@ -74,7 +76,7 @@ async def test_the_own_loop_drains_pass_after_pass_on_a_backlog(
         if len(slept) >= 5:
             raise asyncio.CancelledError
 
-    monkeypatch.setattr("app.services.ctem_background_passes.asyncio.sleep", sleep)
+    monkeypatch.setattr("app.services.ctem.scheduling.background_passes.asyncio.sleep", sleep)
     with pytest.raises(asyncio.CancelledError):
         await passes.run_signal_inbox_loop()
     assert len(drains) == 5
@@ -103,7 +105,7 @@ async def test_the_loop_flag_is_set_while_it_runs_and_cleared_at_its_stop(
         seen.append(passes._drain_loop_running)
         raise asyncio.CancelledError
 
-    monkeypatch.setattr("app.services.ctem_background_passes.asyncio.sleep", sleep)
+    monkeypatch.setattr("app.services.ctem.scheduling.background_passes.asyncio.sleep", sleep)
     with pytest.raises(asyncio.CancelledError):
         await passes.run_signal_inbox_loop()
     assert seen == [True]
@@ -125,7 +127,7 @@ async def test_a_drain_that_raises_never_stops_the_loop(monkeypatch: pytest.Monk
             raise asyncio.CancelledError
 
     monkeypatch.setattr(passes, "_drain_inbox", failing)
-    monkeypatch.setattr("app.services.ctem_background_passes.asyncio.sleep", sleep)
+    monkeypatch.setattr("app.services.ctem.scheduling.background_passes.asyncio.sleep", sleep)
     with pytest.raises(asyncio.CancelledError):
         await passes.run_signal_inbox_loop()
     assert len(calls) == 2

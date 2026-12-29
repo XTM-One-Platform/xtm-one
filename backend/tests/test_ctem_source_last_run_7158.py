@@ -16,18 +16,14 @@ import pytest
 
 from app.integrations.providers.github.code_host import SECRET_SCANNING_PERMISSION
 from app.integrations.providers.tenable import findings as tenable_findings
-from app.services import (
-    ctem_code_findings,
-    ctem_code_findings_sync,
-    ctem_scanner_findings,
-    exposure_finding_inventory,
-    exposure_findings,
-    integration_tools,
-)
-from app.services import ctem_signal_sources as sources
+from app.services import exposure_finding_inventory, exposure_findings, integration_tools
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.signals import source_paths
+from app.services.ctem.sources import code_findings as ctem_code_findings
+from app.services.ctem.sources import code_findings_sync as ctem_code_findings_sync
 from app.services.ctem.sources import scanner_findings, schedule
+from app.services.ctem.sources import scanner_findings_sync as ctem_scanner_findings
 
 ORG = uuid.uuid4()
 INTEGRATION = str(uuid.uuid4())

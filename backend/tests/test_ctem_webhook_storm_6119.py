@@ -22,10 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1 import webhooks
 from app.core import gc_policy
 from app.core.gc_policy import GcPolicy
-from app.services import ctem_signal_inbox as inbox
-from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_findings as ef
 from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_inbox as inbox
+from app.services.ctem.signals import signal_listeners as listeners
 
 pytestmark = pytest.mark.asyncio
 

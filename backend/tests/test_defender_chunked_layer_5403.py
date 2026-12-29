@@ -19,14 +19,12 @@ from typing import Any
 import pytest
 
 from app.core.config import settings
-from app.services import (
-    ctem_code_findings,
-    ctem_scope_gate_store,
-    ctem_signal_sources,
-    exposure_findings,
-)
+from app.services import exposure_findings
 from app.services.ctem.cases import code_finding_events, member_close, signal_admission, signal_record
 from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
+from app.services.ctem.signals import signal_sources as ctem_signal_sources
+from app.services.ctem.sources import code_findings as ctem_code_findings
 
 ORG = uuid.uuid4()
 DEVICES = 300

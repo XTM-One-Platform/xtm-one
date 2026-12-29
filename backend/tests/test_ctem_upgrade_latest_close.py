@@ -17,12 +17,12 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_versions as versions
-from app.services import ctem_cases as cc
-from app.services import ctem_cases_store as store
+from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import inventory_rows
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_open
+from app.services.ctem.cases import cases as cc
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.scoping import fix_resolution
 
 NOW = datetime(2026, 11, 25, 8, 0, tzinfo=UTC)

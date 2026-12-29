@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_case_asset_table as table
-from app.services import ctem_case_consistency as consistency
+from app.services.ctem.cases import case_asset_table as table
+from app.services.ctem.reporting import case_consistency as consistency
 from app.services.ctem.risks.close_reasons import is_source_close
 from app.services.exposure_finding_holds import DeviceActivity, Hold, Unlisted, activity_of, settle
 from app.services.inventory.connectors.microsoft import defender_machine_row

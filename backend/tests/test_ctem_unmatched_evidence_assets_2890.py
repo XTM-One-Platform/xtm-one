@@ -14,16 +14,16 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services import ctem_case_assets as case_assets
-from app.services import ctem_cases_view as view_of
-from app.services import ctem_scope_gate as gate
-from app.services.ctem.assets.source_issue import SourceIssue
-from app.services.ctem.cases import case_facts
-from app.services.ctem_primary_assets import (
+from app.services.ctem.assets import case_assets
+from app.services.ctem.assets.primary_assets import (
     decision_assets,
     decision_unmatched_assets,
     decision_unmatched_assets_more,
 )
+from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_facts
+from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization.profile import AssetEntry, OrganizationProfile
 
 NOW = datetime.now(UTC)

@@ -19,10 +19,10 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_signal_purge as purge
-from app.services import ctem_signal_refused as refused
 from app.services.ctem.cases import intake_pause, refused_replay
 from app.services.ctem.core import redis_connection
+from app.services.ctem.scheduling import signal_purge as purge
+from app.services.ctem.signals import signal_refused as refused
 
 ORG = "00000000-0000-4000-8000-0000000000aa"
 ADMIN = uuid.UUID("00000000-0000-4000-8000-000000000001")
@@ -143,7 +143,7 @@ def _patch_steps(monkeypatch: pytest.MonkeyPatch, redis: _Redis, seen: dict[str,
     async def _reraise(_sessions: Any) -> int:
         return 0
 
-    from app.services import ctem_signal_resync
+    from app.services.ctem.scheduling import signal_resync as ctem_signal_resync
 
     monkeypatch.setattr(purge, "purge_cases", _cases)
     monkeypatch.setattr(purge, "purge_signals", _signals)

@@ -26,9 +26,9 @@ from app.models.organization import Organization
 from app.models.role import Role
 from app.models.user import User
 from app.services import capabilities as caps
-from app.services import ctem_signals as signals
 from app.services.builtin_tools.ctem_admin import COUNT_TOOL, NOT_ADMIN, build_ctem_admin_tools
 from app.services.builtin_tools.ctem_signals import build_ctem_signal_tools
+from app.services.ctem.signals import signals
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
