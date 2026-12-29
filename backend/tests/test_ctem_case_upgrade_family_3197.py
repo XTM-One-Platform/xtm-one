@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services.ctem.cases import case_open, opening_budget
-from app.services.ctem.scoping import fix_resolution, open_cases, opening_pause, pending_events
+from app.services import ctem_case_loop as loop
+from app.services import ctem_case_opening as case_opening
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -103,25 +103,25 @@ def _opening_on(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         locks.append(key)
 
     async def route(*_a: object, **_k: object) -> object:
-        from app.services.ctem.cases.case_owner import Route
+        from app.services.ctem_case_owner import Route
 
         return Route()  # nobody to route to (#5271: a real empty route)
 
     async def not_resolved(*_a: object, **_k: object) -> bool:
         return False
 
-    from app.services.ctem.cases import case_owner as ctem_case_owner
+    from app.services import ctem_case_owner
 
-    monkeypatch.setattr(opening_pause, "is_on", is_on)
-    monkeypatch.setattr(opening_budget, "take_opening_token", take)
-    monkeypatch.setattr(open_cases, "hold_key_lock", lock)
-    monkeypatch.setattr(case_open, "_resolved_on_inventory", not_resolved)
+    monkeypatch.setattr(case_opening, "is_on", is_on)
+    monkeypatch.setattr(case_opening, "take_opening_token", take)
+    monkeypatch.setattr(loop, "hold_key_lock", lock)
+    monkeypatch.setattr(loop, "_resolved_on_inventory", not_resolved)
     monkeypatch.setattr(ctem_case_owner, "route_for_signal", route)
     return locks
 
 
 async def _open(session: _Session, signal: CtemSignal, at: datetime = NOW) -> CtemCase | None:
-    return await case_open.open_from_signal(_db(session), signal, events=pending_events.PendingEvents(), now=at)
+    return await loop.open_from_signal(_db(session), signal, events=loop.PendingEvents(), now=at)
 
 
 @pytest.mark.asyncio
@@ -222,7 +222,7 @@ async def test_two_versions_of_one_family_meet_on_one_lock(_opening_on: list[str
 
 
 def test_only_a_dependency_upgrade_carries_a_family() -> None:
-    assert fix_resolution.fix_of(_signal("12.0.1")).family == f"upgrade:{REPO}/{PACKAGE}@"
-    assert fix_resolution.fix_of(_signal("1.0", repository=None, package="lodash")).family == "upgrade:-/lodash@"
+    assert loop.fix_of(_signal("12.0.1")).family == f"upgrade:{REPO}/{PACKAGE}@"
+    assert loop.fix_of(_signal("1.0", repository=None, package="lodash")).family == "upgrade:-/lodash@"
     cve = SimpleNamespace(**{**vars(_signal("1")), "trigger_path": "new_vulnerability", "evidence": {}})
-    assert fix_resolution.fix_of(cast("CtemSignal", cve)).family == ""
+    assert loop.fix_of(cast("CtemSignal", cve)).family == ""

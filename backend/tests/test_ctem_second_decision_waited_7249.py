@@ -16,7 +16,8 @@ from typing import Any
 import pytest
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services.ctem.cases import open_gates, threat_package
+from app.services import ctem_case_loop as loop
+from app.services import ctem_gate_order
 from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
 from tests.test_ctem_case_tools_budget import history  # noqa: F401 - fixture
 
@@ -33,19 +34,19 @@ def case(history: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
     history.ended = set()
 
     async def _open(_db: Any, case_id: str) -> set[str]:
-        return set(open_gates.waited_item_keys(GATE, case_id))
+        return set(ctem_gate_order.waited_item_keys(GATE, case_id))
 
     async def _ended(_db: Any, _case_id: str, item_id: uuid.UUID) -> bool:
         return str(item_id) in history.ended
 
-    monkeypatch.setattr(open_gates, "open_gate_item_keys", _open)
-    monkeypatch.setattr(open_gates, "gate_item_ended", _ended)
+    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    monkeypatch.setattr(ctem_gate_order, "gate_item_ended", _ended)
     return history
 
 
 def _record(case: SimpleNamespace, outcome: str, item: str | None, option: str = "") -> None:
     by = PERSON if outcome == "answered" else ""
-    threat_package.record_gate(case.db, case.case, key=GATE, outcome=outcome, by=by, option=option, work_item_id=item)
+    loop.record_gate(case.db, case.case, key=GATE, outcome=outcome, by=by, option=option, work_item_id=item)
 
 
 def _answered(case: SimpleNamespace, item: str | None) -> None:

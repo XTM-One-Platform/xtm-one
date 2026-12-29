@@ -26,16 +26,8 @@ from typing import Any
 
 import pytest
 
-from app.services.ctem.cases import (
-    case_fold,
-    case_locks,
-    control_cases,
-    control_members,
-    duplicate_merge,
-    source_control_reads,
-)
-from app.services.ctem.scheduling import case_sweep
-from app.services.ctem.scoping import control_signals, pending_events
+from app.services import ctem_case_loop as loop
+from app.services import ctem_control_source_members as source
 from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
 
 NOW = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
@@ -44,11 +36,11 @@ NOW = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
 @pytest.fixture(autouse=True)
 def _no_source_read() -> Iterator[None]:
     """No Defender read carried in from another test: a kept answer would retitle the case from it (#6308 ejection)."""
-    source_control_reads._CACHE.clear()
-    source_control_reads._PENDING.clear()
+    source._CACHE.clear()
+    source._PENDING.clear()
     yield
-    source_control_reads._CACHE.clear()
-    source_control_reads._PENDING.clear()
+    source._CACHE.clear()
+    source._PENDING.clear()
 
 
 def _case(keys: list[str], **kw: Any) -> Any:
@@ -102,14 +94,14 @@ class _Session:
 
 def test_a_check_nested_in_a_reading_is_read() -> None:
     evidence = {"state": "failed", "reading": {"findings": [{"text": "Defender scid-5091: PUA in audit mode"}]}}
-    assert control_signals.signal_control(evidence) == "scid-5091"
+    assert loop.signal_control(evidence) == "scid-5091"
 
 
 def test_a_side_finding_event_names_the_control() -> None:
     finding = json.dumps({"trigger_path": "control_decay", "evidence": {"summary": "165 of 165 Macs fail scid-5091"}})
-    fix = control_cases.control_fix_of_text(finding, None)
+    fix = loop.control_fix_of_text(finding, None)
     assert fix is not None and fix.key == "restore_control:control/scid-5091"
-    assert control_cases.control_fix_of_text("the sensor is silent", None) is None
+    assert loop.control_fix_of_text("the sensor is silent", None) is None
 
 
 async def test_a_signal_naming_no_control_does_not_hide_the_one_that_does() -> None:
@@ -122,7 +114,7 @@ async def test_a_signal_naming_no_control_does_not_hide_the_one_that_does() -> N
             ]
         ]
     )
-    controls = await control_cases._device_control_case_reads(session, [case])  # type: ignore[arg-type]
+    controls = await loop._device_control_case_reads(session, [case])  # type: ignore[arg-type]
     assert controls[case.id].key == "restore_control:control/scid-5091"
 
 
@@ -130,7 +122,7 @@ async def test_a_case_whose_signals_name_nothing_reads_its_history() -> None:
     case = _case(["restore_control:asset/gabrieles-macbook-pro"])
     finding = json.dumps({"evidence": {"summary": "Defender reading: scid-5091 fails on 165 of 165 Macs"}})
     session = _Session([[(case.id, "control_decay", {"state": "expired"})], [(case.id, finding, None)]])
-    controls = await control_cases._device_control_case_reads(session, [case])  # type: ignore[arg-type]
+    controls = await loop._device_control_case_reads(session, [case])  # type: ignore[arg-type]
     assert controls[case.id].key == "restore_control:control/scid-5091"
 
 
@@ -144,14 +136,14 @@ async def test_two_controls_in_one_case_leave_it_alone() -> None:
             ]
         ]
     )
-    assert await control_cases._device_control_case_reads(session, [case]) == {}  # type: ignore[arg-type]
+    assert await loop._device_control_case_reads(session, [case]) == {}  # type: ignore[arg-type]
 
 
 # --- The lone re-key ----------------------------------------------------------
 
 
 async def test_a_lone_case_is_re_keyed_retitled_and_its_card_refiled(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.ctem.cases import decision_titles
+    from app.services import ctem_decision_retitle
 
     case = _case(["restore_control:asset/gabrieles-macbook-pro"])
     session = _Session([[(case.id, "control_decay", {"state": "failed", "check_id": "scid-5091"})]])
@@ -174,12 +166,13 @@ async def test_a_lone_case_is_re_keyed_retitled_and_its_card_refiled(monkeypatch
     async def held(_db: Any, _case: Any) -> bool:
         return True
 
-    monkeypatch.setattr(case_locks, "held_for_rekey", held)
-    monkeypatch.setattr(decision_titles, "refresh_open_decisions", retitle)
-    monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
-    monkeypatch.setattr(control_members, "join_loose_control_signals", join)
-    events = pending_events.PendingEvents()
-    done = await control_cases.fold_device_controls(
+    monkeypatch.setattr(loop, "_held_for_rekey", held)
+
+    monkeypatch.setattr(ctem_decision_retitle, "refresh_open_decisions", retitle)
+    monkeypatch.setattr(loop, "supersede_after_fold", supersede)
+    monkeypatch.setattr(loop, "_join_loose_control_signals", join)
+    events = loop.PendingEvents()
+    done = await loop._fold_device_controls(
         session,  # type: ignore[arg-type]
         case.organization_id,
         "cyber",
@@ -201,7 +194,7 @@ async def test_a_lone_case_is_re_keyed_retitled_and_its_card_refiled(monkeypatch
 async def test_a_lone_case_naming_no_control_stays_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case(["restore_control:asset/sensor-1"])
     session = _Session([[(case.id, "control_decay", {"state": "expired"})], []])
-    done = await control_cases.fold_device_controls(
+    done = await loop._fold_device_controls(
         session,  # type: ignore[arg-type]
         case.organization_id,
         "cyber",
@@ -217,7 +210,7 @@ async def test_a_lone_case_naming_no_control_stays_as_it_is(monkeypatch: pytest.
 async def test_past_its_deadline_the_fold_leaves_the_rest_to_the_next_sweep() -> None:
     case = _case(["restore_control:asset/mac-1"])
     session = _Session([[(case.id, "control_decay", {"check_id": "scid-5091"})]])
-    done = await control_cases.fold_device_controls(
+    done = await loop._fold_device_controls(
         session,  # type: ignore[arg-type]
         case.organization_id,
         "cyber",
@@ -258,14 +251,14 @@ async def test_a_sweep_stopped_at_its_deadline_still_folds_the_control_cases(
         seen.append(deadline)
         return 2
 
-    monkeypatch.setattr(duplicate_merge, "merge_device_control_cases", fold)
+    monkeypatch.setattr(loop, "merge_device_control_cases", fold)
     db = _Db()
     # A sweep whose budget is already spent: no step runs, the control fold still does, on its own floor.
     started = time.monotonic()
-    counts = await case_sweep.sweep(db, events=pending_events.PendingEvents(), deadline=started - 1)  # type: ignore[arg-type]
+    counts = await loop.sweep(db, events=loop.PendingEvents(), deadline=started - 1)  # type: ignore[arg-type]
     assert ran == ["control fold"]
     assert counts["merged"] == 2 and counts["stopped_at_step"] == 0
-    assert seen[0] is not None and seen[0] >= started + case_sweep.CONTROL_FOLD_SECONDS - 0.5
+    assert seen[0] is not None and seen[0] >= started + loop.CONTROL_FOLD_SECONDS - 0.5
     assert db.commits == 1
 
 
@@ -278,7 +271,7 @@ async def test_a_sweep_with_nothing_to_fold_commits_nothing_extra(
     async def fold(*_a: Any, **_k: Any) -> int:
         return 0
 
-    monkeypatch.setattr(duplicate_merge, "merge_device_control_cases", fold)
+    monkeypatch.setattr(loop, "merge_device_control_cases", fold)
     db = _Db()
-    counts = await case_sweep.sweep(db, events=pending_events.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
-    assert db.commits == len(case_sweep.SWEEP_STEPS) and counts["steps_done"] == len(case_sweep.SWEEP_STEPS)
+    counts = await loop.sweep(db, events=loop.PendingEvents(), deadline=time.monotonic() + 60)  # type: ignore[arg-type]
+    assert db.commits == len(loop.SWEEP_STEPS) and counts["steps_done"] == len(loop.SWEEP_STEPS)

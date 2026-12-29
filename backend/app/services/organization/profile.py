@@ -730,7 +730,7 @@ class PrioritizationPolicy(BaseModel):
 
         ``forbidden_gate_options`` (#2976) was withdrawn: every CTEM gate option is
         the agent's call, guided by its instructions, never refused by a setting.
-        ``accepted_risks`` (#6744) moved to the ledger (``services/ctem/risks/accepted_risks.py``).
+        ``accepted_risks`` (#6744) moved to the ledger (``services/ctem_accepted_risks.py``).
         """
         if isinstance(data, dict) and any(k in data for k in _WITHDRAWN_POLICY_KEYS):
             return {k: v for k, v in data.items() if k not in _WITHDRAWN_POLICY_KEYS}
@@ -860,7 +860,7 @@ class TicketingSync(BaseModel):
     """The ticket behaviour and eligibility of one ticket behaviour (#917, #5258, ``dev-docs/ctem-ticketing.md``).
 
     Stored on each row of ``ticket_behaviors`` (``models/ticket_behaviors.py``) and read by
-    ``services/ctem/ticketing/ticketing.py`` at every sync, so a change applies to the next sync with
+    ``services/ctem_ticketing.py`` at every sync, so a change applies to the next sync with
     no restart. Every field has the program default.
     """
 
@@ -1006,7 +1006,7 @@ class EvidenceHealthPass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
 
 
-#: One source of a trigger path as ``provider:kind`` (``source_paths.source_key``); the kind is
+#: One source of a trigger path as ``provider:kind`` (``ctem_signal_sources.source_key``); the kind is
 #: checked against ``ctem_signal_sources.SOURCE_KINDS`` in the validator, so a new kind (``sync``,
 #: ``webhook``, ``cases_reader``) is never refused here (#3929: ``okta:sync`` and ``runzero:sync``).
 _SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:([a-z_]{1,20})(:[a-z0-9_]{1,40})?$")
@@ -1041,8 +1041,7 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded_integrations")
     @classmethod
     def _clean_excluded_integrations(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem.signals.signal_sources import OAUTH_DEFAULT_INTEGRATION
-        from app.services.ctem.signals.source_paths import PATH_SOURCES
+        from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
 
         known = {s.key for sources in PATH_SOURCES.values() for s in sources}
         out: dict[str, list[str]] = {}
@@ -1067,7 +1066,7 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("pirs")
     @classmethod
     def _clean_pirs(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem.signals.signal_sources import PIR_PATHS
+        from app.services.ctem_signal_sources import PIR_PATHS
 
         out: dict[str, list[str]] = {}
         for path, ids in value.items():
@@ -1087,8 +1086,7 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded", "included")
     @classmethod
     def _clean_excluded(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem.signals.signal_sources import SOURCE_KINDS
-        from app.services.ctem.signals.source_paths import PATH_SOURCES
+        from app.services.ctem_signal_sources import PATH_SOURCES, SOURCE_KINDS
 
         out: dict[str, list[str]] = {}
         for path, keys in value.items():
@@ -1176,7 +1174,7 @@ class ReachabilityControl(BaseModel):
     """A known-reachable endpoint a port or service exposure check scans with its target (#4305).
 
     The control answers: an all closed or filtered target is a conclusive not exposed. It does not:
-    the scanner's egress is broken, the result proves nothing (``services/ctem/validation/reachability_control.py``).
+    the scanner's egress is broken, the result proves nothing (``services/ctem_reachability_control.py``).
     """
 
     model_config = _Strict
@@ -1313,10 +1311,10 @@ class OrganizationProfile(BaseModel):
     #: an all-filtered result stays inconclusive. Set by API or an agent; a form save that leaves it out keeps it.
     validation_reachability_controls: list[ReachabilityControl] = Field(default_factory=list, max_length=5)
     #: The default case owner (#4963): an account email or a platform group name, the third step of the
-    #: case routing (``services/ctem/cases/case_owner.py``). Empty: the ``CTEM_CASE_DEFAULT_OWNER`` seed.
+    #: case routing (``services/ctem_case_owner.py``). Empty: the ``CTEM_CASE_DEFAULT_OWNER`` seed.
     case_default_owner: str = Field(default="", max_length=320)
     #: The Decision fallback (#5151): ``user:<uuid>`` or ``group:<uuid>``, the person or group a case decision
-    #: goes to when neither its owner nor its owning group can decide (``services/ctem/decisions/decision_routing.py``).
+    #: goes to when neither its owner nor its owning group can decide (``services/ctem_decision_routing.py``).
     #: Empty: the CTEM Operators (the groups granting decide).
     case_decision_fallback: str = Field(default="", max_length=60, pattern=r"^((user|group):[0-9a-fA-F-]{36})?$")
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
@@ -1492,15 +1490,19 @@ def missing_for_run(missing: list[str], *, ctem_work: bool) -> list[str]:
     return list(missing) if ctem_work else [path for path in missing if path not in CTEM_ONLY_FIELDS]
 
 
-def holds_ctem_tools(agent: object) -> bool:
-    """Whether *agent* holds CTEM tools: a built-in CTEM case or signal agent, or the ``ctem`` group bound (stored ids are current: migration ``u5257bltnids01``)."""
+def holds_ctem_tools(agent: object, builtin_tool_ids: object = None) -> bool:
+    """Whether *agent* holds CTEM tools: a built-in CTEM case or signal agent, or the ``ctem`` group bound (stored ids are current: migration ``u5257bltnids01``).
+
+    *builtin_tool_ids*, when given, are the groups the turn wires instead of the
+    agent's stored ones (an evaluation variant's removals applied).
+    """
     from app.services.builtin_tools.ctem import CTEM_GROUP, SIGNALS_GROUP
     from app.services.builtin_tools.ctem_cases import CTEM_CASE_AGENT_SLUGS
     from app.services.builtin_tools.ctem_signals import CTEM_SIGNAL_AGENT_SLUGS
 
     if agent is None:
         return False
-    groups = getattr(agent, "builtin_tool_ids", None)
+    groups = builtin_tool_ids if builtin_tool_ids is not None else getattr(agent, "builtin_tool_ids", None)
     if isinstance(groups, (list, tuple, set, frozenset)) and {CTEM_GROUP, SIGNALS_GROUP} & {str(g) for g in groups}:
         return True
     slug = getattr(agent, "slug", None) or ""
@@ -1536,14 +1538,17 @@ async def ctem_fleet(db: AsyncSession, fleet_id: object) -> bool:
     return is_ctem_fleet(slug=row[0], is_builtin=row[1], forked_from=row[2])
 
 
-async def ctem_work_for(db: AsyncSession, agent: object, *, fleet_id: object = None) -> bool:
+async def ctem_work_for(
+    db: AsyncSession, agent: object, *, fleet_id: object = None, builtin_tool_ids: object = None
+) -> bool:
     """Whether a run of *agent* is CTEM work (#1384): it holds CTEM tools, or its home fleet is a CTEM fleet.
 
     *fleet_id* is the home fleet the caller already resolved; without it the
     home fleet is read. The one signal every organization block reads before
-    it pushes the CTEM-only fields and the brief notice.
+    it pushes the CTEM-only fields and the brief notice. *builtin_tool_ids*: as
+    :func:`holds_ctem_tools` reads them.
     """
-    if holds_ctem_tools(agent):
+    if holds_ctem_tools(agent, builtin_tool_ids):
         return True
     if agent is None:
         return False
@@ -2128,7 +2133,7 @@ async def save_version(
         db, organization_id
     )
     # #2583 point 7: the signal recorders cache the source exclusions; a new profile drops them.
-    from app.services.ctem.signals.signal_sources import forget_exclusions
+    from app.services.ctem_signal_sources import forget_exclusions
 
     forget_exclusions()
     dumped = profile.model_dump(mode="json")

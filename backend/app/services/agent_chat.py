@@ -44,7 +44,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -97,7 +97,7 @@ from app.services.budget_policy import (
 )
 from app.services.chat_turn_guard import ApprovalAbandonedError
 from app.services.chat_turn_stream import AGENTIC_ACTION_STATUS
-from app.services.element_scope import agent_run_scope
+from app.services.element_scope import agent_run_scope, scope_without_providers
 from app.services.evaluation.fingerprint import (
     DEGRADED_BUDGET_CUT,
     DEGRADED_KEY,
@@ -156,7 +156,7 @@ if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
     from app.models.user import User
     from app.services.consult_partner_tasks import ConsultPartnerTasks
-    from app.services.ctem.reporting.case_chat import CaseChatContext
+    from app.services.ctem_case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
     from app.services.fleet_studio import FleetStudioContext
@@ -666,6 +666,7 @@ async def _load_pipeline_tool_standalone(
     *,
     company_automation: bool = False,
     for_no_one: bool = False,
+    removed_providers: Collection[str] = frozenset(),
 ) -> tuple[list[ToolDefinition], object] | None:
     """:func:`_load_pipeline_tool_unbound`, its executor kept behind the turn's
     interceptor: a stage's tool runs outside the composite, and a sandbox run or
@@ -679,6 +680,7 @@ async def _load_pipeline_tool_standalone(
         element_scope,
         company_automation=company_automation,
         for_no_one=for_no_one,
+        removed_providers=removed_providers,
     )
     if loaded is None:
         return None
@@ -696,6 +698,7 @@ async def _load_pipeline_tool_unbound(
     *,
     company_automation: bool = False,
     for_no_one: bool = False,
+    removed_providers: Collection[str] = frozenset(),
 ) -> tuple[list[ToolDefinition], object] | None:
     """Load a single pipeline tool from its ref, bypassing agent bindings.
 
@@ -706,6 +709,8 @@ async def _load_pipeline_tool_unbound(
     *company_automation* is :func:`run_agent_chat`'s, for the per-user fallback;
     *for_no_one* too: with no person, the pinned integration is judged for
     ``integration_credentials.NO_ONE`` instead of kept as the owner's own run.
+    *removed_providers* are the integrations an evaluation variant removes: a
+    step that reads the agent's bindings reads them without those.
     """
     source = tool_ref.get("source", "")
     tool_name = tool_ref.get("tool_name", "")
@@ -961,10 +966,14 @@ async def _load_pipeline_tool_unbound(
         if tool_name == "ctem_relevance_score":
             from app.services.builtin_tools.ctem_relevance import build_ctem_relevance_score_tool, search_bound
 
-            # A bound Search engine makes the web KEV check mandatory (#5344).
-            defs, executor = build_ctem_relevance_score_tool(
-                search=search_bound(getattr(agent, "integration_bindings", None))
-            )
+            # A bound Search engine makes the web KEV check mandatory (#5344):
+            # one the turn binds, so not one an evaluation variant removes.
+            bindings = {
+                slot: ids
+                for slot, ids in (getattr(agent, "integration_bindings", None) or {}).items()
+                if str(slot).split("#", 1)[0] not in removed_providers
+            }
+            defs, executor = build_ctem_relevance_score_tool(search=search_bound(bindings))
             return (defs, executor) if defs else None
         logger.warning("Pipeline: unsupported builtin tool '%s'", tool_name)
         return None
@@ -1834,19 +1843,21 @@ def chat_loop_timeout_within(
     return max(1, min(timeout, int(left)))
 
 
-def bound_messaging_platforms(agent: Agent) -> set[str]:
+def bound_messaging_platforms(agent: Agent, removed_providers: Collection[str] = frozenset()) -> set[str]:
     """The messaging platforms an agent reaches, as the catalogs and its channel configuration say.
 
     A platform is a channel: a channel whose bot is configured
     (``channel_config``), and an integration typed ``messaging`` in its catalog
     entry, as the channel its entry declares (``messaging_channel``, else its
     own provider), so a Slack integration and a Slack bot are one platform.
-    An integration is bound by id or as a template each user's own
-    integration of that provider fills. Never a list of providers.
+    An integration is bound by id (``provider`` or ``provider#n``) or as a
+    template each user's own integration of that provider fills, and is not
+    one of *removed_providers* (an evaluation variant's). Never a list of providers.
     """
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
+    from app.services.agent_accounts.pipeline import agent_integration_providers
 
-    bound = [*(agent.integration_bindings or {}), *(agent.integration_template_bindings or [])]
+    bound = agent_integration_providers(agent) - set(removed_providers)
     integrations = {
         PROVIDER_CATALOG[provider].get("messaging_channel") or provider
         for provider in bound
@@ -3187,7 +3198,23 @@ async def run_agent_chat(
             return
         await refund_agentic_usage_for_failure(safe_uuid(_quota_user_id), agent.id, db=db, reason=reason)
 
-    all_kb_ids = list(dict.fromkeys((agent.knowledge_base_ids or []) + user_kb_ids))
+    # What the run changes in the agent, read only in evaluation mode. A
+    # variant's removed elements leave the lists below before any tool or
+    # prompt line is built from them (dev-docs/evaluation-variants.md, 6.3).
+    from app.services.agent_accounts.pipeline import agent_integration_providers
+    from app.services.evaluation.overrides import EvaluationOverrides, removed_ids, without
+
+    _overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=evaluation_mode)
+    _agent_kb_ids = without(agent.knowledge_base_ids, _overrides.get("removed_knowledge_base_ids"))
+    _agent_mcp_ids = without(agent.mcp_server_ids, _overrides.get("removed_mcp_server_ids"))
+    _agent_custom_tool_ids = without(agent.custom_tool_ids, _overrides.get("removed_custom_tool_ids"))
+    _agent_builtin_tool_ids = without(agent.builtin_tool_ids, _overrides.get("removed_builtin_tool_ids"))
+    _agent_handover_ids = without(agent.handover_agent_ids, _overrides.get("removed_handover_agent_ids"))
+    # Also kept from the owned-agent path of an agent holding the agent-builder tools.
+    _removed_handover_ids = removed_ids(_overrides.get("removed_handover_agent_ids"))
+    _removed_providers = removed_ids(_overrides.get("removed_integration_providers"))
+
+    all_kb_ids = list(dict.fromkeys(_agent_kb_ids + user_kb_ids))
     if session_knowledge_base_ids is not None:
         all_kb_ids = list(session_knowledge_base_ids)
     # The workspace's knowledge bases join AFTER any session replacement: a
@@ -3199,7 +3226,7 @@ async def run_agent_chat(
 
         _ws_sources = await turn_sources(db, _ws_knowledge, llm=llm, model=resolved_model)
         all_kb_ids = list(dict.fromkeys(all_kb_ids + turn_read_kb_ids(_ws_knowledge, _ws_sources)))
-    all_mcp_ids = list(dict.fromkeys((agent.mcp_server_ids or []) + user_mcp_ids))
+    all_mcp_ids = list(dict.fromkeys(_agent_mcp_ids + user_mcp_ids))
     if session_mcp_server_ids is not None:
         all_mcp_ids = list(session_mcp_server_ids)
 
@@ -3615,11 +3642,6 @@ async def run_agent_chat(
         )
         resume_proposals = restore_known_secrets(resume_proposals)
 
-        # What the run changes in the agent, read only in evaluation mode.
-        from app.services.evaluation.overrides import EvaluationOverrides
-
-        _overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=evaluation_mode)
-
         # Two override paths: evaluations replace the persona wholesale via
         # `evaluation_overrides`; a flow's agent node passes `persona_override`
         # directly (per-node, no evaluation semantics attached).
@@ -3649,9 +3671,11 @@ async def run_agent_chat(
         # sub-agent, handover or background copy alike.
         from app.services.organization.injection import inventory_context_for, organization_summary_for
 
-        _organization_summary = await organization_summary_for(db, agent=agent)
+        _organization_summary = await organization_summary_for(
+            db, agent=agent, builtin_tool_ids=_agent_builtin_tool_ids
+        )
         # The inventory line is the inventory group's context, not the organization's (#5929).
-        _inventory_context = await inventory_context_for(db, agent=agent)
+        _inventory_context = await inventory_context_for(db, agent=agent, builtin_tool_ids=_agent_builtin_tool_ids)
         _opening = "\n".join(part for part in (_organization_summary, _inventory_context) if part)
         if _opening:
             system_parts.insert(0, _opening)
@@ -3797,25 +3821,28 @@ async def run_agent_chat(
 
         if _effective_skill_ids or _ws_skill_ids:
             _cap_parts: list[str] = []
-            if agent.integration_bindings:
-                _cap_parts.append(f"integrations: {', '.join(agent.integration_bindings.keys())}")
-            if agent.mcp_server_ids:
-                _cap_parts.append(f"{len(agent.mcp_server_ids)} MCP server(s)")
-            if agent.custom_tool_ids:
-                _cap_parts.append(f"{len(agent.custom_tool_ids)} custom tool(s)")
+            _cap_integrations = [
+                slot for slot in agent.integration_bindings or {} if slot.split("#", 1)[0] not in _removed_providers
+            ]
+            if _cap_integrations:
+                _cap_parts.append(f"integrations: {', '.join(_cap_integrations)}")
+            if _agent_mcp_ids:
+                _cap_parts.append(f"{len(_agent_mcp_ids)} MCP server(s)")
+            if _agent_custom_tool_ids:
+                _cap_parts.append(f"{len(_agent_custom_tool_ids)} custom tool(s)")
             # Only the groups this turn can call (#2677).
             from app.services.code_interpreter import callable_builtin_tool_ids
 
             _callable_builtins = callable_builtin_tool_ids(
-                agent.builtin_tool_ids,
+                _agent_builtin_tool_ids,
                 deny_list=getattr(agent, "tool_deny_list", None),
                 allowed_map=getattr(agent, "builtin_allowed_tools", None),
                 withheld=_builtin_groups_withheld(user_id),
             )
             if _callable_builtins:
                 _cap_parts.append(f"built-in tools: {', '.join(_callable_builtins)}")
-            if agent.knowledge_base_ids:
-                _cap_parts.append(f"{len(agent.knowledge_base_ids)} knowledge base(s)")
+            if _agent_kb_ids:
+                _cap_parts.append(f"{len(_agent_kb_ids)} knowledge base(s)")
             _capabilities = "; ".join(_cap_parts) if _cap_parts else "general chat capabilities"
 
             # Catalog in the prompt, bodies through ``load_skill``. Only skills
@@ -4058,7 +4085,7 @@ async def run_agent_chat(
             # hands work to. The run still executes as its owner for
             # credentials, visibility and quota.
             from app.services.builtin_tools import format_ctem_vertical_line
-            from app.services.ctem.core.verticals import DEFAULT_VERTICAL
+            from app.services.ctem_verticals import DEFAULT_VERTICAL
 
             _identity_parts = build_identity_context(None)
             _vertical_line = format_ctem_vertical_line(DEFAULT_VERTICAL)
@@ -4181,10 +4208,12 @@ async def run_agent_chat(
         # channels, Teams channels, GitHub repos), inject them so the LLM
         # focuses its work on those resources. The run's scope, not only the
         # agent's selection: a delegated run is also bounded by its parent's.
-        if _run_scope.prompt:
+        # Not a removed integration's elements (dev-docs/evaluation-variants.md, 6.3).
+        _scope_prompt = scope_without_providers(_run_scope.prompt, _removed_providers)
+        if _scope_prompt:
             from app.services.builtin_tools import format_element_bindings_prompt
 
-            eb_prompt = format_element_bindings_prompt(_run_scope.prompt)
+            eb_prompt = format_element_bindings_prompt(_scope_prompt)
             if eb_prompt:
                 system_parts.append(eb_prompt)
 
@@ -4251,13 +4280,15 @@ async def run_agent_chat(
             inherited_template_picks=inherited_template_picks,
             for_no_one=_for_no_one,
         )
+        _resolved_bindings = _resolved_bindings.without_providers(_removed_providers)
         # The account each provider the turn pins (an agent account's,
         # ``pin_bindings``) is bound to, within the providers it may use.
         _turn_pins: dict[str, str] = (
             {
                 _provider: _integration
                 for _provider, _integration in pinned_integrations.items()
-                if allowed_integration_providers is None or _provider in allowed_integration_providers
+                if (allowed_integration_providers is None or _provider in allowed_integration_providers)
+                and _provider not in _removed_providers
             }
             if pinned_integrations and not is_anonymous_user
             else {}
@@ -4318,8 +4349,8 @@ async def run_agent_chat(
         kb_ids = all_kb_ids
         kb_uuids = [uuid.UUID(k) for k in kb_ids] if kb_ids else []
         h_ids: list[uuid.UUID] = []
-        if allow_handover and agent.handover_agent_ids:
-            for _raw_h in agent.handover_agent_ids:
+        if allow_handover and _agent_handover_ids:
+            for _raw_h in _agent_handover_ids:
                 if not _raw_h:
                     continue
                 try:
@@ -4331,7 +4362,7 @@ async def run_agent_chat(
                         agent.slug,
                         _raw_h,
                     )
-            if agent.handover_agent_ids and not h_ids:
+            if not h_ids:
                 logger.warning(
                     "All handover agent ids were invalid and will be skipped (agent=%s slug=%s)",
                     agent.id,
@@ -4505,7 +4536,7 @@ async def run_agent_chat(
         # When several messaging platforms are bound, add an explicit
         # disambiguation directive so the LLM does not blindly search/post on
         # the wrong platform.
-        if len(bound_messaging_platforms(agent)) > 1:
+        if len(bound_messaging_platforms(agent, _removed_providers)) > 1:
             system_parts.append(
                 "\nIMPORTANT — Multiple messaging platforms are "
                 "connected (separate platforms, separate tools). Always "
@@ -4724,7 +4755,7 @@ async def run_agent_chat(
         # Resolved here (before the safety anchor) because the quarantine
         # policy below is only needed when a quarantine producer (web_fetch)
         # is actually available this turn.
-        agent_builtin_tool_ids: list[str] = list(agent.builtin_tool_ids or [])
+        agent_builtin_tool_ids: list[str] = list(_agent_builtin_tool_ids)
         if session_builtin_tool_ids is not None:
             agent_builtin_tool_ids = list(session_builtin_tool_ids)
             if not session_tools_from_flow:
@@ -4751,22 +4782,17 @@ async def run_agent_chat(
             from app.services.desktop_session import ensure_desktop_tools
 
             agent_builtin_tool_ids = ensure_desktop_tools(agent_builtin_tool_ids)
-        # A deck agent always carries template_search: the template is
-        # chosen by name, so an agent asked "which template?" by the deck tool
-        # must be able to list them and read their predefined assets.
-        from app.services.builtin_tools import ensure_deck_tools
+        # A deck agent always carries template_search (the template is chosen
+        # by name, so an agent asked "which template?" by the deck tool must be
+        # able to list them), a group wired function by function adds its
+        # sub-suite keys, and a sandbox copy drops the groups no copy carries.
+        from app.services.builtin_tool_wiring import turn_builtin_keys
 
-        agent_builtin_tool_ids = ensure_deck_tools(agent_builtin_tool_ids)
-        # A group wired function by function adds its sub-suite keys (``builtin_tool_wiring``).
-        from app.services.builtin_tool_wiring import builtin_wiring_keys
-
-        agent_builtin_tool_ids = builtin_wiring_keys(
-            agent_builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)
+        agent_builtin_tool_ids = turn_builtin_keys(
+            agent_builtin_tool_ids,
+            getattr(agent, "builtin_allowed_tools", None),
+            sandbox=bool(getattr(agent, "is_sandbox", False)),
         )
-        if getattr(agent, "is_sandbox", False):
-            from app.services.health.sandbox.copies import sandbox_tool_ids
-
-            agent_builtin_tool_ids = sandbox_tool_ids(agent_builtin_tool_ids)
 
         # ── Coordination tools nudge (capability-gated) ───────────────────
         # When the durable work-item / shared-state tools are wired, name them in
@@ -4841,8 +4867,7 @@ async def run_agent_chat(
             quarantined=bool(_prompt_quarantined or reference_brief or _referenced_conversations),
             builtin_tool_ids=agent_builtin_tool_ids,
             integration_tools=bool(
-                agent.integration_bindings
-                or agent.integration_template_bindings
+                agent_integration_providers(agent) - _removed_providers
                 or session_integration_ids
                 or pinned_integrations
                 or (prebuilt_integration_tools and prebuilt_integration_tools[0])
@@ -5013,6 +5038,7 @@ async def run_agent_chat(
                         user_id=None if is_anonymous_user else user_id,
                         is_admin=bool(getattr(user_record, "is_admin", False)),
                         agent=agent,
+                        builtin_tool_ids=_agent_builtin_tool_ids,
                     )
                 )
             _caller_admin = bool(getattr(user_record, "is_admin", False))
@@ -5054,7 +5080,7 @@ async def run_agent_chat(
                 )
             # No CTEM tool of any kind for a person with no CTEM right (#2441): the
             # built-in CTEM agents' tools and the ctem group (#2443).
-            from app.services.ctem.core import access as _ctem_access
+            from app.services import ctem_access as _ctem_access
 
             _ctem_ok = await _ctem_access.wires_ctem(user_id)
             # The CTEM case tools (#11545): the Remediation Coordinator and
@@ -6020,7 +6046,11 @@ async def run_agent_chat(
         # --- Missing integration warning (inject into system prompt) ---
         if agent.integration_template_bindings:
             _resolved_providers = set(effective_bindings.keys())
-            _missing_providers = [p for p in agent.integration_template_bindings if p not in _resolved_providers]
+            _missing_providers = [
+                p
+                for p in agent.integration_template_bindings
+                if p not in _resolved_providers and p not in _removed_providers
+            ]
             if _missing_providers:
                 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
@@ -6062,7 +6092,7 @@ async def run_agent_chat(
         # composite in the legacy order (custom first, then MCP).
         from app.services.builtin_tools import load_custom_and_mcp_tools
 
-        all_custom_tool_ids = list(agent.custom_tool_ids or [])
+        all_custom_tool_ids = list(_agent_custom_tool_ids)
         if session_custom_tool_ids is not None:
             all_custom_tool_ids = list(session_custom_tool_ids)
 
@@ -6175,7 +6205,7 @@ async def run_agent_chat(
         from app.services.builtin_tools import owned_target_resolver as _consult_owned
 
         _owned_consult = (
-            _consult_owned(agent_builtin_tool_ids, user_id)
+            _consult_owned(agent_builtin_tool_ids, user_id, excluded_ids=_removed_handover_ids)
             if "consult" in _offered_types and allow_handover and not is_anonymous_user and delegation_depth == 0
             else None
         )
@@ -6948,7 +6978,9 @@ async def run_agent_chat(
         from app.services.builtin_tools import owned_target_resolver
 
         _owned_resolver = (
-            owned_target_resolver(agent_builtin_tool_ids, user_id) if "delegate" in _offered_types else None
+            owned_target_resolver(agent_builtin_tool_ids, user_id, excluded_ids=_removed_handover_ids)
+            if "delegate" in _offered_types
+            else None
         )
         if (
             (handover_agents or _self_fanout_allowed or _owned_resolver)
@@ -7880,6 +7912,7 @@ async def run_agent_chat(
                 scope_headers,
                 element_scope=_element_scope,
                 company_automation=company_automation,
+                removed_providers=_removed_providers,
             )
 
         def _pipeline_step_failed(stage: str, tool_ref: object) -> None:

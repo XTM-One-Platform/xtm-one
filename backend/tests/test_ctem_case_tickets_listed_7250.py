@@ -14,10 +14,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import ticket_record
+from app.services import ctem_case_loop as loop
+from app.services import ctem_ticketing as tk
 from app.services.ctem.core import case_tickets as listed
-from app.services.ctem.ticketing import ticketing as tk
-from app.services.ctem.ticketing.ticket_contract import RemoteTicket, TicketingError
+from app.services.ctem_ticket_contract import RemoteTicket, TicketingError
 from tests.test_ctem_ticket_ownership_6448 import NOW, _case, _no_reads  # noqa: F401
 from tests.test_ctem_ticket_reference_6871 import LATER, Added, GitHub, _open, _reference
 
@@ -43,9 +43,7 @@ def _keys(tickets: list[Any]) -> list[str]:
 
 
 def _record(case: CtemCase, key: str, status: str = "open", **kw: Any) -> None:
-    ticket_record.record_ticket(
-        cast(AsyncSession, Added(case)), case, integration="i", key=key, status=status, now=LATER, **kw
-    )
+    loop.record_ticket(cast(AsyncSession, Added(case)), case, integration="i", key=key, status=status, now=LATER, **kw)
 
 
 # --- The rule -----------------------------------------------------------------------------
