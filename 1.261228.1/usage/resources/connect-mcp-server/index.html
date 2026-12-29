@@ -4309,7 +4309,7 @@
 <p>Use this when the provider asks you to sign in. In most cases you only need the server URL:</p>
 <ol>
 <li>Choose <code>OAuth 2.0</code> and click <code>Detect settings</code>. XTM One reads the server's published OAuth metadata (RFC 9728 protected-resource metadata, then the authorization server's RFC 8414 or OpenID Connect metadata) and fills <code>Authorize URL</code>, <code>Token URL</code> and <code>Registration URL (optional)</code>. Every discovered endpoint must use <code>https://</code> (<code>http://</code> is accepted only for <code>localhost</code>).</li>
-<li>Leave <code>Client ID (optional)</code> and <code>Client Secret (optional)</code> empty unless the provider gave you a client. Without one, XTM One registers itself with the provider automatically (RFC 7591). It first requests a public client and uses PKCE; if the provider rejects that registration mode, it retries without selecting an authentication method and securely stores any client secret the provider returns.</li>
+<li>Leave <code>Client ID (optional)</code> and <code>Client Secret (optional)</code> empty unless the provider gave you a client. Without one, XTM One presents its own client metadata document when the provider accepts it (another XTM One does by default): nothing is registered. Otherwise it registers itself with the provider automatically (RFC 7591). It first requests a public client and uses PKCE; if the provider rejects that registration mode, it retries without selecting an authentication method and securely stores any client secret the provider returns.</li>
 <li>Set <code>Scopes (space-separated)</code> if the provider documents required scopes.</li>
 <li>Create the server, then open its <code>Configuration</code> tab and click <code>Authorize</code> in the <code>OAuth Connection</code> card. You are sent to the provider to sign in and consent, then back to the server page, which shows <code>OAuth connected</code> and discovers the tools.</li>
 </ol>
@@ -4323,7 +4323,7 @@
 <p>The token belongs to the server, not to each user: everyone who uses the server calls it with the account that authorized it, just as they would share its API key. On a personal server only its owner can authorize; on a company-managed server only an administrator can, and the configuration screen says so. Choose the account you authorize with accordingly — typically a service account with the least privileges the agents need.</p>
 </div>
 <p>Tokens are refreshed automatically before they expire when the provider issued a refresh token. The <code>OAuth Connection</code> card shows <code>Connected</code>, <code>Error</code> (a refresh failed: click <code>Re-authorize</code>) or <code>Not connected</code>. Switching the server back to <code>Secret Headers</code> discards the stored tokens.</p>
-<p>Administrators control two related settings: <code>MCP_OUTBOUND_DCR_ENABLED</code> turns automatic client registration off (every OAuth server then needs a client ID), and <code>OAUTH_TOKEN_URL_STRICT</code> restricts which token URLs are accepted. See <a href="../../../deployment/configuration/#mcp-oauth">MCP OAuth</a> and <a href="../../../deployment/configuration/#security">Security</a>.</p>
+<p>Administrators control two related settings: <code>MCP_OUTBOUND_DCR_ENABLED</code> turns off the automatic client, document or registration (every OAuth server then needs a client ID), and <code>OAUTH_TOKEN_URL_STRICT</code> restricts which token URLs are accepted. See <a href="../../../deployment/configuration/#mcp-oauth">MCP OAuth</a> and <a href="../../../deployment/configuration/#security">Security</a>.</p>
 <h3 id="import-from-a-client-configuration">Import from a client configuration</h3>
 <p><code>Import</code> on the list page creates servers from a configuration you already have, either <code>From a file</code> (a <code>.json</code> file) or <code>From a URL</code> (<code>Configuration URL</code>, then <code>Fetch</code>). It accepts:</p>
 <ul>
@@ -4391,7 +4391,11 @@
 </tr>
 <tr>
 <td><code>Automatic OAuth client registration is disabled on this platform…</code></td>
-<td><code>MCP_OUTBOUND_DCR_ENABLED</code> is off. Create a client at the provider (redirect URI <code>&lt;BASE_URL&gt;/api/oauth/callback</code>) and enter its <code>Client ID</code>.</td>
+<td><code>MCP_OUTBOUND_DCR_ENABLED</code> is off. Create a client at the provider (redirect URI <code>&lt;BASE_URL&gt;/api/oauth/callback</code>) and enter its <code>Client ID</code>. When the message says the server accepts a client metadata document, the address it names can be entered as the <code>Client ID</code> instead.</td>
+</tr>
+<tr>
+<td><code>…this platform could not read its own (…) over HTTPS at a public address…</code></td>
+<td>The provider accepts a client metadata document, but XTM One could not read its own at the address in the message, and registering did not work either. Create a client at the provider and enter its <code>Client ID</code>, or see <a href="../../../deployment/configuration/#mcp-oauth">MCP OAuth</a> to make the document readable.</td>
 </tr>
 <tr>
 <td><code>…enter the Authorize URL and Token URL in the server configuration.</code></td>
@@ -4439,7 +4443,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 10:12:17 UTC"><span class="timeago" datetime="2026-12-28T10:12:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 10:12:17 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 23:54:59 UTC"><span class="timeago" datetime="2026-12-28T23:54:59+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 23:54:59 UTC">2026-12-28</span>
   </span>
 
     
