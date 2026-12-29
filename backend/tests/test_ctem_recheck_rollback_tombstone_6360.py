@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signals
-from app.services.ctem_attack_surface import ROLLBACK_REASON_CODE
+from app.services.ctem.signals.rollback import ROLLBACK_REASON_CODE, ROLLED_BACK_EVIDENCE
 from app.services.inventory import sync as osync
 
 _ORG = uuid.uuid4()
@@ -28,7 +28,7 @@ def _sql(clauses: Any) -> str:
 
 def test_the_tombstone_key_is_the_one_the_rollback_writes() -> None:
     # rollback_provider_added_pass writes evidence["rolled_back"] = ROLLBACK_REASON_CODE on each retracted signal.
-    assert store.ROLLED_BACK_EVIDENCE == "rolled_back"
+    assert ROLLED_BACK_EVIDENCE == "rolled_back"
     assert ROLLBACK_REASON_CODE == "provider_added_pass"
 
 

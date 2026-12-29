@@ -237,11 +237,7 @@ async def may_open_waiting(db: AsyncSession, vertical: str) -> bool:
 
 async def waiting_count(db: AsyncSession) -> int:
     """The confirmed signals that wait for their case."""
-    value = await db.scalar(
-        select(func.count())
-        .select_from(CtemSignal)
-        .where(waits_for_case())
-    )
+    value = await db.scalar(select(func.count()).select_from(CtemSignal).where(waits_for_case()))
     return int(value or 0)
 
 

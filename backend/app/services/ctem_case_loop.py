@@ -7122,10 +7122,7 @@ async def open_waiting(
     waiting = (
         (
             await db.execute(
-                select(CtemSignal)
-                .where(waits_for_case())
-                .order_by(CtemSignal.last_seen_at.asc())
-                .limit(SWEEP_BATCH)
+                select(CtemSignal).where(waits_for_case()).order_by(CtemSignal.last_seen_at.asc()).limit(SWEEP_BATCH)
             )
         )
         .scalars()
