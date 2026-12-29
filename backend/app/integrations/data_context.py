@@ -3,7 +3,7 @@
 """The data-security platforms that give the CTEM loop a data context (#3879, #6760).
 
 A provider declares here, when its package is imported, the module that opens it.
-``app.services.ctem_data_context_loop`` reads every declared provider the caller may use
+``app.services.ctem.cases.data_context_loop`` reads every declared provider the caller may use
 and names none.
 
 Light on purpose (no service import): the module is named, and only imported when a case

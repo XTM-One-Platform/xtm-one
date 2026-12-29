@@ -83,7 +83,7 @@ def normalize(payload: dict[str, Any]) -> str | None:
 
 async def _claim_occurrence(delivery: AssignmentDelivery) -> tuple[bool, str | None]:
     """A later update of a simulation the assignment already heard finish is a repeat."""
-    from app.services import ctem_openaev_events
+    from app.services.ctem.cases import openaev_events as ctem_openaev_events
 
     return await ctem_openaev_events.claim_occurrence(
         delivery.event_key,
@@ -95,7 +95,7 @@ async def _claim_occurrence(delivery: AssignmentDelivery) -> tuple[bool, str | N
 
 
 async def _release_occurrence(claim: str | None) -> None:
-    from app.services import ctem_openaev_events
+    from app.services.ctem.cases import openaev_events as ctem_openaev_events
 
     await ctem_openaev_events.release_occurrence(claim)
 
@@ -103,7 +103,7 @@ async def _release_occurrence(claim: str | None) -> None:
 async def _before_signal(delivery: AssignmentDelivery) -> None:
     """What the scope gate and the inventory resolve the signal on: the targets of a failed
     reachability assertion and of a degraded scenario, the host of a finding, the identity of an asset."""
-    from app.services import ctem_openaev_events
+    from app.services.ctem.cases import openaev_events as ctem_openaev_events
 
     for stamp in (
         ctem_openaev_events.stamp_reachability_assertion,

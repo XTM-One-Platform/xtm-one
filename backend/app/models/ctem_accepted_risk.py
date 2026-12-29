@@ -2,7 +2,7 @@
 
 """The accepted-risk ledger (#6744): one row is one risk a person accepted, on a case or entered directly.
 
-Read and written through ``services/ctem_accepted_risks.py`` alone.
+Read and written through ``services/ctem/risks/accepted_risks.py`` alone.
 """
 
 import uuid

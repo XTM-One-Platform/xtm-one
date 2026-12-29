@@ -33,7 +33,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.services.ctem_code_findings import FindingSpec
+from app.services.ctem.sources.code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
 
@@ -139,8 +139,8 @@ async def evaluate(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, in
     The caller commits. Nothing is read when the source is off path 7 (the default).
     """
     from app.core.config import settings
-    from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_sources, is_excluded
+    from app.services.ctem.signals.signal_sources import excluded_sources, is_excluded
+    from app.services.ctem.sources import code_findings as ctem_code_findings
 
     counts = {"recorded": 0, "closed": 0, "unknown": 0}
     if settings.is_copilot_like:

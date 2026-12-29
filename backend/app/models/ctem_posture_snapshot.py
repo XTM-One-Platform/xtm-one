@@ -48,7 +48,7 @@ class CtemPostureSnapshot(Base):
     # CTEM stages - the score plus the readiness/efficiency metrics that drive it.
     stage_metrics: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     # {"<kind>:<id>": {"label": str, "value": float}}: the per-object values the
-    # risk movers compare between two days (services/ctem_movers.py); NULL on the
+    # risk movers compare between two days (services/ctem/reporting/movers.py); NULL on the
     # rows recorded before it existed and on a day whose first build measured
     # nothing. none_as_null: a Python None is stored as SQL NULL, never as the
     # JSON value null, so the movers' IS NOT NULL filter skips that row.

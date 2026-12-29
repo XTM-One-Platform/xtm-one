@@ -599,8 +599,8 @@ async def _import_cbom(db: AsyncSession, organization_id: uuid.UUID, asset_id: u
     the CBOM components stored on that key before (the last CBOM of an asset wins); the
     other assets' CBOMs are kept. A document with none writes nothing. Answers the count stored.
     """
-    from app.services import ctem_crypto_inventory as crypto
-    from app.services.ctem_crypto_store import store_inventory
+    from app.services.ctem.surface import crypto_inventory as crypto
+    from app.services.ctem.surface.crypto_store import store_inventory
 
     if not crypto.from_cyclonedx(doc, asset_ref="-"):
         return 0
@@ -1841,7 +1841,7 @@ async def get_asset(
 async def _asset_primary_assets(
     db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID
 ) -> list[dict[str, Any]]:
-    from app.services.ctem_primary_assets import asset_primary_assets
+    from app.services.ctem.assets.primary_assets import asset_primary_assets
 
     return await asset_primary_assets(db, organization_id, asset_id)
 

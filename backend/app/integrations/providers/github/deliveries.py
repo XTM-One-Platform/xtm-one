@@ -11,8 +11,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
 
 from . import dependabot_close_guard as guard
@@ -335,7 +335,7 @@ def repository_scope(repository: Mapping[str, Any]) -> dict[str, bool]:
     """#4205: whether the delivery's repository is a fork or archived, the flags the GitHub asset sync
     leaves out by default (``keep_repository``), so the scope gate tells a repository the sync never
     imports from one it has not imported yet. Only a true flag is written."""
-    from app.services.ctem_scope_gate import REPOSITORY_ARCHIVED, REPOSITORY_FORK
+    from app.services.ctem.scoping.scope_gate import REPOSITORY_ARCHIVED, REPOSITORY_FORK
 
     flags = {REPOSITORY_FORK: repository.get("fork") is True, REPOSITORY_ARCHIVED: repository.get("archived") is True}
     return {key: True for key, value in flags.items() if value}

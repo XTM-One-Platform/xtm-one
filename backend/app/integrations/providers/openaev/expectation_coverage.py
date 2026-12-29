@@ -10,7 +10,7 @@ read there is taken as answering every type) and manages a security platform of 
 platform types (an empty scope accepts any platform, ``InjectExpectationUtils.isOnExpectedPlatform``).
 
 This module mirrors that rule per inject, so a caller can say WHICH expectation of WHICH inject is
-uncovered (the validation card, :mod:`app.services.ctem_validation_healthcheck`) and leave out, when an
+uncovered (the validation card, :mod:`app.services.ctem.validation.validation_healthcheck`) and leave out, when an
 inject is created, a LOGGING expectation no collector of the tenant declares (the inject tools). Pure
 helpers first, then the reads, which never raise.
 """

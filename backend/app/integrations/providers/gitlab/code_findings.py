@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.ctem_code_findings import FindingSpec
+from app.services.ctem.sources.code_findings import FindingSpec
 
 
 def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:

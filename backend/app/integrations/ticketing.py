@@ -4,7 +4,7 @@
 
 A provider package that is a ticketing system registers here, when it is imported,
 the module that declares it: a ``TICKETING`` attribute, an instance of
-:class:`app.services.ctem_ticket_contract.TicketingProvider` holding its limits, its
+:class:`app.services.ctem.ticketing.ticket_contract.TicketingProvider` holding its limits, its
 priorities, its ticket keys and its adapter. The ticketing sync reads the declaration
 and names no provider.
 

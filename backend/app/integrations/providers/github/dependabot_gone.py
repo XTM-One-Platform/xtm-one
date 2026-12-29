@@ -407,7 +407,7 @@ async def archived_reason(db: AsyncSession, organization_id: uuid.UUID, reposito
     Read from the stored records under the case retire rule (``ctem_case_asset_retire``): every
     record of the repository carries a lifecycle tag; an activity status alone never counts.
     """
-    from app.services import ctem_case_asset_retire as retire
+    from app.services.ctem.cases import case_asset_retire as retire
     from app.services.ctem.risks import close_reasons
 
     key = retire.subject_key(repository)

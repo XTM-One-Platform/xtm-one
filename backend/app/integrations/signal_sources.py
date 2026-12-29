@@ -4,7 +4,7 @@
 
 A provider declares here, when its package is imported, each trigger path it feeds: the
 kind of source, the line the Signal sources page shows, whether it is on by default and
-whether it measures weaknesses. ``app.services.ctem_signal_sources`` builds the table of
+whether it measures weaknesses. ``app.services.ctem.signals.signal_sources`` builds the table of
 the paths from these declarations and names no source.
 
 Light on purpose (no service import), so any provider package can declare.

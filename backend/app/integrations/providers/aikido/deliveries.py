@@ -10,9 +10,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.cases import source_events
 from app.services.ctem.scoping.advisory_members import SOURCE_ENTRY_EVIDENCE
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
 
 from . import issue_details, repo_names

@@ -5,7 +5,7 @@
 A case is one fix (upgrade a product to a fixed version, apply a course of
 action) and the open issues it closes, read from OpenCTI (vulnerabilities on
 the organization's software) and OpenAEV (CVE findings on its assets). The
-grouping and the state rules live in ``services/ctem_cases.py``; the design is
+grouping and the state rules live in ``services/ctem/cases/cases.py``; the design is
 ``dev-docs/ctem-cases.md``.
 
 - ``ctem_cases``: the case, its fix (kind, title, product, fixed version),
@@ -19,7 +19,7 @@ grouping and the state rules live in ``services/ctem_cases.py``; the design is
 
 No source content is stored (#11613): the name, CVE, scores, KEV, assets,
 primary assets, priority and counts of a case are read at display time from the
-viewer's own source read (``services/ctem_cases_view.py``), so each viewer
+viewer's own source read (``services/ctem/reporting/cases_view.py``), so each viewer
 sees exactly what the source products show them, and an issue they cannot see
 is a "Restricted" row.
 
@@ -54,7 +54,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 #: The statuses of a case, in lifecycle (board) order (#1503). The loop moves a case through
-#: them itself (``services/ctem_case_status.py``): ``new`` (opened, triage not started),
+#: them itself (``services/ctem/cases/case_status.py``): ``new`` (opened, triage not started),
 #: ``analyzing`` (agents scope, enrich, prioritize), ``waiting_decision`` (a gate waits on a
 #: person), ``remediating`` (fix decided, ticket or change in flight), ``validating`` (re-test
 #: pending). ``mitigated_watching``: the exposure is mitigated and proven so, the permanent fix

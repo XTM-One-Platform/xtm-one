@@ -12,9 +12,9 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services.ctem.cases import source_events
+from app.services.ctem.scheduling import signal_resync as resync
+from app.services.ctem.signals import signal_listeners as listeners
 
 from .deliveries import OPENCTI_EXTENSION
 from .pir import _build_pir_context_filters
@@ -184,8 +184,8 @@ async def _excluded_listener_paths(sessions: Any) -> set[str]:
     ``note_event`` drops such a delivery without a word, so a route read on one would
     say N read, 0 recorded with no reason; the resync skips it and says why instead.
     """
+    from app.services.ctem.signals.signal_sources import excluded_sources, is_excluded
     from app.services.ctem.signals.source_paths import PATH_SOURCES
-    from app.services.ctem_signal_sources import excluded_sources, is_excluded
     from app.services.organizations import get_primary
 
     try:
@@ -271,7 +271,7 @@ async def _pir_scope(sessions: Any) -> dict[str, int]:
     from sqlalchemy import select
 
     from app.models.organization_pir import OrganizationPir
-    from app.services.ctem_platform_sources import pir_path_selections
+    from app.services.ctem.sources.platform_sources import pir_path_selections
 
     async with sessions() as db:
         selected = {pid for ids in (await pir_path_selections(db)).values() for pid in ids}
@@ -300,7 +300,7 @@ async def resync_pir(
     for any PIR path, or a match below its PIR's minimum is never delivered live,
     so the resync leaves it too (``below_minimum`` counts the latter).
     """
-    from app.services.ctem_signal_sources import PIR_PATHS
+    from app.services.ctem.signals.signal_sources import PIR_PATHS
 
     notify = note or source_events.note_event
     windows = windows or resync.default_spans()

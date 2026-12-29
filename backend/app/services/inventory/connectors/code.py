@@ -54,7 +54,7 @@ from app.services.inventory.connectors.reading import (
 from app.services.organization.profile import AssetEntry
 
 if TYPE_CHECKING:
-    from app.services.ctem_code_findings import FindingSpec
+    from app.services.ctem.sources.code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
 
@@ -407,7 +407,7 @@ class CodeHost:
 
 def code_host(source: str) -> CodeHost:
     """The declaration of the code host *source*, from its provider package."""
-    from app.services.ctem_signal_sources import CODE_HOSTS
+    from app.services.ctem.signals.signal_sources import CODE_HOSTS
 
     host: CodeHost = import_module(CODE_HOSTS[source]).HOST
     return host

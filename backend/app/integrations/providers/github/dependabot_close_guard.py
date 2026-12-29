@@ -619,7 +619,7 @@ async def _token(integration_id: str | None) -> str | None:
     """The token of the GitHub integration the delivery came on, else of a connected one, for its owner."""
     from app.core.database import async_session
     from app.models.integration import Integration
-    from app.services.ctem_signal_sources import platform_connected_ids
+    from app.services.ctem.signals.signal_sources import platform_connected_ids
     from app.services.integration_tools import _get_token
 
     async with async_session() as db:

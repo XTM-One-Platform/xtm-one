@@ -6,7 +6,7 @@ The signal-source webhook (``api/v1/webhooks.py:receive_signal_source_webhook``)
 writes one row per verified delivery and answers at once: OpenCTI never retries a
 webhook, so a delivery answered 429/503 under load is lost, and one held while the
 platform records it holds a request slot and a pool connection for the whole
-recording. ``services/ctem_signal_inbox.py`` drains the rows off the request path
+recording. ``services/ctem/signals/signal_inbox.py`` drains the rows off the request path
 (the autonomous tick), oldest first, and deletes each once recorded.
 
 #4280: a row is never deleted unrecorded. A drain claims it with a lease

@@ -14,8 +14,8 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.services import ctem_signal_resync as resync
 from app.services.ctem.cases import source_events
+from app.services.ctem.scheduling import signal_resync as resync
 
 from ._common import _api, _headers, _search_body, finding_with_source, inject_source, parse_finding
 from .deliveries import finding_label, finding_meta
@@ -68,7 +68,7 @@ _FINDINGS_PAGE = 200
 
 async def _openaev_findings_excluded(sessions: Any) -> bool:
     """Whether the ``finding_created`` listener source is off on path 5 in the current profile."""
-    from app.services.ctem_signal_sources import excluded_sources, is_excluded
+    from app.services.ctem.signals.signal_sources import excluded_sources, is_excluded
     from app.services.organizations import get_primary
 
     try:

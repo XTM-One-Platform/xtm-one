@@ -4,7 +4,7 @@
 
 A configuration is read by the advanced query, and by the secure configuration export when Defender refuses it. A
 sensor health read also asks for the last activity of each device, from the tables the sensor fills (#6852). The case
-side (which control a key names, the threshold, the cache) is ``services/ctem_control_source_members.py``.
+side (which control a key names, the threshold, the cache) is ``services/ctem/sources/control_source_members.py``.
 """
 
 from __future__ import annotations

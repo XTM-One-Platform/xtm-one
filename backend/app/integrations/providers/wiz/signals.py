@@ -73,7 +73,7 @@ def _mapping(value: Any) -> dict[str, Any]:
 
 def finding_signal(node: dict[str, Any]) -> dict[str, Any] | None:
     """The signal fields of one open finding (``external_id``, ``ref``, ``label``, ``evidence``), ``None`` without a CVE."""
-    from app.services.ctem_signal_listeners import first_cve
+    from app.services.ctem.signals.signal_listeners import first_cve
 
     if not isinstance(node, dict):
         return None
@@ -182,9 +182,10 @@ async def record_findings(
     Each finding is written in its own savepoint (``db.begin_nested()``): one that fails is rolled back alone,
     counted ``failed`` and logged, and the rest of the batch is kept.
     """
-    from app.services import ctem_signals, exposure_findings
+    from app.services import exposure_findings
     from app.services.ctem.cases import member_close, signal_admission, signal_record
     from app.services.ctem.scoping import pending_events
+    from app.services.ctem.signals import signals as ctem_signals
 
     at = now or datetime.now(UTC)
     pending = pending_events.PendingEvents()
@@ -387,7 +388,7 @@ async def _token(db: AsyncSession, skipped: set[str] | frozenset[str] = frozense
 async def scheduled_pass(db: AsyncSession, *, deadline: float | None = None) -> dict[str, Any] | None:
     """The background pass: ``None`` when off, not due or not connected; else its counts (:func:`read_and_record`)."""
     from app.core.config import settings
-    from app.services.ctem_signal_sources import excluded_integrations, excluded_sources, is_excluded
+    from app.services.ctem.signals.signal_sources import excluded_integrations, excluded_sources, is_excluded
     from app.services.organizations import get_primary
 
     if settings.is_copilot_like:

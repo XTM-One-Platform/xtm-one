@@ -34,7 +34,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     from app.core.migration_ddl import set_lock_timeout
-    from app.services import ctem_evidence_wait_backfill as backfill
+    from app.services.ctem.repairs import evidence_wait_backfill as backfill
 
     conn = op.get_bind()
     if not backfill.has_tables(conn):
@@ -45,7 +45,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     from app.core.migration_ddl import set_lock_timeout
-    from app.services import ctem_evidence_wait_backfill as backfill
+    from app.services.ctem.repairs import evidence_wait_backfill as backfill
 
     conn = op.get_bind()
     if not sa.inspect(conn).has_table("ctem_case_events"):

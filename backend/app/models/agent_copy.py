@@ -1115,7 +1115,7 @@ TRIGGER_CONFIG_PORTABLE_KEYS: tuple[str, ...] = (
     # filter), provisioned by each instance on its own platform.
     "provision",
     # CTEM-08: keep a relationship only when its source runs in the profile
-    # (``services/ctem_trigger_rules.py``), read against each instance's own profile.
+    # (``services/ctem/scoping/trigger_rules.py``), read against each instance's own profile.
     "runs_in_profile",
     # CTEM-08: hold a PIR playbook delivery to the policy's PIR score thresholds,
     # read against each instance's own profile and OpenCTI.

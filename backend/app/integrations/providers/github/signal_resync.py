@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core import egress
-from app.services import ctem_signal_resync as resync
 from app.services.ctem.cases import source_events
+from app.services.ctem.scheduling import signal_resync as resync
 
 from . import _common as github
 

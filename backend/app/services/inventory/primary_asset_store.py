@@ -328,7 +328,7 @@ def link_moves(
     neither: names that differ by their inner spaces share one link key. A primary asset *renamed* onto
     one the list already holds is deleted by the plan, and its links go to the one it became.
     """
-    from app.services.ctem_primary_assets import primary_asset_key
+    from app.services.ctem.assets.primary_assets import primary_asset_key
 
     old = {asset_id: primary_asset_key(name) for asset_id, name in before.items()}
     new = {asset.id: primary_asset_key(asset.name) for asset in plan.assets if asset.id is not None}

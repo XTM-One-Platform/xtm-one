@@ -13,7 +13,7 @@ from typing import Any
 from app.integrations.providers.shodan import _BASE_URL
 from app.integrations.providers.shodan.crypto import from_shodan
 from app.services.ctem.cases.observed_hosts import host_key
-from app.services.ctem_attack_surface import (
+from app.services.ctem.surface.attack_surface import (
     Observation,
     Port,
     ReadCoverage,

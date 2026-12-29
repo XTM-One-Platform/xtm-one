@@ -1057,7 +1057,7 @@ def ctem_names_an_asset() -> Any:
     from sqlalchemy import or_
 
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_scope_gate import ASSET_EVIDENCE_KEYS, IDENTITY_EVIDENCE_KEYS
+    from app.services.ctem.scoping.scope_gate import ASSET_EVIDENCE_KEYS, IDENTITY_EVIDENCE_KEYS
 
     keys = (*ASSET_EVIDENCE_KEYS, *IDENTITY_EVIDENCE_KEYS, "unresolved_source_ids")
     return or_(
@@ -1122,8 +1122,8 @@ async def ticketing_target(db: AsyncSession, now: datetime) -> list[CheckResult]
     No credential or an unreachable system records nothing for that behaviour; a
     behaviour no longer configured closes out.
     """
-    from app.services import ctem_ticket_behaviors as tb
-    from app.services.ctem_ticketing import check_target
+    from app.services.ctem.ticketing import ticket_behaviors as tb
+    from app.services.ctem.ticketing.ticketing import check_target
     from app.services.organization import profile as oc
 
     check_id = "xtm_one.ticketing_target"

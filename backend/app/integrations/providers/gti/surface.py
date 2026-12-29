@@ -11,7 +11,14 @@ import ipaddress
 from typing import Any
 
 from app.services.ctem.cases.observed_hosts import host_key, in_ranges, owned_domain
-from app.services.ctem_attack_surface import Observation, Port, ReadCoverage, SurfaceReadError, _earliest, read_key
+from app.services.ctem.surface.attack_surface import (
+    Observation,
+    Port,
+    ReadCoverage,
+    SurfaceReadError,
+    _earliest,
+    read_key,
+)
 
 #: Pages read per project and projects read per pass: a bounded cost per pass.
 _GTI_MAX_PAGES = 10

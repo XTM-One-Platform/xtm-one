@@ -2,7 +2,7 @@
 
 """GitHub issues as a ticketing system of the CTEM cases: what it declares to the sync, and its adapter (#5153, #6760).
 
-The sync itself is ``services/ctem_ticketing.py``, its contract ``services/ctem_ticket_contract.py``.
+The sync itself is ``services/ctem/ticketing/ticketing.py``, its contract ``services/ctem/ticketing/ticket_contract.py``.
 Design: ``dev-docs/ctem-ticketing.md``.
 """
 
@@ -16,7 +16,7 @@ from typing import Any, ClassVar
 from urllib.parse import quote
 
 from app.integrations.ticketing import CREATE_PERMISSION_CODE
-from app.services.ctem_ticket_contract import (
+from app.services.ctem.ticketing.ticket_contract import (
     RemoteTicket,
     TargetCheck,
     TicketingAdapter,
@@ -25,7 +25,7 @@ from app.services.ctem_ticket_contract import (
     is_refusal,
     sync_maps,
 )
-from app.services.ctem_ticket_ownership import (
+from app.services.ctem.ticketing.ticket_ownership import (
     CORRELATION_LABEL_PREFIX,
     TICKET_LABEL,
     RemoteBody,

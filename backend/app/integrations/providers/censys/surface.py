@@ -11,9 +11,9 @@ import logging
 from typing import Any
 
 from app.integrations.providers.censys.crypto import censys_chain_fingerprints, censys_key, from_censys
-from app.services import ctem_surface_crypto as crypto
 from app.services.ctem.cases.observed_hosts import host_key, in_ranges, owned_domain
-from app.services.ctem_attack_surface import (
+from app.services.ctem.surface import surface_crypto as crypto
+from app.services.ctem.surface.attack_surface import (
     Observation,
     Port,
     ReadCoverage,

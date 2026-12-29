@@ -268,7 +268,8 @@ SIGNAL_INBOX_SERIES = "xtmone_ctem_signal_inbox"
 
 
 async def _refresh_signal_inbox() -> None:
-    from app.services import ctem_signal_inbox, ctem_signal_inbox_metrics
+    from app.services.ctem.reporting import signal_inbox_metrics as ctem_signal_inbox_metrics
+    from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
     try:  # each reader never raises and leaves its gauge as it was when the table cannot be read
         await ctem_signal_inbox.depth()

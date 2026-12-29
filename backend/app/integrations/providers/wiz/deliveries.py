@@ -11,8 +11,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.cases import source_events
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
 
 from .webhooks import is_closing, trigger_type, wiz_object

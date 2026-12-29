@@ -9,8 +9,8 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_signal_resync as resync
 from app.services.ctem.cases import source_events
+from app.services.ctem.scheduling import signal_resync as resync
 
 from ._client import AikidoClient, parse_aikido_token
 

@@ -1,6 +1,6 @@
 """Microsoft Purview as a data-context provider of the CTEM loop (#3879): read-only.
 
-Implements ``app.services.ctem_data_context.DataContextProvider`` over the calls the
+Implements ``app.services.ctem.scoping.data_context.DataContextProvider`` over the calls the
 Purview tools already make, so the post-quantum prioritization reads the same
 tenant the agents read:
 
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from app.services.ctem_data_context import DataContextRead, DataLabel, DataStore
+from app.services.ctem.scoping.data_context import DataContextRead, DataLabel, DataStore
 
 from ._common import PurviewClient, safe_json
 

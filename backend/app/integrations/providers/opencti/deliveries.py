@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
 
 from .cvss import opencti_cvss
@@ -167,8 +167,8 @@ def signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     if kind.startswith("relationship:"):
         # CTEM-08: the software or asset the relationship starts from, so the scope
         # gate resolves the signal to the software product it names.
-        from app.services.ctem_primary_assets import is_placeholder_software
-        from app.services.ctem_trigger_rules import source_name
+        from app.services.ctem.assets.primary_assets import is_placeholder_software
+        from app.services.ctem.scoping.trigger_rules import source_name
 
         source = source_name(payload)
         if source and is_placeholder_software(source):
@@ -178,7 +178,7 @@ def signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
             evidence.pop("source_ref", None)
             subject = cve.upper() if cve else target
             if subject:
-                from app.services.ctem_signals import default_dedupe_key
+                from app.services.ctem.signals.signals import default_dedupe_key
 
                 dedupe = default_dedupe_key(row.trigger_path, "opencti", subject, "", "")
                 # #6301: the placeholder and the real products of one CVE share this key, so the inbox may
@@ -196,8 +196,8 @@ def signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
             # #6301: a vendor listing one Software per hardware SKU made one signal per (CVE, family), 127 for
             # one CVE: the signal is keyed on the CVE alone, every other product is a sighting whose family
             # merge_evidence adds to the ``software`` list the scope gate decides on.
-            from app.services.ctem_primary_assets import software_family
-            from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
+            from app.services.ctem.assets.primary_assets import software_family
+            from app.services.ctem.signals.signals import SOFTWARE_VERSIONS_EVIDENCE, default_dedupe_key
 
             family = software_family(source)
             # #3188: a delivery naming no CVE id (no target_value, a message without it) is keyed on the
@@ -303,13 +303,13 @@ def _fold_versions(evidence: dict[str, Any], payload: Mapping[str, Any]) -> None
     """#4888: the software versions the inbox folded into this delivery, merged into *evidence*.
 
     The delivery's own version first, then the folded ones, the first
-    :data:`~app.services.ctem_signals.SOFTWARE_VERSIONS_KEPT` kept; ``software_versions_total`` counts
+    :data:`~app.services.ctem.signals.signals.SOFTWARE_VERSIONS_KEPT` kept; ``software_versions_total`` counts
     the delivery's own version and every folded one, so the signal reads as if each had recorded.
     """
     folded = payload.get(listeners.FOLDED_VERSIONS_KEY)
     if not isinstance(folded, Mapping):
         return
-    from app.services.ctem_signals import (
+    from app.services.ctem.signals.signals import (
         SOFTWARE_VERSIONS_EVIDENCE,
         SOFTWARE_VERSIONS_KEPT,
         SOFTWARE_VERSIONS_TOTAL_EVIDENCE,
@@ -338,7 +338,7 @@ def _fold_products(evidence: dict[str, Any], families: list[str]) -> None:
     folded past the versions kept is never lost; the families of the kept versions are added for a
     payload folded before ``products`` existed.
     """
-    from app.services.ctem_signals import SOFTWARE_PRODUCTS_KEPT
+    from app.services.ctem.signals.signals import SOFTWARE_PRODUCTS_KEPT
 
     products = [v for v in evidence.get("software") or [] if isinstance(v, str) and v]
     seen = {v.casefold() for v in products}
@@ -374,7 +374,7 @@ def software_fold(event_key: str, payload: Mapping[str, Any]) -> tuple[str, str,
     dedupe = fields.get("dedupe_key")
     if not isinstance(dedupe, str) or not dedupe:
         return None
-    from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE
+    from app.services.ctem.signals.signals import SOFTWARE_VERSIONS_EVIDENCE
 
     evidence = fields.get("evidence")
     versions = evidence.get(SOFTWARE_VERSIONS_EVIDENCE) if isinstance(evidence, Mapping) else None

@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.ctem_code_findings import FindingSpec
+from app.services.ctem.sources.code_findings import FindingSpec
 
 #: #6860: the kinds of GitHub alert, one per list the findings reader reads.
 DEPENDABOT, CODE_SCANNING, SECRET_SCANNING = "dependabot", "code_scanning", "secret_scanning"
@@ -29,7 +29,7 @@ def github_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     """#5173: one open GitHub alert the asset sync read (``{kind, alert, repository}``), mapped by the webhook
     listener's own builders, so a synced alert and a delivered one are the same finding (pure)."""
     from app.integrations.providers.github import deliveries
-    from app.services import ctem_signal_listeners as listeners
+    from app.services.ctem.signals import signal_listeners as listeners
 
     payload = {"action": "open", "alert": finding.get("alert") or {}, "repository": finding.get("repository") or {}}
     kind = finding.get("kind")

@@ -390,7 +390,7 @@ def defender_fixed_version(entry: Mapping[str, Any]) -> str:
     For third-party software Defender writes the vendor advisory's sentence in
     ``recommendedSecurityUpdate``; that text is kept as ``recommended_update`` and never read as a version.
     """
-    from app.services.ctem_fixed_version import parse_version
+    from app.services.ctem.assets.fixed_version import parse_version
 
     for key in ("recommendedSecurityUpdateId", "fixingKbId", "recommendedSecurityUpdate"):
         text = _text(entry.get(key), 100)

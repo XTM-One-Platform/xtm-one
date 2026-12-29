@@ -730,7 +730,7 @@ class PrioritizationPolicy(BaseModel):
 
         ``forbidden_gate_options`` (#2976) was withdrawn: every CTEM gate option is
         the agent's call, guided by its instructions, never refused by a setting.
-        ``accepted_risks`` (#6744) moved to the ledger (``services/ctem_accepted_risks.py``).
+        ``accepted_risks`` (#6744) moved to the ledger (``services/ctem/risks/accepted_risks.py``).
         """
         if isinstance(data, dict) and any(k in data for k in _WITHDRAWN_POLICY_KEYS):
             return {k: v for k, v in data.items() if k not in _WITHDRAWN_POLICY_KEYS}
@@ -860,7 +860,7 @@ class TicketingSync(BaseModel):
     """The ticket behaviour and eligibility of one ticket behaviour (#917, #5258, ``dev-docs/ctem-ticketing.md``).
 
     Stored on each row of ``ticket_behaviors`` (``models/ticket_behaviors.py``) and read by
-    ``services/ctem_ticketing.py`` at every sync, so a change applies to the next sync with
+    ``services/ctem/ticketing/ticketing.py`` at every sync, so a change applies to the next sync with
     no restart. Every field has the program default.
     """
 
@@ -1041,8 +1041,8 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded_integrations")
     @classmethod
     def _clean_excluded_integrations(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        from app.services.ctem.signals.signal_sources import OAUTH_DEFAULT_INTEGRATION
         from app.services.ctem.signals.source_paths import PATH_SOURCES
-        from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION
 
         known = {s.key for sources in PATH_SOURCES.values() for s in sources}
         out: dict[str, list[str]] = {}
@@ -1067,7 +1067,7 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("pirs")
     @classmethod
     def _clean_pirs(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem_signal_sources import PIR_PATHS
+        from app.services.ctem.signals.signal_sources import PIR_PATHS
 
         out: dict[str, list[str]] = {}
         for path, ids in value.items():
@@ -1087,8 +1087,8 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded", "included")
     @classmethod
     def _clean_excluded(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        from app.services.ctem.signals.signal_sources import SOURCE_KINDS
         from app.services.ctem.signals.source_paths import PATH_SOURCES
-        from app.services.ctem_signal_sources import SOURCE_KINDS
 
         out: dict[str, list[str]] = {}
         for path, keys in value.items():
@@ -1176,7 +1176,7 @@ class ReachabilityControl(BaseModel):
     """A known-reachable endpoint a port or service exposure check scans with its target (#4305).
 
     The control answers: an all closed or filtered target is a conclusive not exposed. It does not:
-    the scanner's egress is broken, the result proves nothing (``services/ctem_reachability_control.py``).
+    the scanner's egress is broken, the result proves nothing (``services/ctem/validation/reachability_control.py``).
     """
 
     model_config = _Strict
@@ -1313,10 +1313,10 @@ class OrganizationProfile(BaseModel):
     #: an all-filtered result stays inconclusive. Set by API or an agent; a form save that leaves it out keeps it.
     validation_reachability_controls: list[ReachabilityControl] = Field(default_factory=list, max_length=5)
     #: The default case owner (#4963): an account email or a platform group name, the third step of the
-    #: case routing (``services/ctem_case_owner.py``). Empty: the ``CTEM_CASE_DEFAULT_OWNER`` seed.
+    #: case routing (``services/ctem/cases/case_owner.py``). Empty: the ``CTEM_CASE_DEFAULT_OWNER`` seed.
     case_default_owner: str = Field(default="", max_length=320)
     #: The Decision fallback (#5151): ``user:<uuid>`` or ``group:<uuid>``, the person or group a case decision
-    #: goes to when neither its owner nor its owning group can decide (``services/ctem_decision_routing.py``).
+    #: goes to when neither its owner nor its owning group can decide (``services/ctem/decisions/decision_routing.py``).
     #: Empty: the CTEM Operators (the groups granting decide).
     case_decision_fallback: str = Field(default="", max_length=60, pattern=r"^((user|group):[0-9a-fA-F-]{36})?$")
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
@@ -2128,7 +2128,7 @@ async def save_version(
         db, organization_id
     )
     # #2583 point 7: the signal recorders cache the source exclusions; a new profile drops them.
-    from app.services.ctem_signal_sources import forget_exclusions
+    from app.services.ctem.signals.signal_sources import forget_exclusions
 
     forget_exclusions()
     dumped = profile.model_dump(mode="json")

@@ -12,9 +12,9 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from app.services import ctem_signal_listeners as listeners
+from app.services.ctem.scoping.exposure_read import PORT_FINDING_TYPES, host_key, parse_port_value
+from app.services.ctem.signals import signal_listeners as listeners
 from app.services.ctem.signals.deliveries import SourceDeliveries
-from app.services.ctem_exposure_read import PORT_FINDING_TYPES, host_key, parse_port_value
 
 from ._common import aev_ui_url
 

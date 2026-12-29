@@ -4,7 +4,7 @@
 
 A provider declares its route here when its package is imported: the line the purge
 dialog shows, its default window and the module that reads it, or, when nothing lists
-its signals, why. The resync (``app.services.ctem_signal_resync``) draws the dialog,
+its signals, why. The resync (``app.services.ctem.scheduling.signal_resync``) draws the dialog,
 checks the credentials and reads the routes from these declarations and names no source.
 
 Light on purpose (no service import): the reading module is named, and only imported

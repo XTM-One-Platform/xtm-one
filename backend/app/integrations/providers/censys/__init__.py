@@ -32,7 +32,7 @@ from app.integrations.http import (
 )
 from app.integrations.providers.censys.crypto import censys_key, from_censys
 from app.integrations.signal_sources import attack_surface_sources, register_signal_sources
-from app.services.ctem_surface_crypto import obj
+from app.services.ctem.surface.surface_crypto import obj
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
