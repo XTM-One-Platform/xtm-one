@@ -11,11 +11,11 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_accepted_risk_fixed
 from app.services.ctem.cases import acceptance_settle
+from app.services.ctem.risks import accepted_risk_fixed as ctem_accepted_risk_fixed
 
 if TYPE_CHECKING:
-    from app.services.ctem_sweep_round import PassRun
+    from app.services.ctem.core.sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +34,8 @@ async def close_fixed_acceptances(
     after which case to start and is told where the pass stopped.
     """
     from app.services.ctem.core.deadline import past_deadline
+    from app.services.ctem.core.sweep_round import PassRun, cases_left
     from app.services.ctem.scoping import open_cases
-    from app.services.ctem_sweep_round import PassRun, cases_left
 
     now = now or datetime.now(UTC)
     run = run or PassRun()

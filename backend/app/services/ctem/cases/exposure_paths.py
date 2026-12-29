@@ -11,8 +11,8 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_status as case_status
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import case_status
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
 

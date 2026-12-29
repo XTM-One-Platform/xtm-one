@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases.open_gates import SCOPING_GATE
 from app.services.ctem.core import clock
 

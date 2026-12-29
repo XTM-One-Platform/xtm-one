@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.providers.openaev import asset_reads
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_exposure_rescan
+from app.services.ctem.scoping import exposure_rescan as ctem_exposure_rescan
 
 
 async def _identity_reader(integration_id: str, method: str, path: str, body: Any) -> Any:
@@ -22,8 +22,8 @@ async def _identity_reader(integration_id: str, method: str, path: str, body: An
     #4558: it read with the owner's credential through a helper #4292 removed, so every
     coverage read failed on an import error and no case got its covering scan.
     """
+    from app.services.ctem.cases.openaev_events import _read_object
     from app.services.ctem.scoping.openaev_injects import GONE
-    from app.services.ctem_openaev_events import _read_object
 
     found = await _read_object(integration_id, path, method=method, body=body)
     return None if found is GONE else found

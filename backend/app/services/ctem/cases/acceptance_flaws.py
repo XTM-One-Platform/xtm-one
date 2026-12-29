@@ -6,15 +6,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from app.services import ctem_accepted_risks
+from app.services.ctem.risks import accepted_risks as ctem_accepted_risks
 
 if TYPE_CHECKING:
-    from app.services.ctem_cases import AcceptedFlaws
+    from app.services.ctem.cases.cases import AcceptedFlaws
 
 
 def flaws_of(entry: ctem_accepted_risks.Entry) -> AcceptedFlaws:
     """What *entry* covers for a source recompute: its CVEs, and the issues it was accepted on (pure)."""
-    from app.services import ctem_cases as rules
+    from app.services.ctem.cases import cases as rules
 
     places: dict[str, frozenset[str] | None] = {}
     for item in entry.items:

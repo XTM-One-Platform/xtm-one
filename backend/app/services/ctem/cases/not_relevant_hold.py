@@ -13,11 +13,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases as rules
+from app.services.ctem.assets.case_check_evidence import open_exposure
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases.case_scoping_origin import current_scoping, event_time, own_events
 from app.services.ctem.core import clock
 from app.services.ctem.scoping import settled_flags
-from app.services.ctem_case_check_evidence import open_exposure
-from app.services.ctem_case_scoping_origin import current_scoping, event_time, own_events
 
 _FLOOR = datetime.min.replace(tzinfo=UTC)
 

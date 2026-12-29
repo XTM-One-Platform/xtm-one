@@ -56,7 +56,7 @@ def detection_platform(integration: str) -> str:
     ``sentinel``), then the vendor forms a signal source is read by ("ms-defender", "mde"), then a single
     word of the catalog. Two platforms named at the same length are ambiguous: unknown, never a guess.
     """
-    from app.services.ctem_signal_sources import signal_provider_key
+    from app.services.ctem.signals.signal_sources import signal_provider_key
 
     words = _words(integration)
     names = _catalog_names()

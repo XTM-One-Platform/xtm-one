@@ -42,7 +42,7 @@ class StackMatcher:
 
     def __call__(self, node: dict[str, Any]) -> str | None:
         """The stack product *node* stands for, or ``None`` (:func:`_stack_matches`)."""
-        from app.services import ctem_product_identity as product_identity
+        from app.services.ctem.assets import product_identity
 
         cpe = (node.get("cpe") or "").strip().lower()
         name = (node.get("name") or "").strip().lower()

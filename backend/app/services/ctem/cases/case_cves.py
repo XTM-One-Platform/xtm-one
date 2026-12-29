@@ -48,7 +48,7 @@ def cve_evidence_product(signal: Any) -> str:
         if isinstance(raw_products, list)
         else []
     )
-    from app.services.ctem_primary_assets import is_family_word
+    from app.services.ctem.assets.primary_assets import is_family_word
 
     products = [p for p in dict.fromkeys(products) if not is_family_word(p)]
     if not products:
@@ -61,7 +61,7 @@ def cve_evidence_product(signal: Any) -> str:
     refs = [r for r in raw_refs if isinstance(r, str) and r.strip()] if isinstance(raw_refs, list) else []
     if not refs:
         return products[0]
-    from app.services.ctem_scope_gate import _product_matches
+    from app.services.ctem.scoping.scope_gate import _product_matches
 
     weights = [sum(1 for ref in refs if _product_matches(product, ref)) for product in products]
     best = max(range(len(products)), key=lambda i: (weights[i], -i))

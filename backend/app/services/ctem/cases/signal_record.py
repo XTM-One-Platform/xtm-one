@@ -14,8 +14,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import INTAKES, CtemSignal
-from app.services import ctem_signals
 from app.services.ctem.scoping import control_findings
+from app.services.ctem.signals import signals as ctem_signals
 
 
 async def record_signal(
@@ -55,8 +55,8 @@ async def record_signal(
     ``evaluate_after_record`` decides it again. No read beyond the row lock already taken.
 
     #6728: a sighting of a member of a closed case that names a device the case did not hold is recorded as a
-    signal of its own, which is the row answered (:mod:`app.services.ctem_member_devices`). #6739: so is one of a
-    member of an open case, unless the source sent its whole list (:mod:`app.services.ctem_open_devices`).
+    signal of its own, which is the row answered (:mod:`app.services.ctem.signals.member_devices`). #6739: so is one of a
+    member of an open case, unless the source sent its whole list (:mod:`app.services.ctem.signals.open_devices`).
     """
     if recorded_via not in INTAKES:
         raise ctem_signals.SignalError(f"recorded_via must be one of: {', '.join(INTAKES)}")
@@ -69,7 +69,7 @@ async def record_signal(
     if by_claim and clean.trigger_path == "blind_spot":
         # #4803: a coverage gap whose sensor stopped with every other source of the device is a staleness
         # question the stale-asset policy answers, never a coverage case: refused with the reason.
-        from app.services.ctem_case_rescope import refused_premise
+        from app.services.ctem.cases.case_rescope import refused_premise
 
         why = await refused_premise(
             db,
@@ -99,7 +99,7 @@ async def record_signal(
             raise ctem_signals.SignalCoverageRefusedError(why)
     if not intake_pause.RESYNC_BYPASS.get() and await intake_pause.intake_paused():
         # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
-        from app.services import ctem_signal_refused
+        from app.services.ctem.signals import signal_refused as ctem_signal_refused
 
         kept = await ctem_signal_refused.keep(
             organization_id,
@@ -183,8 +183,9 @@ async def record_signal(
             stored[0], clean.evidence, keep_first_summary=claimed, fresh_claim=claim[1] if claim else None
         )
         if stored[3] is not None:
-            from app.services import ctem_member_devices, ctem_open_devices
             from app.services.ctem.scoping import device_places
+            from app.services.ctem.signals import member_devices as ctem_member_devices
+            from app.services.ctem.signals import open_devices as ctem_open_devices
 
             # #6728, #6739: the member of a case keeps its devices; one it does not hold has its own signal.
             placed = await device_places.place(
@@ -229,7 +230,7 @@ async def record_signal(
     setattr(stored, "joined_case", None)  # noqa: B010
     back_to_gate = False
     if seen != 1 and stored.case_id is not None:
-        from app.services.ctem_decision_devices import note_covered
+        from app.services.ctem.scoping.decision_devices import note_covered
 
         # #6703: the closed case keeps the devices its decision covered, not those this sighting names.
         await note_covered(db, stored, before, at=at, leaves=claim is not None)

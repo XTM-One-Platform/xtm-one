@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
-from app.services import ctem_case_side_findings
+from app.services.ctem.cases import case_side_findings as ctem_case_side_findings
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +48,9 @@ async def record(
     history event and *agent_id* goes to ``recorded_by_agent_id``. Without it the signal is recorded for
     *actor*, as before.
     """
-    from app.services import ctem_signals as signals
     from app.services.ctem.cases import signal_admission, signal_record
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+    from app.services.ctem.signals import signals
 
     why: str | None = None
     ref: str | None = None

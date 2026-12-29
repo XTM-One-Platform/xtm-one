@@ -8,8 +8,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services import ctem_cases as rules
 from app.services.ctem.cases import case_cves
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cve_mappings as ctem_cve_mappings
 from app.services.ctem.core import clock
 

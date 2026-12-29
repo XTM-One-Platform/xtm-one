@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_cases as rules
 from app.services.ctem.cases import (
     case_topics,
     close_hold,
@@ -21,6 +20,7 @@ from app.services.ctem.cases import (
     first_measurement,
     validation_record,
 )
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
@@ -71,8 +71,8 @@ async def close_signal_members(
         .scalars()
         .all()
     )
-    from app.services import ctem_case_issue_fold as issue_fold
     from app.services.ctem.assets.signal_facts import CLOSED_AT_SOURCE
+    from app.services.ctem.cases import case_issue_fold as issue_fold
 
     closed = 0
     # Each signal is marked first: two of one source object may stand behind one member (#6580).

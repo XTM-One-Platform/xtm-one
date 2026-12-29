@@ -9,8 +9,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_case_assets
 from app.services.ctem.assets import asset_keys
+from app.services.ctem.assets import case_assets as ctem_case_assets
 
 
 async def repair_case_asset_aliases(

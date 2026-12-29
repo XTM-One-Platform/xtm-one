@@ -13,7 +13,7 @@ from app.models.ctem_case import CtemCaseEvent
 from app.services.ctem.assets import source_issue
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import review_gate
-from app.services.ctem_case_scoping_origin import current_scoping
+from app.services.ctem.cases.case_scoping_origin import current_scoping
 
 
 def issue_json(issue: SourceIssue) -> dict[str, Any]:
@@ -135,7 +135,7 @@ def threat_package_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
     newest = max(packages, key=lambda row: row.at) if packages else None
     if newest is None or not newest.to_value:
         return None
-    from app.services.ctem_case_header_text import clean_header_text
+    from app.services.ctem.core.case_header_text import clean_header_text
 
     return {
         "grouping_id": newest.to_value,

@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services import ctem_cases as rules
 from app.services.ctem.cases import case_cves
+from app.services.ctem.cases import cases as rules
 
 #: The CVEs one write may map an advisory to (#6263).
 MAPPED_CVES_MAX = 20

@@ -13,8 +13,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_due as case_due
-from app.services.ctem.cases import case_severity
+from app.services.ctem.cases import case_due, case_severity
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
@@ -168,7 +167,7 @@ async def fold_keeping_urgency(
 
     #6450: a folded case scoped ``proven not affected`` gives neither, as in ``merge_cases``.
     """
-    from app.services.ctem_case_scoping_origin import not_affected_cases
+    from app.services.ctem.cases.case_scoping_origin import not_affected_cases
 
     settled = await not_affected_cases(db, [c.id for c in others])
     joined = [survivor, *(c for c in others if c.id not in settled)]

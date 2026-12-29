@@ -45,7 +45,7 @@ async def cancel_on_close(
     (``gate_answers.pair_waits_on_close``, #4677), whoever closed it.
     Answers how many items were cancelled.
     """
-    from app.services.ctem_case_delete import cancel_case_work
+    from app.services.ctem.cases.case_delete import cancel_case_work
 
     if actor_kind == "user":
         who = f"a person ({actor})"

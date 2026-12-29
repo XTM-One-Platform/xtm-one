@@ -22,7 +22,7 @@ from app.services.ctem.scoping import control_signals, pending_events
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 
 if TYPE_CHECKING:
-    from app.services.ctem_sweep_round import PassRun
+    from app.services.ctem.core.sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 

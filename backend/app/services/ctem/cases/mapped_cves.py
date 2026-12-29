@@ -83,9 +83,9 @@ def refused_fixes(case: Any, mappings: list[dict[str, str]]) -> list[dict[str, s
 
     ``[{product, fixed_version, reason}]``: never a fix dropped without a word. A fix the case holds is not listed.
     """
+    from app.services.ctem.assets.fixed_version import same_version
     from app.services.ctem.assets.product_fixes import product_fixes
-    from app.services.ctem_fixed_version import same_version
-    from app.services.ctem_version_verdict import fix_for_line
+    from app.services.ctem.assets.version_verdict import fix_for_line
 
     held = product_fixes(getattr(case, "fixed_versions", None))
     out: list[dict[str, str]] = []

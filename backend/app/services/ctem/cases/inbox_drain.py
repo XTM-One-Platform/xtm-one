@@ -10,9 +10,9 @@ import time
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services import ctem_signal_inbox
 from app.services.ctem.core import cpu_lanes
 from app.services.ctem.scoping import gate_reads
+from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +26,9 @@ async def record(
     connection budget, so draining an OpenCTI catch-up never takes the web pool the UI waits on.
     """
     from app.core.database import intake_session
-    from app.services import ctem_analyst_mark, ctem_openaev_events
     from app.services.ctem.cases import openaev_deliveries, source_events
+    from app.services.ctem.cases import openaev_events as ctem_openaev_events
+    from app.services.ctem.scoping import analyst_mark as ctem_analyst_mark
 
     lap = time.monotonic()
     if provider == "openaev":
@@ -310,7 +311,7 @@ async def _drain_pass(
 
     *cpu_started*: the process CPU and the CPU of this (the event loop's) thread when the pass began.
     """
-    from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
+    from app.services.ctem.scoping.scope_gate_store import local_record_time_gate, shared_reads
 
     # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
     # software profile and link index for every one (seconds each on a large inventory: every

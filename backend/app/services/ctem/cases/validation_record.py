@@ -13,10 +13,9 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, INCONCLUSIVE_RESULT, OPEN_STATES, VALIDATION_RESULTS, CtemCase
-from app.services import ctem_case_status as case_status
-from app.services import ctem_cases as rules
 from app.services.ctem.assets import signal_facts
-from app.services.ctem.cases import case_topics, exposure_paths, text_cut
+from app.services.ctem.cases import case_status, case_topics, exposure_paths, text_cut
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import clock
 from app.services.ctem.core.check_results import (
     ACTIVE_SOURCE,
@@ -388,7 +387,7 @@ async def record_validation(
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
     if not (provider or "").strip() or not (ref or "").strip():
         raise rules.CaseRuleError("a validation reference needs its provider and its id")
-    from app.services.ctem.validation.contract import platform_of
+    from app.services.ctem.core.validation_contract import platform_of
 
     platform = platform_of(provider)
     if platform is not None and not platform.native:
@@ -511,7 +510,7 @@ async def record_validation(
     order = [str(name).strip()[:120] for name in (run_order or []) if str(name).strip()][:RUN_ORDER_MAX]
     if order:
         entry["run_order"] = order
-        from app.services import ctem_case_assets as case_assets
+        from app.services.ctem.assets import case_assets
 
         # The hosts the validation ran on become case assets with their provenance (#2395).
         resolved = await case_assets.resolve_names(db, getattr(case, "organization_id", None), order)
@@ -570,7 +569,7 @@ async def record_validation(
             db.add(case_history.transition(case, "resolved", now, evidence=evidence, actor=actor))
             case.resolution_kind = "not_exposed" if result == "not_exposed" else "fixed"
             if accepted_fixed:
-                from app.services.ctem_accepted_risk_fixed import end_entry
+                from app.services.ctem.risks.accepted_risk_fixed import end_entry
 
                 await end_entry(db, case, actor=actor, at=now, evidence=evidence)
             if events is not None:

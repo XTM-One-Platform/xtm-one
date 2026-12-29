@@ -165,7 +165,7 @@ async def _members_held_elsewhere(
     and so does one already recorded under this control's key: recording it again would change nothing
     and add one more history event each sweep. No read when *recorded* is empty.
     """
-    from app.services import ctem_signals
+    from app.services.ctem.signals import signals as ctem_signals
 
     ids = {signal_id for named in recorded.values() for signal_id in named}
     if not ids:
@@ -224,7 +224,7 @@ async def record_control_members(
     members were tried, so the fold ends inside
     the sweep's budget and its commit keeps them; the next sweep records the rest.
     """
-    from app.services import ctem_case_side_findings as side
+    from app.services.ctem.cases import case_side_findings as side
     from app.services.ctem.cases import side_finding_record
 
     try:

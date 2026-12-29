@@ -8,7 +8,7 @@ import re
 from datetime import UTC, datetime
 
 from app.models.ctem_case import CtemCaseEvent
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import cases as rules
 
 #: The review gate of the CTEM loop: its answer decides whether the package may be published (#1573).
 REVIEW_GATE = "ctem.analyst_review"

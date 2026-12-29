@@ -16,7 +16,7 @@ async def title_set_by_someone(db: AsyncSession, case: CtemCase) -> bool:
 
     #6683: whatever its device count, which the platform keeps current.
     """
-    from app.services.ctem_case_title_count import recounted_title
+    from app.services.ctem.cases.case_title_count import recounted_title
 
     def words(title: str | None) -> str:
         return recounted_title(title or "", 10**9) or title or ""

@@ -10,8 +10,8 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services import ctem_case_status as case_status
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import case_status
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
 
@@ -19,7 +19,7 @@ from app.services.ctem.risks import case_events
 TICKET_STATUSES: tuple[str, ...] = ("open", "in_progress", "done", "cancelled")
 
 
-#: Where a synced ticket stands against its case (#917): written by ``services/ctem_ticketing.py``.
+#: Where a synced ticket stands against its case (#917): written by ``services/ctem/ticketing/ticketing.py``.
 TICKET_SYNC_STATES: tuple[str, ...] = ("linked", "in_sync", "out_of_date", "error")
 
 

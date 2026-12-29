@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_rescope
+from app.services.ctem.cases import case_rescope as ctem_case_rescope
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +44,12 @@ async def rescope(
     """
     from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS
     from app.services.ctem.cases import case_topics
+    from app.services.ctem.cases.case_delete import cancel_case_work
     from app.services.ctem.cases.close_cancel import answer_open_evidence_requests
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem.risks import case_events
     from app.services.ctem.scoping import case_history, open_cases, pending_events
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-    from app.services.ctem_case_delete import cancel_case_work
     from app.services.organization import profile as org_context
 
     paths = list(dict.fromkeys(trigger_paths or ctem_case_rescope.RESCOPED_PATHS))
@@ -187,7 +187,7 @@ async def rescope(
             continue
         # #4994: the case's side findings become signals before the close; one that cannot be recorded
         # turns the close into a proposed close, the reason in the history.
-        from app.services import ctem_case_side_findings as side
+        from app.services.ctem.cases import case_side_findings as side
         from app.services.ctem.cases import side_finding_record
 
         recorded: list[Any] = []
@@ -407,10 +407,10 @@ async def _close_ended_members(
     decisions are neither answered nor cancelled.
     """
     from app.services.ctem.cases import coverage_case, coverage_cases
+    from app.services.ctem.cases.case_title_count import follow_devices
     from app.services.ctem.risks import case_events
     from app.services.ctem.scoping import open_cases
     from app.services.ctem.signals.case_link import SIGNAL_SOURCE
-    from app.services.ctem_case_title_count import follow_devices
 
     locked = await open_cases.locked_case(db, case_id)
     if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:

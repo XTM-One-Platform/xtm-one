@@ -18,7 +18,7 @@ from app.models.ctem_surface_pass import CtemSurfacePass
 
 
 def host_key(value: object) -> str:
-    from app.services.ctem_scope_gate import stable_key
+    from app.services.ctem.scoping.scope_gate import stable_key
 
     return stable_key(value)
 

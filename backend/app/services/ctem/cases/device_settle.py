@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_member_devices
-from app.services.ctem_decision_devices import COMPARED, compares_devices, recorded_member
+from app.services.ctem.scoping.decision_devices import COMPARED, compares_devices, recorded_member
+from app.services.ctem.signals import member_devices as ctem_member_devices
 
 
 async def settle(
@@ -23,11 +23,11 @@ async def settle(
     Answers ``new device`` with the signal the gate is to decide, ``unread``, or ``held``. A replay is no sighting:
     the count stays.
     """
-    from app.services import ctem_scope_gate_store as store
-    from app.services import ctem_signals as signals
     from app.services.ctem.cases import signal_record
     from app.services.ctem.core import clock
     from app.services.ctem.scoping import fix_resolution
+    from app.services.ctem.scoping import scope_gate_store as store
+    from app.services.ctem.signals import signals
 
     event.to_value = COMPARED
     since = clock.as_utc(case.state_since)

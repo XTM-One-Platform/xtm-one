@@ -53,7 +53,7 @@ async def source_close_hold(db: AsyncSession, case: CtemCase, *, strict: bool = 
         return CLOSE_PROPOSED
     if (case.remediation_kind or "") not in VERSION_REMEDIATIONS:
         return None
-    from app.services import ctem_case_versions as case_versions
+    from app.services.ctem.assets import case_versions
 
     try:
         async with db.begin_nested():

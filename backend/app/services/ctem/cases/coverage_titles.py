@@ -16,7 +16,7 @@ from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.scoping import coverage_causes
 
 if TYPE_CHECKING:
-    from app.services.ctem_case_devices import CaseDevices
+    from app.services.ctem.assets.case_devices import CaseDevices
 
 #: #6682: why the platform rewrote a coverage title.
 COVERAGE_RETITLED = "the devices the open members name"
@@ -60,7 +60,7 @@ async def retitle_coverage_cause(
 ) -> None:
     """Bring the title of a coverage roll-up to the devices of its open members (#5587, #6497, #6682).
 
-    The number is the ``open_asset_count`` of the case page (:mod:`app.services.ctem_case_devices`). The words name
+    The number is the ``open_asset_count`` of the case page (:mod:`app.services.ctem.assets.case_devices`). The words name
     the cause the open members share, none when they have several. Kept as it is: the title of any other case, a
     title someone set (its final device count follows apart, #6683), and any title while the devices cannot all be
     read (its count would go up and back). One ``title`` event per change, and the open decisions follow.
@@ -75,7 +75,7 @@ async def retitle_coverage_cause(
     if not is_coverage_title(case.title, keyed) and (not rolled_up or await title_author.title_set_by_someone(db, case)):
         return
     if devices is None:
-        from app.services.ctem_case_devices import case_devices
+        from app.services.ctem.assets.case_devices import case_devices
 
         devices = await case_devices(db, case)
     if not devices.countable and not rolled_up:
@@ -86,6 +86,6 @@ async def retitle_coverage_cause(
     causes = {coverage_causes.coverage_cause(signal) for _issue, signal in devices.open_signals()}
     shared = next(iter(causes)) if len(causes) == 1 else None
     title = coverage_causes.coverage_cause_title(*shared, count) if shared is not None else mixed_coverage_title(count)
-    from app.services.ctem_patch_case_title import set_case_title
+    from app.services.ctem.cases.patch_case_title import set_case_title
 
     await set_case_title(db, case, title, actor=SYSTEM_ACTOR, reason=COVERAGE_RETITLED, now=now)

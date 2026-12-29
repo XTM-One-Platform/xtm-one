@@ -303,7 +303,7 @@ async def below_bar_cves(db: AsyncSession, organization_id: uuid.UUID, vertical:
         .scalars()
         .all()
     )
-    from app.services.ctem_case_scoping_origin import merged_from
+    from app.services.ctem.cases.case_scoping_origin import merged_from
 
     newest: dict[Any, dict[str, Any]] = {}
     # #6450: a case's own records come after those of the cases folded into it, so its own newest holds.

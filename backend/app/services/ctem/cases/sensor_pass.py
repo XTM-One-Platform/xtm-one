@@ -11,7 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import ctem_sensor_coverage
+from app.services.ctem.cases import sensor_coverage as ctem_sensor_coverage
 
 
 async def evaluate(
@@ -31,18 +31,18 @@ async def evaluate(
     is given the position after each committed page (the last record id and the counts so far); *resume* is that
     position, so the next run goes on after the last page committed and judges each device once.
     """
-    from app.services import ctem_signals
     from app.services.ctem.cases import case_publish, signal_admission, signal_record
     from app.services.ctem.cases.device_lifecycle import past
     from app.services.ctem.scoping import pending_events
-    from app.services.ctem_signal_sources import excluded_for, is_excluded
+    from app.services.ctem.signals import signals as ctem_signals
+    from app.services.ctem.signals.signal_sources import excluded_for, is_excluded
 
     at = now or datetime.now(UTC)
     if is_excluded(await excluded_for(db, organization_id, profile), ctem_sensor_coverage.PATH, ctem_sensor_coverage.PROVIDER, ctem_sensor_coverage.KIND):
         return {"recorded": 0, "skipped": "excluded"}
     if not await ctem_sensor_coverage._edr_present(db, organization_id):
         return {"recorded": 0, "skipped": "no_edr_source"}
-    from app.services.ctem_case_rescope import refused_premises
+    from app.services.ctem.cases.case_rescope import refused_premises
 
     counts = {
         "devices": 0,

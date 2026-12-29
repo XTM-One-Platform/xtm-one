@@ -23,8 +23,8 @@ from app.services.ctem.scoping import coverage_causes, pending_events
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 
 if TYPE_CHECKING:
-    from app.services.ctem_case_devices import CaseDevices, CaseSignal
-    from app.services.ctem_sweep_round import PassRun
+    from app.services.ctem.assets.case_devices import CaseDevices, CaseSignal
+    from app.services.ctem.core.sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -119,12 +119,12 @@ async def settle_coverage_case(db: AsyncSession, case: CtemCase, *, now: datetim
     """
     if coverage_case.cause_of_key(case.keys or []) is None:
         return 0
-    from app.services.ctem_case_devices import case_devices
+    from app.services.ctem.assets.case_devices import case_devices
 
     devices = await case_devices(db, case)
     closed = replace_earlier_readings(db, case, devices, now=now)
     await coverage_titles.retitle_coverage_cause(db, case, now=now, devices=devices)
-    from app.services.ctem_case_title_count import recount_title
+    from app.services.ctem.cases.case_title_count import recount_title
 
     # #6683: a title someone set that ends with a device count follows the same count.
     await recount_title(db, case, now=now, devices=devices)
@@ -201,7 +201,7 @@ async def settle_waiting_coverage(
     measured assets are all among them. A signal already in a case is the case's to close. The
     caller commits.
     """
-    from app.services.ctem_scope_gate_store import dismissal_record
+    from app.services.ctem.scoping.scope_gate_store import dismissal_record
 
     now = now or datetime.now(UTC)
     rows = (

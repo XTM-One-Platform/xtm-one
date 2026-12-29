@@ -68,19 +68,19 @@ async def publish_pending(events: pending_events.PendingEvents | None) -> int:
             await forget_all_views(vertical)
         events.verticals.clear()
     if events.frames:
-        from app.services.ctem_loop_stream import publish_case_updates
+        from app.services.ctem.core.loop_stream import publish_case_updates
 
         frames, events.frames = events.frames, []
         await publish_case_updates(frames)
     if not events.items:
         return 0
-    from app.services.ctem_case_demo import drop_demo_events
+    from app.services.ctem.cases.case_demo import drop_demo_events
 
     # A demo case raises no case event (#3475): no listener, no loop step, no notification.
     events.items = await drop_demo_events(events.items)
     if not events.items:
         return 0
-    from app.services.ctem_case_routing import stamp_owners
+    from app.services.ctem.cases.case_routing import stamp_owners
     from app.services.platform_events import publish
 
     # Exactly one fleet hears each case event: its owner, computed now (#1390).

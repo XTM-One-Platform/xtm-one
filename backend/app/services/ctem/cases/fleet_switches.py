@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services import ctem_case_routing
+from app.services.ctem.cases import case_routing as ctem_case_routing
 
 logger = logging.getLogger(__name__)
 

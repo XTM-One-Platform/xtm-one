@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
-from app.services import ctem_accepted_risk_edit
-from app.services import ctem_accepted_risks as ledger
+from app.services.ctem.risks import accepted_risk_edit as ctem_accepted_risk_edit
+from app.services.ctem.risks import accepted_risks as ledger
 
 if TYPE_CHECKING:
     from app.services.ctem.scoping.pending_events import PendingEvents
@@ -36,8 +36,8 @@ async def apply(
     What an entry could not confirm stays to be confirmed when no person is behind the change (``accepted.by``).
     *trace* goes on the history line (:func:`ledger.amend`).
     """
-    from app.services import ctem_cases as rules
-    from app.services import ctem_cases_store as store
+    from app.services.ctem.cases import cases as rules
+    from app.services.ctem.cases import cases_store as store
 
     case = await ctem_accepted_risk_edit.live_case(db, row)
     if change.end:

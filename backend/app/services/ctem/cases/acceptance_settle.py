@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_accepted_risk_fixed
+from app.services.ctem.risks import accepted_risk_fixed as ctem_accepted_risk_fixed
 from app.services.ctem.scoping import acceptance_restore
 
 logger = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ async def close_if_fixed(
     As an open case whose last member its source closed: a passing re-scan reference (*provider*, *ref*, else those of
     a member's signal), then ``resolved``. What holds it is logged, never written: the next sweep reads it again.
     """
-    from app.services import ctem_cases as rules
+    from app.services.ctem.cases import cases as rules
     from app.services.ctem.cases import validation_record
     from app.services.ctem.core.check_results import RESCAN_KIND
 

@@ -12,15 +12,15 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.services import ctem_signal_refused
 from app.services.ctem.core import redis_connection
+from app.services.ctem.signals import signal_refused as ctem_signal_refused
 
 logger = logging.getLogger(__name__)
 
 
 async def _record_one(sessions: Any, entry: dict[str, Any]) -> None:
     from app.services.ctem.cases import case_publish, signal_admission, signal_record
-    from app.services.ctem_loop_stream import publish_signal_update
+    from app.services.ctem.core.loop_stream import publish_signal_update
 
     async with sessions() as db:
         row, created = await signal_record.record_signal(
@@ -54,8 +54,8 @@ async def replay(
     every entry not reached within *budget* seconds, #2959). *progress* is awaited after each
     entry with the entries handled and the total; a failure of it never stops the replay.
     """
-    from app.services import ctem_signals
     from app.services.ctem.cases import intake_pause
+    from app.services.ctem.signals import signals as ctem_signals
 
     counts = {"recorded": 0, "dropped": 0, "left": 0}
     if sessions is None:

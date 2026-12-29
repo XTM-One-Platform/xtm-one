@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.providers.openaev import paths
 from app.models.ctem_case import OPEN_STATES
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_exposure_hold
-from app.services import ctem_exposure_read as facts
+from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
+from app.services.ctem.scoping import exposure_read as facts
 from app.services.ctem.signals import listed_assets
 from app.services.ctem.signals.listed_assets import OPEN_PORT_UNNAMED
 
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _read(integration_id: str, method: str, path: str, body: Any) -> Any:
-    from app.services.ctem_openaev_events import _read_object
+    from app.services.ctem.cases.openaev_events import _read_object
 
     return await _read_object(integration_id, path, method=method, body=body)
 
@@ -43,7 +43,7 @@ async def note_port_finding(
 
     A failure never refuses the finding: it is logged and nothing is written.
     """
-    from app.services.ctem_signal_listeners import FINDING_ASSET_IDS
+    from app.services.ctem.signals.signal_listeners import FINDING_ASSET_IDS
 
     if provider != facts.PROVIDER:
         return []
@@ -51,7 +51,7 @@ async def note_port_finding(
     asset_ids = [str(i) for i in evidence.get(FINDING_ASSET_IDS) or [] if i]
     if not found or not asset_ids:
         return []
-    from app.services.ctem_scope_gate import WEB_PORTS_CAP
+    from app.services.ctem.scoping.scope_gate import WEB_PORTS_CAP
 
     woken: ctem_exposure_hold.Woken = []
     try:
@@ -104,8 +104,7 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
 
     One scan reports its ports one by one, so the case may open on 443 a moment before 8080 is known.
     """
-    from app.services import ctem_case_due as case_due
-    from app.services.ctem.cases import case_severity
+    from app.services.ctem.cases import case_due, case_severity
     from app.services.ctem.core import clock
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
     from app.services.ctem.risks import case_events
@@ -158,7 +157,7 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
 async def publish(db: AsyncSession, woken: ctem_exposure_hold.Woken) -> None:
     """Raise the events of the signals decided again; call it after the commit."""
     from app.services.ctem.cases.case_publish import publish_pending
-    from app.services.ctem_loop_stream import publish_signal_update
+    from app.services.ctem.core.loop_stream import publish_signal_update
 
     for row, pending in woken:
         await publish_pending(pending)
@@ -175,8 +174,8 @@ async def note_finished_scan(
     many signals were marked.
     """
     from app.core.database import async_session
-    from app.services.ctem_exposure_rescan import is_exposure_scan
-    from app.services.ctem_openaev_events import delivered
+    from app.services.ctem.cases.openaev_events import delivered
+    from app.services.ctem.scoping.exposure_rescan import is_exposure_scan
 
     resource_id = delivered(payload).get("resource_id", "")
     if event not in ctem_exposure_hold.FINISHED_EVENTS or not resource_id or not integration_id:

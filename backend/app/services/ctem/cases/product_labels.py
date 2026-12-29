@@ -105,7 +105,7 @@ async def backfill_product_labels(db: AsyncSession, *, batch: int = LABEL_BACKFI
     ``affected_package`` is read (capped at *batch*); the label is that package, scope kept.
     Answers how many cases were labelled. The caller commits.
     """
-    from app.services.ctem_case_versions import product_label_of
+    from app.services.ctem.assets.case_versions import product_label_of
 
     package = CtemSignal.evidence["affected_package"]
     # Only a JSON string with content names a package: a malformed value never holds a batch slot.

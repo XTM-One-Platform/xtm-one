@@ -8,7 +8,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import cases as rules
 
 #: The most sources, or unreadable sources, one record keeps; the longest text of one of its fields.
 EXPOSURE_READ_MAX_ITEMS = 20

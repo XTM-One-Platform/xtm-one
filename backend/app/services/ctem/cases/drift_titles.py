@@ -14,11 +14,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
-from app.services import ctem_exposure_title
+from app.services.ctem.scoping import exposure_title as ctem_exposure_title
 
 if TYPE_CHECKING:
+    from app.services.ctem.core.sweep_round import PassRun
     from app.services.ctem.scoping.pending_events import PendingEvents
-    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +43,8 @@ async def _replaceable(db: AsyncSession, case: CtemCase, recognised: bool) -> bo
 
 async def retitle_drift_case(db: AsyncSession, case: CtemCase, *, now: datetime | None = None) -> bool:
     """Bring the title of *case* to what its checks read; whether it changed. Never raises. The caller commits."""
+    from app.services.ctem.cases.patch_case_title import set_case_title
     from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-    from app.services.ctem_patch_case_title import set_case_title
 
     if case.remediation_kind != ctem_exposure_title.CLOSE_EXPOSURE or getattr(case, "trigger_path", None) != ctem_exposure_title.DRIFT_PATH:
         return False

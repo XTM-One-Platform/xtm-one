@@ -110,7 +110,7 @@ class ControlReading:
 
 def _reading() -> ControlReading:
     """How :data:`PROVIDER` is read, from the module it declares (``control_members``)."""
-    from app.services.ctem_signal_sources import CONTROL_READERS
+    from app.services.ctem.signals.signal_sources import CONTROL_READERS
 
     reading = importlib.import_module(CONTROL_READERS[PROVIDER]).CONTROL
     if not isinstance(reading, ControlReading):
@@ -213,7 +213,7 @@ async def _bearers(db: AsyncSession) -> list[str]:
 
     from app.models.integration import Integration
     from app.services import exposure_findings
-    from app.services.ctem_signal_sources import platform_connected_ids
+    from app.services.ctem.signals.signal_sources import platform_connected_ids
     from app.services.integration_tools import _get_token
 
     exchange = _reading().exchange

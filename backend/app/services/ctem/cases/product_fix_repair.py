@@ -30,7 +30,7 @@ async def builds_past_bound(db: AsyncSession, organization_id: Any, offered: int
     """#6721: the system builds the organization's devices run, read only when *offered* fixes may pass the bound."""
     if offered <= min(signal_facts.MAX_FIXED_PLATFORMS, MAX_FIX_LINES):
         return []
-    from app.services.ctem_case_versions import system_builds
+    from app.services.ctem.assets.case_versions import system_builds
 
     return await system_builds(db, organization_id)
 
@@ -115,8 +115,8 @@ async def _opencti_product_fixes(db: AsyncSession, cves: list[str]) -> Mapping[s
     if not cves:
         return {}
     try:
-        from app.services import ctem_cve_software
-        from app.services.ctem_scope_gate_store import default_scenario_reader
+        from app.services.ctem.assets import cve_software as ctem_cve_software
+        from app.services.ctem.scoping.scope_gate_store import default_scenario_reader
 
         async with db.begin_nested():
             reader = await default_scenario_reader(db)
@@ -233,7 +233,7 @@ async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any]
     is not whole writes nothing: the next pass does.
     Nothing is removed from the signal links. Answers 1 when a note was written. Never raises.
     """
-    from app.services import ctem_case_versions as case_versions
+    from app.services.ctem.assets import case_versions
     from app.services.ctem.cases import set_apart
 
     if not case_versions.patch_products(case):

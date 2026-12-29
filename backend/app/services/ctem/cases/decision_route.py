@@ -147,7 +147,7 @@ def may_move(last_moved_at: datetime | None, now: datetime, *, damping: timedelt
 
 
 async def _decides(db: Any, user_id: uuid.UUID | None) -> bool:
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
 
     return user_id is not None and await ctem_access.may_decide(db, user_id)
 
@@ -164,7 +164,7 @@ async def _group_deciders(db: Any, group_id: uuid.UUID | None) -> list[uuid.UUID
 async def _grants_decide(db: Any, group_id: uuid.UUID) -> bool:
     """Whether *group_id* carries a role with ``ctem.cases.decide`` (#5157: a role capability, not a group field)."""
     from app.models.group import Group
-    from app.services.ctem_access import decide_groups_query
+    from app.services.ctem.core.access import decide_groups_query
 
     row = (await db.execute(decide_groups_query().where(Group.id == group_id))).first()
     return row is not None
@@ -272,7 +272,7 @@ async def _move_pending_cards(db: Any, case: Any, *, now: datetime) -> int:
 
 async def route_decision(db: Any, case: Any) -> DecisionRoute:
     """The :class:`DecisionRoute` of *case*'s decision cards; an empty route when the reads fail (today's routing)."""
-    from app.services import ctem_access
+    from app.services.ctem.core import access as ctem_access
     from app.services.work_item_recipient import group_refs
 
     try:

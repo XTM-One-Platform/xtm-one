@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from app.services.ctem_sweep_round import PassRun
+    from app.services.ctem.core.sweep_round import PassRun
 
 
 def cut_whole(text: str, limit: int) -> str:

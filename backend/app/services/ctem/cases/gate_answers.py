@@ -111,7 +111,7 @@ def starts_work(option: object, label: object = None) -> bool:
     accept (its key, or its *label* when given: "Accept the risk: ...", #5170)
     starts nothing: the "Gate answered" run reads it and decides (#1675).
     """
-    from app.services import ctem_cases as rules
+    from app.services.ctem.cases import cases as rules
     from app.services.ctem.cases.decision_group_cards import DECLINE_KEYS
 
     key = str(option or "").strip().casefold()
@@ -224,7 +224,7 @@ async def person_answered_decision(
     """
     from app.models.decision import Decision
     from app.models.work_item import WorkItem
-    from app.services import ctem_cases as rules
+    from app.services.ctem.cases import cases as rules
 
     def refused(why: str) -> rules.CaseRuleError:
         return rules.CaseRuleError(template.format(why=why))

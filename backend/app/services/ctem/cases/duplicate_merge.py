@@ -20,7 +20,7 @@ from app.services.ctem.risks import case_events, case_keys
 from app.services.ctem.scoping import fix_resolution, pending_events
 
 if TYPE_CHECKING:
-    from app.services.ctem_sweep_round import PassRun
+    from app.services.ctem.core.sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ async def merge_open_duplicates(
                 survivor.title = f"Patch {cve}"[:case_events.COLUMN_MAX]
                 case_fold.note_rekeyed_cves(db, survivor, [cve], kev, now)
                 # #5640: the rekeyed survivor names its devices too, once its title is a rule's again.
-                from app.services.ctem_patch_case_title import retitle_patch_case
+                from app.services.ctem.cases.patch_case_title import retitle_patch_case
 
                 await retitle_patch_case(db, survivor, now=now)
             await case_fold.supersede_after_fold(db, survivor, len(others), events, now, fold_counts)

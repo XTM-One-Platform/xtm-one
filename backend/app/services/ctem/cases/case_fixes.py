@@ -21,7 +21,7 @@ def merged_product_fixes(held: Any, offered: Any, runs: Iterable[str] = ()) -> d
     them. ``{}`` when neither side holds a fix. What the case holds comes first when the products are bounded, after
     the releases of *runs*, the builds its devices run (#6721).
     """
-    from app.services.ctem_fixed_version import fixes_of_product
+    from app.services.ctem.assets.fixed_version import fixes_of_product
 
     entries: list[dict[str, Any]] = []
     for side in (held, offered):
@@ -64,7 +64,7 @@ def case_product_fixes(
 
 def fix_count(fixes: Any) -> int:
     """How many fixes a ``{product: version | [version, ...]}`` map holds, one per product and release line (pure)."""
-    from app.services.ctem_fixed_version import fixes_of_product
+    from app.services.ctem.assets.fixed_version import fixes_of_product
 
     return sum(len(fixes_of_product(v)) for v in fixes.values()) if isinstance(fixes, Mapping) else 0
 
@@ -75,7 +75,7 @@ def fixes_change(before: Any, after: Any, *, labels: tuple[str | None, str | Non
     Both maps as JSON when they fit the column; #6721: else how many fixes each holds and how many were added,
     never a cut JSON. *labels*: the case's product label before and after, said first.
     """
-    from app.services.ctem_fixed_version import fixes_of_product
+    from app.services.ctem.assets.fixed_version import fixes_of_product
 
     heads = [f"{label or '-'}: " for label in labels] if labels else ["", ""]
     values = [head + json.dumps(held, sort_keys=True) for head, held in zip(heads, (before, after), strict=True)]

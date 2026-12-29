@@ -14,12 +14,11 @@ from sqlalchemy import String, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
-from app.services import ctem_case_due as case_due
-from app.services import ctem_cases as rules
-from app.services.ctem.cases import case_event_rows
+from app.services.ctem.cases import case_due, case_event_rows
+from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases.case_scoping_origin import mark_merged_scoping, not_affected_cases
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-from app.services.ctem_case_scoping_origin import mark_merged_scoping, not_affected_cases
 
 
 def most_urgent(cases: Iterable[CtemCase]) -> str | None:
@@ -110,7 +109,7 @@ async def members_by_case(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[u
 async def gate(db: AsyncSession, row: Any, now: datetime) -> None:
     """Run the scope gate on a source signal; a failure leaves it ``new`` for the on-demand pass (logged)."""
 
-    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem.scoping import scope_gate_store as gate_store
 
     try:
         async with db.begin_nested():
@@ -156,8 +155,8 @@ async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: 
 
     Answers what each is about: its name and its devices.
     """
-    from app.services.ctem_accepted_risks import source_issue_of
-    from app.services.ctem_settled_devices import named_devices
+    from app.services.ctem.assets.settled_devices import named_devices
+    from app.services.ctem.risks.accepted_risks import source_issue_of
 
     if not left:
         return []
@@ -252,7 +251,7 @@ async def merge_cases(
     if taken:
         db.add(case_event_rows.stamped_event(target_id, actor, "note", reason=f"Priority {MERGE_PRIORITY_REASON}: {taken}", at=now))
     await mark_merged_scoping(db, wanted)
-    from app.services import ctem_case_owner
+    from app.services.ctem.cases import case_owner as ctem_case_owner
 
     # #5460: the survivor's own owner event, read before the merged cases' events join its history.
     kept_owner = await ctem_case_owner.newest_owner_event(db, target_id)
@@ -335,7 +334,7 @@ async def merge_cases(
         db.add(restated)
     # #5640: a patch survivor's title names every CVE and the device count it now holds; open decisions follow.
     # #6683: any other title that ends with a device count follows it.
-    from app.services.ctem_case_title_count import follow_devices
+    from app.services.ctem.cases.case_title_count import follow_devices
 
     await follow_devices(db, target, now=now)
     return target
@@ -348,7 +347,7 @@ def _merged_view(source: Any, target: Any) -> Any:
     """
     from types import SimpleNamespace
 
-    from app.services.ctem_case_delete import case_simulations
+    from app.services.ctem.cases.case_delete import case_simulations
 
     kept = set(case_simulations(target))
     own = [{"ref": sim} for sim in case_simulations(source) if sim not in kept]
@@ -364,7 +363,7 @@ async def cancel_merged_work(
     *source* in its payload only (a PIR desk draft card: the draft lives in OpenCTI) is handed to
     *target* instead, kept open, so a merge never strands it.
     """
-    from app.services.ctem_case_delete import cancel_case_work
+    from app.services.ctem.cases.case_delete import cancel_case_work
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION
 
     names = {"case_id": source.id, "survivor_id": target.id}

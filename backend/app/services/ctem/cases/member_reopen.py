@@ -13,9 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_status as case_status
-from app.services import ctem_cases as rules
-from app.services.ctem.cases import case_topics
+from app.services.ctem.cases import case_status, case_topics
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
@@ -100,7 +99,7 @@ async def reopen_signal_members(
         .scalars()
         .all()
     )
-    from app.services import ctem_case_issue_fold as issue_fold
+    from app.services.ctem.cases import case_issue_fold as issue_fold
     from app.services.ctem.cases.source_closed import closed_by_source
 
     reopened = 0

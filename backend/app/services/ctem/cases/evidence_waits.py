@@ -12,8 +12,8 @@ from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
-from app.services import ctem_case_status as case_status
-from app.services import ctem_cases as rules
+from app.services.ctem.cases import case_status
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
@@ -341,7 +341,7 @@ async def _withdrawn_evidence_bounds(db: AsyncSession, cases: list[CtemCase]) ->
     with an open ``ctem:evidence:<case>`` item, or with none ever filed, is absent (#4847).
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-    from app.services.ctem_case_delete import filed_at
+    from app.services.ctem.cases.case_delete import filed_at
 
     keys = {f"{EVIDENCE_ITEM_PREFIX}{case.id}": case.id for case in cases}
     if not keys:

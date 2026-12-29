@@ -13,13 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ctem.risks import close_reasons
 
 if TYPE_CHECKING:
-    from app.services.ctem_case_signal_devices import SignalNames
+    from app.services.ctem.assets.case_signal_devices import SignalNames
 
 
 async def read_members(db: AsyncSession, case: Any, named: SignalNames) -> dict[str, Any]:
     """The inventory's answer on the members of a patch case, ready for ``ctem_case_versions.set_apart_unaffected``."""
-    from app.services import ctem_case_assets as case_assets
-    from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import case_assets
+    from app.services.ctem.assets import case_versions as versions
 
     answer = await versions.assets_for_case(db, case, named.issues())
     rows = answer.get("assets") or []
@@ -45,8 +45,8 @@ async def set_apart_members(db: AsyncSession, case: Any, signals: list[Any]) -> 
     devices of the signals cannot be told.
     """
     from app.models.organization_asset import OrganizationAsset
-    from app.services import ctem_case_asset_table as asset_table
-    from app.services import ctem_case_versions as versions
+    from app.services.ctem.assets import case_versions as versions
+    from app.services.ctem.cases import case_asset_table as asset_table
 
     named = await close_reasons.names_of(db, case, signals)
     if not named.issues():

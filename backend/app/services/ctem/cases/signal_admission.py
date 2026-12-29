@@ -12,9 +12,9 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_scope_gate_store
-from app.services import ctem_signals as signals
 from app.services.ctem.core.cpu_lanes import EVALUATE_TIMINGS
+from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
+from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
         return await _decide_and_open(db, row, remote=remote, pending=pending, timings=timings, recorded=recorded)
     finally:
         EVALUATE_TIMINGS.reset(token)
-        from app.services.ctem_signal_inbox import add_record_seconds
+        from app.services.ctem.signals.signal_inbox import add_record_seconds
 
         add_record_seconds({f"gate {name}": seconds for name, seconds in timings.items()})
 

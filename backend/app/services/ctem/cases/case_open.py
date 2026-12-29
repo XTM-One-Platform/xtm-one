@@ -15,10 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import REMEDIATION_KINDS, CtemCase
 from app.models.ctem_signal import CtemSignal
-from app.services import ctem_case_due as case_due
-from app.services import ctem_cases as rules
 from app.services.ctem.cases import (
     case_cves,
+    case_due,
     case_severity,
     case_topics,
     coverage_case,
@@ -29,6 +28,7 @@ from app.services.ctem.cases import (
     sweep_pace,
 )
 from app.services.ctem.cases import case_fixes as ctem_case_fixes
+from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import clock
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -126,7 +126,7 @@ async def _open_case_for_family(
     """
     if not fix.family:
         return None
-    from app.services.ctem_fixed_version import compare_versions, parse_version
+    from app.services.ctem.assets.fixed_version import compare_versions, parse_version
 
     # The oldest open case of the family is joined, so duplicates opened before #3197 resolve the same way on every pass.
     candidates = sorted(
@@ -206,8 +206,8 @@ async def _exposure_case(db: AsyncSession, signal: CtemSignal, vertical: str) ->
                 return case
     if not products:
         return None
+    from app.services.ctem.assets.case_versions import running_asset_names
     from app.services.ctem.assets.signal_assets import asset_names
-    from app.services.ctem_case_versions import running_asset_names
 
     wanted = set(assets) | set(asset_names(signal))
     for case in rows:
@@ -267,7 +267,7 @@ async def open_from_signal(
         return None
     now = now or datetime.now(UTC)
     # #4026: a drift on a host the inventory declares by now opens no case; the signal is discarded.
-    from app.services.ctem_case_drift_declared import drop_if_declared
+    from app.services.ctem.cases.case_drift_declared import drop_if_declared
 
     if await drop_if_declared(db, signal, now=now):
         return None
@@ -318,14 +318,14 @@ async def open_from_signal(
         # #6400: a blind spot or control decay keyed on its device alone, whose primary asset or asset group an open
         # restore_control or restore_coverage case already works, joins that case (no case opens, no Loop run). A key
         # match came first; a signal whose key names its cause, control or fix goes to that fix's case (#6828).
-        from app.services.ctem_scoped_join import scoped_case, scoped_path
+        from app.services.ctem.scoping.scoped_join import scoped_case, scoped_path
 
         if scoped_path(signal):
             case = await scoped_case(db, signal, await ctem_open_cases.read_open_cases(db, signal.organization_id, vertical))
     if case is None:
         # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
         # the sighting recorded on the resolved case, no gate and no SLA.
-        from app.services.ctem_resolved_sighting import hold_on_resolved
+        from app.services.ctem.scoping.resolved_sighting import hold_on_resolved
 
         keys = (fix.key, case_keys.canonical_key(fix.key), *fix.aliases)
         if await hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
@@ -333,14 +333,14 @@ async def open_from_signal(
         # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
         # case not_relevant with a not-relevant record) opens nothing either, active or passive. A device signal
         # naming several CVEs is held only when each of them is settled (#6438).
-        from app.services.ctem_settled_relevance import hold_on_settled
+        from app.services.ctem.scoping.settled_relevance import hold_on_settled
 
         if await hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5961: a signal with no new fact (no KEV, PIR, proof, score rise or new fixed version) on a key whose
         # newest resolved case a person closed by decision opens nothing either, active or passive, while it names
         # only the devices decided (#6703).
-        from app.services.ctem_decided_hold import hold_on_decided
+        from app.services.ctem.scoping.decided_hold import hold_on_decided
 
         if await hold_on_decided(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
@@ -383,7 +383,7 @@ async def open_from_signal(
         db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "created", now, to_value=fix.key, reason=f"signal {signal.id}"))
         # #2560: the majority asset group's owner, else a primary asset's, the default, the CTEM decider;
         # never the device user. The reason and the contributors go on the owner event.
-        from app.services import ctem_case_owner
+        from app.services.ctem.cases import case_owner as ctem_case_owner
 
         route = await ctem_case_owner.route_for_signal(db, signal, case)
         if not route.empty:
@@ -439,7 +439,7 @@ async def open_from_signal(
     elif not created and coverage_case.cause_of_key(case.keys or []) is None:
         # #5640: a CVE patch case names its CVEs and the device count the joining signal adds.
         # #6683: any other title that ends with a device count follows it.
-        from app.services.ctem_case_title_count import follow_devices
+        from app.services.ctem.cases.case_title_count import follow_devices
 
         await follow_devices(db, case, now=now)
     if not created:
@@ -468,7 +468,7 @@ async def _resolved_on_inventory(
     """
     if case.remediation_kind != "upgrade" or not case.fixed_version or case.validation_plan:
         return False
-    from app.services import ctem_case_versions as case_versions
+    from app.services.ctem.assets import case_versions
 
     running = await case_versions.for_case(db, case)
     if not case_versions.all_on_fixed(running):
@@ -528,7 +528,7 @@ def hold_unjoined_hits(signal: CtemSignal) -> bool:
     their threat they would open one of their own. Hits alone never open a case: the signal waits
     ``to_validate`` with ``pir_desk_hits_no_case`` and joins once the threat's case is open.
     """
-    from app.services.ctem_scope_gate import PIR_DESK_HITS_NO_CASE_CODE, pir_desk_hits
+    from app.services.ctem.scoping.scope_gate import PIR_DESK_HITS_NO_CASE_CODE, pir_desk_hits
 
     if not pir_desk_hits(
         getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")

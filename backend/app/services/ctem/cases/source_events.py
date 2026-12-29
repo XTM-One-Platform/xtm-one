@@ -10,9 +10,9 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
-from app.services import ctem_signal_listeners
 from app.services.ctem.scoping import pir_floor
 from app.services.ctem.signals import deliveries
+from app.services.ctem.signals import signal_listeners as ctem_signal_listeners
 
 logger = logging.getLogger(__name__)
 
@@ -42,14 +42,14 @@ async def note_event(
     stays the listener's for the exclusions, and the last delivery time is not stamped.
     """
     from app.core.config import settings
-    from app.services.ctem_signal_inbox import record_step
+    from app.services.ctem.signals.signal_inbox import record_step
 
     if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
         return False
     # #4671: each step of a recording is added to the record phase of the inbox pass under way.
     lap = time.monotonic()
     if integration_id and not replay:
-        from app.services.ctem_signal_sources import note_delivery
+        from app.services.ctem.signals.signal_sources import note_delivery
 
         await note_delivery(provider, integration_id, session_factory=session_factory)
         lap = record_step("delivery stamp", lap)
@@ -80,13 +80,13 @@ async def note_event(
         await hooks.name_subject(fields, payload, integration_id)
         lap = record_step(f"{provider} repository", lap)
     from app.core.database import async_session
-    from app.services import ctem_signals
     from app.services.ctem.cases import signal_record
-    from app.services.ctem_loop_stream import publish_signal_update
+    from app.services.ctem.core.loop_stream import publish_signal_update
+    from app.services.ctem.signals import signals as ctem_signals
     from app.services.organizations import primary_for_signal
 
     open_session = session_factory or async_session
-    from app.services.ctem_signal_sources import (
+    from app.services.ctem.signals.signal_sources import (
         cached_exclusions,
         cached_integration_exclusions,
         excluded_integrations,
@@ -158,7 +158,7 @@ async def note_event(
                 await exposure_settle.publish(db, woken)
                 return False
             if row.trigger_path in ("relevant_threat", "new_vulnerability") and fields["evidence"].get("pir"):
-                from app.services.ctem_trigger_rules import PIR_FLOOR_KEY
+                from app.services.ctem.scoping.trigger_rules import PIR_FLOOR_KEY
 
                 # #2434: a vulnerability's floor too, so its fleet routes on the event, not a trigger.
                 floor = "threat" if row.trigger_path == "relevant_threat" else "vulnerability"
@@ -242,9 +242,9 @@ async def note_tracked_organizations(
     if kind not in ("report", "incident"):
         return 0
     from app.core.database import async_session
-    from app.services import ctem_signals
     from app.services.ctem.cases import case_publish, signal_admission, signal_record
-    from app.services.ctem_loop_stream import publish_signal_update
+    from app.services.ctem.core.loop_stream import publish_signal_update
+    from app.services.ctem.signals import signals as ctem_signals
     from app.services.organizations import get_organization, primary_for_signal
 
     recorded = 0
@@ -254,7 +254,7 @@ async def note_tracked_organizations(
             primary = await primary_for_signal(db, "an OpenCTI tracked-organization delivery")
             if primary is None:
                 return 0
-            from app.services.ctem_signal_sources import excluded_sources, is_excluded
+            from app.services.ctem.signals.signal_sources import excluded_sources, is_excluded
 
             # Path 11 excluded for the OpenCTI listener by an administrator (#1445): nothing is recorded.
             if is_excluded(await excluded_sources(db, primary.id), "third_party_event", "opencti", "listener"):
