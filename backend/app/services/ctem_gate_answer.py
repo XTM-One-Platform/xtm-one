@@ -1695,9 +1695,7 @@ async def _correct_accepted_reason(db: AsyncSession, case: Any, gate_events: lis
     )
     entry = await ledger.entry_of_case(db, case.id)
     if entry is not None and " ".join(entry.reason.split()) == current:
-        ledger.amend(
-            db, entry, actor=SYSTEM_ACTOR, at=now, reason=case.accepted_reason, reason_source=REASON_CARD
-        )
+        ledger.amend(db, entry, actor=SYSTEM_ACTOR, at=now, reason=case.accepted_reason, reason_source=REASON_CARD)
     return True
 
 

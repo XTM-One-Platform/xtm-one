@@ -69,8 +69,6 @@ _COUNT_KEYS = ("evaluated", "unseen", "orphaned", "withheld_sync_failed", "super
 _LAST_SECONDS = 30 * 24 * 3600
 
 
-
-
 def _failed(sync: Any) -> bool:
     """A sync whose last run failed or that stopped by itself."""
     result = sync.last_result if isinstance(sync.last_result, dict) else {}
@@ -88,16 +86,6 @@ def _lifecycle_ended(record: Any) -> bool:
     if not isinstance(tags, list):
         return False
     return any(str(t).strip().lower() in LIFECYCLE_TAGS for t in tags)
-
-
-
-
-
-
-
-
-
-
 
 
 def findings(

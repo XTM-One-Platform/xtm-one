@@ -121,16 +121,6 @@ _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = Con
 )
 
 
-
-
-
-
-
-
-
-
-
-
 #: #4280: set by the signal inbox drain: the record-time gate takes no OpenCTI or OpenCRQ read.
 _RECORD_TIME_LOCAL: ContextVar[bool] = ContextVar("ctem_scope_gate_record_time_local", default=False)
 
@@ -6032,7 +6022,9 @@ async def _version_recheck_ids(
             break
         scanned += len(page)
         left = max(0.0, deadline - time.monotonic())
-        found, last, read_all = await cpu_lanes.run_in_cpu_lane(partial(matcher.pick, page, batch - len(ids), left), lane="bulk")
+        found, last, read_all = await cpu_lanes.run_in_cpu_lane(
+            partial(matcher.pick, page, batch - len(ids), left), lane="bulk"
+        )
         ids.extend(found)
         after = last or after
         if read_all and len(page) < size:

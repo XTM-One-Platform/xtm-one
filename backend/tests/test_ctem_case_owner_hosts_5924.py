@@ -141,9 +141,7 @@ async def test_the_case_asset_count_counts_one_laptop_on_two_unreconciled_assets
     defender, intune = uuid.uuid4(), uuid.uuid4()
     _reads(monkeypatch, {"laptop-01": {defender, intune}, "laptop-01.corp.example": {intune}})
 
-    issue = SourceIssue(
-        source="signal", external_id="s-1", name="x", assets=("laptop-01", "laptop-01.corp.example")
-    )
+    issue = SourceIssue(source="signal", external_id="s-1", name="x", assets=("laptop-01", "laptop-01.corp.example"))
     issues: dict[str, Any] = {"s-1": issue}
     assert await case_assets.fold_issues(cast("Any", Session()), uuid.uuid4(), issues) == 1
     assert len(issues["s-1"].assets) == 1

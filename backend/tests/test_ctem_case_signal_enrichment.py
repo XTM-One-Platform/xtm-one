@@ -35,9 +35,7 @@ KEV_VULNS = [
 
 
 def _signal(external_id: str) -> SourceIssue:
-    return SourceIssue(
-        source="signal", external_id=external_id, name="minio", assets=("s3-1",), first_seen_at=NOW
-    )
+    return SourceIssue(source="signal", external_id=external_id, name="minio", assets=("s3-1",), first_seen_at=NOW)
 
 
 def _summary(issues: list[SourceIssue]) -> dict[str, Any]:

@@ -312,9 +312,7 @@ async def test_an_inactive_device_follows_the_threshold() -> None:
 
 @pytest.mark.parametrize("lead", [loop.SENSOR_MEMBER_LEFT, loop.CONTROL_MEMBER_RECOVERED])
 def test_a_control_read_close_never_proves_an_accepted_risk_fixed(lead: str) -> None:
-    event = SimpleNamespace(
-        kind="issue_closed", actor=SYSTEM_ACTOR, reason=f"{lead}: mac-0", evidence=None, at=NOW
-    )
+    event = SimpleNamespace(kind="issue_closed", actor=SYSTEM_ACTOR, reason=f"{lead}: mac-0", evidence=None, at=NOW)
     signal = SimpleNamespace(evidence={"health_status": "nosensordata"}, decision={})
     assert accepted.is_proof(event, signal) is False
 

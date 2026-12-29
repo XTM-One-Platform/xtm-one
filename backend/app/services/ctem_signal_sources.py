@@ -271,10 +271,6 @@ _OWN_SOURCES: dict[str, tuple[tuple[int, Source], ...]] = {
 }
 
 
-
-
-
-
 def _in_order(declared: Mapping[str, ProviderSignals]) -> list[str]:
     """The providers, by declared order then key (pure)."""
     return sorted(declared, key=lambda provider: (declared[provider].order, provider))
@@ -299,8 +295,6 @@ def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Sour
 #: The sources of each path. Keep in step with ``ctem_signal_listeners.LISTENERS``
 #: (``test_ctem_signal_sources.py`` fails on a listener with no source row).
 PATH_SOURCES: Mapping[str, tuple[Source, ...]] = DeclaredView(_path_table)
-
-
 
 
 #: #6849: the module that reads each provider on the CTEM schedule (``services/ctem/sources/reads``).
@@ -348,7 +342,11 @@ CONTROL_READERS: Mapping[str, str] = DeclaredView(
 
 def attack_surface_providers() -> tuple[str, ...]:
     """The providers the attack-surface pass reads: those declaring a ``pass`` source."""
-    return tuple(p for p, signals in declared_signals.declared_signals().items() if any(s.kind == "pass" for s in signals.sources))
+    return tuple(
+        p
+        for p, signals in declared_signals.declared_signals().items()
+        if any(s.kind == "pass" for s in signals.sources)
+    )
 
 
 #: #4815: the subject prefix of a coverage gap that names a source as an inventory feed that is missing.

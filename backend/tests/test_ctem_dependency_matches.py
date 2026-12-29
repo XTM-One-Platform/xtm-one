@@ -33,7 +33,10 @@ SOFTWARE = {
 
 def test_purl_parts_drops_qualifiers_and_keeps_the_version() -> None:
     assert package_urls.purl_parts("pkg:npm/%40babel/core@7.1.0?arch=x#sub") == ("pkg:npm/@babel/core", "7.1.0")
-    assert package_urls.purl_parts("pkg:maven/org.apache/log4j-core@2.14.1") == ("pkg:maven/org.apache/log4j-core", "2.14.1")
+    assert package_urls.purl_parts("pkg:maven/org.apache/log4j-core@2.14.1") == (
+        "pkg:maven/org.apache/log4j-core",
+        "2.14.1",
+    )
     assert package_urls.purl_parts("pkg:npm/@babel/core") == ("pkg:npm/@babel/core", "")
     assert package_urls.purl_parts("lodash@4") == ("", "")
 

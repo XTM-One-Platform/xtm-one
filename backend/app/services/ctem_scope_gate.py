@@ -1362,10 +1362,6 @@ def signal_fixes(facts: SignalFacts) -> tuple[list[str], str]:
     return [], FIX_SOURCE_NONE
 
 
-
-
-
-
 def _evidence_product_fixes(evidence: dict[str, Any]) -> list[tuple[str, str]]:
     """#6609: the ``(product, fix)`` pairs of the evidence's ``fixed_versions`` mappings; a release branch is no product."""
     fix = evidence.get("case_fix")

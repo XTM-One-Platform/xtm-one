@@ -98,8 +98,6 @@ def _closure_pct(closed: int, total: int) -> float:
     return pct(closed, total) if total else 100.0
 
 
-
-
 # ── OpenCTI (GraphQL) ────────────────────────────────────────────────────────
 
 # Counts use OpenCTI's dedicated count queries (`stixCoreObjectsMultiNumber` +

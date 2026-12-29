@@ -28,6 +28,7 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_case_loop as loop
 from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.core.check_results import RESCAN_KIND
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from tests.test_ctem_case_loop import CloseSession, FakeSession, _Rows, _signal
 
 NOW = datetime(2026, 12, 8, 21, 0, tzinfo=UTC)
@@ -110,7 +111,7 @@ async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved() -> No
     )
     assert case.state == "resolved" and case.validations[-1]["kind"] == RESCAN_KIND
 
-    db = ReopenSession([signal], [member, _state_event(loop.rules.SYSTEM_ACTOR)], case)
+    db = ReopenSession([signal], [member, _state_event(SYSTEM_ACTOR)], case)
     events = loop.PendingEvents()
     assert (
         await loop.reopen_signal_members(

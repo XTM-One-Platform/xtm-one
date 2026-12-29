@@ -704,10 +704,6 @@ def default_dedupe_key(
     return f"{trigger_path}:sha256:{hashlib.sha256(tail.encode('utf-8')).hexdigest()}"
 
 
-
-
-
-
 #: Evidence keys that may hold a credential or secret value (CTEM-29): never stored as given.
 SECRET_KEYS: frozenset[str] = frozenset(
     {"password", "secret", "token", "api_key", "apikey", "private_key", "credential", "credentials", "hash"}

@@ -468,8 +468,6 @@ def coalesce(batch: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], list[
 PASS_PHASES = ("gate", "claim", "fold", "noop", "record", "settle")
 
 
-
-
 def _phases() -> dict[str, float]:
     return dict.fromkeys(PASS_PHASES, 0.0)
 
@@ -507,10 +505,6 @@ def add_record_seconds(steps: Mapping[str, float]) -> None:
     for step, seconds in steps.items():
         key = RECORD_STEP_PREFIX + step
         phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
-
-
-
-
 
 
 def cpu_split(cpu: float, loop_cpu: float, phases: Mapping[str, float]) -> str:
