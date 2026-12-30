@@ -494,6 +494,11 @@ async def apply_recompute(
             elif plan.new_state in OPEN_STATES:
                 case.resolution_kind = None
             closing = plan.new_state == "resolved" and case.state in (*OPEN_STATES, "accepted_risk")
+            back = [seen[m] for m in (*plan.add, *plan.reopen) if m in seen]
+            named = [n for i in back for n in (*i.assets, *(a for _name, others in i.asset_aliases for a in others))]
+            # #7343: an issue that names no asset may be on any of them.
+            about = named if all(i.assets for i in back) else None
+            case_history.overrule_passes(case, plan.new_state, now, about)
             case.state = plan.new_state
             case.state_since = now
             if planned_from == "accepted_risk":
@@ -1119,6 +1124,7 @@ async def update_case(
             case.validation_plan = False
             ended = f"{rules.VALIDATION_PLAN_ENDED}: {evidence_text}" if evidence_text else rules.VALIDATION_PLAN_ENDED
             db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=ended[:2000], at=now))
+        case_history.overrule_passes(case, state, now)
         if case.state != state:
             # #6001: an edit of an accepted case's reason or date keeps the time it was accepted.
             case.state_since = now

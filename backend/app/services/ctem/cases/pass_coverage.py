@@ -9,6 +9,8 @@ each, are the rows of the case's asset table (``case_asset_table.device_rows``),
 - Several passes add up: a device an earlier pass named stays covered until a source lists it after that pass, or a
   later check proves it exposed. The pass being recorded covers every device it names.
 - A pass kept without closing its case holds what it left out in :data:`LEFT_OPEN`. It never clears those devices.
+- A pass the case was reopened after closes nothing (#7343), and neither does older evidence recorded since
+  (:func:`overruled_by`).
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from app.services.ctem.assets import case_check_evidence as evidence
-from app.services.ctem.core.check_results import PASSING_RESULTS
+from app.services.ctem.core.check_results import BEFORE_REOPENING, PASSING_RESULTS, RESCAN_KIND
 
 #: The field of a pass that names the devices it left out: ``{devices, count, held}``, ``unread`` when not known.
 LEFT_OPEN = evidence.LEFT_OPEN
@@ -88,6 +90,14 @@ def history_line(left: Mapping[str, Any]) -> str:
     return f"case kept open, still exposed and not named by this check: {device_list(left)}"
 
 
+def reopened_line(mark: Mapping[str, Any]) -> str:
+    """What the history and the writer of a pass older than the reopening are told (#7343)."""
+    return (
+        f"this evidence is older than the reopening of {str(mark['at'])[:16].replace('T', ' ')} UTC, so it closes "
+        "nothing: only a check made since does"
+    )
+
+
 def answer(left: Mapping[str, Any]) -> dict[str, Any]:
     """What the writer of a pass is told of the devices it left out."""
     if left.get("unread"):
@@ -117,6 +127,23 @@ def keep_names(before: Mapping[str, Any] | None, entry: dict[str, Any]) -> None:
     if before is None or not is_held(before) or before.get("result") != entry["result"] or any(names_of(entry)):
         return
     entry.update({field: before[field] for field in _NAMING if before.get(field)})
+
+
+def overruled_by(validations: Any, before: Mapping[str, Any] | None, entry: Mapping[str, Any]) -> Any:
+    """The mark of the reopening the pass *entry* is older than (#7343), ``None`` when it is newer or none is known.
+
+    Its own observation date decides. With none, the same answer again on the reference *before* already gave is the
+    same evidence, unless it names a device more, or is a source re-scan: the source closed its finding again.
+    """
+    if not proves(entry, mitigation=True):
+        return None
+    if observed := entry.get("observed_at"):
+        marks = [m for v in validations or () if isinstance(v, Mapping) and (m := v.get(BEFORE_REOPENING))]
+        last = max(marks, key=lambda m: str(m["at"]), default=None)
+        return last if last and evidence.is_before(observed, last["at"]) else None
+    if before is None or before.get("result") != entry["result"] or entry.get("kind") == RESCAN_KIND:
+        return None
+    return None if adds_names(before, entry) else before.get(BEFORE_REOPENING)
 
 
 def adds_names(before: Mapping[str, Any], entry: Mapping[str, Any]) -> bool:
@@ -153,6 +180,8 @@ __all__ = [
     "left_open",
     "names_a_device",
     "names_of",
+    "overruled_by",
     "proves",
+    "reopened_line",
     "same_reference",
 ]

@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.cases import case_asset_table, case_status, case_topics, source_closed
 from app.services.ctem.cases import case_issue_fold as issue_fold
-from app.services.ctem.cases import case_status, case_topics, source_closed
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.check_results import RESCAN_KIND
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -134,7 +134,9 @@ async def reopen_signal_members(
             # #6841: accepted until a date a person gave, and nothing new: the same acceptance goes on.
             await db.flush()
             continue
-        db.add(case_history.transition(case, case_status.reopen_target(case), now, reason=reason))
+        # #7343: the devices of the case the source says nothing new of keep their proof.
+        about = await case_asset_table.names_of_signals(db, case, {str(signal.id)})
+        db.add(case_history.transition(case, case_status.reopen_target(case), now, reason=reason, devices=about))
         case.resolution_kind = None
         logger.info("CTEM case %s reopened: %s", case.id, reason)
         if events is not None:
