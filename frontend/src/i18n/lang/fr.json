@@ -22495,6 +22495,7 @@
   "Turn the source on again on an existing integration.": "Réactivez la source sur une intégration existante.",
   "The next check removes them again; remove them by hand in the source platform if it keeps failing.": "La prochaine vérification les supprime de nouveau ; supprimez-les à la main dans la plateforme source si l'échec persiste.",
   "Wait for the next check, or turn the source off and on again.": "Attendez la prochaine vérification, ou désactivez puis réactivez la source.",
+  "Check the integration's connection and permissions. The next successful read clears this error.": "Vérifiez la connexion et les autorisations de l'intégration. La prochaine lecture réussie efface cette erreur.",
   "Check the integration's connection and the run-as user's rights in the source platform.": "Vérifiez la connexion de l'intégration et les droits de l'utilisateur d'exécution dans la plateforme source.",
   "Choose who XTM One acts as in {module}.": "Choisissez en tant que qui XTM One agit dans {module}.",
   "Acts as": "Agit en tant que",
