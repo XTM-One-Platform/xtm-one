@@ -198,6 +198,9 @@ MODULE_STATES: dict[str, tuple[str, ...]] = {
     "none": (),
 }
 
+#: What OpenCTI counts for the business impact and After policy layers of a saved profile (#7354).
+SCOPE_COUNTS: dict[str, int] = {"business": 5, "policy": 4}
+
 #: The Scoping lists the collector reads from OpenCTI (``_stage_viz``, #12220), in the collector's shape: the
 #: observables by entity type (``_named_rows``, top 8, largest first) and the vulnerabilities by CVSS severity as
 #: OpenCTI stores it, UNKNOWN included (a CVE with no CVSS score).

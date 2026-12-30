@@ -4387,6 +4387,10 @@ def test_the_ctem_module_labs_answer_every_stage_card_with_no_fetch_override(mon
     assert module.modules_ctem_posture({"LAB_CTEM_MODULES": "cti-aev-untested"}) is True
     facts, present = asyncio.run(module.ctem_metrics.build_posture_for_user(None, "u", "cyber"))
     posture = compute_posture(facts, present)
+    scope = {"policy": {"configured": True, "rules": [], "gate_rules": ["scope_min_criticality"]}}
+    scoped, _ = module.modules_posture("cti-aev-untested", None, scope)
+    layer = next(row for row in scoped["prioritization"]["funnel"]["layers"] if row["key"] == "policy")
+    assert layer["state"] == "live" and layer["gate_rules"] == ["scope_min_criticality"]
     waiting = [s["key"] for s in posture["stages"] if s["not_measured"] == "no_simulation"]
     assert waiting == ["discovery", "validation", "remediation"] and posture["covered_stages"] == 2
 
