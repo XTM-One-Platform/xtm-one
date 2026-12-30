@@ -290,6 +290,14 @@ TOOL_SCOPES: dict[str, tuple[str, ...]] = {
     "set_hubspot_workflow_status": ("automation",),
     "delete_hubspot_workflow": ("automation",),
     "set_hubspot_workflow_enrollment": ("automation",),
+    "get_hubspot_form": ("forms", "automation"),
+    "create_hubspot_form": ("forms",),
+    "update_hubspot_form": ("forms", "automation"),
+    "delete_hubspot_form": ("forms", "automation"),
+    "get_hubspot_marketing_email": ("content", "automation"),
+    "copy_hubspot_marketing_email": ("content",),
+    "update_hubspot_marketing_email": ("content", "automation"),
+    "publish_hubspot_marketing_email": ("content", "marketing-email", "transactional-email", "automation"),
     "get_hubspot_inbound_engagement_report": (
         "forms",
         "crm.objects.contacts.read",
@@ -855,6 +863,10 @@ class HubSpotActivity:
                 break
         self._forms = forms
         return forms, None
+
+    def forget_forms(self) -> None:
+        """Read the forms again at the next use: one was created, changed or deleted."""
+        self._forms = None
 
     async def match_forms(self, client: httpx.AsyncClient, ref: str) -> tuple[list[tuple[str, str]], str]:
         """``([(form id, name)], error)`` of the forms *ref* names: an id, else an exact

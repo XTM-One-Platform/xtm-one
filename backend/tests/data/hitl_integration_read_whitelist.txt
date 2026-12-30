@@ -1032,7 +1032,9 @@ hubspot:get_hubspot_contact
 hubspot:get_hubspot_contact_form_submissions
 hubspot:get_hubspot_deal
 hubspot:get_hubspot_engagement
+hubspot:get_hubspot_form
 hubspot:get_hubspot_inbound_engagement_report
+hubspot:get_hubspot_marketing_email
 hubspot:get_hubspot_owner
 hubspot:get_hubspot_record_timeline
 hubspot:get_hubspot_sequence_enrollments

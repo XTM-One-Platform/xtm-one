@@ -17,11 +17,18 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, NamedTuple
 
 from app.core.redaction import redact_secrets
 from app.core.utils import redact_secret_text
+from app.integrations.providers.hubspot_definition import (
+    DefinitionChangeError,
+    apply_changes,
+    diff,
+    run_operations,
+    shown_value,
+)
 
 Flow = dict[str, Any]
 Action = dict[str, Any]
@@ -68,10 +75,6 @@ _SECRET_KEY_RE = re.compile(
 )
 _HIDDEN = "***"
 _HIDDEN_RE = re.compile(r"\*{3}|<redacted-[a-z-]+>")
-
-
-class WorkflowChangeError(ValueError):
-    """A change that cannot be applied; its text is for the caller."""
 
 
 class Slot(NamedTuple):
@@ -211,64 +214,6 @@ def _settle_edges(flow: Flow, targets: Iterable[str]) -> None:
                 slot.connect(target, goto=wanted)
 
 
-# ── Paths ───────────────────────────────────────────────────────────────────
-
-
-def _segments(path: Any) -> list[str]:
-    parts = [p.replace("~1", "/").replace("~0", "~") for p in str(path or "").strip().strip("/").split("/")]
-    if not parts or not all(parts):
-        raise WorkflowChangeError(f"'{path}' is not a path: write the keys separated by '/', e.g. fields/delta")
-    return parts
-
-
-def _index(part: str, size: int, path: Any) -> int:
-    if not part.isdigit() or int(part) >= size:
-        raise WorkflowChangeError(f"'{path}': '{part}' is not a position of a list of {size} (positions start at 0)")
-    return int(part)
-
-
-def _descend(root: Any, parts: Sequence[str], path: Any, *, create: bool) -> Any:
-    node = root
-    for part in parts:
-        if isinstance(node, list):
-            node = node[_index(part, len(node), path)]
-        elif isinstance(node, dict):
-            if part not in node:
-                if not create:
-                    raise WorkflowChangeError(f"'{path}': there is no '{part}'")
-                node[part] = {}
-            node = node[part]
-        else:
-            raise WorkflowChangeError(f"'{path}': '{part}' is inside a plain value")
-    return node
-
-
-def set_path(root: Any, path: Any, value: Any) -> None:
-    """Set *path* (keys separated by ``/``, ``-`` to append to a list) to *value*."""
-    *parents, last = _segments(path)
-    holder = _descend(root, parents, path, create=True)
-    if isinstance(holder, list):
-        if last == "-":
-            holder.append(copy.deepcopy(value))
-        else:
-            holder[_index(last, len(holder), path)] = copy.deepcopy(value)
-    elif isinstance(holder, dict):
-        holder[last] = copy.deepcopy(value)
-    else:
-        raise WorkflowChangeError(f"'{path}': '{last}' is inside a plain value")
-
-
-def unset_path(root: Any, path: Any) -> None:
-    *parents, last = _segments(path)
-    holder = _descend(root, parents, path, create=False)
-    if isinstance(holder, list):
-        del holder[_index(last, len(holder), path)]
-    elif isinstance(holder, dict) and last in holder:
-        del holder[last]
-    else:
-        raise WorkflowChangeError(f"'{path}': there is no '{last}'")
-
-
 # ── Operations ──────────────────────────────────────────────────────────────
 
 
@@ -276,7 +221,7 @@ def _action(flow: Flow, action_id: Any) -> Action:
     by_id = actions_by_id(flow)
     found = by_id.get(str(action_id or "").strip())
     if found is None:
-        raise WorkflowChangeError(f"there is no action {action_id!r}; the actions are {', '.join(by_id) or 'none'}")
+        raise DefinitionChangeError(f"there is no action {action_id!r}; the actions are {', '.join(by_id) or 'none'}")
     return found
 
 
@@ -287,11 +232,11 @@ def _way(action: Action, branch: Any) -> Slot:
     wanted = str(branch if branch is not None else "").strip()
     if not branch_list_key(action):
         if wanted:
-            raise WorkflowChangeError(f"action {action_id} has no branches")
+            raise DefinitionChangeError(f"action {action_id} has no branches")
         return ways[0]
     known = ", ".join(f"{n} '{w.branch}'" for n, w in enumerate(ways, start=1))
     if not wanted:
-        raise WorkflowChangeError(f"action {action_id} branches: pass branch, one of {known}")
+        raise DefinitionChangeError(f"action {action_id} branches: pass branch, one of {known}")
     if wanted.lower() == "default" and ways[-1].key == "defaultBranch":
         return ways[-1]
     named = [w for w in ways if w.branch.strip().lower() == wanted.lower()]
@@ -300,13 +245,13 @@ def _way(action: Action, branch: Any) -> Slot:
     if not named and wanted.isdigit() and 1 <= int(wanted) <= len(ways):
         return ways[int(wanted) - 1]
     problem = "is the name of several branches" if named else "is not a branch"
-    raise WorkflowChangeError(f"'{wanted}' {problem} of action {action_id}: pass one of {known}")
+    raise DefinitionChangeError(f"'{wanted}' {problem} of action {action_id}: pass one of {known}")
 
 
 def _branch_position(action: Action, branch: Any) -> tuple[list[Any], int]:
     way = _way(action, branch)
     if way.key == "defaultBranch":
-        raise WorkflowChangeError(
+        raise DefinitionChangeError(
             f"the default branch of action {action.get('actionId')} always exists: change its name with "
             "change_action (defaultBranchName)"
         )
@@ -328,12 +273,12 @@ def _insert(flow: Flow, action: Action, op: Mapping[str, Any]) -> None:
     action_id = str(action["actionId"])
     if after.lower() in ("", "start"):
         if not after and flow.get("startActionId"):
-            raise WorkflowChangeError("pass after: the action it follows, or 'start' to put it first")
+            raise DefinitionChangeError("pass after: the action it follows, or 'start' to put it first")
         following, goto = str(flow.get("startActionId") or ""), False
         flow["startActionId"] = action_id
     else:
         if after == action_id:
-            raise WorkflowChangeError(f"action {action_id} cannot follow itself")
+            raise DefinitionChangeError(f"action {action_id} cannot follow itself")
         way = _way(_action(flow, after), op.get("branch"))
         following, goto = way.target, way.goto
         way.connect(action_id)
@@ -343,7 +288,7 @@ def _insert(flow: Flow, action: Action, op: Mapping[str, Any]) -> None:
     if branch_list_key(action) and op.get("rest_to"):
         out = _way(action, op.get("rest_to"))
     if out.target:
-        raise WorkflowChangeError(
+        raise DefinitionChangeError(
             f"the actions that follow, from action {following}, have no place: '{out.branch or 'the action'}' of the "
             "action put there already leads elsewhere"
         )
@@ -377,52 +322,33 @@ def _drop_orphans(flow: Flow, before: Iterable[str], op: Mapping[str, Any], what
     if not orphans:
         return
     if not op.get("remove_actions"):
-        raise WorkflowChangeError(
+        raise DefinitionChangeError(
             f"removing {what} leaves action(s) {', '.join(orphans)} without a way in: pass remove_actions=true to "
             "remove them too, or move them first"
         )
     _drop(flow, orphans)
 
 
-def _changes(op: Mapping[str, Any]) -> tuple[dict[str, Any], list[Any]]:
-    to_set, to_unset = op.get("set") or {}, op.get("unset") or []
-    if not isinstance(to_set, dict) or not isinstance(to_unset, list) or not (to_set or to_unset):
-        raise WorkflowChangeError("pass set (an object of path to value) and/or unset (a list of paths)")
-    return to_set, to_unset
-
-
-def _apply_changes(root: dict[str, Any], op: Mapping[str, Any], protected: Mapping[str, str]) -> None:
-    to_set, to_unset = _changes(op)
-    for path in [*to_set, *to_unset]:
-        reason = protected.get(_segments(path)[0])
-        if reason:
-            raise WorkflowChangeError(f"'{path}' is not changed this way: {reason}")
-    for path, value in to_set.items():
-        set_path(root, path, value)
-    for path in to_unset:
-        unset_path(root, path)
-
-
 def _op_rename(flow: Flow, op: Mapping[str, Any]) -> None:
     name = str(op.get("name") or "").strip()
     if not name:
-        raise WorkflowChangeError("pass name")
+        raise DefinitionChangeError("pass name")
     flow["name"] = name
 
 
 def _op_change_settings(flow: Flow, op: Mapping[str, Any]) -> None:
-    _apply_changes(flow, op, _PROTECTED)
+    apply_changes(flow, op, _PROTECTED)
 
 
 def _op_add_action(flow: Flow, op: Mapping[str, Any]) -> None:
     given = op.get("action")
     if not isinstance(given, dict) or not (given.get("actionTypeId") or given.get("type") or branch_list_key(given)):
-        raise WorkflowChangeError(
+        raise DefinitionChangeError(
             "pass action: an object with actionTypeId and fields, or the type of a branch, a webhook or a custom code"
         )
     action = copy.deepcopy(given)
     if any(slot.target for slot in slots(action)):
-        raise WorkflowChangeError("a new action carries no connection: pass after (and branch)")
+        raise DefinitionChangeError("a new action carries no connection: pass after (and branch)")
     action["actionId"] = _next_action_id(flow)
     if action.get("actionTypeId"):
         action.setdefault("type", "SINGLE_CONNECTION")
@@ -439,7 +365,7 @@ def _op_change_action(flow: Flow, op: Mapping[str, Any]) -> None:
         "connection": "use connect or move_action",
         "defaultBranch": "use connect",
     }
-    _apply_changes(action, op, protected)
+    apply_changes(action, op, protected)
 
 
 def _op_remove_action(flow: Flow, op: Mapping[str, Any]) -> None:
@@ -461,11 +387,11 @@ def _op_move_action(flow: Flow, op: Mapping[str, Any]) -> None:
     action = _action(flow, op.get("action_id"))
     action_id = str(action["actionId"])
     if not str(op.get("after") or "").strip():
-        raise WorkflowChangeError("pass after: the action it follows, or 'start'")
+        raise DefinitionChangeError("pass after: the action it follows, or 'start'")
     if branch_list_key(action):
         # A branching action moves with what its branches lead to.
         if str(op["after"]).strip() in reachable(flow, action_id):
-            raise WorkflowChangeError(f"action {op['after']} is behind action {action_id}: move it out first")
+            raise DefinitionChangeError(f"action {op['after']} is behind action {action_id}: move it out first")
         behind = {id(a) for i, a in actions_by_id(flow).items() if i in reachable(flow, action_id)}
         for other in actions_of(flow):
             for slot in slots(other) if id(other) not in behind else []:
@@ -494,11 +420,13 @@ def _op_add_branch(flow: Flow, op: Mapping[str, Any]) -> None:
     key = branch_list_key(action)
     given = op.get("definition")
     if not key:
-        raise WorkflowChangeError(f"action {action.get('actionId')} does not branch")
+        raise DefinitionChangeError(f"action {action.get('actionId')} does not branch")
     if not isinstance(given, dict) or not given:
-        raise WorkflowChangeError("pass definition: the branch as an object (branchName and its filters or value)")
+        raise DefinitionChangeError("pass definition: the branch as an object (branchName and its filters or value)")
     if Slot("", given, "connection").target:
-        raise WorkflowChangeError("a new branch carries no connection: add its actions with add_action, or use connect")
+        raise DefinitionChangeError(
+            "a new branch carries no connection: add its actions with add_action, or use connect"
+        )
     branches = action.setdefault(key, [])
     branches.insert(_position(op, len(branches) + 1), copy.deepcopy(given))
 
@@ -508,18 +436,18 @@ def _position(op: Mapping[str, Any], last: int) -> int:
     if not raw:
         return last - 1
     if not raw.isdigit() or not 1 <= int(raw) <= last:
-        raise WorkflowChangeError(f"position must be between 1 and {last}")
+        raise DefinitionChangeError(f"position must be between 1 and {last}")
     return int(raw) - 1
 
 
 def _op_change_branch(flow: Flow, op: Mapping[str, Any]) -> None:
     branches, position = _branch_position(_action(flow, op.get("action_id")), op.get("branch"))
-    _apply_changes(branches[position], op, {"connection": "use connect or the action operations"})
+    apply_changes(branches[position], op, {"connection": "use connect or the action operations"})
 
 
 def _op_move_branch(flow: Flow, op: Mapping[str, Any]) -> None:
     if op.get("position") in (None, ""):
-        raise WorkflowChangeError("pass position, from 1")
+        raise DefinitionChangeError("pass position, from 1")
     branches, position = _branch_position(_action(flow, op.get("action_id")), op.get("branch"))
     target = _position(op, len(branches))
     branches.insert(target, branches.pop(position))
@@ -564,21 +492,10 @@ def _ways_in(flow: Mapping[str, Any]) -> dict[str, list[tuple[str, str, bool]]]:
 def apply_operations(flow: Mapping[str, Any], operations: Any) -> Flow:
     """A copy of *flow* with *operations* applied in order; *flow* is untouched.
 
-    Raises :class:`WorkflowChangeError` naming the operation that cannot be
+    Raises :class:`DefinitionChangeError` naming the operation that cannot be
     applied, or what the operations together would break.
     """
-    if not isinstance(operations, list) or not operations:
-        raise WorkflowChangeError("operations must be a list with at least one operation")
-    changed: Flow = copy.deepcopy(dict(flow))
-    for number, op in enumerate(operations, start=1):
-        name = str(op.get("op") or "") if isinstance(op, Mapping) else ""
-        run = OPERATIONS.get(name)
-        if run is None:
-            raise WorkflowChangeError(f"operation {number}: op must be one of {', '.join(OPERATIONS)}")
-        try:
-            run(changed, op)
-        except WorkflowChangeError as exc:
-            raise WorkflowChangeError(f"operation {number} ({name}): {exc}") from None
+    changed = run_operations(flow, operations, OPERATIONS)
     before, after = _ways_in(flow), _ways_in(changed)
     _settle_edges(changed, [i for i, ways in after.items() if ways != before.get(i)])
     refuse_new(flow_problems(flow), flow_problems(changed))
@@ -590,7 +507,7 @@ def refuse_new(before: Iterable[str], after: Iterable[str]) -> None:
     known = set(before)
     new = [p for p in after if p not in known]
     if new:
-        raise WorkflowChangeError("; ".join(new))
+        raise DefinitionChangeError("; ".join(new))
 
 
 # ── What is sent ────────────────────────────────────────────────────────────
@@ -643,7 +560,7 @@ def _number_actions(flow: Flow) -> None:
     actions = actions_of(flow)
     if actions and not any(a.get("actionId") for a in actions):
         if any(branch_list_key(a) for a in actions[:-1]):
-            raise WorkflowChangeError(
+            raise DefinitionChangeError(
                 "actions without actionId run one after the other, so only the last can branch: give each action an "
                 "actionId and its connections, or build the branches with operations"
             )
@@ -663,36 +580,11 @@ def _number_actions(flow: Flow) -> None:
 # ── Differences ─────────────────────────────────────────────────────────────
 
 
-def _shown(value: Any) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
-    text = f"'{text}'" if isinstance(value, str) else text
-    return text if len(text) <= 300 else f"{text[:300]}... ({len(text)} characters)"
-
-
-def _diff(before: Any, after: Any, path: str, out: list[str]) -> None:
-    if before == after:
-        return
-    if isinstance(before, dict) and isinstance(after, dict):
-        for key in dict.fromkeys([*before, *after]):
-            here = f"{path}/{key}" if path else str(key)
-            if key not in after:
-                out.append(f"- {here}: {_shown(before[key])} removed")
-            elif key not in before:
-                out.append(f"- {here}: {_shown(after[key])} added")
-            else:
-                _diff(before[key], after[key], here, out)
-    elif isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
-        for n, (old, new) in enumerate(zip(before, after, strict=True)):
-            _diff(old, new, f"{path}/{n}", out)
-    else:
-        out.append(f"- {path}: {_shown(before)} -> {_shown(after)}")
-
-
 def flow_differences(before: Mapping[str, Any], after: Mapping[str, Any], title: Callable[[Action], str]) -> list[str]:
     """What differs between two definitions, action by action (their order in the list means nothing)."""
     out: list[str] = []
     ignored = _MOVING | {"actions", "nextAvailableActionId"}
-    _diff(
+    diff(
         {k: v for k, v in before.items() if k not in ignored},
         {k: v for k, v in after.items() if k not in ignored},
         "",
@@ -703,9 +595,9 @@ def flow_differences(before: Mapping[str, Any], after: Mapping[str, Any], title:
         if action_id not in new:
             out.append(f"- action {action_id} ({title(old[action_id])}) removed")
         elif action_id not in old:
-            out.append(f"- action {action_id} ({title(new[action_id])}) added: {_shown(new[action_id])}")
+            out.append(f"- action {action_id} ({title(new[action_id])}) added: {shown_value(new[action_id])}")
         else:
-            _diff(old[action_id], new[action_id], f"action {action_id} ({title(new[action_id])})", out)
+            diff(old[action_id], new[action_id], f"action {action_id} ({title(new[action_id])})", out)
     return out
 
 
@@ -780,7 +672,7 @@ def refuse_hidden(before: Mapping[str, Any], after: Mapping[str, Any]) -> None:
     known = set(_hidden_places(before))
     new = [p for p in _hidden_places(after) if p not in known]
     if new:
-        raise WorkflowChangeError(
+        raise DefinitionChangeError(
             f"{', '.join(new)} holds a value these tools hide when they show a workflow: write the real one, or leave "
             "the field out of the change and it stays as it is"
         )

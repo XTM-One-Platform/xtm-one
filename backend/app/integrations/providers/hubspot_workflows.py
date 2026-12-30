@@ -15,7 +15,6 @@ its rate-limited request function and adds each tool's scopes to its description
 from __future__ import annotations
 
 import json
-import logging
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -25,17 +24,29 @@ from urllib.parse import quote
 import httpx
 
 from app.core.egress import egress_client
-from app.core.redaction import redact_secrets
-from app.integrations.file_delivery import PersistFileFn, deliver_file, read_pipe_file
+from app.integrations.file_delivery import PersistFileFn, deliver_file
 from app.integrations.http import required_scopes
 from app.integrations.providers.hubspot_activity import HubSpotActivity
+from app.integrations.providers.hubspot_definition import (
+    BASE_URL,
+    DefinitionChangeError,
+    Request,
+    body_of,
+    definition_from_file,
+    error_details,
+    given,
+    keep_definition,
+    refuse,
+    refuse_kept,
+    rows_of,
+    tool,
+)
 from app.integrations.providers.hubspot_records import epoch_ms, parse_time_bound, split_ids
 from app.integrations.providers.hubspot_scope import api_object_type, object_type_id
 from app.integrations.providers.hubspot_workflow_model import (
     CONTACT_OBJECT_TYPE,
     OPERATIONS,
     Flow,
-    WorkflowChangeError,
     apply_operations,
     connection_warnings,
     flow_differences,
@@ -60,9 +71,6 @@ from app.llm.base import FileRef
 from app.tools.base import FileContext, ToolDefinition, ToolResult, workspace_ingest_requested
 from app.tools.effects import Effects
 
-logger = logging.getLogger(__name__)
-
-_BASE_URL = "https://api.hubapi.com"
 #: The workflow API version, in one place. HubSpot's dated versions keep the same definitions.
 _FLOWS = "/automation/v4/flows"
 _ID_MAPPINGS = "/automation/v4/workflow-id-mappings/batch/read"
@@ -71,9 +79,6 @@ _ACTION_TYPES = ("/automation/v4/2027-03-beta/action-types", "/automation/2026-0
 #: The only endpoint that enrols a record: contacts, by email, in a workflow's legacy id.
 _ENROLMENTS = "/automation/v2/workflows/{workflow}/enrollments/contacts/{email}"
 
-#: The rate-limited request of ``hubspot.build_tools`` (``safe_request``'s contract).
-Request = Callable[..., Awaitable[tuple[httpx.Response | None, str | None]]]
-
 _LIST_PAGE = 100
 _LIST_MAX_PAGES = 30
 #: HubSpot refuses a read of more workflows than this in one request.
@@ -81,7 +86,6 @@ _FLOWS_BATCH = 25
 _READ_MAX = 10
 _LISTS_BATCH = 100
 _EMAILS_MAX = 25
-_DEFINITION_MAX_BYTES = 5 * 1024 * 1024
 _MIN_CATALOG_DETAIL = 10
 _PERFORMANCE_DAYS = 30
 
@@ -94,29 +98,6 @@ _INCOMPLETE = (
 )
 
 
-def _refuse(text: str) -> ToolResult:
-    return ToolResult(tool_call_id="", content=text, is_error=True)
-
-
-def _refuse_kept(text: str, kept: str, ref: FileRef) -> ToolResult:
-    """A write that failed or whose outcome is unknown, with the definition kept before it."""
-    return ToolResult(tool_call_id="", content=f"{text}\n{kept}", is_error=True, files=[ref])
-
-
-def _body(resp: httpx.Response | None) -> dict[str, Any]:
-    if resp is None:
-        return {}
-    try:
-        data = resp.json()
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _rows(data: Mapping[str, Any], key: str = "results") -> list[dict[str, Any]]:
-    return [r for r in data.get(key) or [] if isinstance(r, dict)]
-
-
 def flow_id_of(value: Any) -> str:
     """The workflow id *value* is or links to (HubSpot's editor address), else ``""``."""
     text = str(value or "").strip()
@@ -124,36 +105,6 @@ def flow_id_of(value: Any) -> str:
         return text
     found = _FLOW_LINK_RE.search(text)
     return next((g for g in found.groups() if g), "") if found else ""
-
-
-def _given(value: Any, kind: type, argument: str) -> Any:
-    """*value* as a *kind* (a JSON text is read), ``None`` when absent; raises naming *argument*."""
-    if value in (None, "", [], {}):
-        return None
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            raise WorkflowChangeError(f"{argument} is not valid JSON") from None
-    if not isinstance(value, kind):
-        raise WorkflowChangeError(f"{argument} must be {'a list' if kind is list else 'an object'}")
-    return value
-
-
-def error_details(resp: httpx.Response | None) -> str:
-    """HubSpot's own words on a refusal, whole: its message, then each error with the field it names."""
-    body = _body(resp)
-    parts = [str(body.get("message") or "")]
-    for error in _rows(body, "errors"):
-        context = error.get("context")
-        where = [str(error["in"])] if error.get("in") else []
-        if isinstance(context, Mapping):
-            where += [f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in context.items()]
-        parts.append(str(error.get("message") or "") + (f" ({'; '.join(where)})" if where else ""))
-    context = body.get("context")
-    if isinstance(context, Mapping):
-        parts += [f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in context.items()]
-    return redact_secrets(" | ".join(p for p in dict.fromkeys(parts) if p))
 
 
 def _without_hidden(text: str, flow: Mapping[str, Any] | None) -> str:
@@ -207,7 +158,7 @@ class HubSpotWorkflows:
         """A request whose failed response is handed back, for :meth:`_explain`."""
         kwargs.setdefault("expected_statuses", set())
         return await self._request(
-            client, method, f"{_BASE_URL}{path}", "HubSpot", action, headers=self._headers, **kwargs
+            client, method, f"{BASE_URL}{path}", "HubSpot", action, headers=self._headers, **kwargs
         )
 
     def _explain(self, resp: httpx.Response | None, err: str, flow_id: str = "", scope: str = "workflows.read") -> str:
@@ -234,7 +185,7 @@ class HubSpotWorkflows:
         resp, err = await self._call(client, "get", f"{_FLOWS}/{flow_id}", f"read workflow {flow_id}")
         if err:
             return {}, self._explain(resp, err, flow_id)
-        flow = _body(resp)
+        flow = body_of(resp)
         if not flow.get("id"):
             return {}, f"Error: HubSpot answered workflow {flow_id} without a definition."
         return flow, ""
@@ -248,8 +199,8 @@ class HubSpotWorkflows:
             resp, err = await self._call(client, "get", _FLOWS, "list workflows", params=params)
             if err:
                 return flows, True, self._explain(resp, err)
-            data = _body(resp)
-            flows.extend(_rows(data))
+            data = body_of(resp)
+            flows.extend(rows_of(data))
             after = str(((data.get("paging") or {}).get("next") or {}).get("after") or "")
             if not after:
                 return flows, False, ""
@@ -264,7 +215,7 @@ class HubSpotWorkflows:
             )
             if err:
                 return flows, self._explain(resp, err)
-            flows.extend(_rows(_body(resp)))
+            flows.extend(rows_of(body_of(resp)))
         return flows, ""
 
     async def _action_types(self, client: httpx.AsyncClient, object_type: str = "") -> tuple[list[dict[str, Any]], str]:
@@ -276,12 +227,26 @@ class HubSpotWorkflows:
         for path in _ACTION_TYPES:
             resp, err = await self._call(client, "get", path, "list workflow action types", params=params)
             if not err:
-                self._catalog[object_type] = _rows(_body(resp))
+                self._catalog[object_type] = rows_of(body_of(resp))
                 return self._catalog[object_type], ""
             problem = self._explain(resp, err)
             if resp is None or resp.status_code != 404:
                 break
         return [], problem
+
+    async def used_by(self, client: httpx.AsyncClient, item_ids: Sequence[str]) -> tuple[dict[str, list[str]], str]:
+        """Per form or email id, the workflows that name it (those that are on first), and an error."""
+        listed, partial, err = await self._all(client)
+        flows, unread = ([], "") if err else await self._batch(client, [str(f.get("id")) for f in listed])
+        found: dict[str, list[str]] = {}
+        for flow in sorted(flows, key=lambda f: not f.get("isEnabled")):
+            for item in item_ids:
+                places = uses(flow, item)
+                if places:
+                    state = "ON" if flow.get("isEnabled") else "off"
+                    line = f"{flow.get('id')} '{flow.get('name') or ''}' ({state}): {', '.join(places)}"
+                    found.setdefault(item, []).append(line)
+        return found, err or unread or ("the account has more workflows than were read" if partial else "")
 
     # ── Names ───────────────────────────────────────────────────────────
 
@@ -293,7 +258,7 @@ class HubSpotWorkflows:
             )
             if err:
                 return found, err
-            found |= {str(r.get("listId")): str(r.get("name") or "") for r in _rows(_body(resp), "lists")}
+            found |= {str(r.get("listId")): str(r.get("name") or "") for r in rows_of(body_of(resp), "lists")}
         return found, ""
 
     async def _email_names(self, client: httpx.AsyncClient, ids: Sequence[str]) -> tuple[dict[str, str], str]:
@@ -305,7 +270,7 @@ class HubSpotWorkflows:
             if err and (resp is None or resp.status_code != 404):
                 return found, err
             if not err:
-                found[email] = str(_body(resp).get("name") or "")
+                found[email] = str(body_of(resp).get("name") or "")
         return found, ""
 
     async def _names(self, client: httpx.AsyncClient, flows: Iterable[Flow]) -> tuple[Names, list[str]]:
@@ -375,13 +340,13 @@ class HubSpotWorkflows:
         """The account's workflows, filtered; with *uses_item*, those whose definition names it."""
         wanted = str(status or "").strip().lower()
         if wanted not in ("", "on", "off"):
-            return _refuse("Error: status is 'on', 'off' or empty.")
+            return refuse("Error: status is 'on', 'off' or empty.")
         text, used = str(query or "").strip().lower(), str(uses_item or "").strip()
         type_id = object_type_id(object_type)
         async with egress_client(timeout=60) as client:
             flows, partial, err = await self._all(client)
             if err:
-                return _refuse(err)
+                return refuse(err)
             flows = [
                 f
                 for f in flows
@@ -394,7 +359,7 @@ class HubSpotWorkflows:
             if used:
                 read, err = await self._batch(client, [str(f.get("id")) for f in flows])
                 if err:
-                    return _refuse(err)
+                    return refuse(err)
                 unread = len(flows) - len(read)
                 places = {str(f.get("id")): found for f in read if (found := uses(f, flow_id_of(used) or used))}
                 flows = [f for f in flows if str(f.get("id")) in places]
@@ -418,9 +383,9 @@ class HubSpotWorkflows:
         asked = split_ids(workflow_ids)
         ids = [flow_id_of(i) for i in asked]
         if not ids or not all(ids):
-            return _refuse("Error: pass workflow_ids: workflow ids or HubSpot editor links, comma-separated.")
+            return refuse("Error: pass workflow_ids: workflow ids or HubSpot editor links, comma-separated.")
         if len(ids) > _READ_MAX:
-            return _refuse(f"Error: at most {_READ_MAX} workflows per call.")
+            return refuse(f"Error: at most {_READ_MAX} workflows per call.")
         flows: list[Flow] = []
         errors: list[str] = []
         async with egress_client(timeout=60) as client:
@@ -429,7 +394,7 @@ class HubSpotWorkflows:
                 flows.extend([flow] if flow else [])
                 errors.extend([err] if err else [])
             if not flows:
-                return _refuse("\n".join(errors))
+                return refuse("\n".join(errors))
             masked = [mask_flow(f) for f in flows]
             exact = json.dumps(masked[0] if len(masked) == 1 else masked, ensure_ascii=False, indent=2)
             hidden = any(m != f for m, f in zip(masked, flows, strict=True))
@@ -491,15 +456,15 @@ class HubSpotWorkflows:
                 return [f"    fields, as HubSpot documents them: {example}"]
             return ["    HubSpot does not list its fields: read a workflow that uses it, with definition=true"]
         lines = []
-        for given in _rows(item, "inputFieldDefinitions"):
-            need = "required" if given.get("isRequired") else "optional"
-            label = given.get("label")
-            line = f"    {given.get('name')} ({given.get('type')}, {need})" + (f": {label}" if label else "")
-            options = [f"{o.get('value')} ({o.get('label')})" for o in _rows(given, "options")]
+        for entry in rows_of(item, "inputFieldDefinitions"):
+            need = "required" if entry.get("isRequired") else "optional"
+            label = entry.get("label")
+            line = f"    {entry.get('name')} ({entry.get('type')}, {need})" + (f": {label}" if label else "")
+            options = [f"{o.get('value')} ({o.get('label')})" for o in rows_of(entry, "options")]
             if options:
                 more = f", and {len(options) - 30} more" if len(options) > 30 else ""
                 line += f" | values: {', '.join(options[:30])}{more}"
-            elif given.get("fieldDefinitionType") == "EXTERNAL_ENUM":
+            elif entry.get("fieldDefinitionType") == "EXTERNAL_ENUM":
                 line += " | values come from HubSpot's editor"
             lines.append(line)
         return lines or ["    no input fields"]
@@ -511,22 +476,22 @@ class HubSpotWorkflows:
         flow_id = flow_id_of(workflow_id)
         bucket = str(period or "day").strip().upper()
         if not flow_id:
-            return _refuse(_NO_ID)
+            return refuse(_NO_ID)
         if bucket not in ("DAY", "WEEK", "MONTH"):
-            return _refuse("Error: period is day, week or month.")
+            return refuse("Error: period is day, week or month.")
         end = parse_time_bound(date_to, end=True) if date_to else datetime.now(UTC)
         start = parse_time_bound(date_from) if date_from else (end and end - timedelta(days=_PERFORMANCE_DAYS))
         if start is None or end is None or start > end:
-            return _refuse("Error: date_from and date_to are dates (2026-01-31), the first before the second.")
+            return refuse("Error: date_from and date_to are dates (2026-01-31), the first before the second.")
         params = {"start": str(epoch_ms(start)), "end": str(epoch_ms(end)), "bucketType": bucket}
         async with egress_client(timeout=60) as client:
             resp, err = await self._call(
                 client, "get", f"{_FLOWS}/performance/{flow_id}", f"read figures of workflow {flow_id}", params=params
             )
         if err:
-            return _refuse(self._explain(resp, err, flow_id))
+            return refuse(self._explain(resp, err, flow_id))
         periods: dict[str, list[str]] = {}
-        for row in _rows(_body(resp)):
+        for row in rows_of(body_of(resp)):
             series = str(row.get("series") or "").replace("_", " ").lower()
             periods.setdefault(str(row.get("bucket")), []).append(f"{series} {row.get('frequency')}")
         span = f"{start:%Y-%m-%d} to {end:%Y-%m-%d}"
@@ -539,23 +504,12 @@ class HubSpotWorkflows:
     async def _keep(self, flow: Flow) -> tuple[FileRef | None, str, str]:
         """Keep *flow* as it is as a file: the file, the line that names it, and an error."""
         name = f"hubspot-workflow-{flow.get('id')}-revision-{flow.get('revisionId')}.json"
-        data = json.dumps(flow, ensure_ascii=False, indent=2).encode()
-        stored = None
-        if self._persist is not None:
-            try:
-                stored = await self._persist(name, data, "application/json")
-            except Exception as exc:
-                logger.warning("HubSpot workflow definition not kept: %s", type(exc).__name__)
-                return None, "", "Error: the current definition could not be kept as a file, so nothing was written."
-        ref = stored or FileRef.from_bytes(data=data, filename=name, content_type="application/json")
-        kept = "" if stored else " (for this run only: this session stores no file)"
-        line = (
-            f"The definition before the change is kept as {name}, file_id {ref.file_id}{kept}. "
-            "create_hubspot_workflow with definition_file_id makes a workflow from it."
-        )
-        if hidden_values(flow):
-            line += " The file holds the credentials written in the workflow: do not share it."
-        return ref, line, ""
+        ref, line, err = await keep_definition(self._persist, flow, name)
+        if ref is not None:
+            line += " create_hubspot_workflow with definition_file_id makes a workflow from it."
+            if hidden_values(flow):
+                line += " The file holds the credentials written in the workflow: do not share it."
+        return ref, line, err
 
     async def _put(self, client: httpx.AsyncClient, before: Flow, changed: Flow) -> tuple[Flow, str]:
         """Write *changed* over the revision *before* was read at, and read it back."""
@@ -587,7 +541,7 @@ class HubSpotWorkflows:
     @staticmethod
     def _hint(resp: httpx.Response | None, flow: Flow) -> str:
         """What is known to cause a refusal HubSpot leaves without a field."""
-        if resp is None or resp.status_code != 400 or _rows(_body(resp), "errors"):
+        if resp is None or resp.status_code != 400 or rows_of(body_of(resp), "errors"):
             return ""
         found = connection_warnings(flow)
         if found:
@@ -602,13 +556,13 @@ class HubSpotWorkflows:
     ) -> tuple[Flow, ToolResult | None]:
         flow_id = flow_id_of(workflow)
         if not flow_id:
-            return {}, _refuse(_NO_ID)
+            return {}, refuse(_NO_ID)
         flow, err = await self._read(client, flow_id)
         if err:
-            return {}, _refuse(err)
+            return {}, refuse(err)
         expected = str(revision_id or "").strip()
         if expected and expected != str(flow.get("revisionId")):
-            return {}, _refuse(_moved(flow_id, expected, flow.get("revisionId")))
+            return {}, refuse(_moved(flow_id, expected, flow.get("revisionId")))
         return flow, None
 
     async def update_hubspot_workflow(
@@ -620,10 +574,10 @@ class HubSpotWorkflows:
             if refused:
                 return refused
             try:
-                changed = apply_operations(before, _given(operations, list, "operations"))
+                changed = apply_operations(before, given(operations, list, "operations"))
                 refuse_hidden(before, changed)
-            except WorkflowChangeError as exc:
-                return _refuse(f"Error: {_without_hidden(str(exc), before)}. Nothing was changed.")
+            except DefinitionChangeError as exc:
+                return refuse(f"Error: {_without_hidden(str(exc), before)}. Nothing was changed.")
             title = f"workflow {before['id']} '{changed.get('name') or ''}'"
             asked = changes_text(before, changed)
             if not asked:
@@ -635,10 +589,10 @@ class HubSpotWorkflows:
                 return ToolResult(tool_call_id="", content="\n".join(lines))
             ref, kept, err = await self._keep(before)
             if err or ref is None:
-                return _refuse(err)
+                return refuse(err)
             after, err = await self._put(client, before, changed)
         if err:
-            return _refuse_kept(err, kept, ref)
+            return refuse_kept(err, kept, ref)
         lines = [
             f"Updated {title}: revision {before.get('revisionId')} -> {after.get('revisionId')}.{live}",
             "What changed, read back from HubSpot:",
@@ -661,13 +615,13 @@ class HubSpotWorkflows:
                 return ToolResult(tool_call_id="", content=f"{title} is already {state}: nothing was written.")
             ref, kept, err = await self._keep(before)
             if err or ref is None:
-                return _refuse(err)
+                return refuse(err)
             after, err = await self._put(client, before, {**before, "isEnabled": bool(enabled)})
         if err:
-            return _refuse_kept(err, kept, ref)
+            return refuse_kept(err, kept, ref)
         if bool(after.get("isEnabled")) != bool(enabled):
             still = f"Error: HubSpot accepted the request, but {title} is still {'off' if enabled else 'on'}."
-            return _refuse_kept(still, kept, ref)
+            return refuse_kept(still, kept, ref)
         text = f"Switched {title} {state}, revision {before.get('revisionId')} -> {after.get('revisionId')}.\n{kept}"
         return ToolResult(tool_call_id="", content=text, files=[ref])
 
@@ -680,13 +634,13 @@ class HubSpotWorkflows:
             flow_id = str(before["id"])
             ref, kept, err = await self._keep(before)
             if err or ref is None:
-                return _refuse(err)
+                return refuse(err)
             resp, refusal = await self._call(client, "delete", f"{_FLOWS}/{flow_id}", f"delete workflow {flow_id}")
             if refusal:
                 unknown = resp is None or resp.status_code >= 500
                 end = "Whether it was deleted is unknown: read it again." if unknown else "It was not deleted."
                 why = self._explain(resp, refusal, flow_id, "workflows.delete")
-                return _refuse_kept(f"{why} {end}", kept, ref)
+                return refuse_kept(f"{why} {end}", kept, ref)
             resp, _ = await self._call(
                 client, "get", f"{_FLOWS}/{flow_id}", f"check workflow {flow_id}", expected_statuses={404}
             )
@@ -704,25 +658,17 @@ class HubSpotWorkflows:
         file_context: FileContext | None,
     ) -> Flow:
         """The definition a new workflow starts from."""
-        if sum(1 for given in (copy_from, definition, definition_file_id) if given) > 1:
-            raise WorkflowChangeError("pass only one of copy_from, definition and definition_file_id")
+        if sum(1 for base in (copy_from, definition, definition_file_id) if base) > 1:
+            raise DefinitionChangeError("pass only one of copy_from, definition and definition_file_id")
         if copy_from:
             flow_id = flow_id_of(copy_from)
             source, err = await self._read(client, flow_id) if flow_id else ({}, _NO_ID)
             if err:
-                raise WorkflowChangeError(err.removeprefix("Error: ").rstrip("."))
+                raise DefinitionChangeError(err.removeprefix("Error: ").rstrip("."))
             return source
         if definition_file_id:
-            piped = await read_pipe_file(
-                file_context, definition_file_id, max_bytes=_DEFINITION_MAX_BYTES, target="HubSpot workflows"
-            )
-            if isinstance(piped, str):
-                raise WorkflowChangeError(piped.removeprefix("Error: ").rstrip("."))
-            try:
-                definition = piped[0].decode()
-            except UnicodeDecodeError:
-                raise WorkflowChangeError("the file is not a workflow definition in JSON") from None
-        return _given(definition, dict, "definition") or {}
+            definition = await definition_from_file(file_context, definition_file_id, "workflow")
+        return given(definition, dict, "definition") or {}
 
     async def create_hubspot_workflow(
         self,
@@ -743,20 +689,20 @@ class HubSpotWorkflows:
                 base = await self._base(client, copy_from, definition, definition_file_id, file_context)
                 named = str(name or "").strip() or (f"Copy of {base.get('name')}" if copy_from else "")
                 if not named and not base.get("name"):
-                    raise WorkflowChangeError("pass name")
+                    raise DefinitionChangeError("pass name")
                 if type_id and base.get("objectTypeId") and type_id != str(base["objectTypeId"]):
-                    raise WorkflowChangeError(
+                    raise DefinitionChangeError(
                         f"the definition is for {object_name(base['objectTypeId'])}: it cannot become one for "
                         f"{object_name(type_id)}"
                     )
                 flow = new_flow(base, name=named, object_type_id=type_id, enabled=bool(enabled))
-                changes = _given(operations, list, "operations")
+                changes = given(operations, list, "operations")
                 if changes:
                     flow = apply_operations(flow, changes)
                 refuse_new([], flow_problems(flow))
                 refuse_hidden({}, flow)
-            except WorkflowChangeError as exc:
-                return _refuse(f"Error: {exc}. Nothing was created.")
+            except DefinitionChangeError as exc:
+                return refuse(f"Error: {exc}. Nothing was created.")
             state = "switched ON" if enabled else "switched off"
             if preview:
                 text = f"Preview, {state}. Nothing was created.\n{await self._described(client, flow)}"
@@ -769,8 +715,8 @@ class HubSpotWorkflows:
                     if unknown
                     else f" Nothing was created.{self._hint(resp, flow)}"
                 )
-                return _refuse(_without_hidden(self._explain(resp, err, scope="workflows.write"), flow) + end)
-            created = _body(resp)
+                return refuse(_without_hidden(self._explain(resp, err, scope="workflows.write"), flow) + end)
+            created = body_of(resp)
             stored, err = await self._read(client, str(created.get("id") or ""))
             text = f"Created workflow {created.get('id')}, {state}.\n"
             if err:
@@ -783,24 +729,24 @@ class HubSpotWorkflows:
         """Enrol a contact in a workflow, or remove it."""
         address = str(email or "").strip()
         if "@" not in address:
-            return _refuse("Error: pass email, the contact's email address.")
+            return refuse("Error: pass email, the contact's email address.")
         async with egress_client(timeout=60) as client:
             flow, refused = await self._start_edit(client, workflow_id, "")
             if refused:
                 return refused
             flow_id = str(flow["id"])
             if str(flow.get("objectTypeId")) != CONTACT_OBJECT_TYPE:
-                return _refuse(
+                return refuse(
                     f"Error: workflow {flow_id} is on {object_name(flow.get('objectTypeId'))}, and HubSpot's API "
                     "enrols contacts only. Such a record is enrolled in HubSpot, by hand or by meeting the trigger."
                 )
             body = {"inputs": [{"type": "FLOW_ID", "flowId": flow_id}]}
             resp, err = await self._call(client, "post", _ID_MAPPINGS, f"read the legacy id of {flow_id}", json=body)
             if err:
-                return _refuse(self._explain(resp, err, flow_id))
-            legacy = next((r.get("workflowId") for r in _rows(_body(resp)) if r.get("workflowId")), None)
+                return refuse(self._explain(resp, err, flow_id))
+            legacy = next((r.get("workflowId") for r in rows_of(body_of(resp)) if r.get("workflowId")), None)
             if legacy is None:
-                return _refuse(
+                return refuse(
                     f"Error: workflow {flow_id} has no legacy id, and HubSpot enrols contacts through that id only. "
                     "Enrol the contact in HubSpot, by hand or by meeting the trigger."
                 )
@@ -808,7 +754,7 @@ class HubSpotWorkflows:
             what = f"{'enrol' if enrolled else 'remove'} the contact {'in' if enrolled else 'from'} workflow {flow_id}"
             resp, err = await self._call(client, "post" if enrolled else "delete", path, what)
         if err:
-            return _refuse(self._explain(resp, err, scope="workflows.trigger"))
+            return refuse(self._explain(resp, err, scope="workflows.trigger"))
         done = "enrolled in" if enrolled else "removed from"
         off = " The workflow is off, so nothing runs until it is on." if enrolled and not flow.get("isEnabled") else ""
         text = f"HubSpot accepted the request: {address} {done} workflow {flow_id} '{flow.get('name') or ''}'.{off}"
@@ -901,31 +847,11 @@ _OPERATIONS: dict[str, Any] = {
 }
 
 
-def _tool(
-    source: str,
-    name: str,
-    effects: Any,
-    description: str,
-    properties: Mapping[str, Any],
-    required: Sequence[str] = (),
-    **options: Any,
-) -> ToolDefinition:
-    return ToolDefinition(
-        name=name,
-        effects=effects,
-        description=description,
-        input_schema={"type": "object", "properties": dict(properties), "required": list(required)},
-        source=source,
-        priority=1,
-        **options,
-    )
-
-
 def workflow_definitions(source: str) -> list[ToolDefinition]:
     """The workflow tools' definitions (``hubspot.build_tools`` adds their scopes)."""
     preview = {"type": "boolean", "description": "Show the result, write nothing", "default": False}
     return [
-        _tool(
+        tool(
             source,
             "list_hubspot_workflows",
             Effects.READ,
@@ -944,7 +870,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             },
             answers_data=True,
         ),
-        _tool(
+        tool(
             source,
             "get_hubspot_workflow",
             Effects.READ,
@@ -960,7 +886,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             ["workflow_ids"],
             workspace_ingest=True,
         ),
-        _tool(
+        tool(
             source,
             "list_hubspot_workflow_action_types",
             Effects.READ,
@@ -972,7 +898,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
                 "limit": {"type": "integer", "default": 50},
             },
         ),
-        _tool(
+        tool(
             source,
             "get_hubspot_workflow_performance",
             Effects.READ,
@@ -985,7 +911,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             },
             ["workflow_id"],
         ),
-        _tool(
+        tool(
             source,
             "create_hubspot_workflow",
             Effects.ADDS,
@@ -1006,7 +932,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             },
             workspace_files=("definition_file_id",),
         ),
-        _tool(
+        tool(
             source,
             "update_hubspot_workflow",
             Effects.CHANGES,
@@ -1016,7 +942,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             {"workflow_id": _ID, "operations": _OPERATIONS, "revision_id": _REVISION, "preview": preview},
             ["workflow_id", "operations"],
         ),
-        _tool(
+        tool(
             source,
             "set_hubspot_workflow_status",
             Effects.CHANGES,
@@ -1024,7 +950,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             {"workflow_id": _ID, "enabled": {"type": "boolean"}, "revision_id": _REVISION},
             ["workflow_id", "enabled"],
         ),
-        _tool(
+        tool(
             source,
             "delete_hubspot_workflow",
             Effects.DELETES,
@@ -1032,7 +958,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             {"workflow_id": _ID, "revision_id": _REVISION},
             ["workflow_id"],
         ),
-        _tool(
+        tool(
             source,
             "set_hubspot_workflow_enrollment",
             Effects.CHANGES,

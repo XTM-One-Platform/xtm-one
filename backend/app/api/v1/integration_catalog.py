@@ -2525,7 +2525,15 @@ PROVIDER_CATALOG = {
                 },
                 {
                     "scope": "content",
-                    "description": "Read marketing emails and campaigns",
+                    "description": "Read, copy and change marketing emails and campaigns. An app with HubSpot's finer scopes takes marketing.email.read and marketing.email.write instead",
+                },
+                {
+                    "scope": "marketing-email",
+                    "description": "Publish marketing emails, with Marketing Hub Enterprise",
+                },
+                {
+                    "scope": "transactional-email",
+                    "description": "Publish marketing emails, with the transactional email add-on (instead of marketing-email)",
                 },
                 {"scope": "tickets", "description": "Read and manage support tickets"},
                 {
@@ -2570,7 +2578,7 @@ PROVIDER_CATALOG = {
                 },
                 {
                     "scope": "forms",
-                    "description": "List forms and read their submissions (values, page, time)",
+                    "description": "Read, create, change and delete forms, and read their submissions (values, page, time). HubSpot's API changes the forms of its legacy editor only",
                 },
                 {
                     "scope": "automation.sequences.read",
