@@ -389,7 +389,6 @@
   --color-accent: var(--color-filigran-ia-primary);
   --color-filigran-brand-primary: var(--color-filigran-ia-primary);
   --color-filigran-brand-secondary: var(--color-filigran-ia-secondary);
-  --color-filigran-brand-tertiary: var(--color-filigran-ia-tertiary);
 }
 
 /* XTM One mode: info notices follow the product primary.
@@ -459,7 +458,6 @@
 :where([data-theme="xtm-one"]) [data-mode="dark"].dark {
   --color-filigran-brand-primary: var(--color-accent);
   --color-filigran-brand-secondary: var(--color-filigran-ia-secondary);
-  --color-filigran-brand-tertiary: var(--color-filigran-ia-tertiary);
 }
 
 /* The flow canvas. React Flow puts its `colorMode` on the container as
@@ -471,14 +469,15 @@
 :where([data-theme="xtm-one"]) .react-flow:is(.dark, .light) {
   --color-filigran-brand-primary: var(--color-accent);
   --color-filigran-brand-secondary: var(--color-filigran-ia-secondary);
-  --color-filigran-brand-tertiary: var(--color-filigran-ia-tertiary);
 }
 
-/* AA on the primary button's hover surface, in the dark theme, for both product
- * modes. Not a preference — a fix for a measured failure (F18).
+/* AA on the hover step, `--color-filigran-brand-tertiary`: the surface of a
+ * hovered primary button and the text of a hovered link. Not a preference — a
+ * fix for a measured failure (F18). Dark is corrected in both product modes,
+ * light in XTM One mode only.
  *
- * The label is `--text-negative-primary`, which is dark text in this theme, and
- * the library's hover step darkens the surface under it:
+ * In dark, the button's label is `--text-negative-primary`, dark text, and the
+ * library's hover step darkens the surface under it:
  *
  *   Copilot   blue-400 #42caff (rest, 9.3:1) → blue-700 #0079a8 (hover, 3.6:1) ✗
  *   XTM One   purple-300 (rest, 5.6:1)       → purple-500 (hover, 2.4:1)      ✗
@@ -486,10 +485,15 @@
  * Each override is the nearest primitive on the same scale that clears 4.5:1,
  * which is why the two go opposite ways: blue can still darken and pass
  * (blue-600, 5.8:1), purple cannot at any darker step (purple-400 is 3.5:1), so
- * it lightens instead (purple-200, 8.6:1). The light theme needs neither — its
- * label is light text and the darkening step reads at 11.4:1.
+ * it lightens instead (purple-200, 8.6:1).
  *
- * Both are host overrides of a Figma-generated decision, which is normally the
+ * In light, the library's own step (darkblue-900) is dark and Copilot mode keeps
+ * it. XTM One mode cannot take `--color-filigran-ia-tertiary` in its place: that
+ * is purple-100, 1.4:1 as a link on white and 1.2:1 under the button's near-white
+ * label. purple-700 reads at 12.8:1 and 11.4:1.
+ * tests_unit/brand-hover-contrast.test.ts holds every pair.
+ *
+ * These are host overrides of a Figma-generated decision, which is normally the
  * thing to avoid. They are here because the failure ships in a real deployment
  * mode, and they should be DELETED the moment the library fixes F18 rather than
  * left to drift out of step with its palette. */
@@ -497,9 +501,18 @@
   --color-filigran-brand-tertiary: var(--blue-600);
 }
 
-/* XTM One mode: the purple scale, lightened rather than darkened (see above). */
+/* XTM One mode: the purple scale, lightened in dark and darkened in light (see
+ * above). The deck stage and the flow canvas carry a `dark` or `light` class of
+ * their own, which re-declares the library's step on them: each takes the step
+ * of the mode it draws in. */
+:where([data-theme="xtm-one"]) [data-mode="dark"].dark,
+:where([data-theme="xtm-one"]) .react-flow.dark,
 .dark[data-theme="xtm-one"] {
   --color-filigran-brand-tertiary: var(--purple-200);
+}
+:where([data-theme="xtm-one"]) .react-flow.light,
+.light[data-theme="xtm-one"] {
+  --color-filigran-brand-tertiary: var(--purple-700);
 }
 
 @layer base {
