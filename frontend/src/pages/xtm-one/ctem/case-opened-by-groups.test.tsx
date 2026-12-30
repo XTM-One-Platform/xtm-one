@@ -74,7 +74,7 @@ describe("CaseOpenedBy compact", () => {
     renderWithProviders(<MemoryRouter><CaseOpenedBy caseId="c1" /></MemoryRouter>);
     const group = screen.getByTestId("ctem-case-opened-by-group");
     expect(within(group).getByTestId("ctem-case-opened-by-group-count")).toHaveTextContent("30 signals");
-    expect(within(group).getAllByText(/In scope: criticality High \(threshold High\), confidence Low/)).toHaveLength(1);
+    expect(within(group).getAllByText(/In scope: criticality High \(criticality\) \(threshold High \(criticality\)\), confidence Low/)).toHaveLength(1);
     expect(within(group).getByTestId("ctem-case-opened-by-subjects-more")).toHaveTextContent("+26 more");
     expect(screen.queryByTestId("ctem-case-opened-by-table")).toBeNull();
     // The two signals of the other path keep the per-signal detail.

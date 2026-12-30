@@ -17,6 +17,7 @@ import { useFormatter } from "@/i18n";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import {
+  criticalityLevelLabel,
   decisionSentence,
   findingClassLabel,
   levelLabel,
@@ -26,6 +27,7 @@ import {
   signalStateLabel,
 } from "./DecisionReason";
 import { ExactSentence } from "./ExactSentence";
+import { criticalityComparison } from "./criticality-rule-text";
 import { thresholdSource, thresholdWithSource } from "./decision-primary-assets";
 import { parkedAfterGate } from "./loop-stages";
 
@@ -35,9 +37,11 @@ type PolicyCheck = NonNullable<CtemDecisionRecord["policy_checks"]>[number] & Re
 /** #2631: a score the gate read nowhere; "not scored" is the note of a record written before it. */
 const NO_SCORE_NOTES = new Set(["no score read", "not scored"]);
 
-/** A check's level in words: a vulnerability severity with the severity keys (#4125 UX r1 B1), else a level. */
+/** A check's level in words: a vulnerability severity or a criticality with its own keys (#4125 UX r1 B1), else a level. */
 function checkLevel(check: PolicyCheck, value: unknown, t_i18n: Translate): string {
-  return String(SEVERITY_RULES.has(String(check.rule)) ? severityLevelLabel(value, t_i18n) : levelLabel(value, t_i18n));
+  const rule = String(check.rule);
+  if (SEVERITY_RULES.has(rule)) return String(severityLevelLabel(value, t_i18n));
+  return String(rule.includes("criticality") ? criticalityLevelLabel(value, t_i18n) : levelLabel(value, t_i18n));
 }
 
 /** A check's value in words: a level translated, a yes/no, a number as it is, an unscored score said so. */
@@ -55,6 +59,9 @@ function checkValue(check: PolicyCheck, t_i18n: Translate): string {
 
 /** "7.8 ≥ 7" or "5.3 < 7": the value against the threshold, when the check has both. */
 function checkComparison(check: PolicyCheck, t_i18n: Translate): string {
+  // #7389: both levels, each against its own minimum.
+  const criticality = check.rule === "criticality" ? criticalityComparison(check, t_i18n) : null;
+  if (criticality) return criticality;
   const value = checkValue(check, t_i18n);
   // #4125: a dependency scope is not a level: "Development", never "Development < Runtime".
   if (check.rule === "dev_dependency") return value;
@@ -84,7 +91,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
   const { t_i18n, intl } = useFormatter();
   const checks = (decision?.policy_checks ?? []) as PolicyCheck[];
   const scope = decision?.scope ?? null;
-  const threshold = thresholdWithSource(scope?.threshold ? String(levelLabel(scope.threshold, t_i18n)) : "", thresholdSource(decision), t_i18n);
+  const threshold = thresholdWithSource(scope?.threshold ? String(criticalityLevelLabel(scope.threshold, t_i18n)) : "", thresholdSource(decision), t_i18n);
   // #6328 UX round 2 B1: a signal parked at the case step after the gate passed reads the true gate result,
   // "In scope" with the passed icon; any other state reads the same label as its chip, never the raw state map.
   const parked = parkedAfterGate(state, decision);
@@ -117,8 +124,9 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
               )}
               aria-hidden
             />
-            <span className="min-w-0 flex-1 truncate content-compact font-medium">{policyRuleLabel(check.rule, t_i18n)}</span>
-            <span className="shrink-0 content-compact tabular-nums" data-testid="ctem-policy-funnel-value">
+            {/* Neither text is ever cut: the name keeps its width up to half of the row, the value wraps in the rest. */}
+            <span className="max-w-1/2 shrink-0 content-compact font-medium">{policyRuleLabel(check.rule, t_i18n)}</span>
+            <span className="min-w-0 flex-1 text-right content-compact tabular-nums" data-testid="ctem-policy-funnel-value">
               {checkComparison(check, t_i18n)}
             </span>
             <span

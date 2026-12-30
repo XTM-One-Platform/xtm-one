@@ -100,13 +100,13 @@ def test_another_threat_with_presence_reach_and_a_scenario_goes_to_validation() 
     assert decision.outcome == "to_validate"
     assert decision.record["reason_code"] == "version_not_verified"
     assert decision.record["reason_params"]["kind"] == "name_only_threat_reach"
-    assert not any(c.get("rule") == "min_primary_asset_criticality" for c in decision.record["policy_checks"])
+    assert not any(c.get("primary_asset") for c in decision.record["policy_checks"])
 
 
 def test_a_version_verified_hop_still_passes_the_primary_asset_check() -> None:
     decision = _decide(f"listener:{THREAT}", versioned=True)
     assert "name_only_hops" not in decision.record["scope"]
-    check = next(c for c in decision.record["policy_checks"] if c.get("rule") == "min_primary_asset_criticality")
+    check = next(c for c in decision.record["policy_checks"] if c.get("rule") == "criticality")
     assert check["value"] == "high"
     assert check["passed"] is True
-    assert decision.record.get("reason_code") != "primary_asset_below_policy"
+    assert decision.record.get("reason_code") != "below_scope_threshold"

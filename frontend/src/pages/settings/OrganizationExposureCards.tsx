@@ -98,7 +98,9 @@ export const RECOMMENDED_POLICY: PrioritizationPolicy = {
   epss_min: 0.1,
   kev_always_in: true,
   internet_exposure_required: false,
+  scope_min_criticality: "high",
   min_primary_asset_criticality: "",
+  criticality_combination: "either",
   vulnerability_severity_min: "high",
   dev_dependency: "watchlist",
   exclusions: [],
@@ -132,7 +134,9 @@ const EMPTY_POLICY: PrioritizationPolicy = {
   epss_min: null,
   kev_always_in: true,
   internet_exposure_required: false,
+  scope_min_criticality: "high",
   min_primary_asset_criticality: "",
+  criticality_combination: "either",
   exclusions: [],
 };
 
@@ -140,6 +144,25 @@ const ANY_CRITICALITY = "any";
 /** The "any" choice of the policy's criticality. @i18n-keys */
 const ANY_CRITICALITY_LABEL = { any: "Any criticality" } as const;
 const POLICY_CRITICALITY_LABELS: Record<string, string> = { ...ANY_CRITICALITY_LABEL, ...CRITICALITY_LABELS };
+
+/** The backend defaults of prioritization_policy.scope_min_criticality and criticality_combination (#7389). */
+const DEFAULT_ASSET_MINIMUM = "high";
+const DEFAULT_COMBINATION = "either";
+/** How the asset's own criticality and the one of its primary assets combine. @i18n-keys */
+const COMBINATION_LABEL = {
+  either: "Either one is enough",
+  asset_first: "The asset's own level first",
+  both: "Both are required",
+} as const;
+const COMBINATION_LABELS: Record<string, string> = COMBINATION_LABEL;
+/** What each combination does, with its minimums. @i18n-keys */
+const COMBINATION_RULE = {
+  either: "The criticality passes when the asset is at {asset} or above, or when it supports a primary asset at {primary} or above.",
+  asset_first: "The asset's own criticality decides: it passes at {asset} or above. Only when it is unknown, a primary asset at {primary} or above passes.",
+  both: "The criticality passes when the asset is at {asset} or above and supports a primary asset at {primary} or above.",
+  both_any: "The criticality passes when the asset is at {asset} or above. With no minimum for them, primary assets are not checked.",
+  no_primary: "No primary asset is configured: the criticality passes when the asset is at {asset} or above, and the primary asset minimum is not applied.",
+} as const;
 
 /** A problem of one exposure row or field the page shows inline, and that blocks Save (UX B3). */
 export interface ExposureIssue {
@@ -473,6 +496,17 @@ export function OrganizationExposureCards({
       readCell(label(INTERNET_FACING_LABELS, value.internet_facing))
     );
   const types = typeOptions(t_i18n);
+  const assetMinimum = policy.scope_min_criticality ?? DEFAULT_ASSET_MINIMUM;
+  const combination = policy.criticality_combination ?? DEFAULT_COMBINATION;
+  // #7389: the rule the three criticality settings make, in one sentence.
+  const criticalityRule = t_i18n(
+    !current.primary_assets.some((row) => row.name.trim())
+      ? COMBINATION_RULE.no_primary
+      : combination === "both" && !policy.min_primary_asset_criticality
+        ? COMBINATION_RULE.both_any
+        : COMBINATION_RULE[combination],
+    { asset: label(CRITICALITY_LABELS, assetMinimum), primary: label(CRITICALITY_LABELS, policy.min_primary_asset_criticality || assetMinimum) },
+  );
   const patchPolicy = (patch: Partial<PrioritizationPolicy>) => update({ prioritization_policy: { ...policy, ...patch } });
   const patchKnowledge = (index: number, patch: Partial<KnowledgeLink>) =>
     update({ enterprise_knowledge: knowledge.map((row, i) => (i === index ? { ...row, ...patch } : row)) });
@@ -933,16 +967,6 @@ export function OrganizationExposureCards({
                 1,
               )}
               <SettingsField
-                id={`${fieldId}-min_primary_asset_criticality`}
-                label={t_i18n("Minimum primary asset criticality")}
-                helper={t_i18n("Keep only findings on assets linked to a primary asset at this level or above.")}
-                info={t_i18n("The criticality of the primary asset a finding's asset is linked to: low, medium, high or critical. Example: High keeps a finding on a critical primary asset and drops one on a medium one. Read by the CTEM scope gate. Any: no criticality threshold.")}
-              >
-                {select(POLICY_CRITICALITY_LABELS, policy.min_primary_asset_criticality || ANY_CRITICALITY, "Minimum primary asset criticality", (v) =>
-                  patchPolicy({ min_primary_asset_criticality: v === ANY_CRITICALITY ? "" : v }),
-                )}
-              </SettingsField>
-              <SettingsField
                 id={`${fieldId}-vulnerability_severity_min`}
                 label={t_i18n("Vulnerability severity minimum")}
                 helper={t_i18n("A code flaw or a new vulnerability below it goes to the watchlist. Recommended: High.")}
@@ -964,6 +988,43 @@ export function OrganizationExposureCards({
               </SettingsField>
               {relevanceField}
             </SettingsFieldGrid>
+            <div className="space-y-2" data-testid="settings.organization.policy-criticality">
+              <SettingsFieldGrid>
+                <SettingsField
+                  id={`${fieldId}-scope_min_criticality`}
+                  label={t_i18n("Minimum asset criticality")}
+                  helper={t_i18n("The level an asset must reach on its own. Recommended: High.")}
+                  info={t_i18n("The criticality typed or declared on the asset, else the one its asset groups give: low, medium, high or critical. Example: High lets in a finding on a high or critical asset. A level derived from its primary assets counts on their side. Read by the CTEM scope gate and the policy stage of the funnel.")}
+                >
+                  {select(CRITICALITY_LABELS, assetMinimum, "Minimum asset criticality", (v) => patchPolicy({ scope_min_criticality: v }))}
+                </SettingsField>
+                <SettingsField
+                  id={`${fieldId}-min_primary_asset_criticality`}
+                  label={t_i18n("Minimum primary asset criticality")}
+                  helper={t_i18n("The level a primary asset must reach for the assets that support it.")}
+                  info={t_i18n("The criticality of the primary assets a finding's asset supports: low, medium, high or critical. Example: Medium lets in a finding on an asset that supports a medium primary asset. Any criticality: no minimum of its own, a primary asset is held to the asset minimum. Read by the CTEM scope gate and the policy stage of the funnel.")}
+                >
+                  {select(POLICY_CRITICALITY_LABELS, policy.min_primary_asset_criticality || ANY_CRITICALITY, "Minimum primary asset criticality", (v) =>
+                    patchPolicy({ min_primary_asset_criticality: v === ANY_CRITICALITY ? "" : v }),
+                  )}
+                </SettingsField>
+                <div className="md:col-span-2">
+                  <SettingsField
+                    id={`${fieldId}-criticality_combination`}
+                    label={t_i18n("How the two combine")}
+                    helper={t_i18n("What counts when the asset and its primary asset differ.")}
+                    info={t_i18n("Either one is enough: the asset or its primary asset reaches its minimum. The asset's own level first: it decides alone, and the primary asset decides only when it is unknown. Both are required: the same asset meets the two minimums. Example: a critical asset on a low primary asset passes with the first two, not with the third.")}
+                  >
+                    {select(COMBINATION_LABELS, combination, "How the two combine", (v) =>
+                      patchPolicy({ criticality_combination: v as PrioritizationPolicy["criticality_combination"] }),
+                    )}
+                  </SettingsField>
+                </div>
+              </SettingsFieldGrid>
+              <p className="content-compact text-default-secondary" aria-live="polite" data-testid="settings.organization.policy-criticality-rule">
+                {criticalityRule}
+              </p>
+            </div>
             <SettingsSwitchField
               id={`${fieldId}-kev_always_in`}
               label={t_i18n("Known exploited vulnerabilities always in")}
@@ -994,13 +1055,16 @@ export function OrganizationExposureCards({
             <SettingsReadField label={t_i18n("CVSS minimum")} value={policy.cvss_min === null ? "" : String(policy.cvss_min)} mono />
             <SettingsReadField label={t_i18n("EPSS minimum")} value={policy.epss_min === null ? "" : String(policy.epss_min)} mono />
             <SettingsReadField
-              label={t_i18n("Minimum primary asset criticality")}
-              value={policy.min_primary_asset_criticality ? label(CRITICALITY_LABELS, policy.min_primary_asset_criticality) : ""}
-            />
-            <SettingsReadField
               label={t_i18n("Vulnerability severity minimum")}
               value={label(SEVERITY_MIN_LABELS, (policy.vulnerability_severity_min ?? DEFAULT_VULNERABILITY_SEVERITY_MIN) || ANY_SEVERITY)}
             />
+            <SettingsReadField label={t_i18n("Minimum asset criticality")} value={label(CRITICALITY_LABELS, assetMinimum)} />
+            <SettingsReadField
+              label={t_i18n("Minimum primary asset criticality")}
+              value={label(POLICY_CRITICALITY_LABELS, policy.min_primary_asset_criticality || ANY_CRITICALITY)}
+            />
+            <SettingsReadField label={t_i18n("How the two combine")} value={label(COMBINATION_LABELS, combination)} />
+            <SettingsReadField wide label={t_i18n("Resulting criticality rule")} value={criticalityRule} data-testid="settings.organization.policy-criticality-rule" />
             <SettingsReadField label={t_i18n("Development dependencies")} value={label(DEV_DEPENDENCY_LABELS, policy.dev_dependency ?? DEFAULT_DEV_DEPENDENCY)} />
             <SettingsReadField label={t_i18n("Known exploited vulnerabilities always in")} value={policy.kev_always_in ? t_i18n("Yes") : t_i18n("No")} />
             <SettingsReadField label={t_i18n("Hold signals with no score")} value={(policy.missing_score ?? "hold") === "hold" ? t_i18n("Yes") : t_i18n("No")} />

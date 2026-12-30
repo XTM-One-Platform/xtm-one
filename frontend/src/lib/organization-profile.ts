@@ -436,7 +436,12 @@ export interface PrioritizationPolicy {
   /** #2631: a set minimum with no score read anywhere: "hold" (backend default) keeps the signal on the watchlist, "pass" lets it through. */
   missing_score?: "hold" | "pass";
   internet_exposure_required: boolean;
+  /** #7389: the criticality an asset must reach on its own. Backend default "high". */
+  scope_min_criticality?: string;
+  /** The one a primary asset must reach; "" sets none of its own: it is held to the asset minimum. */
   min_primary_asset_criticality: string;
+  /** #7389: how the two combine. Backend default "either". */
+  criticality_combination?: "either" | "asset_first" | "both";
   exclusions: { kind: string; value: string; reason: string }[];
   /** CTEM-08: the live PIR score (0 to 100) a flagged vulnerability must reach before a fleet run starts. Backend default 70. */
   pir_min_score_vulnerability?: number;

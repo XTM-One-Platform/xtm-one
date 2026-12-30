@@ -34,6 +34,8 @@ const FUNNEL_RULE_LABEL = {
   asset_group_exclusions: "Asset group exclusions",
   tag_exclusions: "Tag exclusions",
   accepted_risks: "Accepted risks",
+  criticality: "Criticality",
+  // The two rules #7389 folded into `criticality`: a snapshot taken before still names them.
   min_primary_asset_criticality: "Primary asset minimum criticality",
   scope_min_criticality: "Scope minimum criticality",
   internet_exposure_required: "Internet exposure required",

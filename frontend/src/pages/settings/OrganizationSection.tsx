@@ -51,7 +51,9 @@ import { EXPOSURE_SECTIONS, type ExposureCard, type ExposureIssue, OrganizationE
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { exactCount, formatCount } from "@/lib/number-format";
+import { recheckNote } from "@/lib/signals-recheck-note";
 import {
+  type OrganizationContextResponse,
   type OrganizationProfile,
   useOrganizationContext,
   useOrganizationPirs,
@@ -397,6 +399,13 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     ({ ...base, [edit.card]: edit.form[edit.card] });
   const exposureDirty = (edit: { card: ExposureCard; form: ProfileForm }) =>
     saved !== null && JSON.stringify(exposureSaved(edit, saved)) !== JSON.stringify(saved);
+  /** What the toast says of the held signals a policy save decides again (#7389). */
+  const recheckOf = (answer: OrganizationContextResponse) => {
+    if (!answer.criticality_recheck) return {};
+    const note = (figure: (count: number) => string) => recheckNote(answer.criticality_recheck?.signals_to_check, t_i18n, figure, "policy");
+    const [shown, exact] = [note(nf.count), note(nf.exactCount)];
+    return { description: shown || undefined, descriptionTip: exact === shown ? undefined : exact };
+  };
   const saveExposure = () => {
     if (!data || !exposureEdit) return;
     const next = exposureSaved(exposureEdit, toForm(data.profile));
@@ -411,9 +420,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     if ("invalid" in parsed) return;
     const field = exposureEdit.card;
     const options = {
-      onSuccess: () => {
+      onSuccess: (answer: OrganizationContextResponse) => {
         stopExposureEdit();
-        toast({ title: t_i18n("Organization profile saved"), variant: "success" });
+        toast({ title: t_i18n("Organization profile saved"), ...recheckOf(answer), variant: "success" });
       },
       onError: (err: Error) => {
         const issue = exposureIssueFromRefusal(next, err.message);
@@ -591,9 +600,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     }
     const renamed = renamedRows(listRows("primary_assets"));
     save.mutate({ profile: parsed.profile as OrganizationProfile, source: "form", revision: formRevision.current, renamed_primary_assets: renamed }, {
-      onSuccess: () => {
+      onSuccess: (answer) => {
         stopEditing();
-        toast({ title: t_i18n("Organization profile saved"), variant: "success" });
+        toast({ title: t_i18n("Organization profile saved"), ...recheckOf(answer), variant: "success" });
       },
       onError: (err) => {
         // A refusal naming an exposure row or field is drawn on it, in the catalog's words; any other stays a toast.

@@ -120,7 +120,7 @@ describe("credential-leak and third-party signals", () => {
     const facts = await renderTrace(supplier);
     expect(within(facts).getByText("Report: Acme Hosting breach")).toBeTruthy();
     expect(within(facts).getByText("Provider")).toBeTruthy();
-    expect(within(facts).getByText("Critical")).toBeTruthy();
+    expect(within(facts).getByText("Critical (criticality)")).toBeTruthy();
     expect(within(facts).queryByTestId("ctem-signal-evidence")?.textContent ?? "").not.toContain("relationship");
     expect(screen.getByTestId("ctem-decision-next-step")).toHaveTextContent("Becomes a case once a primary asset depends on this organization");
   });

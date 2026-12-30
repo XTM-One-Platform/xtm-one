@@ -27,9 +27,9 @@ import json
 import re
 import uuid
 import weakref
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import ColumnElement, func, select
@@ -610,6 +610,19 @@ class AssetEntry(BaseModel):
         return self
 
 
+class GroupCandidate(Protocol):
+    """What says which asset groups an asset belongs to: a profile row, or what the inventory index keeps of one."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def group(self) -> str: ...
+    @property
+    def category(self) -> str: ...
+    @property
+    def tags(self) -> Sequence[str]: ...
+
+
 class GroupMembershipRule(BaseModel):
     """Which assets join an asset group without naming it in their ``group`` (#1773).
 
@@ -633,7 +646,7 @@ class GroupMembershipRule(BaseModel):
     def empty(self) -> bool:
         return not (self.tags or self.categories or self.name_contains)
 
-    def matches(self, asset: AssetEntry) -> bool:
+    def matches(self, asset: GroupCandidate) -> bool:
         """Whether *asset* joins the group by this rule."""
         if self.empty():
             return False
@@ -683,7 +696,7 @@ class AssetGroupEntry(BaseModel):
 _CRITICALITY_RANK: tuple[str, ...] = ("unknown", "low", "medium", "high", "very_high")
 
 
-def groups_of(profile: Any, asset: AssetEntry) -> list[AssetGroupEntry]:
+def groups_of(profile: Any, asset: GroupCandidate) -> list[AssetGroupEntry]:
     """The asset groups *asset* belongs to: the one its ``group`` names, and every group whose rule it matches (#1773)."""
     named = asset.group.strip().lower()
     return [
@@ -693,14 +706,23 @@ def groups_of(profile: Any, asset: AssetEntry) -> list[AssetGroupEntry]:
     ]
 
 
-def effective_criticality(profile: Any, asset: AssetEntry) -> str:
-    """*asset*'s criticality, else the highest its groups give their members (#1773); ``unknown`` when none does.
+def higher_criticality(*levels: str) -> str:
+    """The highest of *levels* on the asset scale; a value off the scale reads ``unknown``."""
+    return max((v if v in _CRITICALITY_RANK else "unknown" for v in levels), key=_CRITICALITY_RANK.index)
 
-    A derived criticality (#7321) never lowers what the asset has without it: the higher of the two counts.
+
+def own_criticality(stated: str, groups: Iterable[AssetGroupEntry]) -> str:
+    """The own level of an asset (#7389): the one it states, else the highest its *groups* give their members (#1773).
+
+    Never a level derived from its primary assets (#7321): that one counts with them.
     """
-    stated = stated_criticality(asset)
-    given = [g.criticality for g in groups_of(profile, asset)] if stated == "unknown" else []
-    return max((stated, asset.criticality, *given), key=_CRITICALITY_RANK.index)
+    return higher_criticality(stated, *([g.criticality for g in groups] if stated == "unknown" else []))
+
+
+def effective_criticality(profile: Any, asset: AssetEntry) -> str:
+    """*asset*'s own level (:func:`own_criticality`), or the one derived from its primary assets when higher (#7321)."""
+    own = own_criticality(stated_criticality(asset), groups_of(profile, asset))
+    return higher_criticality(own, asset.criticality)
 
 
 def legacy_group_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -757,11 +779,15 @@ class PrioritizationPolicy(BaseModel):
     #: Keep only findings on an asset whose ``internet_facing`` is ``yes``: an opt-in that also drops the
     #: findings on user endpoints, which the Exposed layer always keeps (``asset_reachability``).
     internet_exposure_required: bool = False
-    #: Keep only findings on assets linked to a primary asset of at least this criticality (empty: any).
+    #: The criticality a primary asset must reach to put the assets that support it in scope (empty: no minimum of
+    #: its own, it is held to ``scope_min_criticality``). Not applied while the organization has no primary asset.
     min_primary_asset_criticality: Literal["", "low", "medium", "high", "critical"] = ""
+    #: #7389: how the asset's own criticality and the one of its primary assets combine
+    #: (``ctem/scoping/criticality_rule.py``): one of them is enough, the asset's own decides first, or both.
+    criticality_combination: Literal["either", "asset_first", "both"] = "either"
     exclusions: list[PolicyExclusion] = Field(default_factory=list, max_length=200)
-    #: CTEM scope gate (#847): a confirmed signal opens a case when its subject's criticality (assets,
-    #: primary assets, risk scenarios) is at least this; below, it goes to the watchlist.
+    #: CTEM scope gate (#847): the criticality an asset must reach on its own to put its signals in scope. An owned
+    #: domain and a risk scenario are held to it too; below, a signal goes to the watchlist.
     scope_min_criticality: Literal["low", "medium", "high", "critical"] = "high"
     #: CTEM scope gate (#847): a case also needs an OpenCRQ risk scenario holding the subject.
     require_risk_scenario: bool = False
@@ -826,9 +852,20 @@ RECOMMENDED_POLICY: dict[str, Any] = {
     "kev_always_in": True,
     "internet_exposure_required": False,
     "min_primary_asset_criticality": "",
+    "criticality_combination": "either",
     "vulnerability_severity_min": "high",
     "dev_dependency": "watchlist",
 }
+
+
+def criticality_settings(policy: Mapping[str, Any] | None) -> tuple[str, str, str]:
+    """The three criticality settings of a stored *policy* (#7389), a field it does not hold at its default."""
+    names = ("scope_min_criticality", "min_primary_asset_criticality", "criticality_combination")
+    held = dict(policy or {})
+    asset, primary, combination = (
+        str(held.get(name, PrioritizationPolicy.model_fields[name].default) or "") for name in names
+    )
+    return asset, primary, combination
 
 
 def policy_is_set(policy: PrioritizationPolicy) -> bool:
@@ -1666,6 +1703,7 @@ POLICY_SETTABLE_PATHS: tuple[str, ...] = (
     "prioritization_policy.missing_score",
     "prioritization_policy.internet_exposure_required",
     "prioritization_policy.min_primary_asset_criticality",
+    "prioritization_policy.criticality_combination",
     "prioritization_policy.require_risk_scenario",
     "prioritization_policy.sla_hours",
     "prioritization_policy.pir_min_score_vulnerability",

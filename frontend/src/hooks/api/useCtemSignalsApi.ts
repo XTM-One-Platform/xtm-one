@@ -25,7 +25,8 @@ export interface CtemDecisionRecord {
   state?: string;
   reason?: string;
   reason_code?: string;
-  reason_params?: Record<string, string | number>;
+  /** #7389: the criticality rule names a missing level null and whether primary assets are configured. */
+  reason_params?: Record<string, string | number | boolean | null>;
   inputs?: { lens?: string; source_provider?: string; cves?: string[] } & Record<string, unknown>;
   reconcile?: {
     assets?: string[];
@@ -47,6 +48,8 @@ export interface CtemDecisionRecord {
   scope?: {
     criticality?: string | null;
     threshold?: string;
+    /** #7389: whether the criticality rule let the signal in; older records carry none. */
+    criticality_met?: boolean;
     /**
      * What gave the criticality: an asset, a primary asset, an owned domain (CTEM-29), a risk scenario.
      * A primary asset source carries its first chains (`chain`), how many there are (`chain_total`)

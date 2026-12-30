@@ -33,7 +33,7 @@ CHROME = "Google Chrome"
 OPAQUE = "6f1d3c52-8a0b-4d57-9c3e-2b7f5a1e0d94"
 CLOSED = ("discarded", "version_not_affected")
 HELD = ("to_validate", "version_not_verified")
-WATCHED = ("watchlist", "primary_asset_below_policy")
+WATCHED = ("watchlist", "criticality_unknown")
 
 
 class World:

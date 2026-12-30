@@ -60,6 +60,7 @@ class _Record:
             asset_name=self.current,
             name=self.name,
             external_id=self.external_id,
+            settled_criticality=None,
             last_seen_at=datetime(2026, 12, self.seen, tzinfo=UTC) if self.seen else None,
             **{name: self.fields.get(name) for name in pa._NAMING_FIELDS},
         )
@@ -261,7 +262,7 @@ async def test_a_link_below_the_policy_stays_below_the_policy() -> None:
         evidence={"assets": ["lapt-old"], "cvss": 9.9, "epss": 0.71, "running_version": "1.0"},
     )
     decision = gate.decide(_profile(min_primary_asset_criticality="critical"), facts, primary_assets=index, today=TODAY)
-    assert _code(decision) == ("watchlist", "primary_asset_below_policy")
+    assert _code(decision) == ("watchlist", "criticality_unknown")
 
 
 def _os(version: str = "", family: str = "Windows") -> dict[str, Any]:

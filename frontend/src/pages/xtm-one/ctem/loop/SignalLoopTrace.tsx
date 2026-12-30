@@ -28,7 +28,7 @@ import { formatDayIntl, formatShortDateTimeIntl } from "@/lib/relative-time";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { cn, safeExternalUrl } from "@/lib/utils";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { criticalityFigure, DecisionInputs, DecisionReason, decisionSentence, gateStep, levelLabel, nextStepSentence } from "./DecisionReason";
+import { criticalityFigure, criticalityLevelLabel, DecisionInputs, DecisionReason, decisionSentence, gateStep, levelLabel, nextStepSentence } from "./DecisionReason";
 import { ExactSentence } from "./ExactSentence";
 import { PolicyFunnel } from "./PolicyFunnel";
 import { PrimaryAssetCards } from "./PrimaryAssetCards";
@@ -328,7 +328,7 @@ function subjectFactRow(fact: SubjectFact, t_i18n: ReturnType<typeof useFormatte
       return { label: t_i18n("Relationship"), value: words ? t_i18n(words) : fact.relationship };
     }
     case "organization_criticality":
-      return { label: t_i18n("Organization criticality"), value: String(levelLabel(fact.criticality, t_i18n)) };
+      return { label: t_i18n("Organization criticality"), value: String(criticalityLevelLabel(fact.criticality, t_i18n)) };
   }
 }
 

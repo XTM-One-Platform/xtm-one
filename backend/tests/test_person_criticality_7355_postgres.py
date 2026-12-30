@@ -14,9 +14,11 @@ from sqlalchemy import select, text
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
+from app.models.domain_settings import ExposurePolicySettings
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.organization_profile import OrganizationProfileRecord
+from app.services import domain_settings
 from app.services.ctem.scoping import changed_recheck as recheck
 from app.services.ctem.scoping import scope_gate_store as gate_store
 from app.services.ctem.signals import signal_filter_keys
@@ -62,6 +64,16 @@ class _World:
         async with self.sessions() as session:
             due = select(OrganizationAssetRecord.name).where(OrganizationAssetRecord.signals_due_at.is_not(None))
             return set((await session.execute(due)).scalars())
+
+    async def save_policy(self, **policy: Any) -> None:
+        async with self.sessions() as session:
+            values = {"prioritization_policy": policy}
+            await domain_settings.save_settings(session, "exposure_policy", self.org, values, author_user_id=None)
+            await session.commit()
+
+    async def policy_due(self) -> bool:
+        async with self.sessions() as session:
+            return (await session.execute(select(ExposurePolicySettings.signals_due_at))).scalar_one() is not None
 
     async def held(self, asset: str, count: int = 1, reason: str = "criticality_unknown", **over: Any) -> None:
         at = datetime.now(UTC) - timedelta(days=1)
@@ -204,6 +216,32 @@ async def test_a_large_change_confirms_no_more_than_the_opening_limit_then_rests
     assert (await world.recheck())["confirmed"] == 4
     assert not recheck.changed_recheck_due()
     assert await world.due() == {"srv-1", "srv-2"}
+
+
+async def test_a_change_of_the_criticality_settings_decides_every_held_signal_within_the_limit(
+    world: _World, confirms: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#7389: a policy save opens a few cases at a time; the rest stay held for the next passes."""
+    monkeypatch.setenv("CTEM_RECHECK_HELD_OPEN_CAP", "4")
+    await world.held("srv-1", 6)
+    await world.held("srv-2", 4, reason="primary_asset_below_policy")
+    await world.held("srv-3", reason="settled_not_relevant")
+    await world.save_policy(cvss_min=7.0)
+    assert (await world.policy_due(), await world.recheck()) == (False, {})
+    await world.save_policy(criticality_combination="both")
+    async with world.sessions() as session:
+        assert await recheck.count_held(session, world.org) == 10
+    assert (await world.recheck())["confirmed"] == 4
+    assert (await world.states()).count("watchlist") == 7
+    assert await world.policy_due()
+
+
+async def test_the_policy_mark_is_cleared_once_nothing_is_owed(world: _World, confirms: list[int]) -> None:
+    await world.held("srv-1", 3)
+    await world.save_policy(scope_min_criticality="medium")
+    assert await world.recheck() == {"confirmed": 3}
+    assert await world.recheck() == {}
+    assert not await world.policy_due()
 
 
 async def test_a_sync_and_a_field_no_level_is_read_from_leave_nothing_due(world: _World) -> None:

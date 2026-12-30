@@ -77,7 +77,8 @@ describe("gateStep", () => {
     const inScope = { outcome: "case", reason_code: "in_scope", reason_params: { criticality: "high", threshold: "high", confidence: "medium" } };
     expect(gateStep("scope", "passed", "case_opened", inScope, t)).toEqual({
       decision: "In scope",
-      reason: "In scope: criticality High (threshold High), confidence Medium",
+      // The test translator draws catalog keys: "High (criticality)" reads "High" on the page.
+      reason: "In scope: criticality High (criticality) (threshold High (criticality)), confidence Medium",
       next: null,
     });
   });
@@ -113,8 +114,8 @@ describe("gateStep", () => {
   it("the gate a signal stopped at carries its state, reason and next step", () => {
     expect(gateStep("scope", "stopped", "watchlist", base.decision, t)).toEqual({
       decision: "Watchlist",
-      reason: "Criticality Low below the scope threshold High",
-      next: "Becomes a case if criticality rises to High",
+      reason: "Criticality Low (criticality) below the scope threshold High (criticality)",
+      next: "Becomes a case if criticality rises to High (criticality)",
     });
   });
 });
@@ -126,7 +127,7 @@ describe("the loop trace draws both gates", () => {
     expect(gates[0]).toHaveTextContent("Confirmed");
     expect(gates[0]).toHaveTextContent("Confidence high: proven on your side");
     expect(gates[1]).toHaveTextContent("Watchlist");
-    expect(gates[1]).toHaveTextContent("Criticality Low below the scope threshold High");
+    expect(gates[1]).toHaveTextContent("Criticality Low (criticality) below the scope threshold High (criticality)");
     expect(gates[1]).toHaveTextContent("Becomes a case if criticality rises to High");
   });
 

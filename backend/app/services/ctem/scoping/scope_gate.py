@@ -50,6 +50,7 @@ from app.services.ctem.assets.primary_assets import (
     FlawVersions,
     PrimaryAssetIndex,
     ProductIndex,
+    Reacher,
     contains_word,
     is_family_word,
     is_generic_word,
@@ -62,7 +63,7 @@ from app.services.ctem.assets.primary_assets import (
     version_basis,
 )
 from app.services.ctem.core import declared_signals, evidence_scores
-from app.services.ctem.scoping import exposure_codes, exposure_read
+from app.services.ctem.scoping import criticality_rule, exposure_codes, exposure_read
 from app.services.ctem.scoping import same_finding as finding_marks
 from app.services.ctem.signals import evidence_pass
 from app.services.organization.profile import (
@@ -70,8 +71,10 @@ from app.services.organization.profile import (
     AssetEntry,
     OrganizationProfile,
     ShippedProduct,
-    effective_criticality,
     groups_of,
+    higher_criticality,
+    own_criticality,
+    stated_criticality,
 )
 
 #: Version of the decision record; a reader keys on it.
@@ -86,7 +89,7 @@ OUTCOME_STATE: dict[str, str] = {
     "discarded": "discarded",
 }
 #: The scope scale (the primary-asset criticality of the profile), lowest first.
-CRITICALITY_ORDER: tuple[str, ...] = ("low", "medium", "high", "critical")
+CRITICALITY_ORDER: tuple[str, ...] = criticality_rule.CRITICALITY_ORDER
 #: Profile asset criticality (OpenAEV's scale) read on the scope scale.
 ASSET_TO_SCOPE: dict[str, str] = {"low": "low", "medium": "medium", "high": "high", "very_high": "critical"}
 #: Points of the severity formula.
@@ -818,6 +821,8 @@ class Resolution:
     #: #1591 S3: the primary assets reached through the inventory links, each with its chain
     #: (software -> asset or asset group -> primary asset, role, link source).
     primary_assets: list[dict[str, Any]] = field(default_factory=list)
+    #: #7389: the same reach asset by asset, before the assets of a chain are folded into one hop.
+    asset_hops: list[tuple[Reacher, dict[str, Any]]] = field(default_factory=list)
     #: #1979: per primary asset key, how many inventory assets reach it ``{assets, direct, via_group}``.
     primary_asset_totals: dict[str, dict[str, int]] = field(default_factory=dict)
     #: #1720: the software references the organization's software and shipped products were matched against.
@@ -1562,6 +1567,7 @@ def resolve(
             titles_by_word=by_word,
             cves=cves,
             running_versions=stated_versions.evidence_running_versions(facts.evidence),
+            on_hop=lambda reacher, hop: out.asset_hops.append((reacher, hop)),
         )
         out.primary_asset_totals = primary_assets.totals(
             refs,
@@ -2109,6 +2115,90 @@ def _primary_assets_of(
         ):
             out.append((pa_row.name, pa_row.criticality))
     return out
+
+
+def own_level(profile: OrganizationProfile, reacher: Reacher) -> str:
+    """The own level of an inventory asset on the scope scale (#7389), ``""`` when unknown."""
+    groups = [g for m in sorted(reacher.memberships) for g in groups_of(profile, m)]
+    return ASSET_TO_SCOPE.get(own_criticality(reacher.stated, groups), "")
+
+
+@dataclass
+class _OwnAndPrimary:
+    """One asset of a signal while its two levels are read (#7389)."""
+
+    name: str
+    #: The level its inventory asset settled, else the highest its profile rows state.
+    stated: str = "unknown"
+    settled: bool = False
+    groups: list[Any] = field(default_factory=list)
+    #: The primary assets it supports, by name, with their criticality; ``""`` holds a derived level (#7321).
+    primary: dict[str, str] = field(default_factory=dict)
+    #: Whether one of the signal's profile assets is this one.
+    listed: bool = False
+
+    @property
+    def own(self) -> str:
+        return ASSET_TO_SCOPE.get(own_criticality(self.stated, self.groups), "")
+
+    @property
+    def levels(self) -> criticality_rule.AssetLevels:
+        return criticality_rule.AssetLevels(own=self.own, primary=_highest(list(self.primary.values())))
+
+
+def _signal_assets(
+    profile: OrganizationProfile, resolution: Resolution, *, threat: bool = False
+) -> list[_OwnAndPrimary]:
+    """The assets of a signal, each once, with its own level and the primary assets it supports (#7389, pure).
+
+    An inventory asset and the profile rows of its records are one asset: matched by external id, else by a name only
+    one of the reached assets holds. A hop that sets no criticality (:func:`_primary_assets_of`) brings no asset.
+    """
+
+    def fold(value: str) -> str:
+        return " ".join(value.split()).casefold()
+
+    linked = {fold(p.name)[:200]: p for p in profile.primary_assets}
+    supported: dict[str, list[Any]] = {}
+    for row in profile.primary_assets:
+        for name in {n.lower() for n in row.asset_names}:
+            supported.setdefault(name, []).append(row)
+    reached: dict[int, _OwnAndPrimary] = {}
+    holders: dict[str, set[int]] = {}
+    for reacher, hop in resolution.asset_hops:
+        if hop.get("family_only") or (threat and threat_presence_hop(hop)):
+            continue
+        found = reached.get(id(reacher))
+        if found is None:
+            found = reached[id(reacher)] = _OwnAndPrimary(
+                reacher.name, stated=reacher.stated, settled=reacher.stated != "unknown"
+            )
+            if not found.settled:
+                found.groups = [g for m in sorted(reacher.memberships) for g in groups_of(profile, m)]
+            for key in reacher.keys:
+                holders.setdefault(key, set()).add(id(reacher))
+        target = linked.get(str(hop["primary_asset_key"]))
+        if target is not None:
+            found.primary[target.name] = target.criticality
+    alone: dict[str, _OwnAndPrimary] = {}
+    for asset in resolution.assets:
+        same = holders.get(fold(asset.external_id), set()) if asset.external_id else set()
+        if len(same) != 1:
+            same = {n for k in (asset.name, asset.hostname) if k for n in holders.get(fold(k), ())}
+        if len(same) == 1:
+            found = reached[next(iter(same))]
+        else:
+            found = alone.setdefault(asset.name.lower(), _OwnAndPrimary(asset.name))
+        found.listed = True
+        groups = groups_of(profile, asset)
+        found.groups += groups
+        if not found.settled:
+            found.stated = higher_criticality(found.stated, stated_criticality(asset))
+        if asset.criticality_derived:
+            found.primary[""] = _highest([found.primary.get("", ""), ASSET_TO_SCOPE.get(asset.criticality, "")])
+        for name in {asset.name.lower(), asset.group.lower(), *(g.name.lower() for g in groups)} - {""}:
+            found.primary.update((p.name, p.criticality) for p in supported.get(name, ()))
+    return [*reached.values(), *alone.values()]
 
 
 def _shared_name_criticalities(profile: OrganizationProfile, resolution: Resolution) -> list[str]:
@@ -2855,15 +2945,20 @@ def decide(
         )
 
     # Scope criticality: assets, their primary assets, the risk scenarios holding them.
-    sources: list[dict[str, str]] = []
-    for asset in resolution.assets:
-        # #1773: an asset of unknown criticality takes the one its groups give their members; #7321: so does one
-        # whose derived criticality is lower.
-        level = effective_criticality(profile, asset)
-        if level in ASSET_TO_SCOPE:
-            given_by = "asset" if level == asset.criticality else "asset_group"
-            sources.append({"from": given_by, "name": asset.name, "criticality": ASSET_TO_SCOPE[level]})
+    sources: list[dict[str, Any]] = []
     threat_path = facts.trigger_path in THREAT_PATHS
+    signal_assets = _signal_assets(profile, resolution, threat=threat_path)
+    # The assets the signal names, and the highest of those its software alone reaches.
+    unlisted = sorted((a for a in signal_assets if not a.listed and a.own), key=lambda a: -_rank(a.own))
+    for held_asset in [*(a for a in signal_assets if a.listed), *unlisted[:CHAINS_KEPT]]:
+        # #1773: an asset of unknown criticality takes the one its groups give their members.
+        if held_asset.own:
+            given_by = "asset_group" if held_asset.stated == "unknown" else "asset"
+            sources.append({"from": given_by, "name": held_asset.name, "criticality": held_asset.own})
+        # #7321, #7389: a level derived from the primary assets counts with them; named when it is the higher one.
+        derived = held_asset.primary.get("", "")
+        if _rank(derived) > _rank(held_asset.own):
+            sources.append({"from": "asset", "name": held_asset.name, "criticality": derived, "derived": True})
     pa_rows = _primary_assets_of(profile, resolution, threat=threat_path)
     chains: dict[str, list[dict[str, Any]]] = {}
     for hit in resolution.primary_assets:
@@ -2894,16 +2989,33 @@ def decide(
     names = [a.name.lower() for a in resolution.assets]
     held = scenarios.for_keys(asset_ids, names, tenant=tenant) if scenarios.connected else []
     sources += [{"from": "risk_scenario", "name": s.name, "criticality": s.criticality} for s in held]
-    criticality = _highest([s["criticality"] for s in sources])
-    threshold = policy.scope_min_criticality
+    # #7389: the one rule of the criticality (``criticality_rule.py``), read here and applied after the checks below.
+    levels = [a.levels for a in signal_assets]
+    carried = {name for a in signal_assets for name in a.primary}
+    named_level = _highest([c for n, c in pa_rows if n not in carried])
+    if len(levels) == 1 and named_level:
+        # The primary assets a signal names beside its one asset are that asset's.
+        levels = [replace(levels[0], primary=_highest([levels[0].primary, named_level]))]
+        named_level = ""
+    context_level = _highest([s["criticality"] for s in sources if s["from"] in {"owned_domain", "risk_scenario"}])
+    combined = criticality_rule.CriticalityPolicy.of(profile)
+    if any(level.primary for level in levels):
+        # A derived level says primary assets exist, whether or not the profile lists them.
+        combined = replace(combined, primary_configured=True)
+    verdict = criticality_rule.judge(combined, levels, named=named_level, context=context_level)
+    criticality = verdict.level or _highest([s["criticality"] for s in sources])
+    threshold = verdict.threshold
+    basis = _primary_asset_basis(sources, criticality) if verdict.by_primary or not verdict.passed else None
     record["scope"] = {
         "criticality": criticality or None,
         # #2396: when a primary asset sets the scope criticality, whether its link is proven or inferred.
-        "primary_asset_basis": _primary_asset_basis(sources, criticality),
+        "primary_asset_basis": basis,
         "sources": sources,
         "threshold": threshold,
+        # #7389: a level at or above *threshold* can still be held (the other side lacks its minimum).
+        "criticality_met": verdict.passed,
         # #1591 S3: where the threshold comes from (the policy's scope field, else its default).
-        "threshold_source": _threshold_source(policy),
+        "threshold_source": _threshold_source(policy) if threshold == policy.scope_min_criticality else "policy",
         "require_risk_scenario": policy.require_risk_scenario,
         "opencrq": {"connected": scenarios.connected, "note": "" if scenarios.connected else scenarios.note},
         "risk_scenarios": [{"id": s.id, "name": s.name} for s in held],
@@ -3093,20 +3205,18 @@ def decide(
             )
     # #6614: whether only the primary asset of another asset of the same name would pass the rules below.
     lent = _shared_name_criticalities(profile, resolution)
-    shared_name_only = (
-        bool(lent)
-        and _rank(_highest([*(c for _, c in pa_rows), *lent])) >= _rank(policy.min_primary_asset_criticality)
-        and _rank(_highest([criticality, *lent])) >= _rank(threshold)
-        and (bool(held) or not policy.require_risk_scenario)
-    )
+
+    def would_pass(added: list[str]) -> bool:
+        """Whether the primary assets of *added* levels, if they were the signal's, would let it in."""
+        if not added or (policy.require_risk_scenario and not held):
+            return False
+        raised = [replace(a, primary=_highest([a.primary, *added])) for a in levels]
+        named = _highest([named_level, *added]) if not raised else named_level
+        return criticality_rule.judge(combined, raised, named=named, context=context_level).passed
+
+    shared_name_only = would_pass(lent)
     # #6610: whether only the primary assets of named devices already at the fix would pass the rules below.
-    fixed_build = _fixed_build_criticalities(profile, resolution)
-    fixed_build_only = (
-        bool(fixed_build)
-        and _rank(_highest([*(c for _, c in pa_rows), *fixed_build])) >= _rank(policy.min_primary_asset_criticality)
-        and _rank(_highest([criticality, *fixed_build])) >= _rank(threshold)
-        and (bool(held) or not policy.require_risk_scenario)
-    )
+    fixed_build_only = would_pass(_fixed_build_criticalities(profile, resolution))
 
     def fixed_build_hold() -> Decision:
         """#6610: the source says the device is affected, its reported OS version says it is fixed: a person validates."""
@@ -3120,39 +3230,6 @@ def decide(
             },
         )
 
-    if policy.min_primary_asset_criticality:
-        best = _highest([c for _, c in pa_rows])
-        basis = _primary_asset_basis(sources, best)
-        # #5628: an account reaches no inventory asset by itself; with no primary asset resolved
-        # (none named by the evidence or reached by its devices), the owned domain it is on stands
-        # for what it reaches, at the policy's identity criticality. An unowned domain adds nothing.
-        if not best and facts.subject_kind == "identity" and resolution.domains:
-            best = _highest([s["criticality"] for s in sources if s.get("from") == "owned_domain"])
-            basis = "owned_domain" if best else None
-        passed = _rank(best) >= _rank(policy.min_primary_asset_criticality)
-        pa_check: dict[str, Any] = {
-            "rule": "min_primary_asset_criticality",
-            "value": best or None,
-            # #2396: proven or inferred, the link of the primary asset that gives the value.
-            "basis": basis,
-            "threshold": policy.min_primary_asset_criticality,
-            "passed": passed,
-        }
-        if basis == "owned_domain":
-            pa_check["from"] = "owned_domain"
-            pa_check["domains"] = list(resolution.domains)
-        checks.append(pa_check)
-        if not passed and shared_name_only:
-            return shared_name_hold()
-        if not passed and fixed_build_only:
-            return fixed_build_hold()
-        if not passed:
-            return done(
-                "watchlist",
-                f"no primary asset at or above {policy.min_primary_asset_criticality}",
-                code="primary_asset_below_policy",
-                params={"minimum": policy.min_primary_asset_criticality},
-            )
     if policy.require_risk_scenario:
         passed = bool(held)
         checks.append({"rule": "require_risk_scenario", "value": len(held), "passed": passed})
@@ -3165,27 +3242,49 @@ def decide(
                 code="risk_scenario_unreadable",
                 params={"note": scenarios.note, **({"not_connected": 1} if scenarios.absent else {})},
             )
-    if not criticality:
+    # #7389: the criticality, read by the one rule: both levels, both minimums, how they combine and what decided.
+    levels_said: dict[str, Any] = {
+        "combination": combined.combination,
+        "asset": verdict.own or None,
+        "asset_minimum": combined.asset_minimum,
+        "primary_asset": verdict.primary or None,
+        "primary_asset_minimum": combined.primary_minimum or None,
+        "primary_assets_configured": combined.primary_configured,
+    }
+    rule_check: dict[str, Any] = {
+        "rule": "criticality",
+        "value": criticality or None,
+        "threshold": threshold,
+        "passed": verdict.passed,
+        "decided_by": verdict.decided_by or None,
+        # #2396: proven or inferred, the link of the primary asset that gives the value.
+        "basis": basis,
+        **levels_said,
+    }
+    if verdict.decided_by == criticality_rule.BY_CONTEXT and resolution.domains:
+        # #5628: an account stands for the owned domain it is on, at the policy's identity criticality.
+        rule_check |= {"basis": "owned_domain", "domains": list(resolution.domains)}
+    checks.append(rule_check)
+    if not verdict.passed:
         if shared_name_only:
             return shared_name_hold()
         if fixed_build_only:
             return fixed_build_hold()
+        said = criticality_rule.explain(combined, verdict)
+        if criticality and not (verdict.own or verdict.primary):
+            said = f"{criticality}, below {threshold}"
+        if not criticality:
+            return done(
+                "watchlist",
+                f"criticality unknown: {said}",
+                code="criticality_unknown",
+                params={"threshold": threshold, **levels_said},
+            )
         return done(
             "watchlist",
-            f"criticality unknown, below the scope threshold {threshold}",
-            code="criticality_unknown",
-            params={"threshold": threshold},
-        )
-    if _rank(criticality) < _rank(threshold):
-        if shared_name_only:
-            return shared_name_hold()
-        if fixed_build_only:
-            return fixed_build_hold()
-        return done(
-            "watchlist",
-            f"criticality {criticality} below the scope threshold {threshold}",
+            f"criticality below the policy: {said}",
             code="below_scope_threshold",
-            params={"criticality": criticality, "threshold": threshold},
+            params={"criticality": criticality, "threshold": threshold, **levels_said},
         )
     # #6698: only a signal every rule above lets through is held, so an asset below a threshold, accepted or excluded
     # keeps its own outcome and reason.

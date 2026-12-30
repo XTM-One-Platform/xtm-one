@@ -25,11 +25,11 @@ import hashlib
 import re
 import uuid
 import weakref
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache, partial
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import String, any_, bindparam, literal, select, union
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
@@ -1324,6 +1324,15 @@ class Link:
     via: str = ""
 
 
+class Membership(NamedTuple):
+    """What says which asset groups a record belongs to (``profile.groups_of``)."""
+
+    name: str
+    group: str
+    category: str
+    tags: tuple[str, ...]
+
+
 @dataclass
 class Reacher:
     """An inventory asset that reaches at least one primary asset, with what it runs."""
@@ -1352,6 +1361,10 @@ class Reacher:
     #: #2680 / #2685: a code repository record: a bare family reference never reaches it, and its
     #: SBOM dependencies never run a bare generic word (``client``).
     repository: bool = False
+    #: #7389: the level the merged asset states, never a derived one (``unknown``: none), and what says which groups
+    #: give it one when it states none.
+    stated: str = "unknown"
+    memberships: set[Membership] = field(default_factory=set)
     #: (link, through kind ``asset`` or ``asset_group``, through name)
     links: list[tuple[Link, str, str]] = field(default_factory=list)
 
@@ -1368,6 +1381,8 @@ class Reacher:
             sorted(self.os_builds),
             sorted((cve, sorted(found)) for cve, found in self.cve_versions.items()),
             self.repository,
+            self.stated,
+            sorted(self.memberships),
             sorted(
                 (link.primary_asset_key, link.source, link.roles, link.via, kind, through)
                 for link, kind, through in self.links
@@ -1693,6 +1708,7 @@ class PrimaryAssetIndex:
         titles_by_word: bool = True,
         cves: Sequence[str] | None = None,
         running_versions: Sequence[str] | None = None,
+        on_hop: Callable[[Reacher, dict[str, Any]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """The primary assets *software* (names, CPEs, products) or subject *keys* reach.
 
@@ -1721,6 +1737,7 @@ class PrimaryAssetIndex:
         #6750: *fixed_version* is a :class:`FlawVersions` when the fixes and ranges keep the product they are of.
         #7110: a one-word reference (``Workspace``) that ends a longer product of the same flaw (``OnlyOffice
         Workspace``) gives no version verdict, neither way, on another product's label (:func:`longer_names`).
+        #7389: *on_hop* is given each asset with its own hop, before the assets of a chain are folded into one.
         """
         if not self.reachers:
             return []
@@ -1807,6 +1824,8 @@ class PrimaryAssetIndex:
                 }
                 if fixed_build:
                     hop["fixed_build"] = True
+                if on_hop is not None:
+                    on_hop(reacher, hop)
                 held = found.get(key)
                 if held is None:
                     found[key] = hop
@@ -2888,6 +2907,7 @@ async def _asset_record_rows(db: AsyncSession, organization_id: uuid.UUID, asset
                 select(
                     rec.asset_id,
                     asset.name.label("asset_name"),
+                    asset.fields["criticality"].label("settled_criticality"),
                     rec.name,
                     rec.external_id,
                     rec.last_seen_at,
@@ -2904,7 +2924,11 @@ async def _asset_record_rows(db: AsyncSession, organization_id: uuid.UUID, asset
 
 
 #: #6614: the fields :func:`_asset_record_rows` reads, in the order of its rows.
-_NAMING_FIELDS: tuple[str, ...] = ("hostname", "device_id", "serial", "mac", "os_family", *_OS_BUILD_FIELDS)
+_NAMING_FIELDS: tuple[str, ...] = (
+    *("hostname", "device_id", "serial", "mac", "os_family", *_OS_BUILD_FIELDS),
+    # #7389: the asset's own level.
+    *("criticality", "criticality_derived", "group", "category", "tags"),
+)
 
 
 def _record_names(row: Any) -> tuple[set[str], set[str]]:
@@ -2948,6 +2972,7 @@ def _add_asset_records(by_asset: dict[Any, Reacher], rows: list[Any]) -> list[st
         names |= own
         holder.keys |= own | ({_key(row.external_id)} - {""})
         holder.identifiers |= identifiers
+        _add_level(holder, row)
         if row.asset_name and row.asset_id not in renamed:
             renamed.add(row.asset_id)
             holder.name = str(row.asset_name)
@@ -2965,6 +2990,25 @@ def _add_asset_records(by_asset: dict[Any, Reacher], rows: list[Any]) -> list[st
         elif builds and built[row.asset_id] == seen:
             holder.os_builds |= builds
     return sorted(names | _short_hostnames(names))
+
+
+def _add_level(holder: Reacher, row: Any) -> None:
+    """#7389: the level the asset of one record *row* states, read into *holder*.
+
+    The one the field precedence settled for the merged asset; when a derived level is shown over it (#7321), the
+    highest its records state.
+    """
+    from app.services.organization.profile import higher_criticality, stated_criticality
+
+    settled = row.settled_criticality if isinstance(row.settled_criticality, dict) else {}
+    if settled and not settled.get("derived"):
+        holder.stated = higher_criticality(_field_text(settled))
+    else:
+        level = {"criticality": _field_text(row.criticality), "criticality_derived": row.criticality_derived}
+        holder.stated = higher_criticality(holder.stated, stated_criticality(level))
+    tags = tuple(sorted(str(t) for t in row.tags)) if isinstance(row.tags, (list, tuple)) else ()
+    category = _field_text(row.category)
+    holder.memberships.add(Membership(str(row.name or ""), _field_text(row.group), category, tags))
 
 
 def _short_hostnames(names: Iterable[str]) -> set[str]:

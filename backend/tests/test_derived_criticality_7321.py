@@ -204,8 +204,9 @@ def test_the_gate_names_the_group_when_it_gives_the_higher_level() -> None:
 
 
 @pytest.mark.parametrize("held_by", ["shared_name", "fixed_build"])
-def test_a_derived_level_that_reaches_the_threshold_opens_no_case(held_by: str) -> None:
-    """The one primary asset that passes the minimum is a namesake's, or is reached by a device at the fix."""
+def test_a_derived_level_counts_as_a_primary_asset(held_by: str) -> None:
+    """The one linked primary asset is a namesake's, or is reached by a device at the fix: held. #7389: a level derived
+    from the asset's own primary assets is on the primary side, so it passes the primary minimum as they would."""
     link = pa.Link(pa.primary_asset_key("Payments"), "manual", ())
     if held_by == "fixed_build":
         reacher = pa.Reacher(name="srv-1", keys={"srv-1"}, os_family="Windows", os_builds={"10.0.17763.9500"})
@@ -233,7 +234,7 @@ def test_a_derived_level_that_reaches_the_threshold_opens_no_case(held_by: str) 
         decision = gate.decide(profile, facts, primary_assets=index, today=TODAY)
         outcomes.append((decision.outcome, decision.record["reason_code"]))
     held = "asset_name_shared" if held_by == "shared_name" else "version_not_verified"
-    assert outcomes == [("watchlist", "primary_asset_below_policy"), ("to_validate", held)]
+    assert outcomes == [("to_validate", held), ("case", "in_scope")]
 
 
 # What leaves XTM One -----------------------------------------------------------------------------

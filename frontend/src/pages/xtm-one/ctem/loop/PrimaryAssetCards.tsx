@@ -23,7 +23,7 @@ import {
   type CtemSupportingAssetSort,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
-import { levelLabel } from "./DecisionReason";
+import { criticalityLevelLabel } from "./DecisionReason";
 import { CHAINS_PER_PRIMARY_ASSET, chainText, linkRoleLabel, noPrimaryAssetReached, primaryAssetsReached, type PrimaryAssetReached } from "./decision-primary-assets";
 
 const SUPPORTING_PAGE_SIZE = 10;
@@ -110,7 +110,7 @@ function PrimaryAssetCard({ signalId, primary }: { signalId: string; primary: Pr
         <span className="min-w-0 flex-1 truncate content-compact font-medium">{primary.name}</span>
         {primary.criticality && (
           <span className="content-caption text-default-secondary">
-            {t_i18n("Criticality")}: <span className="text-default-primary">{levelLabel(primary.criticality, t_i18n)}</span>
+            {t_i18n("Criticality")}: <span className="text-default-primary">{criticalityLevelLabel(primary.criticality, t_i18n)}</span>
           </span>
         )}
       </div>

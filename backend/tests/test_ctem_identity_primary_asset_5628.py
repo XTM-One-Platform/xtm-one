@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#5628: an identity subject gives ``min_primary_asset_criticality`` a real value, never a structural null."""
+"""#5628: an identity subject gives the criticality check a real value, never a structural null."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _facts(kind: str, ref: str, **evidence: Any) -> gate.SignalFacts:
 
 
 def _check(decision: Any) -> dict[str, Any] | None:
-    found = [c for c in decision.record["policy_checks"] if c["rule"] == "min_primary_asset_criticality"]
+    found = [c for c in decision.record["policy_checks"] if c["rule"] == "criticality"]
     return found[0] if found else None
 
 
@@ -53,7 +53,7 @@ def test_an_account_of_an_owned_domain_takes_the_owned_domain_criticality() -> N
     assert check["basis"] == "owned_domain"
     assert check["domains"] == ["corp.example"]
     assert check["passed"] is True
-    assert decision.record.get("reason_code") != "primary_asset_below_policy"
+    assert check["decided_by"] == "context" and check["threshold"] == "high"
     assert decision.outcome == "case"
 
 
@@ -62,7 +62,7 @@ def test_an_owned_domain_below_the_minimum_fails_on_a_real_value() -> None:
     check = _check(decision)
     assert check is not None and check["value"] == "low" and check["passed"] is False
     assert decision.outcome == "watchlist"
-    assert decision.record["reason_code"] == "primary_asset_below_policy"
+    assert decision.record["reason_code"] == "below_scope_threshold"
 
 
 def test_a_primary_asset_the_account_reaches_wins_over_the_owned_domain() -> None:
@@ -82,7 +82,8 @@ def test_an_account_of_a_domain_not_owned_never_passes_the_check() -> None:
     assert check is None or (check["passed"] is False and check["value"] is None)
 
 
-def test_a_host_subject_with_no_primary_asset_is_unchanged() -> None:
+def test_a_host_subject_with_no_primary_asset_is_decided_on_its_own_level() -> None:
+    """#7389: the primary minimum no longer holds an asset that meets the asset minimum on its own."""
     facts = gate.SignalFacts(
         trigger_path="new_exposure",
         lens="outside",
@@ -93,6 +94,9 @@ def test_a_host_subject_with_no_primary_asset_is_unchanged() -> None:
     )
     decision = gate.decide(_profile(scope_min_criticality="low"), facts, today=TODAY)
     check = _check(decision)
-    assert check is not None and check["value"] is None and check["passed"] is False
-    assert "domains" not in check
-    assert decision.record["reason_code"] == "primary_asset_below_policy"
+    assert check is not None and "domains" not in check
+    assert (check["asset"], check["primary_asset"], check["decided_by"]) == ("low", None, "asset")
+    assert decision.outcome == "case"
+    # Both required: the asset supports no primary asset.
+    held = gate.decide(_profile(scope_min_criticality="low", criticality_combination="both"), facts, today=TODAY)
+    assert (held.outcome, held.record["reason_code"]) == ("watchlist", "below_scope_threshold")

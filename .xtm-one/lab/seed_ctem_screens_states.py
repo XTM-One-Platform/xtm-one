@@ -41,8 +41,35 @@ VERTICAL = "cyber"
 SKIPPED_STAGE_SLUG = "ctem-scoping-analyst"
 
 
-def _watchlist_decision(cve: str, criticality: str) -> dict:
-    """A scope gate decision record left under the threshold (``ctem_scope_gate`` ``below_scope_threshold``)."""
+def _watchlist_decision(cve: str, criticality: str, primary: str = "") -> dict:
+    """A scope gate decision record left under the threshold (``ctem_scope_gate`` ``below_scope_threshold``).
+
+    With *primary*, the level of its primary asset, as the criticality rule writes it (#7389); without, as a record
+    written before that rule.
+    """
+    if primary:
+        levels = {
+            "combination": "either", "asset": criticality, "asset_minimum": "high", "primary_asset": primary,
+            "primary_asset_minimum": None, "primary_assets_configured": True,
+        }
+        said = f"asset criticality {criticality}, below high; primary asset criticality {primary}, below high"
+        return {
+            "outcome": "watchlist", "state": "watchlist", "reason": f"criticality below the policy: {said}",
+            "reason_code": "below_scope_threshold",
+            "reason_params": {"criticality": criticality, "threshold": "high", **levels},
+            "inputs": {"cves": [cve]},
+            "scope": {"criticality": criticality, "threshold": "high", "criticality_met": False},
+            # The checks of the recommended policy: the criticality row is the fourth, the narrowest of the funnel.
+            "policy_checks": [
+                {"rule": "cvss_min", "value": 9.8, "threshold": 7, "passed": True},
+                {"rule": "epss_min", "value": 0.94, "threshold": 0.1, "passed": True},
+                {"rule": "vulnerability_severity_min", "value": "critical", "threshold": "high", "passed": True},
+                {
+                    "rule": "criticality", "value": criticality, "threshold": "high", "passed": False,
+                    "decided_by": None, "basis": None, **levels,
+                },
+            ],
+        }
     return {
         "outcome": "watchlist", "state": "watchlist",
         "reason": f"criticality {criticality} below the scope threshold high",
@@ -86,7 +113,10 @@ def signal_rows(admin_id: str, peer_id: str | None, now: datetime) -> list[dict]
             "subject_ref": cve, "subject_label": f"{cve} ({product})", "observed_at": seen,
             "first_seen_at": seen, "last_seen_at": seen, "evidence": {"product": product, **SEEDED_BY},
             "dedupe_key": key, "state": state,
-            "decision": _watchlist_decision(cve, criticality) if state == "watchlist" else None,
+            "decision": (
+                _watchlist_decision(cve, criticality, "low" if owner == "admin" else "")
+                if state == "watchlist" else None
+            ),
             "recorded_via": "api", "recorded_by": recorder,
         })
     return rows
