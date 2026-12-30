@@ -26,9 +26,10 @@ from app.services.ctem.cases import (
     text_cut,
 )
 from app.services.ctem.cases import cases as rules
-from app.services.ctem.core import clock, validation_contract
+from app.services.ctem.core import clock, reopened_proof, validation_contract
 from app.services.ctem.core.check_results import (
     ACTIVE_SOURCE,
+    BEFORE_REOPENING,
     PASSING_RESULTS,
     RESCAN_KIND,
     RUN_ORDER_MAX,
@@ -102,6 +103,9 @@ def _upsert_validation(validations: list[dict[str, Any]], entry: dict[str, Any])
     if repeat and pass_coverage.is_held(last) and pass_coverage.adds_names(entry, last):
         # #7279: the two answers prove other devices, each at its own date: both are kept.
         return [*validations, entry], True
+    if repeat and last.get(BEFORE_REOPENING) and not entry.get(BEFORE_REOPENING):
+        # #7343: the case was reopened since: a new proof, the one before stays in the list.
+        return [*validations, entry], False
     rest = [v for i, v in enumerate(validations) if i != same[-1]]
     return [*rest, entry], repeat
 
@@ -327,6 +331,8 @@ async def _left_open(db: AsyncSession, case: CtemCase, entry: Mapping[str, Any])
         if not failed and not pass_coverage.proves(past, mitigation=bool(entry.get("mitigation_only"))):
             continue
         about = await case_asset_table.named_by(db, organization_id, devices, past)
+        # #7343: a pass says nothing of a device the case was reopened for since.
+        about -= {d.name for d in devices if reopened_proof.overruled_for(past, (d.name, *d.names))}
         at = case_check_evidence.own_date(past)
         if failed:
             # Nothing older clears a device this check found exposed.
@@ -336,6 +342,17 @@ async def _left_open(db: AsyncSession, case: CtemCase, entry: Mapping[str, Any])
         else:
             left = {n: d for n, d in left.items() if n not in about or case_check_evidence.is_before(at, d.seen)}
     return pass_coverage.left_open(left, held=True) if left else None
+
+
+async def _failed_on(db: AsyncSession, case: CtemCase, entry: Mapping[str, Any]) -> set[str] | None:
+    """Every name of the devices the failed check *entry* names (#7343); ``None``: it may be about any of the case."""
+    if not any(pass_coverage.names_of(entry)) or not any(
+        pass_coverage.proves(v, mitigation=True) for v in case.validations or []
+    ):
+        return None
+    devices = await case_asset_table.device_rows(db, case) or []
+    named = await case_asset_table.named_by(db, case.organization_id, devices, entry)
+    return {n for d in devices if d.name in named for n in (d.name, *d.names)} or None
 
 
 async def record_validation(
@@ -443,7 +460,10 @@ async def record_validation(
 
     A pass that names devices closes nothing while it leaves out one that is still exposed (#7279): it is recorded with
     them (``left_open``), named in the history, and the case keeps its state. Several passes add up, and a repeat of
-    such a pass is judged again. The caller commits.
+    such a pass is judged again.
+
+    A reopening overrules the passes recorded before it (#7343): a failed check for the devices it names, else for the
+    whole case. Evidence older than the reopening is recorded and closes nothing. The caller commits.
     """
     if result not in VALIDATION_RESULTS:
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
@@ -586,9 +606,14 @@ async def record_validation(
     if dropped := pass_coverage.dropped_names(running_versions, run_order, entry):
         entry[case_check_evidence.CHECKED_ASSETS] = dropped
     before = pass_coverage.same_reference(case.validations, entry)
+    overruled = pass_coverage.overruled_by(case.validations, before, entry)
+    if overruled:
+        entry[BEFORE_REOPENING] = dict(overruled)
     # A pass that would close the case, or move it to mitigated (#7279).
-    closes = pass_coverage.proves(entry, mitigation=True) and (
-        case.state in OPEN_STATES or (case.state == "mitigated_watching" and not mitigation_only)
+    closes = (
+        not overruled
+        and pass_coverage.proves(entry, mitigation=True)
+        and (case.state in OPEN_STATES or (case.state == "mitigated_watching" and not mitigation_only))
     )
     left: dict[str, Any] | None = None
     if closes:
@@ -606,6 +631,7 @@ async def record_validation(
     read = "; ".join(" ".join(p for p in (v["asset"], v["product"], v["version"]) if p) for v in versions)
     reasons = [
         pass_coverage.history_line(left) if left and held else "",
+        pass_coverage.reopened_line(overruled) if overruled else "",
         f"running versions read: {read}" if read else "",
     ]
     if mode or observed is not None:
@@ -634,13 +660,14 @@ async def record_validation(
     evidence = pass_coverage.close_evidence(entry)
     state_before = case.state
     accepted_fixed = False
-    if case.state == "accepted_risk" and result in PASSING_RESULTS and conclusive is not False:
+    if case.state == "accepted_risk" and result in PASSING_RESULTS and conclusive is not False and not overruled:
         # #6841: a check that would resolve an open case resolves an accepted one, once all it was accepted for is fixed.
         accepted_fixed = not mitigation_only and await _accepted_risk_fixed(db, case, observed=observed, now=now)
     if result in PASSING_RESULTS and conclusive is False:
         pass  # inconclusive: recorded, the case keeps its state and its remediation (#1458)
-    elif held:
-        pass  # #7279: a device this pass leaves out is still exposed: recorded, the case keeps its state
+    elif held or overruled:
+        # #7279: a device this pass leaves out is still exposed. #7343: the case was reopened after this evidence.
+        pass  # recorded, the case keeps its state
     elif result in PASSING_RESULTS:
         if mitigation_only and case.state in (*OPEN_STATES, "resolved"):
             if case.state != "mitigated_watching":
@@ -661,11 +688,9 @@ async def record_validation(
             # The loop's own close waits on nobody, as a person's close (#3337).
             await close_cancel.cancel_on_close(db, case, state=case.state, actor=actor, actor_kind=actor_kind, now=now)
     elif result == "failed" and case.state in ("resolved", "mitigated_watching"):
-        db.add(
-            case_history.transition(
-                case, case_status.reopen_target(case), now, reason=f"re-test failed: {evidence}", actor=actor
-            )
-        )
+        about = await _failed_on(db, case, entry)
+        target, why = case_status.reopen_target(case), f"re-test failed: {evidence}"
+        db.add(case_history.transition(case, target, now, reason=why, actor=actor, devices=about))
         case.resolution_kind = None
         if events is not None:
             events.add(

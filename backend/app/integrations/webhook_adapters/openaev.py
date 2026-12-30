@@ -105,18 +105,12 @@ async def _before_signal(delivery: AssignmentDelivery) -> None:
     reachability assertion and of a degraded scenario, the host of a finding, the identity of an asset."""
     from app.services.ctem.cases import openaev_events as ctem_openaev_events
 
-    for stamp in (
-        ctem_openaev_events.stamp_reachability_assertion,
-        ctem_openaev_events.stamp_scenario_targets,
-        ctem_openaev_events.stamp_finding_facts,
-        ctem_openaev_events.stamp_asset_facts,
-    ):
-        await stamp(
-            delivery.event_key,
-            delivery.payload,
-            integration_id=delivery.integration_id,
-            verified=delivery.verified,
-        )
+    await ctem_openaev_events.stamp_delivery_facts(
+        delivery.event_key,
+        delivery.payload,
+        integration_id=delivery.integration_id,
+        verified=delivery.verified,
+    )
 
 
 async def _after_signal(delivery: AssignmentDelivery) -> None:

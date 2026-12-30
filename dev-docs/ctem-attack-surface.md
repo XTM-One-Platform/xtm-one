@@ -535,7 +535,17 @@ triggers, not through the pass (`services/ctem/signals/signal_listeners.py`):
 |---|---|---|
 | `asset_stale` (Asset update filtered on `asset_status` = `STALE`) | 6 `stale_asset`, outside | OpenAEV's freshness job raises one update when an asset stays unseen past the tenant's `asset_stale_after_days`. |
 | `scenario_score_degraded` on a reachability assertion (`scenario_reachability_assertion`) | 5 `new_exposure`, outside | A target that should not answer answers. The delivery does not carry the flag: the receiver reads the scenario once with the integration owner's credential (`openaev_events.stamp_reachability_assertion`) and writes `reachability_assertion` on the event and the evidence. |
-| `scenario_score_degraded` on any other scenario, or the scenario could not be read | 8 `mitigation_regression`, inside | Unchanged. |
+| `scenario_score_degraded` on any other scenario, or the scenario could not be read | 8 `mitigation_regression`, inside | The receiver reads the assets and asset groups the scenario's injects target (`openaev_events.stamp_scenario_targets`, at most 20 and 10, four at a time), so the scope gate resolves the signal on them. |
+
+The signal inbox and the assignment delivery path both make these reads through
+`openaev_events.stamp_delivery_facts`. The OpenAEV account (the identities to try
+and their connection) is looked up once per delivery and is never stored. A
+recording that fails or passes its 5 s limit stores the facts it had read whole on
+the inbox row's payload, so the next attempt, or the replay of a dead letter,
+reads only the rest. Targets are written together once they are all read, and a
+read that failed is never kept: the next attempt makes it again.
+`signal_inbox.dead_letters` names the OpenAEV object of each row
+(`resource_type`, `resource_id`), never the payload.
 
 The evidence keys of the pass (section 2) are not written by these feeds: the
 loop trace shows their evidence as raw lines.

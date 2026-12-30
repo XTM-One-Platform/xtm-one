@@ -120,6 +120,12 @@ function ValidationNote({ note }: { note: string }) {
   );
 }
 
+/** What a pass the case was reopened after still says (#7343): of no device, or not of some. @i18n-keys */
+const BEFORE_REOPENING_HINT = {
+  whole: "The case was reopened after this check, so it no longer proves the fix.",
+  some: "The case was reopened for some of its devices after this check, so it no longer proves the fix on them.",
+} as const;
+
 /** The icon of each result, before its word (#1679, point 5). */
 const RESULT_ICON: Record<keyof typeof RESULT_LABEL, IconName> = {
   passed: "circle-check",
@@ -316,6 +322,7 @@ export function CaseValidation({
               // A group the run names only by its raw id reads nothing: never a UUID on the page (#4805).
               const order = namedRunGroups(v.run_order);
               const exposure = isExposureProof(v);
+              const overruled = v.before_reopening ? (v.before_reopening.devices?.length ? "some" : "whole") : null;
               return (
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -330,7 +337,7 @@ export function CaseValidation({
                     )}
                     {label ? (
                       <ToneBadge
-                        tone={RESULT_TONE[result as keyof typeof RESULT_LABEL]}
+                        tone={overruled === "whole" ? "neutral" : RESULT_TONE[result as keyof typeof RESULT_LABEL]}
                         icon={<CaseIcon name={validationProgress(v) === "unconfirmed" ? "triangle-alert" : RESULT_ICON[result as keyof typeof RESULT_LABEL]} />}
                         data-testid="ctem-case-validation-result"
                       >
@@ -340,6 +347,11 @@ export function CaseValidation({
                       <ToneBadge tone="neutral" icon={<CaseIcon name={RESULT_ICON.inconclusive} />} data-testid="ctem-case-validation-result">
                         {v.result}
                       </ToneBadge>
+                    )}
+                    {overruled && (
+                      <span className="text-default-secondary" data-testid="ctem-case-validation-before-reopening">
+                        {t_i18n("Before the reopening")}
+                      </span>
                     )}
                     {v.at && (
                       <span className="ml-auto whitespace-nowrap text-default-secondary">
@@ -354,6 +366,11 @@ export function CaseValidation({
                     </span>
                   )}
                   {v.note && <ValidationNote note={v.note} />}
+                  {overruled && (
+                    <span className="text-default-secondary" data-testid="ctem-case-validation-reopened-hint">
+                      {t_i18n(BEFORE_REOPENING_HINT[overruled])}
+                    </span>
+                  )}
                   {needsVersionRead && (
                     <span className="text-default-secondary" data-testid="ctem-case-validation-hint">
                       {t_i18n("To make it conclusive, run a check that reads the running version on the asset: an authenticated scan or an agent.")}

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from app.services import background_role
-from app.services.ctem.repairs import signal_routes_upgrade
+from app.services.ctem.repairs import reopened_proof_backfill, signal_routes_upgrade
 from app.services.ctem.repairs import upgrade_repairs as repairs
 
 STEPS = ["first", "second", "third"]
@@ -35,9 +35,12 @@ def _fake_repairs(monkeypatch: Any, calls: list[str], *, failing: str | None = N
     monkeypatch.setattr(repairs, "_repairs", lambda: [(name, make(name)) for name in STEPS])
 
 
-def test_the_first_sources_and_routes_are_still_written() -> None:
-    """#7232: the repairs release 1.261228.1 runs are gone; this step also serves a new organization."""
-    assert repairs._repairs() == [("ctem-signal-routes-upgrade", signal_routes_upgrade.run_upgrade_repair)]
+def test_the_steps_of_this_release() -> None:
+    """#7232: the repairs release 1.261228.1 runs are gone; the first step also serves a new organization."""
+    assert repairs._repairs() == [
+        ("ctem-signal-routes-upgrade", signal_routes_upgrade.run_upgrade_repair),
+        ("ctem-reopened-proof-backfill", reopened_proof_backfill.run_repair),
+    ]
 
 
 async def test_the_worker_runs_every_repair_in_order(monkeypatch: Any) -> None:
