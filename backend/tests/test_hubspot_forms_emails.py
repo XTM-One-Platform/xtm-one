@@ -15,6 +15,8 @@ from app.integrations.providers import hubspot
 from app.integrations.providers.hubspot_activity import TOOL_SCOPES
 from app.integrations.providers.hubspot_definition import DefinitionChangeError
 from app.integrations.providers.hubspot_email_model import apply_operations as edit_email
+from app.integrations.providers.hubspot_email_model import differences as email_differences
+from app.integrations.providers.hubspot_email_model import pending_changes
 from app.integrations.providers.hubspot_emails import email_id_of
 from app.integrations.providers.hubspot_form_model import apply_operations as edit_form
 from app.integrations.providers.hubspot_form_model import differences as form_differences
@@ -640,6 +642,111 @@ async def test_publishing_previews_what_goes_live_and_says_what_it_does() -> Non
     done = await _run(portal, "publish_hubspot_marketing_email", email_id=EMAIL)
     assert not done.is_error
     assert portal.live[EMAIL]["subject"] == "New subject"
+
+
+_NO_CHANGE = "The draft holds no change from what is live."
+
+
+def _with(style: Any = None, to: Any = None, sections: int = 1, **changes: Any) -> dict[str, Any]:
+    """An email whose sections hold *style*; None leaves ``style`` or ``to`` out."""
+    email = _email(**changes)
+    held = {} if style is None else {"style": style}
+    email["content"]["flexAreas"]["main"]["sections"] = [{"id": f"section-{n}"} | held for n in range(sections)]
+    return email if to is None else email | {"to": to}
+
+
+_NULLS = {"backgroundImage": None, "backgroundImageType": None}
+_STYLE = "content/flexAreas/main/sections/0/style"
+
+
+@pytest.mark.parametrize(
+    ("live", "draft"),
+    [
+        (_with({"color": "red", **_NULLS}, sections=2), _with({"color": "red"}, sections=2)),
+        (_with({"color": "red"}), _with({"color": "red", **_NULLS})),
+        (_with(_NULLS), _with()),
+        (_with(_NULLS), _with({})),
+        (_with({"image": _NULLS}), _with()),
+        (_with(language=None), _with()),
+        (_with(to={"contactIds": {}, "limitSendFrequency": False}), _with(to={"contactIds": {}})),
+        (_with(to={"limitSendFrequency": False}), _with(to={"limitSendFrequency": None})),
+        (_with(to={"limitSendFrequency": False}), _with()),
+    ],
+)
+async def test_a_draft_that_leaves_out_empty_fields_holds_no_change(
+    live: dict[str, Any], draft: dict[str, Any]
+) -> None:
+    portal = _Portal()
+    portal.live[EMAIL], portal.drafts[EMAIL] = live, draft
+    read = await _run(portal, "get_hubspot_marketing_email", email_id=EMAIL)
+    assert not read.is_error, read.content
+    assert "Its draft differs" not in read.content
+    assert _NO_CHANGE not in read.content
+    preview = await _run(portal, "publish_hubspot_marketing_email", email_id=EMAIL, preview=True)
+    assert "Changes that go live" not in preview.content
+    assert _NO_CHANGE in preview.content
+    assert "To publish it, call again" in preview.content
+    assert portal.writes == []
+
+
+@pytest.mark.parametrize(
+    ("live", "draft", "line"),
+    [
+        (_with(_NULLS), _with(subject="Hello"), "- subject: 'Your trial key' -> 'Hello'"),
+        (_with(_NULLS), _with() | {"from": {"fromName": "Sales", "replyTo": "team@example.com"}}, "- from/fromName: "),
+        (_with(to={"contactIds": {"include": ["1"]}}), _with(to={"contactIds": {"include": ["2"]}}), "- to/contactIds"),
+        (_with({"color": "red", **_NULLS}), _with(_NULLS), f"- {_STYLE}/color: "),
+        (_with({"color": "red"}), _with({"color": None}), f"- {_STYLE}/color: "),
+        (_with({"color": None}), _with({"color": "red"}), f"- {_STYLE}/color: "),
+        (_with({}), _with(), f"- {_STYLE}: "),
+        (_with({"images": []}), _with({}), f"- {_STYLE}/images: "),
+        (_with({"images": [None]}), _with({"images": []}), f"- {_STYLE}/images: "),
+        (_with({"bold": False}), _with({}), f"- {_STYLE}/bold: "),
+        (_with(to={"limitSendFrequency": True}), _with(to={}), "- to/limitSendFrequency: "),
+        (_with(to={"limitSendFrequency": False}), _with(to={"limitSendFrequency": True}), "- to/limitSendFrequency: "),
+        (_with(_NULLS), _with(sections=2), "- content/flexAreas/main/sections: "),
+    ],
+)
+async def test_a_change_waiting_in_the_draft_is_the_only_one_listed(
+    live: dict[str, Any], draft: dict[str, Any], line: str
+) -> None:
+    portal = _Portal()
+    portal.live[EMAIL], portal.drafts[EMAIL] = live, draft
+    pending = pending_changes(live, draft)
+    assert len(pending) == 1, pending
+    assert pending[0].startswith(line)
+    read = await _run(portal, "get_hubspot_marketing_email", email_id=EMAIL)
+    assert f"Its draft differs from what is live (live -> draft):\n{pending[0]}" in read.content
+    preview = await _run(portal, "publish_hubspot_marketing_email", email_id=EMAIL, preview=True)
+    assert f"Changes that go live (live -> draft):\n{pending[0]}" in preview.content
+    assert _NO_CHANGE not in preview.content
+
+
+async def test_a_changed_body_text_is_listed_without_the_empty_fields() -> None:
+    live, draft = _with(_NULLS), _with()
+    draft["content"]["widgets"]["module-0-0-0"]["body"]["html"] = "<h1>Hello</h1>"
+    assert pending_changes(live, draft) == [
+        "- content/widgets/module-0-0-0/body/html: '<h1>Welcome</h1>' -> '<h1>Hello</h1>'"
+    ]
+
+
+def test_comparing_a_draft_leaves_both_emails_as_they_are() -> None:
+    live, draft = _with(_NULLS, to={"limitSendFrequency": False}), _with()
+    kept = copy.deepcopy((live, draft))
+    assert pending_changes(live, draft) == []
+    assert (live, draft) == kept
+
+
+async def test_an_empty_value_written_by_an_edit_is_still_shown() -> None:
+    assert email_differences(_with(_NULLS), _with({})) == [
+        f"- {_STYLE}/backgroundImage: null removed",
+        f"- {_STYLE}/backgroundImageType: null removed",
+    ]
+    asked = [{"op": "change_settings", "set": {"to/limitSendFrequency": False}}]
+    portal = _Portal()
+    portal.live[EMAIL] = _with(to={"contactIds": {}})
+    preview = await _run(portal, "update_hubspot_marketing_email", email_id=EMAIL, operations=asked, preview=True)
+    assert "- to/limitSendFrequency: false added" in preview.content
 
 
 async def test_publishing_a_regular_email_says_it_is_sent() -> None:

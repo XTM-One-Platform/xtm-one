@@ -42,6 +42,9 @@ _LAYOUT_KEYS = frozenset(
 _READ_KEYS = ("html", "value", "text", "rich_text", "content", "alt", "destination", "link", "url", "src")
 _TOKEN_RE = re.compile(r"\{\{.*?\}\}", re.DOTALL)
 _WHERE = ("subject", _PREVIEW, "body")
+_ABSENT = object()
+#: Settings that are off when HubSpot leaves them out.
+_FALSE_WHEN_ABSENT = frozenset({"to/limitSendFrequency"})
 
 
 class Text(NamedTuple):
@@ -209,6 +212,42 @@ def differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str
     settings = [{k: v for k, v in e.items() if k in EDITABLE} for e in (before, after)]
     diff(settings[0], settings[1], "", rest)
     return out + [line for line in rest if line[2:].partition(": ")[0] not in {**old, **new}]
+
+
+def _is_unset(value: Any, path: str) -> bool:
+    """Whether HubSpot may as well leave *value* out: null, its default, or an object of nothing else."""
+    if value is None or value is _ABSENT:
+        return True
+    if isinstance(value, dict):
+        return bool(value) and all(_is_unset(item, f"{path}/{key}") for key, item in value.items())
+    return value is False and path in _FALSE_WHEN_ABSENT
+
+
+def _without_unset(one: Any, other: Any, path: str = "") -> tuple[Any, Any]:
+    """Copies of two values without the fields unset in both. Lists keep every item."""
+    if isinstance(one, dict) and isinstance(other, dict):
+        left: dict[str, Any] = {}
+        right: dict[str, Any] = {}
+        for key in dict.fromkeys([*one, *other]):
+            here = f"{path}/{key}" if path else str(key)
+            a, b = one.get(key, _ABSENT), other.get(key, _ABSENT)
+            if _is_unset(a, here) and _is_unset(b, here):
+                continue
+            a, b = _without_unset(a, b, here)
+            if a is not _ABSENT:
+                left[key] = a
+            if b is not _ABSENT:
+                right[key] = b
+        return left, right
+    if isinstance(one, list) and isinstance(other, list) and len(one) == len(other):
+        pairs = [_without_unset(a, b, f"{path}/{n}") for n, (a, b) in enumerate(zip(one, other, strict=True))]
+        return [a for a, _ in pairs], [b for _, b in pairs]
+    return one, other
+
+
+def pending_changes(live: Mapping[str, Any], draft: Mapping[str, Any]) -> list[str]:
+    """What publishing *draft* changes. HubSpot leaves out of a draft fields it gives as empty in the live email."""
+    return differences(*_without_unset(dict(live), dict(draft)))
 
 
 def _read(node: Any) -> str:

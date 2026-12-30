@@ -32,6 +32,7 @@ from app.integrations.providers.hubspot_email_model import (
     apply_operations,
     describe_email,
     differences,
+    pending_changes,
     update_body,
 )
 from app.llm.base import FileRef
@@ -99,7 +100,7 @@ class HubSpotEmails(StoredObjects):
             draft, unread = await self._draft(client, found)
             if unread and version == "draft":
                 return refuse(unread)
-            pending = [] if unread else differences(live, draft)
+            pending = [] if unread else pending_changes(live, draft)
             email = draft if version == "draft" else live
             lines = [describe_email(email)]
             if unread:
@@ -254,9 +255,12 @@ class HubSpotEmails(StoredObjects):
             title = f"marketing email {found} '{draft.get('name') or ''}'"
             effect = _publishing(draft)
             if preview:
-                pending = differences(live, draft)
+                pending = pending_changes(live, draft)
                 lines = [f"Preview: {title} would be published. Nothing was written. {effect}"]
-                lines += ["Changes that go live (live -> draft):", *pending] if pending else []
+                if pending:
+                    lines += ["Changes that go live (live -> draft):", *pending]
+                else:
+                    lines.append("The draft holds no change from what is live.")
                 lines += await self._uses(client, found)
                 lines.append(f"To publish it, call again with updated_at {draft.get('updatedAt')}.")
                 return ToolResult(tool_call_id="", content="\n".join(lines))
