@@ -1840,7 +1840,8 @@ then the existing AI assessment and facts grid unchanged.
   "No open case", or the products that could not be read
   when `details_unavailable` is not empty, #12139; under "No open case" one
   neutral line, #7336 (`CasesEmptyState.tsx`, `held-signals.ts`): the reason
-  that holds the most watchlist signals, its count and one link, to the assets
+  that holds the most watchlist signals, its count (compact from 1,000, the
+  exact one on hover) and one link, to the assets
   of unknown criticality, the exposure policy or the watchlist; the unmatched
   signals when none is on the watchlist; "No signal received yet" and the
   signal sources when there is none. It reads

@@ -12,22 +12,24 @@ import { useCtemSignalCounts } from "@/hooks/api/useCtemSignalsApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 
 import { signalsGuidance, signalsWaiting, type SignalsGuidance } from "./held-signals";
+import { ExactSentence } from "./loop/ExactSentence";
 
-/** What each line says. @i18n-keys */
+/** What each line says: `{shown}` is the count drawn, compact or exact; `count` only picks the plural. @i18n-keys */
 const SENTENCE = {
   criticality_unknown:
-    "{count, plural, one {# signal is on the watchlist because the criticality of its asset is unknown.} other {# signals are on the watchlist because the criticality of their assets is unknown.}}",
+    "{count, plural, one {{shown} signal is on the watchlist because the criticality of its asset is unknown.} other {{shown} signals are on the watchlist because the criticality of their assets is unknown.}}",
   below_severity_floor:
-    "{count, plural, one {# signal is on the watchlist because its severity is below your exposure policy.} other {# signals are on the watchlist because their severity is below your exposure policy.}}",
+    "{count, plural, one {{shown} signal is on the watchlist because its severity is below your exposure policy.} other {{shown} signals are on the watchlist because their severity is below your exposure policy.}}",
   below_scope_threshold:
-    "{count, plural, one {# signal is on the watchlist because the criticality of its asset is below your scope threshold.} other {# signals are on the watchlist because the criticality of their assets is below your scope threshold.}}",
+    "{count, plural, one {{shown} signal is on the watchlist because the criticality of its asset is below your scope threshold.} other {{shown} signals are on the watchlist because the criticality of their assets is below your scope threshold.}}",
   policy:
-    "{count, plural, one {# signal is on the watchlist because of a rule of your exposure policy.} other {# signals are on the watchlist because of a rule of your exposure policy.}}",
-  watchlist: "{count, plural, one {# signal is on the watchlist.} other {# signals are on the watchlist.}}",
-  unmatched: "{count, plural, one {# signal is unmatched.} other {# signals are unmatched.}}",
+    "{count, plural, one {{shown} signal is on the watchlist because of a rule of your exposure policy.} other {{shown} signals are on the watchlist because of a rule of your exposure policy.}}",
+  watchlist: "{count, plural, one {{shown} signal is on the watchlist.} other {{shown} signals are on the watchlist.}}",
+  unmatched: "{count, plural, one {{shown} signal is unmatched.} other {{shown} signals are unmatched.}}",
   no_signal: "No signal received yet.",
 } as const satisfies Record<SignalsGuidance["kind"], string>;
 
@@ -57,13 +59,14 @@ function useSignalsGuidance(): { guidance: SignalsGuidance | null; clear: boolea
 }
 
 function GuidanceLine({ guidance }: { guidance: SignalsGuidance }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { isAdmin } = useAuth();
   const { kind, count, href } = guidance;
   const action = isAdmin ? ACTION[kind] : (READER_ACTIONS[kind] ?? ACTION[kind]);
+  const say = (shown: string) => t_i18n(SENTENCE[kind], { count, shown });
   return (
     <p className="content-compact text-default-secondary" data-testid="ctem-cases-empty-guidance">
-      {t_i18n(SENTENCE[kind], { count })}{" "}
+      <ExactSentence text={say(formatCount(intl.locale, count))} exact={say(exactCount(intl.locale, count))} />{" "}
       <Link to={href} className={cn("font-medium text-accent hover:underline", BUTTON_ROLE_FOCUS_RING)}>
         {t_i18n(action)}
       </Link>

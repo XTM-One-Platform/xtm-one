@@ -5,7 +5,7 @@
 // product ids ("openaev"), so the mocks do too and the text shows display names.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
@@ -91,10 +91,47 @@ describe("CtemCases list empty state", () => {
     ]);
     renderWithProviders(page());
     expect(await screen.findByTestId("ctem-cases-empty-guidance")).toHaveTextContent(
-      "168,666 signals are on the watchlist because the criticality of their assets is unknown. Set asset criticality",
+      "169K signals are on the watchlist because the criticality of their assets is unknown. Set asset criticality",
     );
     expect(screen.getByRole("link", { name: "Set asset criticality" })).toHaveAttribute("href", "/ctem/inventory?a_f_criticality=unknown");
     expect(screen.getByTestId("ctem-cases-empty").textContent).not.toMatch(/software|vulnerabilit/i);
+  });
+
+  // Every line draws its count compact from 1,000, the whole figure on hover and on focus.
+  it.each([
+    ["watchlist", "criticality_unknown"],
+    ["watchlist", "below_severity_floor"],
+    ["watchlist", "below_scope_threshold"],
+    ["watchlist", "score_below_policy"],
+    ["watchlist", null],
+    ["to_validate", null],
+  ])("draws a large count compact and gives the exact one (%s, %s)", async (state, reason) => {
+    signals([{ state, reason_code: reason, count: 168_666 }]);
+    renderWithProviders(page());
+    const line = await screen.findByTestId("ctem-cases-empty-guidance");
+    expect(line).toHaveTextContent(/^169K signals are /);
+    act(() => within(line).getByTestId("ctem-exact-sentence").focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/^168,666 signals are /);
+  });
+
+  it.each([
+    ["fr", "169 k signaux sont sous surveillance", "168 666 signaux sont sous surveillance"],
+    ["es", "169 mil señales están en observación", "168.666 señales están en observación"],
+    ["ja", "シグナル 16.9万 件が", "シグナル 168,666 件が"],
+  ] as const)("draws the compact and the exact count in %s", async (locale, compact, exact) => {
+    signals([{ state: "watchlist", reason_code: "criticality_unknown", count: 168_666 }]);
+    renderWithProviders(page(), { locale });
+    // The catalog loads with the provider: give the first render more than the default second.
+    await waitFor(() => expect(screen.getByTestId("ctem-cases-empty-guidance")).toHaveTextContent(compact), { timeout: 5000 });
+    act(() => screen.getByTestId("ctem-exact-sentence").focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(exact);
+  });
+
+  it("draws a count under 1,000 as it is, with nothing more to show", async () => {
+    signals([{ state: "watchlist", reason_code: "criticality_unknown", count: 999 }]);
+    renderWithProviders(page());
+    expect(await screen.findByTestId("ctem-cases-empty-guidance")).toHaveTextContent(/^999 signals are /);
+    expect(screen.queryByTestId("ctem-exact-sentence")).toBeNull();
   });
 
   it("offers a reader the assets, never an edit only an administrator has", async () => {
