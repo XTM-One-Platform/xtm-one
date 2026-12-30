@@ -26,7 +26,7 @@ _NOT_MERGEABLE = (405, {"message": "Pull Request is not mergeable"})
 _RULES = (405, {"message": "Repository rule violations found\n\nChanges must be made through the merge queue"})
 
 
-def _fn():
+def _fn() -> Any:
     ex = MagicMock()
     ex.register = MagicMock()
     build_tools("fake-token", ex)
@@ -134,7 +134,9 @@ class _GitHub:
 
 async def _run(github: _GitHub, **kwargs: Any) -> str:
     with patch("app.integrations.providers.github._common.safe_request", side_effect=github.handle):
-        return await _fn()(repo="acme/app", number=12, merge_method="squash", commit_title="fix(x): y (#1)", **kwargs)
+        return str(
+            await _fn()(repo="acme/app", number=12, merge_method="squash", commit_title="fix(x): y (#1)", **kwargs)
+        )
 
 
 @pytest.mark.asyncio
@@ -600,7 +602,9 @@ def _removed(count: int) -> dict[str, Any]:
     ("checks", "removal"),
     [([_CANCELLED], 1), ([_CANCELLED, _CANCELLED], 2), ([_CANCELLED, _CANCELLED, _FAILED], 2)],
 )
-async def test_a_head_removed_for_a_cancelled_check_is_queued_again(checks: list[dict[str, Any]], removal: int) -> None:
+async def test_a_head_removed_for_a_cancelled_check_is_queued_again(
+    checks: list[dict[str, Any] | None], removal: int
+) -> None:
     github = _GitHub(_MERGED, facts=_removed(len(checks)), enqueue=_QUEUED, checks=checks)
 
     result = await _run(github)

@@ -2760,7 +2760,7 @@ async def test_branch_protection_reports_unverified_ruleset_on_permission_error(
 # ---------------------------------------------------------------------------
 
 
-def _merge_read(url: str) -> dict:
+def _merge_read(url: str) -> dict[str, object]:
     """The reads before a merge call: a PR on a base without a merge queue."""
     if url.endswith("/graphql"):
         return {"data": {"repository": {"mergeQueue": None, "pullRequest": {"id": "PR_x"}}}}
