@@ -22,7 +22,7 @@ import { useWorkItems } from "@/hooks/api/useWorkItemApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { GATE_CARD_STATUS_LABEL, latestGate } from "./case-gates";
-import { BY_PERSON, VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, untestedReasons, validationDecisionKey } from "./case-validation";
+import { VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, untestedReasons, validationDecisionKey } from "./case-validation";
 import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
 import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
 import { recordGateAnswer } from "./gate-applying";
@@ -37,7 +37,6 @@ import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 import { CaseNextCheckLine } from "./case-next-check";
 import { isExposureProof } from "./case-validation";
-import { useLoopOff } from "./use-loop-off";
 
 /**
  * The result word of an initial exposure proof (#4802): the read that found the weakness before any fix,
@@ -121,24 +120,11 @@ function ValidationNote({ note }: { note: string }) {
   );
 }
 
-/** What a person's own validation rests on, as they gave it: a link when it is a web address (#7345). */
-function PersonReference({ reference }: { reference: string }) {
-  const { t_i18n } = useFormatter();
-  const href = safeExternalUrl(reference);
-  const text = <TruncatedText text={t_i18n("Reference: {ref}", { ref: reference })} />;
-  return (
-    <span className="flex min-w-0" data-testid="ctem-case-validation-reference">
-      {href ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 text-accent hover:underline">
-          {text}
-          <Icon name="external-link" size={16} className="shrink-0" aria-hidden />
-        </a>
-      ) : (
-        text
-      )}
-    </span>
-  );
-}
+/** What a pass the case was reopened after still says (#7343): of no device, or not of some. @i18n-keys */
+const BEFORE_REOPENING_HINT = {
+  whole: "The case was reopened after this check, so it no longer proves the fix.",
+  some: "The case was reopened for some of its devices after this check, so it no longer proves the fix on them.",
+} as const;
 
 /** The icon of each result, before its word (#1679, point 5). */
 const RESULT_ICON: Record<keyof typeof RESULT_LABEL, IconName> = {
@@ -212,9 +198,7 @@ export function CaseValidation({
   const untested = scenario?.playable === false ? untestedReasons(scenario, t_i18n) : [];
   const missing = untested.length > 0 ? untested : null;
   const validating = caseState === "validating";
-  // No fleet runs here: nothing is missing when no check is scheduled (#7345).
-  const loopOff = useLoopOff();
-  const showNext = validating && Boolean(nextCheck?.due_at || (stalledSince && !loopOff));
+  const showNext = validating && Boolean(nextCheck?.due_at || stalledSince);
   if (useHideEmptySection(rows.length === 0 && !gate && !record && !scenario && !showNext, "openaev")) return null;
 
   return (
@@ -338,12 +322,13 @@ export function CaseValidation({
               // A group the run names only by its raw id reads nothing: never a UUID on the page (#4805).
               const order = namedRunGroups(v.run_order);
               const exposure = isExposureProof(v);
+              const overruled = v.before_reopening ? (v.before_reopening.devices?.length ? "some" : "whole") : null;
               return (
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="inline-flex items-center gap-1.5 font-medium" data-testid="ctem-case-validation-provider">
-                      {v.provider === BY_PERSON ? <CaseIcon name="user" /> : <ValidationProviderMark provider={v.provider} />}
-                      {v.provider === BY_PERSON ? t_i18n("Recorded by a person") : validationProviderName(v.provider)}
+                      <ValidationProviderMark provider={v.provider} />
+                      {validationProviderName(v.provider)}
                     </span>
                     {exposure && (
                       <span className="text-default-secondary" data-testid="ctem-case-validation-kind">
@@ -352,7 +337,7 @@ export function CaseValidation({
                     )}
                     {label ? (
                       <ToneBadge
-                        tone={RESULT_TONE[result as keyof typeof RESULT_LABEL]}
+                        tone={overruled === "whole" ? "neutral" : RESULT_TONE[result as keyof typeof RESULT_LABEL]}
                         icon={<CaseIcon name={validationProgress(v) === "unconfirmed" ? "triangle-alert" : RESULT_ICON[result as keyof typeof RESULT_LABEL]} />}
                         data-testid="ctem-case-validation-result"
                       >
@@ -362,6 +347,11 @@ export function CaseValidation({
                       <ToneBadge tone="neutral" icon={<CaseIcon name={RESULT_ICON.inconclusive} />} data-testid="ctem-case-validation-result">
                         {v.result}
                       </ToneBadge>
+                    )}
+                    {overruled && (
+                      <span className="text-default-secondary" data-testid="ctem-case-validation-before-reopening">
+                        {t_i18n("Before the reopening")}
+                      </span>
                     )}
                     {v.at && (
                       <span className="ml-auto whitespace-nowrap text-default-secondary">
@@ -375,13 +365,15 @@ export function CaseValidation({
                       <TruncatedText text={scopeLine} />
                     </span>
                   )}
-                  {v.provider === BY_PERSON && v.ref && <PersonReference reference={v.ref} />}
                   {v.note && <ValidationNote note={v.note} />}
+                  {overruled && (
+                    <span className="text-default-secondary" data-testid="ctem-case-validation-reopened-hint">
+                      {t_i18n(BEFORE_REOPENING_HINT[overruled])}
+                    </span>
+                  )}
                   {needsVersionRead && (
                     <span className="text-default-secondary" data-testid="ctem-case-validation-hint">
-                      {v.provider === BY_PERSON
-                        ? t_i18n("A passing test does not show that the fix is installed.")
-                        : t_i18n("To make it conclusive, run a check that reads the running version on the asset: an authenticated scan or an agent.")}
+                      {t_i18n("To make it conclusive, run a check that reads the running version on the asset: an authenticated scan or an agent.")}
                     </span>
                   )}
                   {order.length > 0 && (
