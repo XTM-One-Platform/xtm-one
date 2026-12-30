@@ -141,6 +141,8 @@ CARRY_KINDS: frozenset[str] = frozenset(
         "split",
         # An accepted case's reason edited in a person's words (#6126): reason the new words, evidence the old.
         "accepted_reason",
+        # The fixed version a person recorded (#7345).
+        "fixed_version",
     }
 )
 
@@ -165,6 +167,8 @@ CHANGE_KINDS: frozenset[str] = frozenset(
         "title",
         # An accepted case's reason edited (#6126).
         "accepted_reason",
+        # The fixed version a person recorded (#7345).
+        "fixed_version",
     }
 )
 

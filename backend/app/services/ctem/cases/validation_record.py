@@ -293,6 +293,12 @@ def _not_executed_row(raw: Any) -> dict[str, Any] | None:
     }
 
 
+#: Why a passing test leaves a patch or upgrade case open (#7345).
+TEST_PROVES_NO_FIX = (
+    "a passing test does not show that the fix is installed: record evidence_type remediation once it is, on every device"
+)
+
+
 def _judged_again(before: Mapping[str, Any], entry: Mapping[str, Any], *, held: bool) -> bool:
     """Whether a pass repeated on its reference moves the case (pure, #7279).
 
@@ -566,6 +572,7 @@ async def record_validation(
         if evidence_type == VALIDATION_EVIDENCE and result in PASSING_RESULTS:
             # A detection or behaviour test never resolves a patch or upgrade case (#1500).
             conclusive = False
+            entry.setdefault("not_conclusive_reason", TEST_PROVES_NO_FIX)
     elif evidence_type is not None:
         entry["evidence_type"] = evidence_type
     if conclusive is not None:
@@ -618,6 +625,8 @@ async def record_validation(
         reasons.append(entry["source_mode_corrected"])
     if stale_reason:
         reasons.append(stale_reason)
+    elif entry.get("not_conclusive_reason"):
+        reasons.append(entry["not_conclusive_reason"])
     reason_text = "; ".join(r for r in reasons if r)
     db.add(
         case_events.case_event(
