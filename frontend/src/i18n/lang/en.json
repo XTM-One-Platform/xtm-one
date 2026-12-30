@@ -19742,7 +19742,7 @@
   "The health of each module and what its checks found, what Platform Health tried and proposes, cycle by cycle, and the signals it watches.": "The health of each module and what its checks found, what Platform Health tried and proposes, cycle by cycle, and the signals it watches.",
   "{count, plural, one {Dismiss # finding?} other {Dismiss # findings?}}": "{count, plural, one {Dismiss # finding?} other {Dismiss # findings?}}",
   "{count, plural, one {# of them is critical.} other {# of them are critical.}}": "{count, plural, one {# of them is critical.} other {# of them are critical.}}",
-  "It leaves the open list and the score until it lapses or the check passes. You can restore it from Dismissed findings.": "It leaves the open list and the score until it lapses or the check passes. You can restore it from Dismissed findings.",
+  "It leaves the open list and the score. You can restore it from Dismissed findings.": "It leaves the open list and the score. You can restore it from Dismissed findings.",
   "Recorded in the audit trail.": "Recorded in the audit trail.",
   "Give a reason.": "Give a reason.",
   "Findings shown": "Findings shown",
@@ -26088,6 +26088,10 @@
   "{level}, set by a person, does not apply": "{level}, set by a person, does not apply",
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} sends no criticality. The one you set is kept at each sync.",
   "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply",
+  "Dismissed until {date}, unless the problem gets clearly worse.": "Dismissed until {date}, unless the problem gets clearly worse.",
+  "It ends as soon as the check passes again. A later failure opens the finding again.": "It ends as soon as the check passes again. A later failure opens the finding again.",
+  "It holds until the end date, even if the check passes in between: a new outage of similar size stays hidden until then. The finding comes back earlier only if the problem gets clearly worse.": "It holds until the end date, even if the check passes in between: a new outage of similar size stays hidden until then. The finding comes back earlier only if the problem gets clearly worse.",
+  "The check passes now. The finding stays dismissed until {date}, then resolves if the check still passes.": "The check passes now. The finding stays dismissed until {date}, then resolves if the check still passes.",
   "PIRs need OpenCTI Enterprise Edition": "PIRs need OpenCTI Enterprise Edition",
   "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}"
 }
