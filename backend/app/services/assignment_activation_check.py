@@ -26,7 +26,9 @@ instance's tool by its BASE name plus the integration id, either
 ``"tool": "list_calendar_events@<integration id>"`` or
 ``"tool": "list_calendar_events", "integration_id": "<integration id>"``; the
 live name is resolved when the check runs, so the gate survives a change of
-the suffix. The suffixed literal stays accepted.
+the suffix. The suffixed literal stays accepted. A bare name several instances
+share is, for an event-driven run, the tool of the integration that delivered
+the event (#7329).
 
 The condition is ``non_empty`` (the default), ``empty``, or a path condition
 ``{"path": "$.status", "in": [...]}`` (also ``not_in`` or ``none_in`` with a
@@ -666,17 +668,28 @@ def resolved_arguments(
     return {key: _resolve_value(value) for key, value in arguments.items()}
 
 
-def resolve_check_tool(check: dict, executor: Any) -> str | None:
+def delivering_integration(payload: Any) -> str | None:
+    """The integration that delivered the run's event, ``None`` when its payload names none."""
+    meta = payload.get("_webhook_meta") if isinstance(payload, dict) else None
+    return str(meta.get("integration_id") or "").strip() or None if isinstance(meta, dict) else None
+
+
+def resolve_check_tool(check: dict, executor: Any, *, delivered_by: str | None = None) -> str | None:
     """The registered name of the check's tool on *executor*, ``None`` when it holds none.
 
     With an ``integration_id`` the tool is the one built for that integration
     whose base name (before any multi-instance suffix) is ``tool``, whatever
-    its suffix is today; else the name resolves as a model call would.
+    its suffix is today; else the name resolves as a model call would. A bare
+    name several instances share is the tool of the integration that delivered
+    the event (*delivered_by*): a check about the event reads where it came from.
     """
     tool = check["tool"]
     integration_id = check.get("integration_id")
     if not integration_id:
-        return executor.resolve_canonical_name(tool)
+        resolved = executor.resolve_canonical_name(tool)
+        if resolved is not None or not delivered_by:
+            return resolved
+        integration_id = delivered_by
     for definition in executor.all_tools:
         if str(definition.entity_id or "") == integration_id and (definition.base_name or definition.name) == tool:
             return definition.name
@@ -728,7 +741,7 @@ async def run_activation_check(
     """
     tool = check_tool_label(check)
     condition = check.get("condition", "non_empty")
-    resolved = resolve_check_tool(check, executor)
+    resolved = resolve_check_tool(check, executor, delivered_by=delivering_integration(payload))
     if resolved is None:
         reason = f"the agent holds no tool named {tool} a gate check can call"
         # The integrations the run left out for its person that could hold

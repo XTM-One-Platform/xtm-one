@@ -18,9 +18,10 @@ from typing import Any
 from urllib.parse import quote
 
 from app.integrations.http import format_entity_list
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 from app.tools.effects import Effects
 
+from . import paths
 from ._common import (
     _PROVIDER,
     ASSET_GROUP_MEMBERS_MAX,
@@ -1778,7 +1779,21 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
 
     # ── 28. Get exercise ──────────────────────────────────────────────
 
-    async def get_openaev_exercise(exercise_id: str) -> str:
+    async def _simulation_inject_count(exercise_id: str) -> int | None:
+        """How many injects a simulation holds, ``None`` when OpenAEV does not say (#7329)."""
+        resp, err = await _api(
+            base_url,
+            hdrs,
+            "post",
+            paths.simulation_injects_search(exercise_id),
+            "count the injects of a simulation",
+            json=_search_body(page=0, size=1),
+        )
+        page = resp.json() if resp is not None and not err else None
+        total = page.get("totalElements") if isinstance(page, dict) else None
+        return total if isinstance(total, int) and not isinstance(total, bool) else None
+
+    async def get_openaev_exercise(exercise_id: str) -> str | ToolResult:
         """Get full details of a specific exercise/simulation by ID."""
         async with tool_client(hdrs, timeout=30) as client:
             resp, err = await scoped_safe_request(
@@ -1808,7 +1823,17 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         if data.get("exercise_subtitle"):
             lines.append(f"  Subtitle: {data['exercise_subtitle']}")
         lines.extend(_simulation_state_lines(data))
-        return "\n".join(lines)
+        listed = data.get("exercise_injects")
+        injects = len(listed) if isinstance(listed, list) else await _simulation_inject_count(exercise_id)
+        if injects is not None and not isinstance(listed, list):
+            lines.append(f"  Injects: {injects}")
+        facts = {"id": eid, "name": name, "status": data.get("exercise_status"), "injects": injects}
+        # An unread count is left out: a gate check on it never skips a run (#7329).
+        return ToolResult(
+            tool_call_id="",
+            content="\n".join(lines),
+            structured={k: v for k, v in facts.items() if v is not None},
+        )
 
     # ── Register all tools ────────────────────────────────────────────
 
@@ -2688,7 +2713,8 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         ToolDefinition(
             name="get_openaev_exercise",
             effects=Effects.READ,
-            description="Get full details of a specific exercise/simulation by ID.",
+            description="Get full details of a specific exercise/simulation by ID, its number of injects included.",
+            answers_data=True,
             input_schema={
                 "type": "object",
                 "properties": {"exercise_id": {"type": "string", "description": "Exercise ID"}},

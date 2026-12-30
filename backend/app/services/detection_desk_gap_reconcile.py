@@ -92,6 +92,9 @@ the gaps its ``changes`` name when it was filed after the entry's item.
 #6449: the persona never named its closed-by-retest counter, so runs split it over four keys. The prompts
 now name ``counters.gaps_closed_by_retest`` alone, and the pass adds what the three old keys hold to it and
 removes them (:func:`fold_closure_counters`); once they are gone it changes nothing.
+
+#7329: the pass first folds the open gap cards outside a case into one per asset and fix
+(``ctem/cases/caseless_gap_fold.py``); each entry of a folded card follows it to the card kept.
 """
 
 from __future__ import annotations
@@ -790,7 +793,12 @@ def refile_links(items: list[Any]) -> tuple[dict[str, dict[str, str]], dict[str,
     that decision (``payload.refiled_from_decision``, #5611) deciding that key, whether a gap card or the
     production change of its control (#6052). The second: a gap key to the newest production-change
     decision whose ``changes`` name it (a re-filed change joined to an open decision carries no source).
+
+    #7329: a card folded into the one card of its asset and fix is settled by that card, whose
+    ``payload.gaps`` names each gap and the card it came from.
     """
+    from app.services.ctem.cases.caseless_gap_fold import listed_gaps
+
     refiled: dict[str, dict[str, str]] = {}
     change_items: dict[str, str] = {}
     for i in items:
@@ -798,6 +806,9 @@ def refile_links(items: list[Any]) -> tuple[dict[str, dict[str, str]], dict[str,
         payload = getattr(i, "payload", None)
         source = payload.get(REFILED_FROM_FIELD) if isinstance(payload, dict) else None
         keys = _linked_keys(i)
+        for gap in listed_gaps(payload):
+            if gap.get("item_id"):
+                refiled.setdefault(str(gap["item_id"]).lower(), {})[_canonical(str(gap["key"]))] = item_id
         if isinstance(source, str) and _UUID.match(source.strip()):
             by_key = refiled.setdefault(source.strip().lower(), {})
             for key in keys:
@@ -941,16 +952,19 @@ async def run_reconcile_pass() -> dict[str, Any]:
     """#5107: the reconcile between upgrades, once per :data:`RECONCILE_PASS_SECONDS` on one replica.
 
     A gap a finished simulation wrote is reconciled within one window, and the Friday coverage report
-    reads a reconciled list. Never raises.
+    reads a reconciled list. #7329: the open gap cards outside a case fold first, in the same
+    transaction, so the list never reads a folded card as an abandoned gap. Never raises.
     """
     from app.core.database import async_session
+    from app.services.ctem.cases import caseless_gap_fold
 
     out: dict[str, Any] = {}
     try:
         if not await _pass_due():
             return out
         async with async_session() as db:
-            out = await reconcile_state_rows(db, dry_run=False)
+            folded = await caseless_gap_fold.fold_open_gaps(db)
+            out = {**await reconcile_state_rows(db, dry_run=False), "cards_folded": folded}
             await db.commit()
     except Exception as exc:
         logger.error("Detection desk gap reconcile pass not run: %s", format_exception_message(exc))
@@ -971,7 +985,7 @@ def should_log_pass(counts: dict[str, Any], *, now: float | None = None) -> bool
     if not counts:
         return False
     at = time.monotonic() if now is None else now
-    if counts.get("rows_changed") or not _last_logged or at - _last_logged >= QUIET_LOG_SECONDS:
+    if counts.get("rows_changed") or counts.get("cards_folded") or not _last_logged or at - _last_logged >= QUIET_LOG_SECONDS:
         _last_logged = at
         return True
     return False
