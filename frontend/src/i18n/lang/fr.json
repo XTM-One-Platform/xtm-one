@@ -25962,5 +25962,6 @@
   "What the case waits on": "Ce que le cas attend",
   "What was checked": "Ce qui a été vérifié",
   "Where you read it": "Où vous l'avez lue",
-  "The case opens again.": "Le cas est rouvert."
+  "The case opens again.": "Le cas est rouvert.",
+  "A passing test does not show that the fix is installed.": "Un test réussi ne montre pas que le correctif est installé."
 }
