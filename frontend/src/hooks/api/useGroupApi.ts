@@ -8,10 +8,12 @@ import type { Group, GroupDetail, GroupManager, GroupRole, PaginatedGroupMembers
 
 // --- Groups ---
 
-export function useGroups() {
+/** `throwOnError: false` keeps a failed read in the field that asked for it, never on the page around the form. */
+export function useGroups(options?: { throwOnError?: boolean }) {
   return useQuery<Group[]>({
     queryKey: ["groups"],
     queryFn: () => api.get("/groups"),
+    ...(options?.throwOnError === false ? { throwOnError: false } : {}),
   });
 }
 
