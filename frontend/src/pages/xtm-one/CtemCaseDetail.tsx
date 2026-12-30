@@ -58,6 +58,8 @@ import { auditChange, auditRows, personReason, reasonLabel, type AuditRow } from
 import { CaseAuditTrail } from "./ctem/CaseAuditTrail";
 import { timelineOutcome, type TimelineOutcome } from "@/lib/ctem-fleet-timeline";
 import { isNotFoundError } from "@/lib/api";
+import { CTEM_PRODUCT_INFO } from "@/lib/constants";
+import { formatList } from "@/lib/format-list";
 import { exactCount, formatCount } from "@/lib/number-format";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
@@ -1042,6 +1044,16 @@ export default function CtemCaseDetail() {
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">
           {t_i18n("{products} did not answer: details of its issues are unavailable.", { products: kase.details_unavailable.join(", ") })}
+        </p>
+      )}
+
+      {/* #7338: a module no longer connected is no outage: its issues stay as they were, never closed. */}
+      {(kase.sources_disconnected ?? []).length > 0 && (
+        <p className="content-compact text-default-secondary" data-testid="ctem-case-sources-disconnected">
+          {t_i18n("{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}", {
+            count: (kase.sources_disconnected ?? []).length,
+            products: formatList((kase.sources_disconnected ?? []).map((p) => CTEM_PRODUCT_INFO[p]?.name ?? p), intl.locale),
+          })}
         </p>
       )}
 

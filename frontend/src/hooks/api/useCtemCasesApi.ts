@@ -142,6 +142,8 @@ export interface CtemCaseSummary {
   demo?: boolean;
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
+  /** #7338: products no longer connected that reported an issue of the case: their issues stay as they were. */
+  sources_disconnected?: string[];
   /** The loop (#857): how the case started, its severity and SLA, its proof. */
   trigger_path?: string;
   severity?: CtemCaseSeverity | null;
@@ -698,7 +700,8 @@ export interface CtemCaseAffectedAsset {
   name: string;
   issue_count: number;
   open_issue_count: number;
-  kev: boolean;
+  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
+  kev: boolean | null;
   max_cvss: number | null;
   /** #4442: the CVSS version of `max_cvss`, absent when unknown. */
   max_cvss_version?: string;
@@ -1029,7 +1032,8 @@ export interface CtemCaseAssetRow {
   cvss: number | null;
   cvss_version: string | null;
   epss: number | null;
-  kev: boolean;
+  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
+  kev: boolean | null;
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;

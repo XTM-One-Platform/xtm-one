@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import Role, product_for
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationSoftware
 from app.services.ctem.assets import (
     ambiguous_names,
@@ -73,6 +74,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: #7338: the product whose findings name a CVE and never say whether it is known exploited.
+_NO_KEV_SOURCE = product_for(Role.EXPOSURE_VALIDATION).id
 #: The sources a fixed version is looked for in, in order, named when none answered.
 FIXED_VERSION_SOURCES: tuple[str, ...] = (
     "OpenCTI Software that remediates the vulnerabilities",
@@ -2166,6 +2169,30 @@ def naming_issues(issues: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]
     return [i for i in visible if i.get("assets") and i.get("assets_from") != ASSETS_FROM_INVENTORY] or visible
 
 
+def fold_kev(held: bool | None, read: bool | None) -> bool | None:
+    """Two readings of known exploited as one (pure): yes when either says so, else unknown when either was not read."""
+    if held or read:
+        return True
+    return None if held is None or read is None else False
+
+
+def _issue_kev(issue: Mapping[str, Any]) -> bool | None:
+    """Whether *issue* itself says known exploited (pure): ``None`` when it was not read.
+
+    An issue shown without its details was not read, and an OpenAEV finding of a CVE never says it.
+    """
+    if issue.get("kev"):
+        return True
+    if issue.get("details_unavailable") or (issue.get("source") == _NO_KEV_SOURCE and issue.get("cve")):
+        return None
+    return None if issue.get("kev", False) is None else False
+
+
+def kev_rank(kev: bool | None) -> int:
+    """The order of a known exploited reading: yes, then unknown, then no (pure)."""
+    return 0 if kev else 1 if kev is None else 2
+
+
 def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """The assets the visible issues of a case name, one row per asset (pure).
 
@@ -2176,7 +2203,9 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     Names fold case and spaces, the first spelling met is shown. KEV and CVSS
     are the facts of the issue's CVE folded across every visible source: an
     asset named by an OpenAEV finding of a CVE that OpenCTI marks known
-    exploited reads KEV yes (UX r1 B3 on #1324).
+    exploited reads KEV yes (UX r1 B3 on #1324). #7338: with no issue known exploited and one whose ``kev`` is
+    ``None`` (OpenCTI not read for it), the row's KEV is ``None``: unknown, never a no. An OpenAEV finding takes
+    the reading the other issues of its CVE give.
 
     #6724: a list filled from the inventory (:func:`attribute_assets`) says where the product runs, not what the case
     is about: once an issue names a device itself, the filled lists add no row and raise no count.
@@ -2187,7 +2216,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     issues = list(issues)
     hidden = any(issue.get("restricted") or issue.get("details_unavailable") for issue in issues)
     visible = [issue for issue in issues if not issue.get("restricted")]
-    cve_kev: dict[str, bool] = {}
+    cve_kev: dict[str, bool | None] = {}
     cve_cvss: dict[str, float] = {}
     #: #4442: the CVSS version of the score kept per CVE, when the issue giving it names one.
     cve_version: dict[str, str | None] = {}
@@ -2195,7 +2224,8 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         cve = str(issue.get("cve") or "").strip().upper()
         if not cve:
             continue
-        cve_kev[cve] = cve_kev.get(cve, False) or bool(issue.get("kev"))
+        if issue.get("source") != _NO_KEV_SOURCE or issue.get("kev"):
+            cve_kev[cve] = fold_kev(cve_kev.get(cve, False), _issue_kev(issue))
         cvss = issue.get("cvss")
         if isinstance(cvss, int | float) and cvss > cve_cvss.get(cve, -1.0):
             cve_cvss[cve] = float(cvss)
@@ -2203,7 +2233,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     rows: dict[str, dict[str, Any]] = {}
     for issue in naming_issues(issues):
         cve = str(issue.get("cve") or "").strip().upper()
-        kev = bool(issue.get("kev")) or cve_kev.get(cve, False)
+        kev = cve_kev[cve] if cve in cve_kev else _issue_kev(issue)
         cvss = cve_cvss.get(cve, issue.get("cvss")) if cve else issue.get("cvss")
         version = cve_version.get(cve) if cve in cve_cvss else (issue.get("cvss_version") or None)
         for name in dict.fromkeys(str(a).strip() for a in issue.get("assets") or () if str(a).strip()):
@@ -2220,7 +2250,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 row["asset_id"] = str(known[name])
             row["issue_count"] += 1
             row["open_issue_count"] += 1 if issue.get("open") else 0
-            row["kev"] = row["kev"] or kev
+            row["kev"] = fold_kev(row["kev"], kev)
             if isinstance(cvss, int | float) and (row["max_cvss"] is None or cvss > row["max_cvss"]):
                 row["max_cvss"] = float(cvss)
                 # #4442: the version of that highest score, dropped when the issue giving it names none.
@@ -2232,7 +2262,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         rows.values(),
         key=lambda r: (
             -r["open_issue_count"],
-            not r["kev"],
+            kev_rank(r["kev"]),
             -(r["max_cvss"] or 0.0),
             ctem_product_keys.folded_key(r["name"]),
         ),
@@ -3238,12 +3268,14 @@ def join_patch_assets(
             row.update(held)
         if row.get("ambiguous"):
             row["in_inventory"] = False  # #4417: no one asset is picked
+    # #7338: no issue names a joined asset; while the KEV of a named one is unknown, its own is too.
+    unread = any(row.get("kev", False) is None for row in answer["assets"])
     joined = [
         {
             "name": (shown or {}).get(key, key),
             "issue_count": 0,
             "open_issue_count": 0,
-            "kev": False,
+            "kev": None if unread else False,
             "max_cvss": None,
             "in_inventory": True,
             "product_read": True,

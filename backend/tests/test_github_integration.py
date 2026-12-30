@@ -2760,6 +2760,13 @@ async def test_branch_protection_reports_unverified_ruleset_on_permission_error(
 # ---------------------------------------------------------------------------
 
 
+def _merge_read(url: str) -> dict[str, object]:
+    """The reads before a merge call: a PR on a base without a merge queue."""
+    if url.endswith("/graphql"):
+        return {"data": {"repository": {"mergeQueue": None, "pullRequest": {"id": "PR_x"}}}}
+    return {"base": {"ref": "main"}} if "/pulls/" in url else {}
+
+
 @pytest.mark.asyncio
 async def test_merge_github_pr_405_base_branch_modified_while_mergeability_unknown():
     """HTTP 405 'Base branch was modified' while GitHub never finishes
@@ -2777,7 +2784,7 @@ async def test_merge_github_pr_405_base_branch_modified_while_mergeability_unkno
                 _mock_response({"message": msg}, status=405),
                 f"Error: GitHub returned HTTP 405 while trying to {action}. {msg}",
             )
-        return (_mock_response({}), None)
+        return (_mock_response(_merge_read(url)), None)
 
     with (
         patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request),
@@ -2814,7 +2821,7 @@ async def test_merge_github_pr_405_not_mergeable_returns_update_branch_guidance(
                 _mock_response({"message": msg}, status=405),
                 f"Error: GitHub returned HTTP 405 while trying to {action}. {msg}",
             )
-        return (_mock_response({}), None)
+        return (_mock_response(_merge_read(url)), None)
 
     with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
         result = await fn(repo="octo/repo", number=99)
@@ -2841,7 +2848,7 @@ async def test_merge_github_pr_405_merge_conflicts_guidance():
                 _mock_response({"message": msg}, status=405),
                 f"Error: GitHub returned HTTP 405 while trying to {action}. {msg}",
             )
-        return (_mock_response({}), None)
+        return (_mock_response(_merge_read(url)), None)
 
     with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
         result = await fn(repo="octo/repo", number=77)
@@ -2867,7 +2874,7 @@ async def test_merge_github_pr_success_path_unchanged():
                 ),
                 None,
             )
-        return (_mock_response({}), None)
+        return (_mock_response(_merge_read(url)), None)
 
     with patch("app.integrations.providers.github._common.safe_request", side_effect=fake_request):
         result = await fn(repo="octo/repo", number=55, merge_method="squash")

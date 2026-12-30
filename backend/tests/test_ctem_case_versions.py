@@ -271,7 +271,8 @@ def test_affected_assets_fold_kev_and_cvss_of_the_same_cve_across_sources() -> N
     rows = {row["name"]: row for row in answer["assets"]}
     assert (rows["fw-paris-01"]["kev"], rows["fw-paris-01"]["max_cvss"]) == (True, 9.6)
     assert (rows["fw-lyon-02"]["kev"], rows["fw-lyon-02"]["max_cvss"]) == (True, 9.6)
-    assert (rows["web-01"]["kev"], rows["web-01"]["max_cvss"]) == (False, 5.0)
+    # #7338: only OpenAEV names this CVE and it reads no KEV: unknown, never a no.
+    assert (rows["web-01"]["kev"], rows["web-01"]["max_cvss"]) == (None, 5.0)
 
 
 def test_versions_on_assets_take_the_worst_status_per_asset() -> None:

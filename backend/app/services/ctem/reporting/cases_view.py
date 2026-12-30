@@ -212,6 +212,9 @@ class ViewerView:
     #: #6247: why this view's build could not read the primary asset index (its rows then name no primary
     #: asset the inventory reaches), else None. The next build reads it again.
     primary_assets_unread: str | None = None
+    #: #7338: the products not connected on the platform: their members are neither read nor closed, and
+    #: the view is complete without them.
+    absent: list[str] = field(default_factory=list)
 
     def sees(self, member_id: str) -> bool:
         return member_id in self.issues or member_id in self.unavailable or member_id in self.signals
@@ -253,6 +256,9 @@ class ViewerView:
             out["products_missing_meaning"] = {
                 p: PRODUCT_MISSING_MEANINGS.get(r, PRODUCT_MISSING_MEANINGS["unavailable"]) for p, r in missing.items()
             }
+        if self.absent:
+            # #7338: no outage: the issues these products reported stay as they were.
+            out["products_not_connected"] = list(self.absent)
         if self.partial_reason is not None:
             out["partial_reason"] = self.partial_reason
             out["unserved_age_seconds"] = self.unserved_age_seconds
@@ -271,6 +277,7 @@ class ViewerView:
                 "unavailable": sorted(self.unavailable),
                 "missing": self.missing,
                 "reasons": self.reasons,
+                "absent": self.absent,
                 "complete": self.complete,
                 "no_access": self.no_access,
                 "opencrq": self.opencrq,
@@ -296,6 +303,7 @@ class ViewerView:
             unavailable=set(data.get("unavailable") or []),
             missing=missing,
             reasons={p: str(stored.get(p) or "unavailable") for p in missing},
+            absent=[str(p) for p in data.get("absent") or []],
             complete=bool(data.get("complete", True)),
             no_access=bool(data.get("no_access", False)),
             opencrq=bool(data.get("opencrq", False)),
@@ -732,6 +740,7 @@ def _copy_view(view: ViewerView) -> ViewerView:
         unavailable=set(view.unavailable),
         missing=list(view.missing),
         reasons=dict(view.reasons),
+        absent=list(view.absent),
         judged=set(view.judged) if view.judged is not None else None,
     )
 
@@ -1199,13 +1208,15 @@ async def _build_view(db: Any, client: Any, user_id: str, vertical: str, generat
 
 
 async def _seen_while_missing(client: Any, user_id: str, vertical: str, view: ViewerView) -> None:
-    """Ids the viewer was shown from a product that does not answer now: still theirs to see, marked unavailable."""
-    if not view.missing or client is None:
+    """Ids the viewer was shown from a product that does not answer now, or is no longer connected (#7338):
+    still theirs to see, marked unavailable."""
+    unread = {*view.missing, *view.absent}
+    if not unread or client is None:
         return
     try:
         seen = await client.get(_seen_key(user_id, vertical))
         for member_id in json.loads(seen) if seen else []:
-            if member_id.split(":", 1)[0] in view.missing and member_id not in view.issues:
+            if member_id.split(":", 1)[0] in unread and member_id not in view.issues:
                 view.unavailable.add(member_id)
     except Exception:
         logger.info("CTEM cases: last-seen ids unreadable for %s", user_id, exc_info=True)
@@ -1323,7 +1334,7 @@ def _visible_issue(
                     }
                 )
         return out
-    if issue is None:  # seen before, its product does not answer now
+    if issue is None:  # seen before, its product does not answer now or is no longer connected
         return {"source": row.source, "external_id": row.external_id, "open": row.open, "details_unavailable": True}
     return {
         "source": row.source,
@@ -1440,6 +1451,10 @@ AGGREGATES_RESTRICTED_REASON = (
     "unknown for this reader: some open issues of the case are not readable with their details "
     "(outside your scope, or their product did not answer); this is not a zero"
 )
+#: #7338: the same nulls when every such issue comes from a product no longer connected.
+AGGREGATES_DISCONNECTED_REASON = (
+    "unknown: the open issues without details come from a module that is no longer connected; this is not a zero"
+)
 #: The aggregates an open signal member leaves unknown when its CVEs' facts were not read (#2225).
 FACT_AGGREGATES: tuple[str, ...] = ("kev_count", "max_cvss", "max_epss")
 #: Why they are null: OpenCTI was not read for this reader (no access, or it failed), or it does not know the CVE.
@@ -1535,14 +1550,19 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     # product that does not answer now): the detail aggregates would count only part of the case,
     # so they are null with a reason, never a silent 0 a reader takes for "none". Signal members
     # carry no issue details for anyone and never restrict them.
-    without_details = sum(1 for r in counted if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues)
+    undetailed = [r.source for r in counted if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues]
+    without_details = len(undetailed)
+    # #7338: the products of the case no longer connected: their issues stay as they were, never unread.
+    disconnected = sorted(set(undetailed) & set(view.absent))
     if without_details:
         agg = {**agg, **{key: None for key in DETAIL_AGGREGATES}}
     # A signal member whose CVE facts were not read: KEV and scores unknown, never "0 KEV" (#2225).
     unread = facts_unread(details)
     if unread:
         agg = {**agg, **{key: None for key in unread_fact_aggregates(details)}}
-    unavailable = sorted({r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues})
+    unavailable = sorted(
+        {r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues} - set(view.absent)
+    )
     # #6694: a map stored under two names of macOS is served as the one product it is.
     fixes_of = product_fixes(getattr(case, "fixed_versions", None))
     # Kept and marked, never discarded (#2004): the running version is to validate first. Per device (#6705): a
@@ -1600,7 +1620,13 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         # therefore unknown for this viewer (null, never 0).
         "members_without_details": without_details,
         "aggregates_restricted": bool(without_details),
-        "aggregates_reason": AGGREGATES_RESTRICTED_REASON if without_details else None,
+        "aggregates_reason": (
+            None
+            if not without_details
+            else AGGREGATES_DISCONNECTED_REASON
+            if set(undetailed) <= set(view.absent)
+            else AGGREGATES_RESTRICTED_REASON
+        ),
         # The open signal members whose CVE facts were not read (#2225), and why kev_count, max_cvss
         # and max_epss are then null.
         "members_facts_unread": unread,
@@ -1634,6 +1660,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         # The trigger paths of the signals this viewer sees (#2556): the list's Signal type filter.
         "signal_types": signal_types(case, rows, view),
         "details_unavailable": unavailable,
+        # #7338: the products no longer connected that reported an issue of the case.
+        "sources_disconnected": disconnected,
         # The loop (#857): ids, enums, dates and references only, the same for every viewer.
         "trigger_path": case.trigger_path,
         # A demo copy (#3475): listed only under the "Show demo cases" filter, outside the loop.
@@ -3124,7 +3152,9 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
         await ctem_cases_source._cancel_side_reads(reach, signals, identities)
         raise
     lap("products")
-    view = ViewerView(missing=list(read.missing), reasons=dict(read.reasons), complete=read.complete)
+    view = ViewerView(
+        missing=list(read.missing), reasons=dict(read.reasons), absent=list(read.absent), complete=read.complete
+    )
     # The members this read judged (#2113): a case opened after it is unjudged, never hidden.
     view.judged, view.built_at = set(members), datetime.now(UTC)
     view.opencrq = await ctem_cases_source._reads_opencrq(db, user_id)
@@ -3205,6 +3235,7 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
             async with timed("source-products"):
                 await ctem_cases_source._read_case_members(db, user_id, out, wanted)
         view.missing, view.reasons, view.complete = list(out.missing), dict(out.reasons), out.complete
+        view.absent = list(out.absent)
         view.judged, view.built_at = set(members), datetime.now(UTC)
         closed, opened = [*out.closed, *out.looked_up], list(out.issues)
         # #2563: the same primary assets as the list row the viewer's view gives this case.
