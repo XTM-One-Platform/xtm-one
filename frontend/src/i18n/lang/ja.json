@@ -25993,5 +25993,7 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, other {#件のケースに追加}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, other {#件の未解決のケースに追加します}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, other {#件のケースを作成}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}",
+  "PIRs need OpenCTI Enterprise Edition": "PIR には OpenCTI Enterprise Edition が必要です",
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, other {{integrations} は Community Edition です。アップグレードすると、1 時間以内に PIR がここに表示されます。}}"
 }
