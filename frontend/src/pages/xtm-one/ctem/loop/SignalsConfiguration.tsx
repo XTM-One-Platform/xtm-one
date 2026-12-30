@@ -356,12 +356,15 @@ function SourcesTab() {
       cell: (r) => {
         const state = addedSourceState(r);
         const icon = SOURCE_STATE_ICON[state];
-        return (
+        const word = (
           <span className="flex items-center gap-1.5 whitespace-nowrap" data-testid="ctem-signals-source-state" data-state={state}>
             <Icon name={icon.icon} size={16} className={cn("shrink-0", icon.className)} aria-hidden />
             {t_i18n(ADDED_SOURCE_STATE_LABEL[state])}
           </span>
         );
+        // #7331: a source whose last read failed says why here, the Last read column being hidden by default.
+        const failed = state === "error" && r.findings_reader ? r.last_run?.error : "";
+        return failed ? <Tip content={t_i18n("Last read failed: {error}", { error: failed })}>{word}</Tip> : word;
       },
       sortValue: (r) => addedSourceState(r),
       csv: (r) => addedSourceState(r),

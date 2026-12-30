@@ -590,6 +590,8 @@ export type CtemPlatformSourceReasonCode =
   | "organization_context_missing"
   | "objects_not_removed"
   | "not_provisioned_yet"
+  | "read_failed"
+  | "read_failed_untold"
   | "provider_error";
 
 /** One platform signal source on one integration (`GET /ctem-signals/sources`, dev-docs/ctem-signals.md 4bis). */

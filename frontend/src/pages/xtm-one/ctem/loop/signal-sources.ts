@@ -212,7 +212,8 @@ export function sourceDisplayState(
   platform: readonly { provider: string; kind: string; status: string }[] = [],
 ): SourceState {
   const state = sourceState(source, connected);
-  if (state === "not_connected" || state === "excluded") return state;
+  // An error of the path answer (#7331: a read that failed) is never hidden by a platform line that says connected.
+  if (state === "not_connected" || state === "excluded" || state === "error") return state;
   const own = platform.filter((s) => s.provider === source.provider && s.kind === source.kind);
   if (own.some((s) => s.status === "error")) return "error";
   if (own.some((s) => s.status === "connected")) return "bound";

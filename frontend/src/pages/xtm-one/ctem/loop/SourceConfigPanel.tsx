@@ -36,7 +36,7 @@ import { SourceWebhookEvents } from "./SourceWebhookEvents";
 import { EvidenceHealthRunAsRow } from "./EvidenceHealthRunAsRow";
 import { LabelledSwitch } from "./LabelledSwitch";
 import { PlatformSourceControls, PlatformSourceObjects } from "./PlatformSourceControls";
-import { PLATFORM_NAME, isProvisioned, platformSourceFixRoute, sourceReasonLine } from "./platform-sources";
+import { PLATFORM_NAME, integrationNamesById, isProvisioned, platformSourceFixRoute, sourceReasonLine } from "./platform-sources";
 import { PirSelection } from "./PirSelection";
 import { overlappingTargets } from "./source-integration-overlap";
 import {
@@ -221,7 +221,7 @@ function ownLines(source: CtemSignalPathSource, platform: readonly CtemPlatformS
  */
 function SourceFixLinks({ source, platformSources }: { source: CtemSignalPathSource; platformSources: readonly CtemPlatformSource[] }) {
   const { t_i18n } = useFormatter();
-  const names = new Map(ownLines(source, platformSources).map((s) => [s.integration_id, s.integration_name]));
+  const names = integrationNamesById(source, ownLines(source, platformSources));
   const fixes = (source.errors ?? [])
     .map((e) => ({ e, route: platformSourceFixRoute(e) }))
     .filter((f): f is { e: NonNullable<CtemSignalPathSource["errors"]>[number]; route: string } => Boolean(f.route));
@@ -442,7 +442,7 @@ export function SourceConfig({
 
       {showIntegrations && (
       <ConfigSection title={t_i18n("Integrations")} testId="ctem-path-source-integrations">
-        {provisioned && state === "error" && <SourceFixLinks source={source} platformSources={platformSources} />}
+        {state === "error" && <SourceFixLinks source={source} platformSources={platformSources} />}
         {webhookListener && state !== "not_connected" && (
           <SourceIntegrationRows pathId={path.id} source={source} isAdmin={isAdmin} saving={saving} onToggle={toggleIntegration} />
         )}

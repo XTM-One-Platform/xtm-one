@@ -106,6 +106,16 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
         "action": "Wait for the next check, or turn the source off and on again.",
         "route": "/ctem/signals",
     },
+    #: #7331: the findings reader's last read ended on an error.
+    "read_failed": {
+        "action": "Check the integration's connection and permissions. The next successful read clears this error.",
+        "route": "/integrations",
+    },
+    #: The same, for a reader who cannot open the integration: its error is not told.
+    "read_failed_untold": {
+        "action": "Check the integration's connection and permissions. The next successful read clears this error.",
+        "route": "/integrations",
+    },
     "provider_error": {
         "action": "Check the integration's connection and the run-as user's rights in the source platform.",
         "route": "/integrations",
@@ -121,6 +131,22 @@ def fix_of(code: str | None, params: dict[str, str]) -> dict[str, str]:
     if code == "organization_context_missing" and "pir_ids" in params.get("fields", ""):
         return {**fix, "route": _PIRS_ROUTE}
     return fix
+
+
+def read_error_detail(integration_id: str, run: dict[str, Any], *, told: bool) -> dict[str, Any]:
+    """#7331: a findings read that failed on one integration, as :func:`error_detail` answers; its text when *told*."""
+    reason = str(run.get("error") or "") if told else ""
+    code = "read_failed" if reason else "read_failed_untold"
+    return {
+        "integration_id": integration_id,
+        "enabled": True,
+        "reason": reason or "the last read failed",
+        "reason_code": code,
+        "reason_params": {"error": reason} if reason else {},
+        "last_attempt_at": run.get("finished_at"),
+        "fix": FIX_ACTIONS[code]["action"],
+        "fix_route": FIX_ACTIONS[code]["route"],
+    }
 
 
 def error_detail(integration_id: str, reason: str | None, state: Any, *, enabled: bool) -> dict[str, Any]:

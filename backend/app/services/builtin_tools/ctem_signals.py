@@ -233,7 +233,7 @@ def signal_sources_report(
 
     #7158: a source the last read could not read whole carries ``read_gaps`` (:func:`source_read_gaps`), and
     ``reader_failing`` is true on a path when a ``last_run`` there ended on an error or a source used there has a
-    gap. ``status`` is the page's and says neither.
+    gap. ``status`` is the page's: it says a failed read (#7331), never a gap.
     """
     from app.services.ctem.signals.signal_sources import path_sources, path_status
     from app.services.ctem.signals.signals import silent_reason, source_activity
@@ -895,7 +895,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             effects=Effects.READ,
             answers_data=True,
             description=(
-                "Paths: status, 30d activity, silent_reason, reader_failing (check it: status omits bad reads); "
+                "Paths: status, 30d activity, silent_reason, reader_failing (true on a partial read too); "
                 "sources: state, errors, last_run, read_gaps."
             ),
             input_schema={

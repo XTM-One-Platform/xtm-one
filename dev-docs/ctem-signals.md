@@ -739,7 +739,8 @@ listener row of section 2 has no source row.
 | `pir_playbook` | the OpenCTI PIR playbook (CTEM-05), delivered through the OpenCTI listener (paths 1, 2) | an enabled platform source holds a provisioned playbook whose last check passed (section 4bis) |
 
 `status`, one per path, the one its sources say (UX round 1 on #2442):
-`error` (a source XTM One provisions is in error on one of its integrations,
+`error` (a source is in error on one of its integrations: XTM One could not
+provision it, or its findings reader last ended on an error, below;
 `error_count` on the source, and per integration in `errors` its `reason`,
 `reason_code`, `last_attempt_at` (the last check) and `fix` / `fix_route`
 (#2637); critical tone, the chip says "N sources in
@@ -748,8 +749,8 @@ connected provider and not taken off it, is on; low tone) or `partly_enabled`
 (one bound, another used source off or not set up; medium tone), never
 `connected`: the status reads the sources' on/off state, never the integration
 connection alone (#2436, Sam 26 Nov 2026; a provisioned source whose platform
-source exists switched off reads `off` on the source, and an assignment trigger
-left on that integration never turns it back on), `not_set_up` (none bound, a
+source exists switched off reads `off` on the source, and the trigger an
+assignment holds on that platform never turns a source on, #7331), `not_set_up` (none bound, a
 source XTM One provisions has its provider connected but is switched on
 nowhere, `not_set_up` on the source; neutral tone, action "Set up"), `off`
 (none bound, one source `off`: its provider is connected, the source does not
@@ -759,6 +760,15 @@ integration of the provider is connected), `agents_api` (no automatic source:
 agents and the API only, never read as connected). In the path panel the
 source row of a provisioned source reads its platform status (Off, Connected
 or Error), the same word as its lines.
+
+A read the source refuses is the source's error (#7331, `signal_sources.read_errors`):
+when the last findings read of a connected integration ended on an error, every
+source that reader reads is in error there (`reason_code` `read_failed`), and the
+Sources tab shows the same state, until a read succeeds. A 403 names the permission
+to grant (Defender, CrowdStrike Spotlight). An integration taken off the source, one
+whose intake is off and a provider that is not connected say nothing. A reader who
+cannot open the integration reads that it failed, never the error's text
+(`read_failed_untold`).
 
 An opened source row is its configuration panel (#2740,
 `frontend/src/pages/xtm-one/ctem/loop/SourceConfigPanel.tsx`), one skeleton
@@ -1431,7 +1441,7 @@ none. What the read could not read for one source (#7158) is that source's
 `read_gaps` (integration, `reason`, `count`, `names`, `permission`), under the
 page's visibility rule. `reader_failing` of the path is the field to check: true
 when a `last_run` there ended on an error, or when a source used on the path has
-a gap. `status` is the page's and says neither.
+a gap. `status` is the page's: it says a failed read (#7331), never a gap.
 
 `list_ctem_signals` and `count_ctem_signals` take a `reason_code` filter
 (`decision.reason_code`, `signals.reason_code_condition`) and a `cve`

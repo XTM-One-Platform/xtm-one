@@ -115,6 +115,8 @@ class BoundSources(set[tuple[str, str]]):
         self.integrations: dict[str, list[dict[str, Any]]] = {}
         #: Per source key, the integration ids an administrator took off that source (#2736).
         self.excluded_integrations: dict[str, set[str]] = {}
+        #: #7331: per provider, its integrations whose last findings read failed, each as an error detail.
+        self.read_errors: dict[str, list[dict[str, Any]]] = {}
 
 
 #: The integration id that stands for a provider's OAuth default app: the provider-level webhook
@@ -317,6 +319,7 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
     for s in source_paths.PATH_SOURCES.get(path, ()):
         pair = (s.provider, s.kind)
         own = source_paths.key_tuple(s.key)
+        failed = _failed_reads(s, path, bound) if pair in known and own not in excluded else []
         events = signal_listeners.webhook_events(s.provider, path, s.name) if s.kind == "listener" else []
         out.append(
             {
@@ -331,10 +334,10 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                 "off": pair not in known and pair in off,
                 # A source XTM One provisions, its provider connected, switched on nowhere yet (#2434).
                 "not_set_up": pair not in known and pair in not_set_up,
-                # The integrations on which this provisioned source is in error (#2434).
-                "error_count": int(errors.get(pair, 0)),
+                # The integrations on which this source is in error: provisioned there (#2434), or read (#7331).
+                "error_count": int(errors.get(pair, 0)) + len(failed),
                 # Per integration in error: its reason, last attempt and fix (#2637).
-                "errors": list(details.get(pair, [])),
+                "errors": [*details.get(pair, []), *failed],
                 # Switched off after a refused enable for a missing setting: Not configured, never Error (#2637).
                 "not_configured": pair not in known and pair in not_set_up and pair in not_configured,
                 "excluded": own in excluded,
@@ -363,6 +366,61 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                 "webhook_events": events,
                 "provider_webhook_events": signal_listeners.webhook_events(s.provider) if events else [],
             }
+        )
+    return out
+
+
+def _failed_reads(source: source_paths.Source, path: str, bound: Any) -> list[dict[str, Any]]:
+    """#7331: the integrations used on *source* whose findings reader, which reads it, last ended on an error (pure)."""
+    failing = (getattr(bound, "read_errors", None) or {}).get(source.provider)
+    if not failing or source.kind not in ("sync", "listener"):
+        return []
+    from app.services.exposure_finding_inventory import reader_covers
+
+    if not reader_covers(source.provider, path, source.name):
+        return []
+    left_out = bound.excluded_integrations.get(source.key, set())
+    return [error for error in failing if error["integration_id"] not in left_out]
+
+
+async def read_errors(
+    db: AsyncSession, user_id: Any, connected: Mapping[str, set[str]]
+) -> dict[str, list[dict[str, Any]]]:
+    """#7331: per provider, the *connected* integrations whose last findings read failed, until one succeeds.
+
+    An integration whose intake is off is not read, so its last read says nothing. The error's text is given to who can
+    open the integration alone (#6998): it may name a repository or an organization of theirs.
+    """
+    from app.api.v1.helpers import integration_visible_filter
+    from app.models.integration import Integration
+    from app.services.exposure_finding_inventory import reader_providers
+    from app.services.exposure_findings import intake_states, last_runs
+
+    read = {provider: ids for provider, ids in connected.items() if provider in reader_providers()}
+    if not read:
+        return {}
+    runs, intake = await last_runs(db), await intake_states(db)
+    failed = [
+        (provider, integration_id, run)
+        for provider, ids in sorted(read.items())
+        for integration_id in sorted(ids)
+        if (run := runs.get(integration_id.lower()) or {}).get("error") and intake.get(integration_id.lower(), True)
+    ]
+    if not failed:
+        return {}
+    can_open = (
+        await db.execute(
+            select(Integration.id).where(
+                Integration.id.in_([uuid.UUID(integration_id) for _p, integration_id, _r in failed]),
+                await integration_visible_filter(db, user_id),
+            )
+        )
+    ).scalars()
+    opened = {str(integration_id) for integration_id in can_open}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for provider, integration_id, run in failed:
+        out.setdefault(provider, []).append(
+            source_status.read_error_detail(integration_id, run, told=integration_id in opened)
         )
     return out
 
@@ -900,6 +958,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         for pair in PROVISIONED_PAIRS
         if connected.get(pair[0]) and pair not in bound and pair not in bound.error and pair not in bound.off
     }
+    bound.read_errors = await read_errors(db, user_id, connected)
     return bound
 
 
@@ -958,17 +1017,6 @@ PROVISIONED_PAIRS: tuple[tuple[str, str], ...] = (
 )
 
 
-def provisioned_pair(provider: str, state: Any) -> tuple[str, str] | None:
-    """The source a provisioning *state* feeds when it is provisioned and its last check passed, else ``None``."""
-    if not source_status.is_connected(state):
-        return None
-    if provider == "opencti":
-        return ("opencti", "pir_playbook" if state.get("playbook_id") else "listener")
-    if provider == "openaev":
-        return ("openaev", "listener")
-    return None
-
-
 async def provisioned_pairs(
     db: AsyncSession,
     connected: dict[str, set[str]],
@@ -978,23 +1026,20 @@ async def provisioned_pairs(
     details: dict[tuple[str, str], list[dict[str, Any]]] | None = None,
     not_configured: set[tuple[str, str]] | None = None,
 ) -> set[tuple[str, str]]:
-    """The provisioned sources on the caller's connected integrations: platform sources, then the
-    assignments that still hold a provisioned trigger until the migration moves them (#2434).
+    """The provisioned sources on the caller's connected integrations, each read from its own platform source.
+
+    #7331: the trigger an assignment holds on the same platform is that assignment's own: it never makes a source
+    read on. The built-in holders of #2434 are moved to platform sources by ``platform_sources.adopt_from_assignments``.
 
     *errors*, when given, receives per source the number of its integrations whose platform source
     reads ``error`` (``source_status.status_of``: enabled and not provisioned, or a refused enable).
-    *turned_off*, when given, receives the sources whose platform source exists switched off. An
-    integration with a platform source row is read from that row alone: an assignment trigger left on
-    it never makes a source switched off read on (#2436, Sam 26 Nov 2026).
+    *turned_off*, when given, receives the sources whose platform source exists switched off.
 
     *details*, when given, receives per source in error one entry per integration: its reason, reason
     code, last attempt and fix (``source_status.error_detail``, #2637). A source switched off
     after a refused enable for a missing setting (``CONFIGURATION_CODES``) is never an error: it goes
     to *not_configured* when given, and reads Not configured (#2637)."""
-    from app.models.assignment import Assignment
     from app.models.ctem_signal_source import CtemSignalSource
-    from app.services.openaev_trigger_provisioning import STATE_KEY as OPENAEV_STATE_KEY
-    from app.services.opencti_trigger_provisioning import STATE_KEY as OPENCTI_STATE_KEY
 
     out: set[tuple[str, str]] = set()
     if not ({provider for provider, _ in PROVISIONED_PAIRS} & set(connected)):
@@ -1010,11 +1055,9 @@ async def provisioned_pairs(
             )
         )
     ).all()
-    owned: set[tuple[str, str, str]] = set()
     for provider, kind, integration_id, state, enabled in rows:
         if str(integration_id) not in connected.get(provider, set()):
             continue
-        owned.add((provider, kind, str(integration_id)))
         status, reason = source_status.status_of(SimpleNamespace(enabled=enabled, state=state))
         if enabled and source_status.is_connected(state):
             out.add((provider, kind))
@@ -1031,23 +1074,4 @@ async def provisioned_pairs(
                 )
         elif not enabled and turned_off is not None:
             turned_off.add((provider, kind))
-    configs = (
-        await db.execute(
-            select(Assignment.trigger_config).where(
-                Assignment.trigger_type == "integration_event", Assignment.enabled.is_(True)
-            )
-        )
-    ).scalars()
-    keys = {"opencti": OPENCTI_STATE_KEY, "openaev": OPENAEV_STATE_KEY}
-    for config in configs:
-        if not isinstance(config, dict):
-            continue
-        provider = config.get("provider")
-        if provider not in keys:
-            continue
-        state = config.get(keys[provider])
-        pair = provisioned_pair(provider, state)
-        integration_id = str((state or {}).get("integration_id") or "")
-        if pair and integration_id in connected.get(provider, set()) and (*pair, integration_id) not in owned:
-            out.add(pair)
     return out
