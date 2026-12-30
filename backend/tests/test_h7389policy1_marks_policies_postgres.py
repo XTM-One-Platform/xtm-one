@@ -73,8 +73,8 @@ async def test_the_upgrade_marks_every_saved_policy_once() -> None:
         await _run(db.engine, revision.upgrade)
         assert await _marked(db.engine) == [True]
         async with db.engine.connect() as conn:
-            stored = (await conn.execute(text("SELECT settings FROM exposure_policy_settings"))).scalar_one()
-        assert stored == policy
+            rows = await conn.execute(text("SELECT settings FROM exposure_policy_settings"))
+        assert rows.scalar_one() == policy
 
         # Settled since, then run again: nothing is owed a second time.
         async with db.engine.begin() as conn:
