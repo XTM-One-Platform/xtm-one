@@ -46,7 +46,7 @@ def _raw(
     assets = [{"asset_id": "a-1", "asset_name": asset}] if asset else []
     return {
         "finding_id": finding,
-        "finding_type": "portscan",
+        "finding_type": "vulnerability",
         "finding_value": value,
         "finding_assets": assets,
         **facts,
@@ -162,7 +162,7 @@ async def test_the_dates_of_a_stored_finding_only_widen(world: _World) -> None:
     assert (row.id, row.first_seen_at, row.last_seen_at) == (before.id, FIRST, before.last_seen_at)
 
 
-@pytest.mark.parametrize("raw", [_raw(asset=""), _raw(asset="SRV-2")])
+@pytest.mark.parametrize("raw", [_raw(asset="", finding_location={"target_name": HOST}), _raw(asset="SRV-2")])
 async def test_a_finding_takes_its_row_to_the_asset_it_is_on_now(world: _World, raw: dict[str, Any]) -> None:
     used = NOW - timedelta(days=2)
     await world.store("openaev finding f1", "f1", asset_linked_at=NOW, last_used_at=used)

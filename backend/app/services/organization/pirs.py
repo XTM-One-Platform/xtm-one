@@ -158,7 +158,7 @@ def ordered_identities(
     return chosen[:MAX_IDENTITIES]
 
 
-async def _identities(db: AsyncSession, integration: Any, acting_user_id: uuid.UUID | None) -> list[Any]:
+async def read_identities(db: AsyncSession, integration: Any, acting_user_id: uuid.UUID | None) -> list[Any]:
     from app.models.ctem_signal_source import CtemSignalSource
     from app.models.user import User
 
@@ -204,7 +204,7 @@ async def _read_integration(
 ) -> list[dict[str, Any]] | str:
     """Every PIR one OpenCTI answers, read as the first identity it accepts, or why none could read it."""
     reasons: list[str] = []
-    for person in await _identities(db, integration, acting_user_id):
+    for person in await read_identities(db, integration, acting_user_id):
         try:
             nodes = await opencti_pirs.read_policy_pirs(db, integration, person.id)
         except Exception as exc:  # one identity's failure never stops the next one

@@ -53,6 +53,7 @@ test("every trigger_context.type the backend writes has its source", () => {
 
 test("the badge reads the API's outcomes (run_outcome.py), the status only as a fallback", () => {
   assert.equal(timelineOutcome("ok", "completed"), "succeeded");
+  assert.equal(timelineOutcome("incomplete", "completed"), "incomplete");
   assert.equal(timelineOutcome("failed", "failed"), "failed");
   assert.equal(timelineOutcome("interrupted", "failed"), "interrupted");
   assert.equal(timelineOutcome("active", "running"), "running");

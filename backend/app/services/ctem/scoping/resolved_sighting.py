@@ -47,26 +47,8 @@ logger = logging.getLogger(__name__)
 HOLDING_RESOLUTIONS: tuple[str, ...] = ("not_exposed", "fixed", "closed_by_decision")
 #: Days after the closing proof during which a passive sighting with nothing new opens no case.
 DEFAULT_WINDOW_DAYS = 90
-#: The trigger paths an attack-surface pass records a host exposure on.
-EXPOSURE_PATHS: frozenset[str] = frozenset({"surface_drift", "new_exposure"})
 #: The evidence keys a provider's own observation date is recorded under.
 _PROVIDER_DATE_KEYS: tuple[str, ...] = ("last_seen", "last_seen_at", "provider_last_seen", "known_since")
-
-
-def is_passive(signal: Any) -> bool:
-    """Whether *signal* is a passive third-party sighting (a lookup, never a probe of ours)."""
-    evidence = getattr(signal, "evidence", None)
-    evidence = evidence if isinstance(evidence, dict) else {}
-    if evidence.get("passive") is True:
-        return True
-    if str(evidence.get("finding_observation") or "").strip().upper() == "PASSIVE":
-        return True
-    if getattr(signal, "trigger_path", "") not in EXPOSURE_PATHS:
-        return False
-    if evidence.get("source") == surface_source.SOURCE:
-        return True
-    providers = [p for p in str(getattr(signal, "source_provider", "") or "").lower().split("+") if p]
-    return bool(providers) and all(p in surface_source.SUPPORTED_PROVIDERS for p in providers)
 
 
 def _aware(value: Any) -> datetime | None:
@@ -106,7 +88,7 @@ def new_fact(signal: Any, case: Any, *, known: list[str], now: datetime, window_
 
     *known* is every exposure entry the case's members recorded (:func:`known_exposure`).
     """
-    if not is_passive(signal):
+    if not surface_source.is_passive(signal):
         return "active read"
     seen = {_port_of(e) for e in known}
     added = [e for e in exposed_service.exposure_of(getattr(signal, "evidence", None)) if _port_of(e) not in seen]
@@ -192,7 +174,7 @@ async def hold_on_resolved(
 
     Reads only when *signal* is passive. The caller holds the key lock and commits.
     """
-    if not is_passive(signal):
+    if not surface_source.is_passive(signal):
         return None
     case = await resolved_case_for_key(db, signal.organization_id, vertical, keys)
     if case is None:
@@ -237,7 +219,6 @@ __all__ = [
     "HOLDING_RESOLUTIONS",
     "closing_proof",
     "hold_on_resolved",
-    "is_passive",
     "known_exposure",
     "new_fact",
     "provider_date",

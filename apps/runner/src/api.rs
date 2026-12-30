@@ -182,10 +182,11 @@ impl ApiClient {
     /// Long-poll for the next command. Returns `None` on an empty (timeout)
     /// response so the caller immediately re-polls. The runner version rides in
     /// the query string so the server can gate an out-of-date runner (it answers
-    /// `update_required` instead of a command).
-    pub async fn poll(&self) -> Result<PollResponse> {
+    /// `update_required` instead of a command), with the name this process
+    /// confirms its commands under ([`Self::confirm_received`]).
+    pub async fn poll(&self, process_id: &str) -> Result<PollResponse> {
         let url = format!(
-            "{}/poll?version={}",
+            "{}/poll?version={}&process={process_id}",
             self.api_base,
             crate::version::AGENT_VERSION
         );
@@ -202,6 +203,24 @@ impl ApiClient {
             .error_for_status()
             .context("long-poll status")?;
         resp.json().await.context("parsing poll response")
+    }
+
+    /// Confirm that a polled command reached this runner, so the platform never
+    /// sends it again (the socket's `received` frame). Not retried: a command
+    /// left unconfirmed comes back with the next poll, and is confirmed again
+    /// without running twice. A platform without the route answers 404.
+    pub async fn confirm_received(&self, command_id: &str) -> Result<()> {
+        let url = format!("{}/commands/{}/received", self.api_base, command_id);
+        let resp = self
+            .bearer(self.http.post(&url))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .context("receipt request")?;
+        check_transient(resp)?
+            .error_for_status()
+            .context("receipt status")?;
+        Ok(())
     }
 
     /// Refresh liveness + host facts over HTTP (long-poll transport keepalive).
@@ -1065,7 +1084,7 @@ mod tests {
         let (config, _) = scripted_platform(vec![(503, Some("5")), (504, None), (401, None)]).await;
         let api = ApiClient::new(&config, "run-test".into()).unwrap();
         let (base, cap) = (Duration::from_secs(1), Duration::from_secs(30));
-        let poll = api.poll().await.unwrap_err();
+        let poll = api.poll("process-1").await.unwrap_err();
         assert!(is_transient(&poll), "{poll:#}");
         assert!(retry_delay(&poll, 0, base, cap) >= Duration::from_secs(5));
         let beat = api
@@ -1074,7 +1093,7 @@ mod tests {
             .unwrap_err();
         assert!(is_transient(&beat), "{beat:#}");
         // A revoked runner still stops: the transport reads "revoked" as fatal.
-        let revoked = api.poll().await.unwrap_err();
+        let revoked = api.poll("process-1").await.unwrap_err();
         assert!(!is_transient(&revoked), "{revoked:#}");
         assert!(revoked.to_string().contains("revoked"), "{revoked:#}");
     }

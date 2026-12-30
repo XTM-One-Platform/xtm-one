@@ -22,8 +22,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! per-command budget so a hung capability yields a `timeout` result instead of
 //! wedging the runner.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -36,8 +37,19 @@ use crate::capabilities::{input, screenshot};
 use crate::host_facts;
 use crate::protocol::{Command, CommandOutcome};
 
+/// How many command ids [`Executor::accept`] remembers. The platform only sends
+/// again a command it still waits for, minutes old at most, and holds a machine
+/// to a few at a time: this is far past both.
+const ACCEPTED_COMMANDS: usize = 1024;
+
 pub struct Executor {
     default_timeout: u64,
+    /// The name this executor goes by with the platform, new at each start. A
+    /// command is sent again only to the process that would know it already
+    /// has it: another one cannot tell whether the command ran.
+    process_id: String,
+    /// The commands accepted so far, whichever connection delivered them.
+    accepted: Mutex<VecDeque<String>>,
     /// One command at a time on this machine, whichever connection delivered
     /// it (a platform restart drops the socket while a command runs): OS input
     /// and captures must never overlap. Held for the execution only, not for
@@ -53,6 +65,8 @@ impl Executor {
     pub fn new(_browser: crate::config::BrowserTarget, default_timeout: u64) -> Self {
         Self {
             default_timeout,
+            process_id: new_process_id(),
+            accepted: Mutex::new(VecDeque::new()),
             turn: Arc::new(Semaphore::new(1)),
             training: None,
             #[cfg(feature = "browser")]
@@ -64,6 +78,25 @@ impl Executor {
     pub fn with_training(mut self, training: Arc<training::Training>) -> Self {
         self.training = Some(training);
         self
+    }
+
+    pub fn process_id(&self) -> &str {
+        &self.process_id
+    }
+
+    /// Whether to run this command: `true` the first time it arrives, `false`
+    /// for a repeat. The platform sends a command again when its receipt was
+    /// lost with the connection; it must still run once.
+    pub fn accept(&self, command_id: &str) -> bool {
+        let mut accepted = self.accepted.lock().unwrap_or_else(PoisonError::into_inner);
+        if accepted.iter().any(|id| id == command_id) {
+            return false;
+        }
+        if accepted.len() == ACCEPTED_COMMANDS {
+            accepted.pop_front();
+        }
+        accepted.push_back(command_id.to_owned());
+        true
     }
 
     pub async fn run(&self, cmd: &Command) -> CommandOutcome {
@@ -190,6 +223,18 @@ const HEADLESS_NO_DESKTOP: &str =
      server). Assign shell / file / browser work here, or install the desktop \
      build on a machine with a graphical session.";
 
+/// 128 bits from the standard library's randomly keyed hasher, so no RNG
+/// dependency: an identifier, not a secret.
+fn new_process_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let draw = || {
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+    };
+    format!("{:016x}{:016x}", draw(), draw())
+}
+
 /// The executor's turn, held for as long as a command runs.
 type Turn = Option<OwnedSemaphorePermit>;
 
@@ -244,6 +289,26 @@ mod tests {
             profiles_dir: std::env::temp_dir().join("xtm-runner-executor-tests"),
             attach_url: Some(String::new()),
         }
+    }
+
+    #[test]
+    fn a_command_is_accepted_once_and_each_start_has_its_own_name() {
+        let executor = Executor::new(attach_nowhere(), 5);
+        assert!(executor.accept("command-1"));
+        assert!(!executor.accept("command-1"));
+        assert!(executor.accept("command-2"));
+        // Bounded: only the oldest ids are forgotten.
+        for n in 0..ACCEPTED_COMMANDS - 1 {
+            assert!(executor.accept(&format!("later-{n}")));
+        }
+        assert!(!executor.accept("command-2"));
+        assert_eq!(executor.accepted.lock().unwrap().len(), ACCEPTED_COMMANDS);
+
+        // What the platform accepts as a process id (`runner_process_id`).
+        let name = executor.process_id();
+        assert_eq!(name.len(), 32, "{name}");
+        assert!(name.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
+        assert_ne!(name, Executor::new(attach_nowhere(), 5).process_id());
     }
 
     #[tokio::test]

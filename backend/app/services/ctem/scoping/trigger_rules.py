@@ -32,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services.ctem.scoping import scope_gate
+from app.services.ctem.scoping import active_pirs, scope_gate
 
 #: The trigger_config key, and the side of the relationship it reads.
 RULE_KEY = "runs_in_profile"
@@ -283,6 +283,11 @@ async def pir_filter_reason(
     if not pir_ids:
         return pir_drop_reason(kind, 0, {})
     profile = await _primary_profile(db)
+    active = await active_pirs.active_of(db, profile)
+    if active is not None:
+        pir_ids = [p for p in pir_ids if active_pirs.pir_key(p) in active]
+        if not pir_ids:
+            return "pir_min_score: no PIR the entity is flagged in is active"
     threshold = threshold_for(profile.prioritization_policy if profile is not None else None, kind)
     data = payload.get("data") if isinstance(payload, Mapping) else None
     entity_id = data.get("id") if isinstance(data, Mapping) else None

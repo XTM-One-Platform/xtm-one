@@ -91,9 +91,26 @@ describe("Lookup retry", () => {
     expect(gateStep("scope", "stopped", "to_validate", record, t)?.decision).toBe("Waiting for OpenCTI");
   });
 
+  // #7323: nobody can read OpenCTI: the row says so, whichever read lacked the account, never that OpenCTI is silent.
+  it.each([
+    { cve_lookup: "no reader" },
+    { threat_lookup: "no OpenCTI access" },
+    { cve_lookup: "read", fix_lookup: "no reader" },
+  ])("says no account can read OpenCTI on %o", (reconcile) => {
+    const record = decision({ incomplete: true, reconcile: { assets: [], ...reconcile } });
+    expect(decisionSentence(record, t)).toBe("No OpenCTI account");
+    expect(nextStepSentence(record, t)).toBe("Decided again once an account can read OpenCTI");
+  });
+
+  it("reads a signal decided without a connected OpenCTI as decided", () => {
+    const record = decision({ incomplete: false, reconcile: { assets: [], cve_lookup: "not connected" } });
+    expect(lookupRetry(record)).toBeNull();
+    expect(decisionSentence(record, t)).not.toMatch(/OpenCTI/);
+  });
+
   // #6237: retries never stop: a record an older build marked exhausted still reads as a retry, never a give-up.
   it("never says retries stopped, whatever the attempts", () => {
-    const record = decision({ incomplete: true, lookup_attempts: 144, reconcile: { assets: [], cve_lookup: "no OpenCTI access" } });
+    const record = decision({ incomplete: true, lookup_attempts: 144, reconcile: { assets: [], cve_lookup: "OpenCTI did not answer" } });
     expect(lookupRetry(record)).toBe("scheduled");
     expect(decisionSentence(record, t)).toBe("OpenCTI software not read, will retry");
     expect(nextStepSentence(record, t)).toBe("Decided again once OpenCTI answers");

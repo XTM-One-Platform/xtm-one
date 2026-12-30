@@ -18,12 +18,16 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! Mirrors `backend/app/services/runner_transport.py`:
 //!
 //! * Fast path: hold an outbound WebSocket, send `hello` (with host facts) on
-//!   connect, absorb pushed `command` frames, execute each, upload the result
-//!   over HTTP, and send periodic `heartbeat` frames so `last_seen_at` stays
-//!   fresh (the authoritative online signal).
+//!   connect, absorb pushed `command` frames, confirm each as it arrives
+//!   (`received`), execute it, upload the result over HTTP, and send periodic
+//!   `heartbeat` frames so `last_seen_at` stays fresh (the authoritative online
+//!   signal).
 //! * Fallback: when the socket cannot be established, drain the same durable
 //!   queue over the long-poll endpoint (which itself waits on a Redis wake, so
 //!   latency matches the socket) and heartbeat over HTTP.
+//! * A command never confirmed (its connection died first) is sent again on the
+//!   next connection or poll; one that did arrive is confirmed again and not
+//!   run twice ([`Executor::accept`]).
 //! * Reconnect with capped exponential backoff; a rejected credential is fatal.
 
 use std::future::Future;
@@ -79,7 +83,7 @@ pub async fn run(
             return Ok(());
         }
 
-        let ws_url = config.ws_connect_url(AGENT_VERSION);
+        let ws_url = config.ws_connect_url(AGENT_VERSION, executor.process_id());
         let attempt = tokio::select! {
             r = serve_websocket(&ws_url, &token, &api, &executor, &config, &status, shutdown.clone()) => r,
             _ = shutdown.changed() => {
@@ -192,7 +196,7 @@ async fn serve_websocket(
     let (out_tx, mut out_rx) = mpsc::channel::<Message>(32);
 
     // Writer task owns the sink; every outgoing frame (hello, heartbeat, pong,
-    // ack) flows through the channel so the read loop and heartbeat never race.
+    // received) flows through the channel so the read loop and heartbeat never race.
     let writer = tokio::spawn(async move {
         while let Some(msg) = out_rx.recv().await {
             if sink.send(msg).await.is_err() {
@@ -274,7 +278,15 @@ async fn read_loop(
         match msg {
             Message::Text(text) => match parse_frame(&text) {
                 Some(ServerFrame::Command { command }) => {
-                    spawn_command(command, out_tx.clone(), api.clone(), executor.clone());
+                    // Never waits for room: a writer that stopped draining is a
+                    // dead socket, and the platform asks again on the next one.
+                    let receipt = ClientFrame::Received {
+                        command_id: command.id.clone(),
+                    };
+                    if let Ok(text) = serde_json::to_string(&receipt) {
+                        let _ = out_tx.try_send(Message::Text(text.into()));
+                    }
+                    accept_command(command, api, executor);
                 }
                 Some(ServerFrame::Stop { command_id }) => {
                     // A late stop (the command already exited) finds nothing.
@@ -334,25 +346,25 @@ fn parse_frame(text: &str) -> Option<ServerFrame> {
     }
 }
 
-/// Execute a command off the read loop so long captures never block receiving
-/// new commands or sending heartbeats. The executor runs one command at a time
-/// (OS input / capture never overlap); the result upload runs after its turn.
-fn spawn_command(
-    cmd: Command,
-    out_tx: mpsc::Sender<Message>,
-    api: ApiClient,
-    executor: Arc<Executor>,
-) {
+/// Run a delivered command, unless it already arrived on this connection or an
+/// earlier one.
+///
+/// It runs off the caller's loop, so long captures never block receiving new
+/// commands or sending heartbeats, and holds nothing of the connection: one
+/// that drops meanwhile is replaced at once, not when the command ends. The
+/// executor runs one command at a time (OS input / capture never overlap); the
+/// result upload runs after its turn.
+fn accept_command(cmd: Command, api: &ApiClient, executor: &Arc<Executor>) {
+    if !executor.accept(&cmd.id) {
+        debug!("command {} already received; not run again", cmd.id);
+        return;
+    }
+    let (api, executor) = (api.clone(), executor.clone());
     tokio::spawn(async move {
-        let command_id = cmd.id.clone();
-        debug!("executing command {} ({})", command_id, cmd.kind);
+        debug!("executing command {} ({})", cmd.id, cmd.kind);
         let outcome = executor.run(&cmd).await;
-        if let Err(e) = api.submit_result(&command_id, outcome).await {
-            warn!("failed to upload result for {command_id}: {e:#}");
-        }
-        let ack = ClientFrame::Ack { command_id };
-        if let Ok(text) = serde_json::to_string(&ack) {
-            let _ = out_tx.send(Message::Text(text.into())).await;
+        if let Err(e) = api.submit_result(&cmd.id, outcome).await {
+            warn!("failed to upload result for {}: {e:#}", cmd.id);
         }
     });
 }
@@ -402,7 +414,7 @@ async fn serve_long_poll(
             break Ok(());
         }
         let poll = tokio::select! {
-            r = api.poll() => r,
+            r = api.poll(executor.process_id()) => r,
             _ = shutdown.changed() => { if *shutdown.borrow() { break Ok(()); } continue; }
             _ = tokio::time::sleep_until(deadline) => break Ok(()),
         };
@@ -424,18 +436,21 @@ async fn serve_long_poll(
                     break Ok(());
                 }
                 if let Some(cmd) = resp.command {
-                    // Execute (the executor runs one command at a time), then
-                    // upload the result. Like the WS spawn path, but there is
-                    // no socket to ack over.
-                    let api2 = api.clone();
-                    let exec2 = executor.clone();
-                    tokio::spawn(async move {
-                        let id = cmd.id.clone();
-                        let outcome = exec2.run(&cmd).await;
-                        if let Err(e) = api2.submit_result(&id, outcome).await {
-                            warn!("failed to upload result for {id}: {e:#}");
+                    // Confirmed before the next poll, which would be handed the
+                    // same command again otherwise. A platform that does not
+                    // know receipts refuses it, and never sends one twice.
+                    let id = cmd.id.clone();
+                    accept_command(cmd, api, executor);
+                    let confirmed = tokio::select! {
+                        r = api.confirm_received(&id) => r,
+                        _ = shutdown.changed() => { if *shutdown.borrow() { break Ok(()); } continue; }
+                    };
+                    if let Err(e) = confirmed {
+                        debug!("receipt for {id} not recorded: {e:#}");
+                        if is_transient(&e) {
+                            tokio::time::sleep(POLL_RETRY_BASE).await;
                         }
-                    });
+                    }
                 }
                 // else: timeout with no command; re-poll immediately.
             }
@@ -745,13 +760,28 @@ mod tests {
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    async fn serve_json(routes: &'static [(&'static str, &'static str)]) -> String {
+        serve_recorded(routes).await.0
+    }
+
+    /// The path of each request a test server answered, in order.
+    type Requests = Arc<std::sync::Mutex<Vec<String>>>;
+
+    fn count(requests: &Requests, path: &str) -> usize {
+        let requests = requests.lock().unwrap();
+        requests.iter().filter(|p| p.starts_with(path)).count()
+    }
+
     /// A loopback HTTP server that answers each request with the JSON body of
     /// the first route its path starts with (`{}` for any other path).
-    async fn serve_json(routes: &'static [(&'static str, &'static str)]) -> String {
+    async fn serve_recorded(routes: &'static [(&'static str, &'static str)]) -> (String, Requests) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Requests::default();
+        let seen = requests.clone();
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
+                let seen = seen.clone();
                 tokio::spawn(async move {
                     let mut request = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -784,6 +814,7 @@ mod tests {
                         }
                     }
                     let path = head.split_whitespace().nth(1).unwrap_or_default();
+                    seen.lock().unwrap().push(path.to_string());
                     let body = routes
                         .iter()
                         .find(|(route, _)| path.starts_with(route))
@@ -798,16 +829,10 @@ mod tests {
                 });
             }
         });
-        base
+        (base, requests)
     }
 
-    /// One long-poll stint against `server_url`.
-    async fn long_poll_stint(
-        server_url: &str,
-        status: &StatusReporter,
-        refused: &mut bool,
-        stint: Duration,
-    ) {
+    fn client(server_url: &str) -> (RunnerConfig, ApiClient, Arc<Executor>) {
         let config: RunnerConfig = serde_json::from_value(serde_json::json!({
             "server_url": server_url,
             "runner_id": "3f2a",
@@ -822,10 +847,107 @@ mod tests {
             },
             120,
         ));
+        (config, api, executor)
+    }
+
+    /// One long-poll stint against `server_url`.
+    async fn long_poll_stint(
+        server_url: &str,
+        status: &StatusReporter,
+        refused: &mut bool,
+        stint: Duration,
+    ) {
+        let (config, api, executor) = client(server_url);
         let (_stop, shutdown) = tokio::sync::watch::channel(false);
         serve_long_poll(&api, &executor, &config, status, stint, refused, shutdown)
             .await
             .unwrap();
+    }
+
+    /// A command no capability serves: it fails at once, touches nothing, and
+    /// its result is uploaded like any other.
+    const INERT: &str = r#"{"type":"command","command":{"id":"c-1","kind":"inert"}}"#;
+    const RESULT: &str = "/api/v1/runners/commands/c-1/result";
+    const RECEIVED: &str = "/api/v1/runners/commands/c-1/received";
+
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("never happened: {what}");
+    }
+
+    #[tokio::test]
+    async fn a_command_sent_again_on_a_new_socket_is_confirmed_twice_and_runs_once() {
+        let (server, requests) = serve_recorded(&[]).await;
+        let (_, api, executor) = client(&server);
+        for connection in 1..=2 {
+            let (_stop, shutdown) = tokio::sync::watch::channel(false);
+            let (out_tx, mut out_rx) = mpsc::channel::<Message>(4);
+            let mut stream = futures_util::stream::iter([Ok(Message::Text(INERT.into()))]);
+            read_loop(&mut stream, &out_tx, &api, &executor, shutdown)
+                .await
+                .unwrap();
+            assert_eq!(
+                out_rx.try_recv().unwrap(),
+                Message::Text(r#"{"type":"received","command_id":"c-1"}"#.into())
+            );
+            // The command holds nothing of its connection: the writer ends with
+            // it, so the runner reconnects while a long command still runs.
+            drop(out_tx);
+            assert!(out_rx.recv().await.is_none(), "connection {connection}");
+        }
+        // The receipts of a dead socket have no room: the command still runs.
+        let (full, _out_rx) = mpsc::channel::<Message>(1);
+        full.try_send(Message::Pong(Default::default())).unwrap();
+        let (_stop, shutdown) = tokio::sync::watch::channel(false);
+        let other = INERT.replace("c-1", "c-2");
+        let mut stream = futures_util::stream::iter([Ok(Message::Text(other.into()))]);
+        read_loop(&mut stream, &full, &api, &executor, shutdown)
+            .await
+            .unwrap();
+        // Commands run in the order they came: once c-2 answered, c-1 has.
+        until("both results are uploaded", || {
+            count(&requests, "/api/v1/runners/commands/c-2/result") == 1
+                && count(&requests, RESULT) >= 1
+        })
+        .await;
+        assert_eq!(count(&requests, RESULT), 1);
+    }
+
+    #[tokio::test]
+    async fn a_polled_command_is_confirmed_each_time_and_runs_once() {
+        crate::host_facts::seed_cache_for_tests(serde_json::json!({})).await;
+        let (server, requests) = serve_recorded(&[(
+            "/api/v1/runners/poll",
+            r#"{"command":{"id":"c-1","kind":"inert"}}"#,
+        )])
+        .await;
+        let (config, api, executor) = client(&server);
+        let (status_tx, _status) = tokio::sync::watch::channel(RunnerStatus::Connecting);
+        let (stop, shutdown) = tokio::sync::watch::channel(false);
+        let named = format!("process={}", executor.process_id());
+        let stint = tokio::spawn(async move {
+            let reporter = StatusReporter::new(status_tx);
+            let long = Duration::from_secs(60);
+            serve_long_poll(
+                &api, &executor, &config, &reporter, long, &mut false, shutdown,
+            )
+            .await
+        });
+        until("the command is confirmed again", || {
+            count(&requests, RECEIVED) >= 3 && count(&requests, RESULT) >= 1
+        })
+        .await;
+        stop.send(true).unwrap();
+        stint.await.unwrap().unwrap();
+        assert_eq!(count(&requests, RESULT), 1);
+        let requests = requests.lock().unwrap();
+        let poll = requests.iter().find(|p| p.contains("/poll?")).unwrap();
+        assert!(poll.ends_with(&named), "{poll}");
     }
 
     #[tokio::test]

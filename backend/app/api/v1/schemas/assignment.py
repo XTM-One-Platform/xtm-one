@@ -576,10 +576,13 @@ class _RunOutcome(BaseModel):
     """``outcome``: what the run's end says about its agent
     (``run_outcome.run_outcome``): ``interrupted`` for a run the
     platform ended (a rollout cut, a restart), which keeps its ``failed``
-    status and is listed, but never counts as the agent failing. Written by
-    the route, from the run's row."""
+    status and is listed, but never counts as the agent failing;
+    ``incomplete`` for a completed run a limit stopped before its work was
+    done (#7330). Written by the route, from the run's row."""
 
     outcome: str | None = None
+    #: The run stored its whole result before ``stop_reason`` stopped it: nothing was cut.
+    result_delivered: bool = False
 
 
 class AssignmentRunResponse(_RunOutcome, _ShownAsRead):

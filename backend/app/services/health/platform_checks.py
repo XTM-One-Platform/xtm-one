@@ -41,6 +41,7 @@ Check                              Severity    Category       Fails when
 ``xtm_one.certificate_expiry``     warning     security       the TLS certificate of the public URL expires within 21 days or is refused, read daily
 ``xtm_one.ticketing_target``       warning     configuration  the CTEM ticketing project is missing or the integration may not create in it, read hourly
 ``xtm_one.ctem_source_unresolved`` warning     availability   half or more of one source's asset-naming CTEM signals of 24 h (5 at least) resolve to no asset (#5579, #6334)
+``xtm_one.ctem_reader_missing`` warning    configuration  CTEM signals wait because no account can read the connected OpenCTI (#7323)
 ``xtm_one.worker_restarts``        warning     availability   more than 3 worker starts in an hour, or one after a stop without shutdown (OOMKilled) (#5703)
 ``xtm_one.assignment_dispatch_lag`` warning    capacity       the oldest queued assignment run waits more than 10 minutes (#5703)
 ``xtm_one.worker_memory_high``     warning     capacity       a worker's working set stays at or above 80 % of its limit for 10 minutes (#5738)
@@ -135,6 +136,11 @@ UNRESOLVED_SOURCE_WINDOW = timedelta(hours=24)
 UNRESOLVED_SOURCE_RATIO = 0.5
 #: Fewer signals than this in the window are too few to judge a source.
 UNRESOLVED_SOURCE_MIN_SIGNALS = 5
+#: #7323: where an account that can read OpenCTI is chosen.
+CTEM_OPENCTI_NO_ACCOUNT_RECOMMENDATION = (
+    "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account "
+    "that can read its knowledge, or choose another user. The waiting signals are then decided on their own."
+)
 #: #6334: the causes the unresolved-source check can tell, and nothing else.
 CTEM_SOURCE_UNRESOLVED_RECOMMENDATION = (
     "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names "
@@ -1131,6 +1137,26 @@ async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckR
     return results + await close_out(db, check_id, results)
 
 
+async def ctem_reader_missing(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """CTEM signals wait because no account XTM One can act as reads the connected OpenCTI (#7323).
+
+    An OpenCTI that is not connected is no finding: the signals are decided without it.
+    """
+    from app.services.ctem.signals.signals import signals_without_opencti_account
+
+    waiting = await signals_without_opencti_account(db)
+    return [
+        _result(
+            "xtm_one.ctem_reader_missing",
+            "warning",
+            "configuration",
+            waiting > 0,
+            evidence={"values": {"signals": waiting}},
+            recommendation=CTEM_OPENCTI_NO_ACCOUNT_RECOMMENDATION,
+        )
+    ]
+
+
 async def ticketing_target(db: AsyncSession, now: datetime) -> list[CheckResult]:
     """A ticket behaviour's project is missing or its integration may not create in it (#2887, #5258).
 
@@ -1200,6 +1226,7 @@ for _check_id, _run in (
     ("xtm_one.maintenance_stalled", maintenance_stalled),
     ("xtm_one.distribution_destination", distribution_destination),
     ("xtm_one.ctem_source_unresolved", ctem_source_unresolved),
+    ("xtm_one.ctem_reader_missing", ctem_reader_missing),
 ):
     register_check(
         Check(check_id=_check_id, module=MODULE, interval=PLATFORM_CHECK_INTERVAL, run=_platform_check(_run))

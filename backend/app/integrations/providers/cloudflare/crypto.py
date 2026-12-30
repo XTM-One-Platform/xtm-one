@@ -134,8 +134,7 @@ async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("Cloudflare crypto read failed: %s", type(exc).__name__)
-        result.error = f"Cloudflare: {type(exc).__name__}"
-        return result
+        return CryptoRead.unexpected()
     finally:
         if own:
             await http.__aexit__(None, None, None)

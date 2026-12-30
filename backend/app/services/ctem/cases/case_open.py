@@ -27,6 +27,7 @@ from app.services.ctem.cases import (
     coverage_case,
     coverage_cases,
     crypto_severity,
+    decision_due,
     decision_recheck,
     family_titles,
     first_measurement,
@@ -365,6 +366,7 @@ async def open_from_signal(
         # with no case and opens on a next pass (the paced pass of the autonomous tick, the sweep).
         return None
     created = case is None
+    urgency: tuple[str | None, datetime | None] | None = None
     if case is None:
         case = CtemCase(
             id=uuid.uuid4(),
@@ -447,8 +449,11 @@ async def open_from_signal(
                     case.fixed_version = None
                 case.product_label = product_labels.products_label(merged, case.product_label)
     folded = await case_join.link_signal(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    urgency_moved = urgency is not None and urgency != case_due.urgency_of(case)
     if not created and not folded:
-        await case_join.flag_decisions_on_join(db, signal, case, events=events, now=now)
+        await case_join.flag_decisions_on_join(db, signal, case, events=events, now=now, urgency_moved=urgency_moved)
+    if urgency_moved:
+        await decision_due.follow_case(db, case, now=now)
     if not created and fix.key.startswith(control_signals.FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await first_measurement.retitle_first_measurement(db, case)

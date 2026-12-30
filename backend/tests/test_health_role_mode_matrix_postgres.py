@@ -140,8 +140,8 @@ def _failing(check_id: str, module: str, subject: dict[str, str]) -> CheckResult
     )
 
 
-async def _people(sessions) -> dict[str, object]:
-    """The four roles, an agent of the owner with a finding, and an OpenCTI finding."""
+async def _people(sessions, products: tuple[str, ...] = ("opencti", "openaev", "opencrq")) -> dict[str, object]:
+    """The four roles, an agent of the owner with a finding, an OpenCTI finding, and *products* registered."""
     people = {
         "admin": make_user("admin", admin=True),
         "group_manager": make_user("manager"),
@@ -150,6 +150,16 @@ async def _people(sessions) -> dict[str, object]:
     }
     async with sessions() as db:
         db.add_all(list(people.values()))
+        db.add_all(
+            PlatformRegistration(
+                id=uuid.uuid4(),
+                platform_identifier=product,
+                platform_url=f"https://{product}.example.com",
+                platform_title=product,
+                platform_version="1.0.0",
+            )
+            for product in products
+        )
         await db.flush()
         team = Group(id=uuid.uuid4(), name="SOC")
         db.add(team)
@@ -220,7 +230,7 @@ async def test_the_overview_shows_each_role_the_cards_of_its_scope(mode: str) ->
 @pytest.mark.parametrize("mode", MODES, indirect=True)
 async def test_the_last_investigation_is_an_administrators_in_the_xtm_one_modes(mode: str) -> None:
     async with health_database() as sessions:
-        people = await _people(sessions)
+        people = await _people(sessions, ("openaev", "opencrq"))
         registration = await _opencti_investigated(sessions)
         cards: dict[str, dict[str, object]] = {}
         for role in ROLES:

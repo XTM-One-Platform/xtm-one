@@ -24,7 +24,7 @@
  * logos, so the page never reads empty (Sam, 22 Nov 2026).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
@@ -55,6 +55,7 @@ import {
   type CtemSignal,
   type CtemSignalFilterState,
 } from "@/hooks/api/useCtemSignalsApi";
+import { ExactCount } from "@/components/ui/exact-count";
 import { FilterClearButton } from "@/components/ui/filter-pill";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
@@ -431,6 +432,13 @@ function SignalsTab() {
     ...(table.filters.source ?? []).filter((s) => !(s in sourceCounts)),
   ];
 
+  // The OpenCTI notices: since when, and how many signals wait (compact, the exact count on hover and focus).
+  const waitValues = (since: string | null | undefined, count: number) => ({
+    time: since ? intl.formatDate(new Date(since), { dateStyle: "medium", timeStyle: "short" }) : "-",
+    count,
+    shown: <ExactCount value={count} />,
+  });
+
   // The row whose trace is open stays in view in the table's own scroller (UX r1 B1 on #1272).
   const tableBox = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -467,15 +475,44 @@ function SignalsTab() {
           severity="warning"
           data-testid="ctem-signals-opencti-wait"
           title={t_i18n("OpenCTI is not answering")}
-          description={t_i18n(
-            "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New for an OpenCTI read. They are read again until OpenCTI answers.",
+          description={intl.formatMessage(
             {
-              time: data.opencti_wait.since
-                ? intl.formatDate(new Date(data.opencti_wait.since), { dateStyle: "medium", timeStyle: "short" })
-                : "-",
-              count: data.opencti_wait.count,
+              id: "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New for an OpenCTI read. They are read again until OpenCTI answers.",
+              defaultMessage:
+                "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New for an OpenCTI read. They are read again until OpenCTI answers.",
             },
+            waitValues(data.opencti_wait.since, data.opencti_wait.count),
           )}
+        />
+      )}
+      {/* #7323: OpenCTI answers and no account can read it: never said as an outage, with where to fix it. */}
+      {!!data?.opencti_wait?.no_account && (
+        <Alert
+          severity="warning"
+          data-testid="ctem-signals-opencti-no-account"
+          title={t_i18n("No account can read OpenCTI")}
+          description={intl.formatMessage(
+            // Only an administrator can change the Run as user: anyone else is told whom to ask.
+            isAdmin
+              ? {
+                  id: "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
+                  defaultMessage:
+                    "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
+                }
+              : {
+                  id: "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.",
+                  defaultMessage:
+                    "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.",
+                },
+            waitValues(data.opencti_wait.no_account_since, data.opencti_wait.no_account),
+          )}
+          action={
+            isAdmin ? (
+              <Button variant="outline" size="sm" asChild>
+                <Link to={configurationHref("sources")}>{t_i18n("View sources")}</Link>
+              </Button>
+            ) : undefined
+          }
         />
       )}
       {/* The trace opens in the side sheet, out of the page flow: the table stays the page's last
