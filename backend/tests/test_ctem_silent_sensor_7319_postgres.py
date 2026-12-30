@@ -410,8 +410,8 @@ async def test_a_reminder_both_cases_hold_is_named_in_the_history(merged_first: 
         merged_on, kept_on = (f"{at.day} {at:%b %Y} at {at:%H:%M} UTC" for at in (merged_due, kept_due))
         said = [note for note in await _notes(estate, control) if "reminder" in note]
         assert said == [
-            f"A reminder set on a merged case was due on {merged_on}. It was cancelled because this case "
-            f"already has a reminder, due on {kept_on}."
+            f"A reminder of a merged case, due on {merged_on}, was cancelled. "
+            f"This case keeps its own reminder, due on {kept_on}."
         ]
 
 

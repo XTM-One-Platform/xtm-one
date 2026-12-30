@@ -392,10 +392,13 @@ def _moment(at: datetime) -> str:
 
 
 def dropped_reminder_note(due: datetime, kept: datetime) -> str:
-    """The History note of a reminder a merge cancels because the survivor has its own (#7319, pure): no id, no key."""
+    """The History note of a reminder a merge cancels because the survivor has its own (#7319, pure).
+
+    The History row shows the first sentence alone, so it holds the date and the cancellation. No id, no key.
+    """
     return (
-        f"A reminder set on a merged case was due on {_moment(due)}. It was cancelled because this case "
-        f"already has a reminder, due on {_moment(kept)}."
+        f"A reminder of a merged case, due on {_moment(due)}, was cancelled. "
+        f"This case keeps its own reminder, due on {_moment(kept)}."
     )
 
 
