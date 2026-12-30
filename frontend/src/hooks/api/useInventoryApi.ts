@@ -258,18 +258,25 @@ export interface AssetFacetValue {
 
 export type AssetFacets = Record<AssetFilterKey, AssetFacetValue[]>;
 
-/** A page of canonical assets, filtered on a name substring and on the filter values picked. */
-export function useCanonicalAssets(query: {
-  q?: string;
-  offset: number;
-  limit: number;
-  filters?: Partial<Record<AssetFilterKey, readonly string[]>>;
-}) {
+/**
+ * A page of canonical assets, filtered on a name substring and on the filter values picked. A picker inside a form
+ * passes `throwOnError: false`: a failed read then stays in its field instead of replacing the page and what was typed.
+ */
+export function useCanonicalAssets(
+  query: {
+    q?: string;
+    offset: number;
+    limit: number;
+    filters?: Partial<Record<AssetFilterKey, readonly string[]>>;
+  },
+  options?: { throwOnError?: boolean },
+) {
   const qs = pageQuery({ q: query.q?.trim(), offset: query.offset, limit: query.limit, ...query.filters });
   return useQuery<Page<CanonicalAssetSummary>>({
     queryKey: [...KEY, "list", qs],
     queryFn: () => api.get(`/inventory/assets?${qs}`),
     placeholderData: keepPreviousData,
+    ...(options?.throwOnError === false ? { throwOnError: false } : {}),
   });
 }
 

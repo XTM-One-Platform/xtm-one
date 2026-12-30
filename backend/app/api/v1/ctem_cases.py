@@ -46,6 +46,7 @@ from app.services.ctem.cases import (
     case_publish,
     case_routing,
     case_stall,
+    manual_opening,
     recompute_answer,
     remediation_preconditions,
     validation_record,
@@ -63,7 +64,7 @@ from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.reporting import loop_measures as measures
 from app.services.ctem.reporting.case_chat import CaseChatTarget
 from app.services.ctem.risks import accepted_risks
-from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import pending_events, person_choice
 from app.services.ctem.signals import signals as signal_store
 from app.services.ctem.ticketing import ticketing
 from app.services.organizations import get_primary
@@ -144,6 +145,43 @@ class CaseSplit(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
     #: Copy the loop context the source cases agree on to the new case (#3111).
     inherit: bool = True
+
+
+class CaseOpenFromSignals(BaseModel):
+    """The signals a person opens cases from (#7337), one case per fix."""
+
+    signal_ids: list[uuid.UUID] = Field(min_length=1, max_length=manual_opening.MAX_SIGNALS)
+
+
+class CaseOpen(BaseModel):
+    """Open cases by hand (#7337): from signals, or from what no source reported (a title, a severity, its assets).
+
+    From signals, each case takes its title, severity and owner from them, as any other case.
+    """
+
+    reason: str = Field(min_length=1, max_length=1000)
+    signal_ids: list[uuid.UUID] = Field(default_factory=list, max_length=manual_opening.MAX_SIGNALS)
+    title: str | None = Field(default=None, max_length=300)
+    severity: Literal["P1", "P2", "P3"] | None = None
+    asset_ids: list[uuid.UUID] = Field(default_factory=list, max_length=manual_opening.MAX_ASSETS)
+    owner_user_id: uuid.UUID | None = None
+    #: A team (a platform group) owns the case instead of a person.
+    owner_group_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_way(self) -> CaseOpen:
+        self.reason = self.reason.strip()
+        self.title = " ".join((self.title or "").split()) or None
+        if not self.reason:
+            raise ValueError("a case opened by hand needs a reason")
+        own = self.title or self.severity or self.asset_ids or self.owner_user_id or self.owner_group_id
+        if self.signal_ids and own:
+            raise ValueError("give signal_ids, or a title with its severity, assets and owner, not both")
+        if not self.signal_ids and not self.title:
+            raise ValueError("give signal_ids, or a title")
+        if self.owner_user_id is not None and self.owner_group_id is not None:
+            raise ValueError("give the owner as a person (owner_user_id) or a team (owner_group_id), not both")
+        return self
 
 
 class CaseMerge(BaseModel):
@@ -946,6 +984,147 @@ async def bulk_update_ctem_cases(
     await db.commit()
     await case_publish.publish_pending(pending)
     return {"updated": updated, "failed": failed}
+
+
+def _opening_answer(cases: list[dict[str, Any]], refused: list[manual_opening.Refused]) -> dict[str, Any]:
+    return {
+        "cases": cases,
+        "refused": [
+            {
+                "signal_id": str(r.signal_id),
+                "label": r.label,
+                "code": r.code,
+                "case_id": str(r.case_id) if r.case_id else None,
+            }
+            for r in refused
+        ],
+    }
+
+
+def _opening_refusal(exc: Exception) -> HTTPException:
+    """The answer of an opening that wrote nothing: a pause is a conflict, an object not seen is not found."""
+    if isinstance(exc, manual_opening.OpeningPausedError):
+        return HTTPException(status_code=409, detail={"code": person_choice.PAUSED, "message": str(exc)})
+    return HTTPException(status_code=404, detail=str(exc))
+
+
+async def _open_from_signals(
+    db: AsyncSession, user: User, signal_ids: list[uuid.UUID], reason: str, events: pending_events.PendingEvents
+) -> manual_opening.Opening:
+    """Open the cases of the signals named as the caller, who holds the decide right and sees every one of them."""
+    try:
+        reader = await ctem_access.signal_writer(db, user)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    try:
+        return await manual_opening.open_from_signals(
+            db,
+            organization_id=await _organization_id(db),
+            vertical=normalize_vertical(getattr(user, "ctem_vertical", None)),
+            signal_ids=signal_ids,
+            choice=person_choice.PersonChoice(str(user.id), user.full_name or user.email, reason),
+            reader=reader,
+            events=events,
+        )
+    except (manual_opening.OpeningPausedError, manual_opening.UnknownObjectError) as exc:
+        raise _opening_refusal(exc) from exc
+
+
+@router.post("/preview")
+async def preview_ctem_case_opening(
+    body: CaseOpenFromSignals,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """What opening cases from these signals would do (#7337), nothing written.
+
+    The opening itself runs and is rolled back, so the answer is what ``POST /ctem-cases`` does: the cases
+    it opens (``created``, no id yet) or joins, the signals each takes, and the ones refused with their ``code``.
+    """
+    _require_xtm_one()
+    try:
+        done = await _open_from_signals(db, user, body.signal_ids, "preview", pending_events.PendingEvents())
+        cases = await manual_opening.cases_of(db, done)
+    except DBAPIError as exc:
+        raise await _busy(db, exc, store.SPLIT_SOURCE) from exc
+    finally:
+        await db.rollback()
+    return _opening_answer([{**c, "id": None if c["created"] else c["id"]} for c in cases], done.refused)
+
+
+@router.post("")
+async def open_ctem_cases(
+    body: CaseOpen,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Open cases by hand (#7337), with the reason on their history: from signals, or from a title.
+
+    From signals, one case per fix; a fix an open case already covers joins it. The choice replaces the scope
+    gate's outcome and no later sighting takes it back. A signal that opens none is answered in ``refused`` with
+    its ``code``: ``already_in_case``, ``accepted_risk`` or ``asset_not_running_product``. From a title, what is
+    reported is recorded as a manual signal and its case opened; the same title on the same assets is one case.
+    Needs the CTEM decide right (403); a signal or an asset the caller cannot see is a 404; 409 while an
+    administrator paused case opening.
+    """
+    _require_xtm_one()
+    reason = await ctem_access.refusal(db, user, write=True)
+    if reason is not None:
+        raise HTTPException(status_code=403, detail=reason)
+    pending = pending_events.PendingEvents()
+    try:
+        if body.title is None:
+            done = await _open_from_signals(db, user, body.signal_ids, body.reason, pending)
+        else:
+            done = await _open_from_title(db, user, body, body.title, pending)
+        cases = await manual_opening.cases_of(db, done)
+        await db.commit()
+    except DBAPIError as exc:
+        raise await _busy(db, exc, store.SPLIT_SOURCE) from exc
+    await case_publish.publish_pending(pending)
+    return _opening_answer(cases, done.refused)
+
+
+async def _open_from_title(
+    db: AsyncSession, user: User, body: CaseOpen, title: str, events: pending_events.PendingEvents
+) -> manual_opening.Opening:
+    """Record what the caller reports, open its case and give it to the owner they chose."""
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    organization_id = await _organization_id(db)
+    try:
+        done = await manual_opening.open_from_nothing(
+            db,
+            organization_id=organization_id,
+            vertical=vertical,
+            title=title,
+            severity=body.severity or person_choice.DEFAULT_SEVERITY,
+            asset_ids=body.asset_ids,
+            choice=person_choice.PersonChoice(str(user.id), user.full_name or user.email, body.reason),
+            events=events,
+        )
+    except (manual_opening.OpeningPausedError, manual_opening.UnknownObjectError) as exc:
+        raise _opening_refusal(exc) from exc
+    except signal_store.SignalIntakePausedError as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
+    except signal_store.SignalError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if done.refused:
+        # The manual signal goes with the refusal: nothing is kept of a case that did not open.
+        raise HTTPException(
+            status_code=409, detail={"code": done.refused[0].code, "message": manual_opening.ACCEPTED_MESSAGE}
+        )
+    if body.owner_user_id is not None or body.owner_group_id is not None:
+        change = CaseUpdate(owner_user_id=body.owner_user_id, owner_group_id=body.owner_group_id)
+        for case_id in done.created:
+            await db.flush()
+            found = await store.get_case(db, case_id, organization_id=organization_id, for_update=True)
+            if found is None:
+                continue
+            try:
+                await _apply_update(db, found[0], found[1], change, user, vertical, events, via="open")
+            except rules.CaseRuleError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return done
 
 
 @router.post("/split")

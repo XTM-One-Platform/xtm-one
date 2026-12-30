@@ -503,7 +503,8 @@ export function useUserDirectoryByIds(ids: string[] | null | undefined) {
   });
 }
 
-export function useUserDirectory(query: string) {
+/** `throwOnError: false` keeps a failed search in the field that asked for it, never on the page around the form. */
+export function useUserDirectory(query: string, options?: { throwOnError?: boolean }) {
   const term = query.trim();
   return useQuery<UserDirectoryItem[]>({
     queryKey: ["user-directory", term],
@@ -513,6 +514,7 @@ export function useUserDirectory(query: string) {
     // term so the dropdown does not flicker between keystrokes.
     staleTime: 60_000,
     placeholderData: (previous) => previous,
+    ...(options?.throwOnError === false ? { throwOnError: false } : {}),
   });
 }
 

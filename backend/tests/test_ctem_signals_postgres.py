@@ -253,9 +253,10 @@ async def test_a_listener_sighting_keeps_the_pir_evidence_and_floor_of_a_playboo
         )
         await session.commit()
         stored = (await session.execute(select(CtemSignal))).scalars().one()
-        by_source = await signals.activity_by_source(
+        seen = await signals.path_activity(
             session, organization_id=org, recorded_by=None, since=T0 - timedelta(days=3650)
         )
+        by_source = seen.by_source
     assert (created, created_again) == (True, False) and first.id == again.id == stored.id
     assert stored.seen_count == 2
     assert stored.evidence["pir"] == [{"pir_id": "pir-a", "score_at_delivery": 75}]
