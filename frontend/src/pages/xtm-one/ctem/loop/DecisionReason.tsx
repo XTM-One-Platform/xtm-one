@@ -279,8 +279,8 @@ const ACCOUNT_LOOKUPS = new Set(["no reader", "no OpenCTI access"]);
 /** #7323: whether a decision waits because no account can read OpenCTI, whatever the state of its signal. */
 function lacksOpenctiAccount(decision: CtemDecisionRecord): boolean {
   if (decision.incomplete !== true) return false;
-  const { threat_lookup, cve_lookup, fix_lookup } = decision.reconcile ?? {};
-  return [threat_lookup, cve_lookup, fix_lookup].some((value) => typeof value === "string" && ACCOUNT_LOOKUPS.has(value));
+  const { threat_lookup, cve_lookup, fix_lookup, vulnerability_lookup } = decision.reconcile ?? {};
+  return [threat_lookup, cve_lookup, fix_lookup, vulnerability_lookup].some((value) => typeof value === "string" && ACCOUNT_LOOKUPS.has(value));
 }
 
 /**

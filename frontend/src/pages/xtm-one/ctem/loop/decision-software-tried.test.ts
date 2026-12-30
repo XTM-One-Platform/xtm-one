@@ -96,6 +96,7 @@ describe("Lookup retry", () => {
     { cve_lookup: "no reader" },
     { threat_lookup: "no OpenCTI access" },
     { cve_lookup: "read", fix_lookup: "no reader" },
+    { cve_lookup: "not applicable", vulnerability_lookup: "no reader" },
   ])("says no account can read OpenCTI on %o", (reconcile) => {
     const record = decision({ incomplete: true, reconcile: { assets: [], ...reconcile } });
     expect(decisionSentence(record, t)).toBe("No OpenCTI account");

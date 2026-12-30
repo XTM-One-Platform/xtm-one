@@ -64,7 +64,7 @@ def _decide(facts: gate.SignalFacts, **kw: Any) -> gate.Decision:
     return gate.decide(oc.parse_profile({}), facts, today=TODAY, **kw)
 
 
-@pytest.mark.parametrize("how", [gate.LOOKUP_READ, "no reader", "no OpenCTI access"])
+@pytest.mark.parametrize("how", [gate.LOOKUP_READ, gate.LOOKUP_NOT_CONNECTED])
 def test_with_neither_cve_nor_product_it_is_watched(how: str) -> None:
     decision = _decide(catalogue.known(_facts(), ((), ()), how))
     assert (decision.state, decision.record["reason_code"]) == ("watchlist", gate.NO_PRODUCT_CODE)
@@ -77,7 +77,7 @@ def test_a_product_nobody_runs_is_unmatched_as_for_a_cve() -> None:
     assert (decision.state, decision.record["reason_code"]) == ("to_validate", "subject_unresolved")
 
 
-@pytest.mark.parametrize("how", [gate.LOOKUP_NOT_READ, "OpenCTI did not answer"])
+@pytest.mark.parametrize("how", [gate.LOOKUP_NOT_READ, "OpenCTI did not answer", "no reader", "no OpenCTI access"])
 def test_an_unanswered_read_decides_nothing(how: str) -> None:
     assert _decide(catalogue.known(_facts(), None, how)).record["incomplete"] is True
 

@@ -49,6 +49,8 @@ LOOKUP_NO_ACCESS = "no OpenCTI access"
 LOOKUP_NOT_CONNECTED = "not connected"
 #: #7323: the lookups of a connected OpenCTI nobody could be found to read, or that refuses the reader.
 ACCOUNT_LOOKUPS: tuple[str, ...] = (LOOKUP_NO_READER, LOOKUP_NO_ACCESS)
+#: The OpenCTI reads a decision records (``reconcile``), #7333's by the id of a vulnerability last.
+OPENCTI_LOOKUPS: tuple[str, ...] = ("cve_lookup", "threat_lookup", "fix_lookup", "vulnerability_lookup")
 LOOKUP_FAILED = "OpenCTI did not answer"
 #: #6221: a bulk read that never reached OpenCTI because its read deadline had passed: not an OpenCTI timeout.
 LOOKUP_NOT_READ = "not read, the pass deadline passed"

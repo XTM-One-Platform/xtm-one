@@ -94,10 +94,14 @@ def without_product() -> Any:
     return func.coalesce(CtemSignal.decision["reason_code"].as_string(), "") == gate.NO_PRODUCT_CODE
 
 
+def watched() -> Any:
+    """One of them on the watchlist."""
+    return and_(CtemSignal.state == "watchlist", signals.reason_code_condition(gate.NO_PRODUCT_CODE))
+
+
 def record_due(clock: Any, at: datetime) -> Any:
     """A watched one whose OpenCTI record is due another read."""
-    watched = and_(CtemSignal.state == "watchlist", signals.reason_code_condition(gate.NO_PRODUCT_CODE))
-    return and_(watched, clock < at - RECORD_REST)
+    return and_(watched(), clock < at - RECORD_REST)
 
 
 def _same_recorder(other: Any, signal: Any) -> Any:

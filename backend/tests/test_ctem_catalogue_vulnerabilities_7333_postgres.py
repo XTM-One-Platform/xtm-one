@@ -17,12 +17,12 @@ from app.integrations.providers.opencti import cve_reads
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services.ctem.assets import cve_software
+from app.services.ctem.assets import cve_software, opencti_reader
 from app.services.ctem.scheduling import signal_retention
 from app.services.ctem.scoping import parked_recheck
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping import scope_gate_store as store
-from app.services.ctem.signals import signal_filter_keys
+from app.services.ctem.signals import signal_filter_keys, signals
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -39,6 +39,9 @@ class _World:
         #: What OpenCTI holds, by vulnerability id, and the ids of each read.
         self.records: dict[str, Record] = {}
         self.answers = True
+        self.connected = True
+        self.cve_software: list[str] = []
+        self.reader: uuid.UUID | None = uuid.uuid4()
         self.reads: list[int] = []
 
     def signal(self, name: str, reason: str = "subject_unresolved", **kw: Any) -> CtemSignal:
@@ -97,14 +100,16 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
         await built.add(Organization(id=org, name="A", role="primary", relationship=None))
         saved = {"created_at": now - timedelta(days=9), "updated_at": now - timedelta(days=3)}
         await built.add(OrganizationProfileRecord(organization_id=org, revision=2, profile={}, source="form", **saved))
-        owner = uuid.uuid4()
 
         async def profile(_session: Any, _org: Any) -> Any:
             asset = {"name": "laptop-1", "criticality": "high", "products": ["Google Chrome"]}
             return oc.parse_profile({"software": [{"product": "Google Chrome"}], "assets_exposure": [asset]})
 
-        async def reader(_db: Any) -> uuid.UUID:
-            return owner
+        async def reader(_db: Any, **_kw: Any) -> uuid.UUID | None:
+            return built.reader if built.connected else None
+
+        async def connected(_db: Any) -> bool:
+            return built.connected
 
         async def scenarios(_db: Any, _reader: Any, _until: Any) -> gate.ScenarioIndex:
             return gate.ScenarioIndex(connected=True, note="")
@@ -117,13 +122,15 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
             return {i: built.records.get(i, ((), ())) for i in ids} if built.answers else None
 
         async def by_cve(_client: Any, _url: str, _headers: Any, cves: list[str]) -> Any:
-            return {c.upper(): ([], []) for c in cves}
+            return {c.upper(): (list(built.cve_software), []) for c in cves}
 
         async def fixes(_client: Any, _url: str, _headers: Any, _cves: list[str]) -> Any:
             return (), "none"
 
         monkeypatch.setattr(store, "_profile", profile)
         monkeypatch.setattr(store, "default_scenario_reader", reader)
+        monkeypatch.setattr(opencti_reader, "system_reader", reader)
+        monkeypatch.setattr(cve_software, "opencti_connected", connected)
         monkeypatch.setattr(store, "_bulk_scenarios", scenarios)
         monkeypatch.setattr(store, "_parked_reached", [None])
         monkeypatch.setattr(store, "_parked_rest", [0.0, 0.0])
@@ -163,7 +170,15 @@ async def test_a_product_added_later_decides_it_again(world: _World) -> None:
         row.gate_attempted_at = row.updated_at = world.now - timedelta(hours=25)
         await session.commit()
     await world.run(after=600)
-    assert (await world.reasons())["EUVD-2026-1"] == ("to_validate", "version_not_verified")
+    # The very decision a CVE affecting the same product gets.
+    world.cve_software = ["Google Chrome"]
+    # Decided last before the profile was saved, so it is due.
+    long_ago = world.now - timedelta(days=4)
+    held = {"reason_code": "subject_unresolved", "incomplete": False, "decided_at": long_ago.isoformat()}
+    await world.add(world.signal(CVE, decision=held, updated_at=long_ago, gate_attempted_at=long_ago))
+    await world.run(after=1200)
+    reasons = await world.reasons()
+    assert reasons["EUVD-2026-1"] == reasons[CVE] and reasons[CVE][0] not in ("watchlist", "discarded")
     decision = (await world.rows())["EUVD-2026-1"].decision or {}
     assert decision["reconcile"]["software_refs"] == ["Google Chrome"]
 
@@ -199,14 +214,30 @@ async def test_an_opencti_that_does_not_answer_decides_nothing(world: _World) ->
     assert (row.decision or {}).get("reason_code") != "no_product_named"
 
 
-async def test_without_opencti_it_is_decided_on_what_is_known(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def absent(_db: Any, _reader: Any, *, release: bool = False) -> None:
-        return None
-
-    monkeypatch.setattr(cve_software, "opencti_access", absent)
+async def test_without_opencti_it_is_watched_and_decided_again_once_connected(world: _World) -> None:
+    world.connected = False
+    world.records["id-EUVD-2026-1"] = ((CVE,), ())
     await world.add(world.signal("EUVD-2026-1"))
     await world.run()
     assert await world.reasons() == {"EUVD-2026-1": ("watchlist", "no_product_named")}
+    assert world.reads == []
+    world.connected = True
+    await world.run(after=600)
+    assert (await world.reasons())["EUVD-2026-1"] == ("to_validate", "subject_unresolved")
+
+
+async def test_with_no_account_to_read_opencti_it_waits(world: _World) -> None:
+    world.reader = None
+    await world.add(world.signal("EUVD-2026-1", state="new", decision=None, created_at=world.decided))
+    async with world.sessions() as session:
+        await store.recheck_new(session, now=world.now)
+        await session.commit()
+    row = (await world.rows())["EUVD-2026-1"]
+    decision = row.decision or {}
+    assert (row.state, decision["incomplete"]) == ("new", True)
+    assert decision["reconcile"]["vulnerability_lookup"] == cve_software.LOOKUP_NO_READER
+    async with world.sessions() as session:
+        assert await signals.signals_without_opencti_account(session) == 1
 
 
 async def test_retention_keeps_a_vulnerability_with_no_known_product(world: _World) -> None:

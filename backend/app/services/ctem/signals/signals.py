@@ -1675,6 +1675,7 @@ _ROW_SUMMARY: dict[str, Any] = {
     "threat_lookup": CtemSignal.decision[("reconcile", "threat_lookup")].as_string(),
     "cve_lookup": CtemSignal.decision[("reconcile", "cve_lookup")].as_string(),
     "fix_lookup": CtemSignal.decision[("reconcile", "fix_lookup")].as_string(),
+    "vulnerability_lookup": CtemSignal.decision[("reconcile", "vulnerability_lookup")].as_string(),
     "link": CtemSignal.evidence["link"].as_string(),
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
     # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
@@ -1694,7 +1695,7 @@ def _row_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
     incomplete = summary.get("incomplete")
     if incomplete is not None:
         decision["incomplete"] = str(incomplete).lower() == "true"
-    reconcile = {k: summary[k] for k in ("threat_lookup", "cve_lookup", "fix_lookup") if summary.get(k) is not None}
+    reconcile = {k: summary[k] for k in cve_software.OPENCTI_LOOKUPS if summary.get(k) is not None}
     if reconcile:
         decision["reconcile"] = reconcile
     # No reason and no outcome: the gate has not decided (the row reads "Waiting for reconcile").
@@ -2309,7 +2310,7 @@ _WAITING_FOR_OPENCTI = "opencti"
 
 def lacks_opencti_account() -> Any:
     """#7323: the clause of a decision waiting because no account could read OpenCTI for it. Never NULL."""
-    keys = ("cve_lookup", "threat_lookup", "fix_lookup")
+    keys = cve_software.OPENCTI_LOOKUPS
     lookups = (func.coalesce(CtemSignal.decision[("reconcile", key)].as_string(), "") for key in keys)
     return or_(*(lookup.in_(cve_software.ACCOUNT_LOOKUPS) for lookup in lookups))
 

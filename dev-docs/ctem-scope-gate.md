@@ -394,9 +394,10 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    that CVE; the Software of the object joins that of the CVE.
    `reconcile.vulnerability_lookup` says how the read went, with the CVE read's
    values. With no CVE and no product known, it is watched `no_product_named`,
-   also when there is no OpenCTI to ask; a read that did not answer decides
-   nothing. When a signal of the same recorder already follows that CVE, it is
-   discarded `same_vulnerability`. No catalogue is known by name.
+   also when OpenCTI is not connected (decided again once it is); a read that
+   did not answer, or that no account could take (#7323), decides nothing. When a
+   signal of the same recorder already follows that CVE, it is discarded
+   `same_vulnerability`. No catalogue is known by name.
    The case recompute, which holds signal row
    locks (#1953), decides without this read; the bulk re-decide passes
    (`evaluate_open`, `recheck_parked`, `recheck_held`, `triage`) take it up
