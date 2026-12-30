@@ -162,7 +162,7 @@ describe("FleetSetupWizard", () => {
     });
     open("automations");
     expect(screen.getByTestId("fleet-enable-item-waiting")).toHaveTextContent("Starts when OpenCTI is connected");
-    expect(screen.getByTestId("fleet-enable-waiting")).toHaveTextContent("Connect its module to add 1 more automation.");
+    expect(screen.getByTestId("fleet-enable-waiting")).toHaveTextContent("Connect OpenCTI to add 1 more automation.");
     expect(screen.queryByTestId("fleet-enable-missing")).toBeNull();
     const row = screen.getByRole("checkbox", { name: "Switch on Weekly PIR answer" });
     expect(row).toHaveAttribute("aria-checked", "false");

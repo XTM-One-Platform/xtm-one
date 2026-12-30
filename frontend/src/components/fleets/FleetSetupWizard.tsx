@@ -412,7 +412,7 @@ export function FleetSetupWizard({
                 )}
                 {waiting.length > 0 && (
                   <p className="content-compact text-default-secondary" data-testid="fleet-enable-waiting">
-                    {t_i18n("{count, plural, one {Connect its module to add # more automation.} other {Connect their modules to add # more automations.}}", { count: waiting.length })}{" "}
+                    {t_i18n("{count, plural, one {Connect {modules} to add # more automation.} other {Connect {modules} to add # more automations.}}", { count: waiting.length, modules: formatList([...new Set(waiting.flatMap((item) => item.waiting ?? []))].map(providerName), intl.locale) })}{" "}
                     <Link to="/integrations" className="text-accent hover:underline">
                       {t_i18n("Open Integrations")}
                     </Link>
