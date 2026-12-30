@@ -389,10 +389,13 @@ async def read_errors(
     """#7331: per provider, the *connected* integrations whose last findings read failed, until one succeeds.
 
     An integration whose intake is off is not read, so its last read says nothing. The error's text is given to who can
-    open the integration alone (#6998): it may name a repository or an organization of theirs.
+    open the integration alone (#6998): it may name a repository or an organization of theirs. The page of its fix is
+    given to who manages the integration.
     """
-    from app.api.v1.helpers import integration_visible_filter
+    from app.api.v1.helpers import can_manage_as, get_user_group_ids, integration_visible_filter
+    from app.core.utils import safe_uuid
     from app.models.integration import Integration
+    from app.models.user import User
     from app.services.exposure_finding_inventory import reader_providers
     from app.services.exposure_findings import intake_states, last_runs
 
@@ -410,17 +413,23 @@ async def read_errors(
         return {}
     can_open = (
         await db.execute(
-            select(Integration.id).where(
+            select(Integration).where(
                 Integration.id.in_([uuid.UUID(integration_id) for _p, integration_id, _r in failed]),
                 await integration_visible_filter(db, user_id),
             )
         )
     ).scalars()
-    opened = {str(integration_id) for integration_id in can_open}
+    opened = {str(integration.id): integration for integration in can_open}
+    uid = safe_uuid(user_id)
+    role = (await db.execute(select(User.role).where(User.id == uid))).scalar_one_or_none() if uid else None
+    groups = await get_user_group_ids(db, uid) if uid else []
+    managed = {i for i, integration in opened.items() if can_manage_as(uid, role == "admin", integration, groups)}
     out: dict[str, list[dict[str, Any]]] = {}
     for provider, integration_id, run in failed:
         out.setdefault(provider, []).append(
-            source_status.read_error_detail(integration_id, run, told=integration_id in opened)
+            source_status.read_error_detail(
+                integration_id, run, told=integration_id in opened, manages=integration_id in managed
+            )
         )
     return out
 

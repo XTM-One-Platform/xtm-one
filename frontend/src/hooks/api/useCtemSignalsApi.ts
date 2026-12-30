@@ -591,6 +591,7 @@ export type CtemPlatformSourceReasonCode =
   | "objects_not_removed"
   | "not_provisioned_yet"
   | "read_failed"
+  | "read_failed_ask"
   | "read_failed_untold"
   | "provider_error";
 

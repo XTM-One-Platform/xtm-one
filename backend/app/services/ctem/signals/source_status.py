@@ -111,6 +111,11 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
         "action": "Check the integration's connection and permissions. The next successful read clears this error.",
         "route": "/integrations",
     },
+    #: The same, for a reader who opens the integration and cannot change it: no link to a page they cannot use.
+    "read_failed_ask": {
+        "action": "Ask an administrator to check the integration's connection and permissions.",
+        "route": "/ctem/signals",
+    },
     #: The same, for a reader who cannot open the integration: its error is not told.
     "read_failed_untold": {
         "action": "Ask an administrator to check the integration's connection and permissions.",
@@ -133,10 +138,15 @@ def fix_of(code: str | None, params: dict[str, str]) -> dict[str, str]:
     return fix
 
 
-def read_error_detail(integration_id: str, run: dict[str, Any], *, told: bool) -> dict[str, Any]:
-    """#7331: a findings read that failed on one integration, as :func:`error_detail` answers; its text when *told*."""
+def read_error_detail(integration_id: str, run: dict[str, Any], *, told: bool, manages: bool = True) -> dict[str, Any]:
+    """#7331: a findings read that failed on one integration, as :func:`error_detail` answers.
+
+    Its text when *told*; the page of its fix for a reader who *manages* the integration.
+    """
     reason = str(run.get("error") or "") if told else ""
-    code = "read_failed" if reason else "read_failed_untold"
+    code = "read_failed_untold"
+    if reason:
+        code = "read_failed" if manages else "read_failed_ask"
     return {
         "integration_id": integration_id,
         "enabled": True,

@@ -154,6 +154,19 @@ async def test_a_source_reads_its_own_switch_and_its_own_last_read() -> None:
         pair = ("openaev", "listener")
         assert pair not in bound and pair in bound.not_set_up, "another assignment's trigger turns no source on"
         assert "Vulnerability.Read.All" in bound.read_errors["defender"][0]["reason"]
+        assert bound.read_errors["defender"][0]["fix_route"] == "/integrations"
+
+        reader = User(id=uuid.uuid4(), email="r@example.test", full_name="R", hashed_password="x", role="user")
+        session.add(reader)
+        await session.commit()
+        connected = {"defender": {str(edr.id)}}
+        hidden = (await sources.read_errors(session, reader.id, connected))["defender"][0]
+        assert hidden["reason_code"] == "read_failed_untold" and "403" not in str(hidden)
+        edr.is_company_managed = True
+        await session.commit()
+        seen = (await sources.read_errors(session, reader.id, connected))["defender"][0]
+        assert (seen["reason_code"], seen["fix_route"]) == ("read_failed_ask", "/ctem/signals")
+        assert "Vulnerability.Read.All" in seen["reason"]
 
         row = CtemSignalSource(provider="openaev", kind="listener", integration_id=aev.id, enabled=False, state={})
         session.add(row)

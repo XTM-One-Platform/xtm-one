@@ -332,6 +332,15 @@ describe("the sources side panel (#1445)", () => {
     expect(within(row).getByTestId("ctem-path-source-fix").getAttribute("href")).toBe("/integrations");
   });
 
+  it("tells who cannot fix a failed read to ask an administrator, with no link (#7331)", () => {
+    const error = { integration_id: "i-9", enabled: true, reason: "", reason_code: "read_failed_ask" as const, reason_params: { error: "HTTP 403" }, last_attempt_at: null, fix: "", fix_route: "/ctem/signals" };
+    const source = { provider: "defender", kind: "sync", event: "The Defender asset sync reads a vulnerability on one of your devices", bound: true, available: true, error_count: 1 };
+    open({ ...EXPOSURE, sources: [{ ...source, errors: [error] }] } as CtemSignalPath);
+    const row = configOf("defender");
+    expect(within(row).getByTestId("ctem-path-source-fixes").textContent).toContain("Last read failed: HTTP 403. Ask an administrator");
+    expect(within(row).queryByTestId("ctem-path-source-fix")).toBeNull();
+  });
+
   it("puts every switch next to its label, the same component in every section (UX r1 #2743 B3)", () => {
     open();
     const shodan = configOf("shodan");

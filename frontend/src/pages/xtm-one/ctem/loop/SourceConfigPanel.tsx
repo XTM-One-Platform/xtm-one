@@ -215,27 +215,35 @@ function ownLines(source: CtemSignalPathSource, platform: readonly CtemPlatformS
   return platform.filter((s) => s.provider === source.provider && s.kind === source.kind);
 }
 
+/** A failed read its reader cannot fix (#7331): an administrator does. */
+function asksAdministrator(error: NonNullable<CtemSignalPathSource["errors"]>[number]): boolean {
+  return error.reason_code === "read_failed_ask" || error.reason_code === "read_failed_untold";
+}
+
 /**
  * The fix of each integration in error (UX round 1 on #2653, B2): a real action, the page where it is done; a fix
- * done on this page (its switch, Set up) is the row's own control and gets no link.
+ * done on this page (its switch, Set up) is the row's own control and gets no link. A failed read an administrator
+ * fixes (#7331) says so, with no link.
  */
 function SourceFixLinks({ source, platformSources }: { source: CtemSignalPathSource; platformSources: readonly CtemPlatformSource[] }) {
   const { t_i18n } = useFormatter();
   const names = integrationNamesById(source, ownLines(source, platformSources));
   const fixes = (source.errors ?? [])
     .map((e) => ({ e, route: platformSourceFixRoute(e) }))
-    .filter((f): f is { e: NonNullable<CtemSignalPathSource["errors"]>[number]; route: string } => Boolean(f.route));
+    .filter((f) => Boolean(f.route) || asksAdministrator(f.e));
   if (fixes.length === 0) return null;
   return (
     <ul className="flex flex-col gap-1" data-testid="ctem-path-source-fixes">
       {fixes.map(({ e, route }) => (
         <li key={e.integration_id} className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 text-default-secondary">{sourceReasonLine(e, names.get(e.integration_id), t_i18n)}</span>
-          <Button asChild variant="secondary" size="sm" className="shrink-0">
-            <Link to={route} data-testid="ctem-path-source-fix">
-              {t_i18n("Fix it")}
-            </Link>
-          </Button>
+          {route && (
+            <Button asChild variant="secondary" size="sm" className="shrink-0">
+              <Link to={route} data-testid="ctem-path-source-fix">
+                {t_i18n("Fix it")}
+              </Link>
+            </Button>
+          )}
         </li>
       ))}
     </ul>
@@ -386,7 +394,7 @@ export function SourceConfig({
   // integration row, so it gets no empty Integrations title.
   const webhookListener = isWebhookListener(source) && (source.integrations ?? []).length > 0;
   // #7331: a source read by a sync has no control here, but its failed read has its reason and its fix.
-  const hasFix = state === "error" && (source.errors ?? []).some((e) => platformSourceFixRoute(e) !== null);
+  const hasFix = state === "error" && (source.errors ?? []).some((e) => platformSourceFixRoute(e) !== null || asksAdministrator(e));
   const showIntegrations = provisioned || Boolean(passField) || state === "not_connected" || webhookListener || hasFix;
   const toggleIntegration = (integration: CtemSourceIntegration, use: boolean) =>
     onSave(

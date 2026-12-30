@@ -766,9 +766,11 @@ when the last findings read of a connected integration ended on an error, every
 source that reader reads is in error there (`reason_code` `read_failed`), and the
 Sources tab shows the same state, until a read succeeds. A 403 names the permission
 to grant (Defender, CrowdStrike Spotlight). An integration taken off the source, one
-whose intake is off and a provider that is not connected say nothing. A reader who
-cannot open the integration reads that it failed, never the error's text
-(`read_failed_untold`).
+whose intake is off and a provider that is not connected say nothing. On a path, a
+reader who cannot change the integration is told to ask an administrator, with no
+link (`read_failed_ask`), and one who cannot open it reads that it failed, never the
+error's text (`read_failed_untold`). The Sources tab gives `last_run`, its error
+included, to every CTEM right, as before.
 
 An opened source row is its configuration panel (#2740,
 `frontend/src/pages/xtm-one/ctem/loop/SourceConfigPanel.tsx`), one skeleton
