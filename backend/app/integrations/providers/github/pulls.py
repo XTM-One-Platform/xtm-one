@@ -1467,9 +1467,19 @@ def register(
             return with_note(added, redacted)
 
     async def merge_github_pr(
-        repo: str, number: int, merge_method: str = "merge", commit_title: str = "", commit_message: str = ""
+        repo: str,
+        number: int,
+        merge_method: str = "merge",
+        commit_title: str = "",
+        commit_message: str = "",
+        direct_merge: bool = False,
     ) -> str:
         """Merge a pull request. merge_method can be 'merge', 'squash', or 'rebase'.
+
+        On a base with a merge queue the PR is queued and no merge call is
+        sent, also when the account could bypass the queue (#7386);
+        *direct_merge* is the one way past it, and the merged answer names
+        what was skipped (:func:`.merge_refusals.before_merge`).
 
         Refused with nothing merged when the PR's title or body, or the commit
         title or message given, carries a closing keyword that points at a pull
@@ -1489,6 +1499,8 @@ def register(
             return rerr
         if merge_method not in ("merge", "squash", "rebase"):
             return f"Invalid merge_method: {merge_method}. Must be 'merge', 'squash', or 'rebase'."
+        # The string "false" is truthy: only an explicit true skips the queue.
+        direct = direct_merge is True or str(direct_merge).lower() == "true"
         async with egress_client(timeout=30) as client:
             texts = {"commit_title": commit_title, "commit_message": commit_message}
             pr_data: Any = None
@@ -1557,6 +1569,16 @@ def register(
                 head_sha = str((pr_data.get("head") or {}).get("sha") or "")
                 base_ref = str((pr_data.get("base") or {}).get("ref") or "")
 
+            # Before any merge call: GitHub lets an account that can bypass the
+            # rules merge past the queue and the review without a word (#7386).
+            answer, skipped_note = await merge_refusals.before_merge(
+                client, headers, owner, name, number, base_ref, head_sha, direct_merge=direct
+            )
+            if answer:
+                if answer.startswith(f"PR #{number} in {repo} queued"):
+                    await mark_self_action(repo, number)
+                return answer
+
             async def _put_merge() -> tuple[Any, str | None]:
                 return await _common.safe_request(
                     client,
@@ -1609,11 +1631,11 @@ def register(
                 return (await _merge_state())[0]
 
             async def _receipt(sha: str) -> str:
-                """The commit receipt, the full CI runs the merge was gated on, then the issues left open."""
+                """The commit receipt, what the merge skipped, its full CI runs, then the issues left open."""
                 still_open = await issue_close.still_open_line(
                     client, f"{owner}/{name}", number, pr_data if not pr_err else None, headers
                 )
-                return await _commit_receipt(sha) + gate_note + loop_note + still_open
+                return await _commit_receipt(sha) + skipped_note + gate_note + loop_note + still_open
 
             async def _commit_receipt(sha: str) -> str:
                 """' Merge commit <sha>, signed ...' read from the commit itself.
@@ -1686,24 +1708,6 @@ def register(
                 resp, err = await _put_merge()
                 attempts += 1
             if err and _is_base_modified(resp):
-                # A base protected by a merge queue: the queue takes the PR
-                # whatever the base did meanwhile, so enqueue it now instead of
-                # polling mergeability and advising a branch update (#2147).
-                queued = await merge_refusals.refusal_answer(
-                    client,
-                    headers,
-                    owner,
-                    name,
-                    number,
-                    base_ref,
-                    head_sha,
-                    "Base branch was modified.",
-                    queue_only=True,
-                )
-                if queued:
-                    if queued.startswith(f"PR #{number} in {repo} queued"):
-                        await mark_self_action(repo, number)
-                    return queued
                 # The base moved seconds before the PUT. GitHub recomputes the
                 # PR's mergeability; a clean PR merges once it has, without a
                 # branch update and the CI round that would cost.
@@ -2522,7 +2526,9 @@ def register(
             effects=Effects.CHANGES,
             description=(
                 "Merge a pull request using merge commit, squash, or rebase strategy. On a base protected by a "
-                "merge queue the PR is added to the queue (answered queued, with its position). A repository "
+                "merge queue the PR is added to the queue instead (answered queued, with its position), even when "
+                "the account can bypass the rules; merge_method, commit_title and commit_message do not apply "
+                "there, the queue uses its own settings. A repository "
                 "declaring [merge] full_ci_workflows merges only once that full run is green on the head "
                 "(dispatched when absent). A merged answer names the referenced issues still open."
             ),
@@ -2546,6 +2552,11 @@ def register(
                         "type": "string",
                         "description": "Custom merge commit message (optional)",
                         "default": "",
+                    },
+                    "direct_merge": {
+                        "type": "boolean",
+                        "description": "Skip the merge queue. Only when a person asked for a direct merge of this PR",
+                        "default": False,
                     },
                 },
                 "required": ["repo", "number"],
