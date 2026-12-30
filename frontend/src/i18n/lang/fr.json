@@ -25915,5 +25915,9 @@
   "No device of the case is left to act on.": "Aucun appareil du cas ne reste à traiter.",
   "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.": "Actifs sans action restante : corrigés, fermés sur le cas, non exposés, non concernés ou acceptés.",
   "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}": "{count, plural, one {{shown} appareil encore ouvert sur ce cas, sur {total}} other {{shown} appareils encore ouverts sur ce cas, sur {total}}}",
-  "Assets still open": "Actifs encore ouverts"
+  "Assets still open": "Actifs encore ouverts",
+  "Decided again once an account can read OpenCTI": "Décidé à nouveau dès qu’un compte peut lire OpenCTI",
+  "No account can read OpenCTI": "Aucun compte ne peut lire OpenCTI",
+  "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "Ouvrez CTEM > Signaux > Configuration > Sources. Donnez à l’utilisateur « Exécuter en tant que » de la source OpenCTI un compte OpenCTI qui peut lire ses connaissances, ou choisissez un autre utilisateur. Les signaux en attente sont ensuite décidés sans autre action.",
+  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Depuis {time} : {count, plural, one {# signal attend} other {# signaux attendent}} dans Nouveau. Donnez à l’utilisateur « Exécuter en tant que » de la source OpenCTI un compte OpenCTI qui peut lire ses connaissances, ou choisissez un autre utilisateur."
 }
