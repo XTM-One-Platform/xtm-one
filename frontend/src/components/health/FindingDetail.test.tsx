@@ -58,7 +58,9 @@ describe("FindingDetail", () => {
       module: "openaev",
       evidence: {
         values: {
-          servers_offline: 2,
+          total: 40,
+          offline: 9,
+          servers_offline: 5,
           servers: [
             { name: "build-01", last_seen_at: "2026-11-20T12:00:00Z" },
             { name: "build-02", last_seen_at: "2026-11-21T12:00:00Z" },
@@ -72,6 +74,10 @@ describe("FindingDetail", () => {
     const servers = screen.getAllByRole("listitem").map((item) => item.textContent);
     expect(servers[0]).toMatch(/^build-01, last seen Nov 20/);
     expect(servers[1]).toMatch(/^build-02, last seen Nov 21/);
+    // Ten at most are named: the rest is said, and the servers come before the totals.
+    expect(servers[2]).toBe("and 3 more");
+    const text = screen.getByTestId("health-finding-detail").textContent ?? "";
+    expect(text.indexOf("build-01")).toBeLessThan(text.indexOf("Total"));
     expect(screen.getByText("24 h")).toBeTruthy();
     expect(screen.getByText(/^Start the servers listed below/)).toBeTruthy();
   });

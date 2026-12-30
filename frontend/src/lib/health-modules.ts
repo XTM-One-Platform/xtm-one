@@ -368,6 +368,17 @@ export function offlineServers(checkId: string, key: string, value: unknown): Of
   return value.filter((server): server is OfflineServer => typeof server?.name === "string");
 }
 
+/** The order the OpenAEV agents check reads in: the store keeps no order of its own (#7380). */
+const OFFLINE_AGENTS_ORDER = ["tenant", "servers_offline", "servers", "tenant_known", "user_devices_offline", "type_unknown_offline", "offline", "total"];
+
+/** The evidence values in the order they are drawn: the servers to act on first for the agents check, as stored otherwise. */
+export function orderedEvidence(checkId: string, values: Record<string, unknown>): [string, unknown][] {
+  const entries = Object.entries(values);
+  if (checkId !== "openaev.agents_offline") return entries;
+  const rank = (key: string) => (OFFLINE_AGENTS_ORDER.includes(key) ? OFFLINE_AGENTS_ORDER.indexOf(key) : OFFLINE_AGENTS_ORDER.length);
+  return entries.sort(([a], [b]) => rank(a) - rank(b));
+}
+
 /** The checks whose evidence values and threshold are durations in seconds, drawn as a duration (UX round 1 B1 on #5711). */
 const DURATION_EVIDENCE_CHECKS = new Set(["openaev.agents_offline", "xtm_one.assignment_dispatch_lag", "xtm_one.worker_memory_high"]);
 

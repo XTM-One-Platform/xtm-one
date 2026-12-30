@@ -5535,6 +5535,8 @@ def test_the_health_findings_seed_covers_every_severity_module_and_status():
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_health_findings(token, base)" in seed and "skipped['health findings']" in seed
     assert seed.index("seed_platform_health(token, base)") < seed.index("seed_health_findings(token, base)")
+    # After the registrations: the seed writes no finding of a product that is not registered yet.
+    assert seed.index("seed_suite_registrations(token, base)") < seed.index("seed_health_findings(token, base)")
     assert seed.index("seed_health_findings(token, base)") < seed.index("seeded.json")
 
 

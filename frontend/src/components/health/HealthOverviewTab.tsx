@@ -68,6 +68,7 @@ import {
   moduleCardSubtitle,
   moduleCardValue,
   offlineServers,
+  orderedEvidence,
   periodLabel,
 } from "@/lib/health-modules";
 import { isCompacted } from "@/lib/number-format";
@@ -138,6 +139,8 @@ function evidenceNode(value: unknown, t: Translate): ReactNode {
 function offlineServersNode(finding: HealthFinding, key: string, value: unknown, intl: Pick<IntlShape, "formatDate">, t: Translate): ReactNode {
   const servers = offlineServers(finding.check_id, key, value);
   if (!servers) return null;
+  const count = ((finding.evidence?.values ?? {}) as Record<string, unknown>).servers_offline;
+  const more = typeof count === "number" ? count - servers.length : 0;
   return (
     <ul className="space-y-1">
       {servers.map((server, index) => (
@@ -145,6 +148,7 @@ function offlineServersNode(finding: HealthFinding, key: string, value: unknown,
           {t("{name}, last seen {when}", { name: server.name, when: evidenceTime(server.last_seen_at, intl, t) })}
         </li>
       ))}
+      {more > 0 ? <li>{t("and {count} more", { count: more })}</li> : null}
     </ul>
   );
 }
@@ -157,7 +161,7 @@ function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate
   // A quota period is a word to translate (UX round 2 B2 on #634: never "month" raw); a findings destination
   // reads its product name and its state's cause (UX round 1 B1, B2 on #4740); a CTEM source reads its name
   // (UX round 1 B1 on #5588).
-  const lines = Object.entries(values).map(
+  const lines = orderedEvidence(finding.check_id, values).map(
     ([key, value]) =>
       [
         evidenceLabel(key, t),
