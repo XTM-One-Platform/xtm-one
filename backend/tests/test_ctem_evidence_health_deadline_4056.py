@@ -23,6 +23,7 @@ import pytest
 
 from app.services.ctem.scheduling import background_passes as passes
 from app.services.ctem.scheduling import evidence_health_pass, pass_budget
+from app.services.ctem.signals import evidence_pass
 from app.services.ctem.sources import evidence_health as health
 from app.services.organization import profile as oc
 
@@ -95,6 +96,8 @@ class _Db:
 
 
 class _Reader:
+    tenant, tenant_name = "t1", ""
+
     def __init__(self) -> None:
         self.calls: list[str] = []
 
@@ -123,7 +126,14 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """The pass with a fake Redis, a patched recorder, and a clock that reads the gaps recorded."""
     from app.core import redis as redis_module
     from app.services import organizations
-    from app.services.ctem.cases import case_publish, coverage_cases, member_close, signal_admission, signal_record
+    from app.services.ctem.cases import (
+        case_publish,
+        coverage_cases,
+        evidence_gap_signals,
+        member_close,
+        signal_admission,
+        signal_record,
+    )
 
     redis = FakeRedis()
     recorded: list[str] = []
@@ -155,8 +165,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def _version(db: Any, organization_id: Any) -> Any:
         return type("Row", (), {"profile": {"evidence_health": {"enabled": True, "integration": "i-1"}}})()
 
-    async def _reader_for(db: Any, profile: Any) -> _Reader:
-        return reader
+    async def _readers_for(db: Any, profile: Any) -> list[_Reader]:
+        return [reader]
+
+    async def _connected(db: Any) -> list[str]:
+        return ["i-1"]
 
     monkeypatch.setattr(redis_module, "redis_client", _client)
     monkeypatch.setattr(signal_record, "record_signal", _record)
@@ -166,7 +179,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(case_publish, "publish_pending", _publish)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(oc, "current_version", _version)
-    monkeypatch.setattr(health, "reader_for", _reader_for)
+    monkeypatch.setattr(health, "readers_for", _readers_for)
+    monkeypatch.setattr(evidence_pass, "connected_integration_ids", _connected)
+    monkeypatch.setattr(evidence_gap_signals, "free_resolved", _close_first_measured)
+    monkeypatch.setattr(evidence_gap_signals, "end_gaps", _close_first_measured)
+    monkeypatch.setattr(evidence_gap_signals, "fold_copies", _close_first_measured)
     # The clock reads the gaps recorded: a deadline of 300 is past once 300 gaps were recorded.
     monkeypatch.setattr(health, "_clock", lambda: float(len(recorded)))
     return {"redis": redis, "recorded": recorded, "reader": reader}
@@ -186,7 +203,7 @@ async def test_a_cut_pass_commits_what_it_reached_and_the_next_one_resumes(world
     assert db.commits == 300 // health.COMMIT_BATCH + 1
     # The slot is given back and the cursor kept: scenario 2 (112 + 111 = 223 gaps before it), gap 77.
     assert health._CADENCE_SLOT_KEY not in redis.data
-    cursor = json.loads(redis.data[health._CURSOR_KEY])
+    cursor = json.loads(redis.data[health._CURSOR_KEY])["tenants"]["t1"]
     assert (cursor["scenario"], cursor["offset"]) == (2, 300 - 223)
     kept = json.loads(redis.data[health._LAST_KEY])
     assert kept["complete"] is False and kept["recorded"] == 300 and kept["by_state"] == {"never_measured": 300}
@@ -194,7 +211,7 @@ async def test_a_cut_pass_commits_what_it_reached_and_the_next_one_resumes(world
     second = await evidence_health_pass.scheduled_pass(_Db(), deadline=10_000.0)  # type: ignore[arg-type]
     assert second is not None and "deferred" not in second
     # Resumed at gap 301: nothing recorded twice, every gap recorded once.
-    assert recorded[300] == "control_decay:opencrq:asset:s-2-a77:never_measured:never"
+    assert recorded[300] == "control_decay:opencrq:asset:s-2-a77:never_measured:open"
     assert len(recorded) == len(set(recorded)) == sum(SIZES)
     assert second["recorded"] == sum(SIZES) and second["new"] == sum(SIZES)
     assert health._CURSOR_KEY not in redis.data
@@ -229,7 +246,7 @@ async def test_without_a_deadline_the_pass_ignores_a_kept_cursor(world: dict[str
 async def test_a_cursor_for_other_inputs_is_dropped(world: dict[str, Any]) -> None:
     await evidence_health_pass.scheduled_pass(_Db(), deadline=300.0)  # type: ignore[arg-type]
     cursor = json.loads(world["redis"].data[health._CURSOR_KEY])
-    cursor["max_age_days"] = cursor["max_age_days"] + 1
+    cursor["tenants"]["t1"]["max_age_days"] += 1
     world["redis"].data[health._CURSOR_KEY] = json.dumps(cursor)
     world["recorded"].clear()
     result = await evidence_health_pass.scheduled_pass(_Db(), deadline=10_000.0)  # type: ignore[arg-type]
@@ -265,7 +282,7 @@ async def test_a_cancelled_pass_keeps_its_last_batch_cursor_and_gives_the_slot_b
         await running
     redis: FakeRedis = world["redis"]
     assert health._CADENCE_SLOT_KEY not in redis.data
-    cursor = json.loads(redis.data[health._CURSOR_KEY])
+    cursor = json.loads(redis.data[health._CURSOR_KEY])["tenants"]["t1"]
     assert (cursor["scenario"], cursor["offset"]) == (0, 50)
 
 

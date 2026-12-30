@@ -131,9 +131,9 @@ def _wire_opencrq(monkeypatch: pytest.MonkeyPatch, *, fail: set[str] | None = No
         counts["connection"] += 1
         return "https://crq", {}
 
-    async def _tenant(_url: str, _headers: Any, _hint: str) -> tuple[str, None]:
+    async def _tenants(_url: str, _headers: Any) -> tuple[list[dict[str, str]], None]:
         counts["tenant"] += 1
-        return "tenant-1", None
+        return [{"id": "tenant-1", "name": "T"}], None
 
     async def _trpc(_url: str, _headers: Any, _proc: str, _what: str, *, input: dict, tenant_id: str) -> Any:
         counts["cve"] += 1
@@ -141,11 +141,11 @@ def _wire_opencrq(monkeypatch: pytest.MonkeyPatch, *, fail: set[str] | None = No
             return None, "unavailable"
         return {"cvss": 7.5, "epss": 0.2}, None
 
-    from app.integrations.providers.opencrq import _common
+    from app.integrations.providers.opencrq import risk_scenarios
     from app.services.inventory import opencrq_primary_assets
 
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", _connection)
-    monkeypatch.setattr(_common, "_resolve_tenant", _tenant)
+    monkeypatch.setattr(risk_scenarios, "tenants", _tenants)
     stub_trpc(monkeypatch, _trpc)
     return counts
 

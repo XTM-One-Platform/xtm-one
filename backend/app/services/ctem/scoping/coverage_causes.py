@@ -8,6 +8,7 @@ from typing import Any
 
 from app.services.ctem.risks import case_events, case_keys
 from app.services.ctem.scoping import case_fix, pending_events
+from app.services.ctem.signals import evidence_pass
 
 #: #5587: the key of a coverage roll-up case: one case per cause (source, state), every device a member.
 COVERAGE_CAUSE_PREFIX = "restore_coverage:cause/"
@@ -49,7 +50,14 @@ def coverage_cause(signal: Any) -> tuple[str, str] | None:
     provider = case_keys.norm(getattr(signal, "source_provider", None) or "")
     if state not in COVERAGE_CAUSES or not provider:
         return None
-    return provider, state
+    # #7326: with several OpenCRQ tenants read, each tenant has its own cause: ``opencrq (acme)``.
+    tenant = case_keys.norm(str(evidence.get(evidence_pass.TENANT_NAME) or "")) if isinstance(evidence, dict) else ""
+    return f"{provider} ({tenant})" if tenant else provider, state
+
+
+def source_of(provider: str) -> str:
+    """The source of a cause's provider, without the tenant it may name (#7326, pure)."""
+    return provider.partition(" (")[0]
 
 
 def coverage_cause_key(provider: str, state: str) -> str:
@@ -61,7 +69,8 @@ def coverage_cause_title(provider: str, state: str, count: int) -> str:
     """``Restore OpenCRQ coverage: OS version unreadable on <N> devices`` (#5587, pure)."""
     words, noun = COVERAGE_CAUSES.get(state, (state.replace("_", " "), "asset"))
     count = max(int(count), 1)
-    source = COVERAGE_SOURCE_NAMES.get(case_keys.norm(provider), provider)
+    base = source_of(provider)
+    source = COVERAGE_SOURCE_NAMES.get(case_keys.norm(base), base) + provider[len(base) :]
     return f"Restore {source} coverage: {words} on {count} {noun if count == 1 else noun + 's'}"[
         : case_events.COLUMN_MAX
     ]

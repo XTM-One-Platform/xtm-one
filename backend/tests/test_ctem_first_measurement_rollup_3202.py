@@ -126,7 +126,7 @@ def test_the_pass_reads_measured_and_never_measured_assets_by_id() -> None:
             {"supportingAssetId": "", "state": "current"},
         ]
     }
-    assert health.measured_assets(answer) == ({"a1", "a2"}, {"a3"})
+    assert health.measured_assets(health.asset_states(answer)) == ({"a1", "a2"}, {"a3"})
 
 
 # --- On PostgreSQL ---------------------------------------------------------------
