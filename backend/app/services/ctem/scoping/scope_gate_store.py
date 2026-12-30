@@ -2776,9 +2776,7 @@ async def _prefetch_cves_bulk(
                 if any(software is None for software, _nodes in parts):  # type: ignore[misc]
                     # #5972: a CVE a full relations page left unread: this row reads its software itself.
                     continue
-                names: list[str] = []
-                for software, _nodes in parts:  # type: ignore[misc]
-                    names += [name for name in software if name not in names]
+                names = dict.fromkeys(name for software, _nodes in parts for name in software)  # type: ignore[misc]
                 _session_put(db, (kind, reader, cves), (tuple(names), gate.LOOKUP_READ))
             else:
                 nodes = [node for _software, part in parts for node in part]  # type: ignore[misc]

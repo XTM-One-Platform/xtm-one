@@ -197,14 +197,15 @@ query CtemGateCveSoftwareByCve($to: [String], $first: Int, $after: ID) {
 
 def software_names(relations: list[dict[str, Any]]) -> list[str]:
     """The names and CPEs of the Software in *relations*, each once, in order (pure)."""
-    out: list[str] = []
+    # #7318: a dict, never a list scan: a CVE names thousands of Software, read on the event loop.
+    out: dict[str, None] = {}
     for rel in relations:
         node = (rel or {}).get("from") or {}
         for value in (node.get("name"), node.get("cpe")):
             text = str(value or "").strip()
-            if text and text not in out:
-                out.append(text)
-    return out
+            if text:
+                out[text] = None
+    return list(out)
 
 
 async def read_cve_software(
@@ -290,10 +291,11 @@ async def read_cves_bulk(
         if paged is not None:
             relations, first = paged, len(paged) + 1
     if len(relations) < first:
+        by_cve: dict[str, list[dict[str, Any]]] = {}
         for rel in relations:
-            name = str(((rel or {}).get("to") or {}).get("name") or "").strip().upper()
-            if name in out:
-                _add_software(out[name][0], [rel])
+            by_cve.setdefault(str(((rel or {}).get("to") or {}).get("name") or "").strip().upper(), []).append(rel)
+        for name in out.keys() & by_cve.keys():
+            _add_software(out[name][0], by_cve[name])
         return answer
     # #5972: the page may have cut any CVE's software: each one is read again on its own instead.
     logger.info("CTEM scope gate: OpenCTI CVE bulk software page full at %d relations, read per CVE", first)
@@ -356,9 +358,7 @@ async def _page_on(
 
 def _add_software(names: list[str], relations: list[dict[str, Any]]) -> None:
     """#5972: the Software names of *relations* added to *names*, each once (in place)."""
-    for value in software_names(relations):
-        if value not in names:
-            names.append(value)
+    names[:] = dict.fromkeys([*names, *software_names(relations)])
 
 
 async def read_scores_bulk(

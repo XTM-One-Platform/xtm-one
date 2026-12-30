@@ -25,7 +25,7 @@ import hashlib
 import re
 import uuid
 import weakref
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache, partial
@@ -687,6 +687,14 @@ def _name_words(value: str) -> tuple[tuple[str, ...], bool]:
     return tuple(_TOKEN.findall(" ".join(tokens))), len(tokens) == 1 and _compound_token(tokens[0])
 
 
+def _named_whole(ref: str) -> bool:
+    """Whether *ref* is a joined package name or a long title, which :func:`reference_names` compares by its name."""
+    if ref.strip().lower().startswith("cpe:"):
+        return False
+    words, compound = _name_words(ref)
+    return compound or sum(1 for w in words if not w.isdigit()) > LONG_TITLE_WORDS
+
+
 def reference_names(product: str, ref: str) -> bool | None:
     """Whether a compound package name or long title *ref* names *product*; ``None`` for any other *ref* (#2711).
 
@@ -703,11 +711,9 @@ def reference_names(product: str, ref: str) -> bool | None:
     ``nginx_plus``), answers ``None``: the whole-word rule applies.
     """
     text = str(ref or "")
-    if text.strip().lower().startswith("cpe:"):
+    if not _named_whole(text):
         return None
     words, compound = _name_words(text)
-    if not compound and sum(1 for w in words if not w.isdigit()) <= LONG_TITLE_WORDS:
-        return None
     label = str(product or "")
     named = _name_words(label)[0]
     if not named:
@@ -1213,8 +1219,14 @@ class ProductIndex:
         self._values_are_refs = values_are_refs
         self._by_first: dict[str, list[int]] = {}
         self._by_token: dict[str, list[int]] = {}
+        #: #7318: the words of the package names and long titles alone (:func:`_named_whole`), for :meth:`sharing`.
+        self._by_title_token: dict[str, list[int]] = {}
+        #: The titles holding every word of a name, kept: the versions of one product ask for the same ones.
+        self._titles: dict[frozenset[str], list[int]] = {}
         self._untokened: list[int] = []
+        self._by_text: dict[str, list[int]] = {}
         for i, value in enumerate(self.values):
+            self._by_text.setdefault(_key(value), []).append(i)
             first = _TOKEN.search(_needle(value))
             if _generic_cpe(value) is not None:
                 # #2685: a generic CPE matches a label by its vendor, whatever word the label starts with.
@@ -1223,38 +1235,52 @@ class ProductIndex:
                 self._by_first.setdefault(first.group(), []).append(i)
             else:
                 self._untokened.append(i)
-            for token in set(_TOKEN.findall(_haystack(value))):
+            tokens = set(_TOKEN.findall(_haystack(value)))
+            for token in tokens:
                 self._by_token.setdefault(token, []).append(i)
+            if _named_whole(value):
+                for token in tokens:
+                    self._by_title_token.setdefault(token, []).append(i)
 
-    def sharing(self, text: Any) -> list[str]:
+    @staticmethod
+    def _holding_all(postings: dict[str, list[int]], words: frozenset[str]) -> set[int]:
+        """The values holding every one of *words*, rarest word first; none for no word."""
+        lists = sorted((postings.get(word, ()) for word in words), key=len)
+        found = set(lists[0]) if lists else set()
+        for posting in lists[1:]:
+            if not found:
+                break
+            found.intersection_update(posting)
+        return found
+
+    def sharing(self, text: Any) -> Iterator[str]:
         """#4409 sixth reopen: the values that may be named by *text*, the untokened ones and the generic CPEs.
 
-        In insertion order. *text* is the product side of the match (``product_matches(text, value)``,
-        the gate's ``_product_matches(text, value)``): every such match keeps each name word of *text*
-        a word of the value (whole word, full name, or a title run), so only the values holding all of
-        them are read: the posting lists of those words are intersected, rarest first, and a word the
-        whole list shares (``windows``, ``tool``) no longer brings every value back. A CPE *text*, or
-        one with no name word, keeps the values sharing any of its words (a generic CPE: every value).
+        Each once, read as they are asked for: a caller stops at the first match. *text* is the product side
+        of the match (``product_matches(text, value)``, the gate's ``_product_matches(text, value)``): the
+        posting lists of its words are intersected, rarest first, so a word the whole list shares
+        (``windows``, ``tool``) brings no value back alone.
+        #7318: *text* is a whole word of the value, its version included, so every word of *text* is one
+        of the value's: ``OpenSSL 1.0.2`` reads no other version of OpenSSL. Only a package name or a long
+        title (:func:`_named_whole`) is named with the versions left out: those are read on the name words.
+        A CPE names only itself this way: the value written as *text* is always read.
         """
         text = str(text or "")
         if not text.strip():
-            return []
-        if _generic_cpe(text) is not None:
-            return list(self.values)
-        words = set() if text.strip().lower().startswith("cpe:") else set(_name_words(text)[0])
-        if words:
-            postings = sorted((self._by_token.get(word, ()) for word in words), key=len)
-            found = set(postings[0])
-            for posting in postings[1:]:
-                if not found:
-                    break
-                found.intersection_update(posting)
-            found.update(self._untokened)
-            return [self.values[i] for i in sorted(found)]
-        found = set(self._untokened)
-        for token in set(_TOKEN.findall(_haystack(text))) | set(_TOKEN.findall(_needle(text))):
-            found.update(self._by_token.get(token, ()))
-        return [self.values[i] for i in sorted(found)]
+            return
+        found = self._holding_all(self._by_token, frozenset(_TOKEN.findall(_needle(text))))
+        found.update(self._untokened, self._by_text.get(_key(text), ()))
+        for i in sorted(found):
+            yield self.values[i]
+        if not self._by_title_token:
+            return
+        name = frozenset(_name_words(text)[0])
+        titles = self._titles.get(name)
+        if titles is None:
+            titles = self._titles[name] = sorted(self._holding_all(self._by_title_token, name))
+        for i in titles:
+            if i not in found:
+                yield self.values[i]
 
     def matching(self, ref: Any) -> list[str]:
         """The values matching *ref* in either direction, in insertion order."""

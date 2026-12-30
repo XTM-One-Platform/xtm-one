@@ -113,6 +113,32 @@ async def test_unread_repositories_are_said_on_the_run(wired: dict[str, Any], mo
     assert "1 repository(ies)" in wired["runs"][0][2]["error"]
 
 
+@pytest.mark.asyncio
+async def test_no_database_connection_is_held_during_the_read(
+    wired: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#7318: the read lasts minutes; it held a connection for 345 s."""
+
+    class _Held(_Db):
+        held = True
+
+        def in_transaction(self) -> bool:
+            return self.held
+
+        async def commit(self) -> None:
+            self.held = False
+
+    db = _Held()
+
+    async def _reader(_s: str, _t: str, _a: str) -> code.CodeFindingsRead:
+        assert not db.held
+        return code.CodeFindingsRead(findings={"acme/api": []})
+
+    monkeypatch.setitem(sync.READER, "read", _reader)
+    await sync.sync_provider(db, "github", ORG)  # type: ignore[arg-type]
+    assert wired["recorded"]
+
+
 def test_unread_error_is_empty_when_everything_was_read() -> None:
     assert sync.unread_error({}) == ""
 
