@@ -142,8 +142,6 @@ export interface CtemCaseSummary {
   demo?: boolean;
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
-  /** #7338: products no longer connected that reported an issue of the case: their issues stay as they were. */
-  sources_disconnected?: string[];
   /** The loop (#857): how the case started, its severity and SLA, its proof. */
   trigger_path?: string;
   severity?: CtemCaseSeverity | null;
@@ -700,8 +698,7 @@ export interface CtemCaseAffectedAsset {
   name: string;
   issue_count: number;
   open_issue_count: number;
-  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
-  kev: boolean | null;
+  kev: boolean;
   max_cvss: number | null;
   /** #4442: the CVSS version of `max_cvss`, absent when unknown. */
   max_cvss_version?: string;
@@ -1022,8 +1019,7 @@ export interface CtemCaseAssetRow {
   cvss: number | null;
   cvss_version: string | null;
   epss: number | null;
-  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
-  kev: boolean | null;
+  kev: boolean;
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;
@@ -2022,6 +2018,46 @@ export function useMergeCtemCases() {
   >({
     mutationFn: (body) => api.post("/ctem-cases/merge", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ctem-cases"] }),
+  });
+}
+
+/** Why a signal opened no case although a person asked (backend scoping/person_choice.py, #7337). */
+export type CtemOpeningRefusal = "already_in_case" | "accepted_risk" | "asset_not_running_product";
+
+/** What opening cases by hand does, or would do: a case not created yet has no id in a preview (#7337). */
+export interface CtemCaseOpeningResult {
+  cases: { id: string | null; title: string; severity: CtemCaseSeverity; created: boolean; signal_ids: string[] }[];
+  refused: { signal_id: string; label: string; code: CtemOpeningRefusal; case_id: string | null }[];
+}
+
+/** Cases opened by hand: from signals, one per fix, or from what no source reported (#7337). */
+export type CtemCaseOpen =
+  | { reason: string; signal_ids: string[] }
+  | { reason: string; title: string; severity: CtemCaseSeverity; asset_ids: string[]; owner_user_id?: string; owner_group_id?: string };
+
+/** The cases these signals would open or join, nothing written. */
+export function useCtemCaseOpeningPreview(signalIds: string[]) {
+  return useQuery<CtemCaseOpeningResult>({
+    queryKey: ["ctem-cases", "opening-preview", signalIds],
+    queryFn: () => api.post("/ctem-cases/preview", { signal_ids: signalIds }),
+    enabled: signalIds.length > 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: ctemCasesRetry,
+    throwOnError: false,
+  });
+}
+
+/** Open cases by hand (#7337); the signals follow, since the ones opened leave the triage. */
+export function useOpenCtemCases() {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseOpeningResult, Error, CtemCaseOpen>({
+    mutationFn: (body) => api.post("/ctem-cases", body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
+      void qc.invalidateQueries({ queryKey: ["ctem-cases"], predicate: (query) => query.queryKey[1] !== "opening-preview" });
+    },
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 

@@ -609,11 +609,7 @@ column existed carry no path, so the copy reads unread until the next sync.
   CVEs is KEV). While one open signal member has an unread CVE, `kev_count`,
   `max_cvss` and `max_epss` are `null` with `members_facts_unread` and
   `facts_reason` (`cases_view.FACTS_UNREAD_REASON`), never "0 KEV" or
-  "no CVSS"; `aggregates_restricted` keeps its scope meaning. The asset rows
-  follow it (#7338, `case_versions.fold_kev`): yes when an issue naming the
-  asset is known exploited, else `null` when one was not read ("Not known" on
-  screen, in the file and in the filter), "No" only when every one was read.
-  An OpenAEV finding reads no KEV: it takes the reading of its CVE, else `null`.
+  "no CVSS"; `aggregates_restricted` keeps its scope meaning.
 - CVSS version and source (#4442): one effective CVSS everywhere, v4, then
   v3, then v2, a score of 0 read as none
   (`app/integrations/providers/opencti/cvss.py`: `effective_cvss`,
@@ -1108,13 +1104,6 @@ explained. A single-platform answer draws the card as before.
   credentials for it (`not_connected`) writes nothing on that shared line, so a
   scheduled-pass identity never shows an outage to a viewer whose own read
   answered.
-  A module that is not connected on the platform is no failure at all (#7338,
-  `module_account.module_connected`): the read names it in `SourceRead.absent`,
-  never in `missing`, and the recompute applies the modules present and answers
-  `not_connected`. The members of an absent module are neither read nor closed,
-  and a case holding an open one never relaxes its severity, so a module
-  disconnected by accident closes nothing. The list view is `complete` and names
-  it in `products_not_connected`; the case names it in `sources_disconnected`.
 - One recompute at a time per organization and vertical, across pods (#1953):
   every path takes the Redis lock `ctem:cases:recompute-lock:<org>:<vertical>`
   (10 min TTL, released by its holder only) in `recompute_as`; a recompute that
@@ -1153,6 +1142,28 @@ explained. A single-platform answer draws the card as before.
   members, the inventory-fixed and not-affected rules. A source signal is as
   visible as its issue (`cases_view.source_signal_members`). A merge moves
   the merged case's signals to the survivor.
+- A person opens a case by hand (#7337), with no model and no source needed, so it works in Community Edition.
+  `POST /api/v1/ctem-cases` (decide right, a reason required) takes either `signal_ids` (100 at most) or a `title`
+  with `severity`, `asset_ids` (50 at most) and an owner. Both go through `open_from_signal(by=PersonChoice)`
+  (`services/ctem/cases/manual_opening.py`): one case per fix, an open case of the same fix is joined. A title is
+  first recorded as a manual signal (`source_provider: manual`, fix key `manual:person/<digest>` of the title and
+  assets), since a case with no signal is visible to nobody; the same title on the same assets is one case, and a new
+  one once that case is closed.
+  - The choice wins over what holds a sighting back on a judgement: a declared drift, nothing to upgrade, a fix
+    already resolved, settled or decided, the opening budget. Three stops stay, each with its code: a paused opening
+    (409 `case_opening_paused`), an accepted risk (`accepted_risk`), assets that do not run the case's product
+    (`asset_not_running_product`). A signal already in a case answers `already_in_case`. From signals, each is listed
+    in `refused` and the others still open.
+  - The decision record keeps the gate's outcome under `opened_by_person` (who, when, why, the previous state and
+    reason) with `reason_code: opened_by_person`, or `joined_by_person` when the case was already open
+    (`person_choice.opened_by_person` covers both); the history rows carry the person and the reason. With no owner
+    chosen, the routing rules give one, else the person who opened the case owns it.
+  - No later pass takes the choice back. A sighting never decides a `case_opened` signal again, and the passes that
+    close on a judgement (the daily rescope, a drift declared since, the unaffected sweep, a retired asset, the policy
+    backfill) propose the close of a case holding such a signal instead of closing it
+    (`person_choice.any_opened_by_person`).
+  - `POST /api/v1/ctem-cases/preview` runs the same opening and rolls it back, so what it announces is what the
+    opening does: the cases created (no id) or joined, and the refused signals.
 - `POST /api/v1/ctem-cases/recompute` stays as an INTERNAL route for agents and
   administrators (no screen calls it): any user, one per minute per user
   (`services/ctem/cases/cases_source.py`). Every path reads OpenCTI and OpenAEV with the
