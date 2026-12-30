@@ -44,7 +44,7 @@ def _scope() -> WorkspaceScope:
 
 async def _call(workspace: WorkspaceSession, arguments: dict, sandbox_api, **kwargs) -> commands.CommandOutcome:
     """What ``sandbox_run_command`` does for a check call: resolve, then run under the call's job."""
-    command = await _resolve(workspace, check=arguments["check"])
+    command = await _resolve(workspace, check=arguments["check"], env=arguments.get("env"))
     with jobs.bound(arguments):
         return await commands.run_with_fallback(command, workspace=workspace, sandbox_api=sandbox_api, **kwargs)
 
@@ -60,6 +60,13 @@ def test_the_job_key_is_the_defining_arguments_only():
     assert jobs.job_key({**base, "args": None, "cwd": ""}) == jobs.job_key(
         {"checkout": "co", "check": "unit", "args": []}
     )
+    # What the command runs with is part of it (#7390), in any order; a call without env keeps its key.
+    sized = jobs.job_key({**base, "env": {"SIZE": "1", "MODE": "x"}})
+    assert sized not in (None, key) and sized == jobs.job_key({**base, "env": {"MODE": "x", "SIZE": 1}})
+    assert jobs.job_key({**base, "env": {"SIZE": "2", "MODE": "x"}}) != sized
+    assert jobs.job_key({**base, "env": {}}) == jobs.job_key({**base, "env": None}) == key
+    # A call whose env is refused starts nothing.
+    assert jobs.job_key({**base, "env": {"not a name": "1"}}) is None
     # A poll, a lab run or a listing starts no job of its own.
     assert jobs.job_key({**base, "run_id": "abc"}) is None
     assert jobs.job_key({**base, "service_id": "lab"}) is None
@@ -127,6 +134,71 @@ async def test_a_run_that_ended_while_no_worker_waited_is_collected_once_by_the_
     assert repeat.exit_code == 0 and repeat.run_id == cut.run_id and "ended-alone" in repeat.text, repeat.text
     (container,) = api.containers.values()
     assert len(container.launched) == 1
+
+
+_SIZED = "import os; print('size=' + os.environ.get('SIZE', 'none'))"
+
+
+async def test_a_repeat_after_a_resume_gets_the_saved_result_of_its_own_env(api, monkeypatch):
+    scope, store = _scope(), MemoryWorkspaceStore()
+    workspace = _worker(scope, store)
+    await workspace.put_tree([_checks(_SIZED)])
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    calls = {
+        "size=small": {**QUICK, "env": {"SIZE": "small"}},
+        "size=large": {**QUICK, "env": {"SIZE": "large"}},
+        "size=none": QUICK,
+    }
+    for shown, arguments in calls.items():
+        assert shown in (await _call(workspace, arguments, api)).text
+    resumed = _worker(scope, store)
+    for shown, arguments in calls.items():
+        landed = await jobs.landed(resumed, arguments)
+        assert isinstance(landed, str) and shown in landed, landed
+        assert not any(other in landed for other in calls if other != shown)
+    assert await jobs.landed(resumed, {**QUICK, "env": {"SIZE": "huge"}}) is False, "never run with that env"
+    assert "small" not in json.dumps((await resumed.latest_kernel_state())[jobs.JOBS])
+    assert _launched(api) == 3
+
+
+async def _recorded_before_env_was_keyed(workspace: WorkspaceSession, arguments: dict) -> None:
+    """Store the job of *arguments* as the build before did: under the key without env, with no mark."""
+    without = {key: value for key, value in arguments.items() if key != "env"}
+
+    def change(state: dict) -> dict:
+        kept = dict(state[jobs.JOBS])
+        job = dict(kept.pop(jobs.job_key(arguments)))
+        job.pop(jobs.ENV_KEYED)
+        kept[jobs.job_key(without)] = job
+        return {**state, jobs.JOBS: kept}
+
+    await workspace.update_kernel_state(change)
+
+
+async def test_a_saved_job_whose_env_was_not_recorded_is_not_given_to_a_call_with_env(api, monkeypatch):
+    """Recorded before a deployment: a check runs again, a free command is held back once, a call without env collects it."""
+    for arguments, verdict in ((QUICK, False), (FREE, None)):
+        workspace = await _ended(api, monkeypatch, arguments=arguments)
+        with_env = {**arguments, "env": {"SIZE": "small"}}
+        assert await jobs.landed(workspace, with_env) is False, "no such job: the repeat runs"
+        await _recorded_before_env_was_keyed(workspace, arguments)
+        assert await jobs.landed(workspace, with_env) is verdict
+        assert isinstance(await jobs.landed(workspace, arguments), str)
+
+
+async def test_a_held_job_recorded_before_env_was_keyed_is_collected_by_its_repeat(api, monkeypatch):
+    workspace = _worker(_scope(), MemoryWorkspaceStore())
+    await workspace.put_tree([_checks(f"import time; time.sleep(1); {_SIZED}")])
+    arguments = {**QUICK, "env": {"SIZE": "small"}}
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.2)
+    cut = await _call(workspace, arguments, api)
+    assert cut.running
+    await _recorded_before_env_was_keyed(workspace, arguments)
+    assert await jobs.landed(workspace, arguments) is False
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    repeat = await _call(workspace, arguments, api)
+    assert repeat.run_id == cut.run_id and "size=small" in repeat.text, repeat.text
+    assert _launched(api) == 1
 
 
 async def test_the_result_is_saved_before_the_held_run_is_cleared(api, monkeypatch):
@@ -492,12 +564,37 @@ def test_saving_a_run_drops_the_oldest_run_directories_beyond_the_kept_count():
     assert commands._stale_run_files(entries, ".xtm/runs/r4", keep=10) == []
 
 
+async def test_the_tool_binds_the_env_of_its_call_to_the_job(monkeypatch):
+    """The key the tool records under is the one the probe of a repeat reads: the call's own arguments, env included."""
+    from app.services.builtin_tools.sandbox_workspace import commands as tool_commands
+    from tests.test_sandbox_workspace_tools import _call as call_tool
+    from tests.test_sandbox_workspace_tools import _composite
+
+    monkeypatch.setattr("app.services.builtin_tools.sandbox_workspace.commands_offered", lambda: True)
+    store = MemoryWorkspaceStore()
+    monkeypatch.setattr("app.services.sandbox_workspace.session.default_store", lambda: store)
+    seen: list[tuple[str, str] | None] = []
+
+    async def run(*_a, **_k):
+        seen.append(jobs.current())
+        return commands.CommandOutcome(text="quick: exit 0", exit_code=0)
+
+    monkeypatch.setattr(tool_commands, "run_with_fallback", run)
+    composite, executor = _composite(uuid.uuid4(), uuid.uuid4())
+    path, checks = _checks(_SIZED)
+    await executor.session.put_bytes(path, checks)
+    calls = [{**QUICK, "env": {"SIZE": "small"}}, {**QUICK, "env": {"SIZE": "large"}}, QUICK]
+    for arguments in calls:
+        answer = await call_tool(composite, "sandbox_run_command", **arguments)
+        assert not answer.is_error, answer.content
+    assert [held[0] for held in seen if held] == [jobs.job_key(arguments) for arguments in calls]
+    assert len(set(seen)) == 3
+
+
 async def test_a_saved_run_leaves_at_most_the_kept_count_of_run_directories(monkeypatch):
     workspace = _worker(_scope(), MemoryWorkspaceStore())
     monkeypatch.setattr(commands, "MAX_KEPT_RUNS", 3)
-    command = SimpleNamespace(
-        check="unit", argv=["true"], cwd="co", image="img", timeout=60, report=None, report_path=None
-    )
+    command = commands.ResolvedCommand(check="unit", argv=("true",), cwd="co", image="img", timeout=60)
     for i in range(5):
         saved = await commands._save_run(
             workspace,

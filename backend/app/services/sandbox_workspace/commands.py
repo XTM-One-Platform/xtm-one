@@ -233,6 +233,8 @@ class ResolvedCommand:
     default_args: tuple[str, ...] = ()
     #: The check's declared ``env``, set for the command over the container's own (the call's ``env`` over it).
     env: tuple[tuple[str, str], ...] = ()
+    #: The names of the variables the call itself set (its ``env``): what ``run.json`` lists, never with a value.
+    env_given: tuple[str, ...] = ()
     #: The variables CI sets from a secret or an expression that this run leaves unset (named in the answer).
     env_unset: tuple[str, ...] = ()
     #: What ``affected=true`` appends: the affected ``tests``, the changed ``files``, or the changed ``lines``.
@@ -981,6 +983,7 @@ async def resolve(
     return dataclasses.replace(
         resolved,
         env=tuple(sorted(merged.items())),
+        env_given=tuple(sorted(given_env)),
         env_unset=tuple(name for name in resolved.env_unset if name not in given_env),
     )
 
@@ -3030,13 +3033,18 @@ def _since(run: dict[str, Any]) -> float:
 
 
 def _same_command(run: dict[str, Any], command: ResolvedCommand) -> bool:
-    """Whether the detached *run* is *command*: the same check, argv, directory and image."""
+    """Whether the detached *run* is *command*: the same check, argv, directory, image and environment.
+
+    The environment is compared as a mapping: a call that passes ``env`` stores it sorted, one that passes none
+    keeps the check's order.
+    """
     held = run.get("command") or {}
     return (
         held.get("check") == command.check
         and list(held.get("argv") or ()) == list(command.argv)
         and (held.get("cwd") or "") == command.cwd
         and held.get("image") == command.image
+        and dict(held.get("env") or ()) == dict(command.env)
     )
 
 
@@ -3102,6 +3110,9 @@ def _command_record(command: ResolvedCommand, *, rerun_install: ResolvedCommand 
         "report_path": command.report_path,
         "env": [list(pair) for pair in command.env],
     }
+    if command.env_given:
+        # Kept so the run.json of a run collected by a poll names the call's variables too.
+        record["env_given"] = list(command.env_given)
     if command.memory:
         # Kept so a rerun after a container loss asks for the same memory (#6128).
         record["memory"] = command.memory
@@ -3137,6 +3148,7 @@ def _command_from_record(record: dict[str, Any]) -> ResolvedCommand:
             **fields,
             "argv": tuple(fields["argv"]),
             "env": tuple((str(k), str(v)) for k, v in fields.get("env") or ()),
+            "env_given": tuple(str(name) for name in fields.get("env_given") or ()),
             "install": _command_from_record(install) if isinstance(install, dict) else None,
         }
     )
@@ -3581,6 +3593,8 @@ async def _save_run(
         "argv": list(command.argv),
         "cwd": command.cwd,
         "image": command.image,
+        # The names of the variables the call set, never a value: it can be a secret.
+        "env_names": list(command.env_given),
         "timeout": command.timeout,
         "exit_code": exit_code,
         "timed_out": timed_out,
