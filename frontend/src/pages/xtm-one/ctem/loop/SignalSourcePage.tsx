@@ -203,7 +203,7 @@ function CryptoRead({ source }: { source: CtemAddedSource }) {
   return (
     <div className="mt-4 space-y-2 content-compact text-default-secondary" data-testid="ctem-signal-source-crypto-read">
       <p className="flex flex-wrap items-center gap-1.5">
-        <span>{t_i18n("Last read of the cryptographic inventory")}</span>
+        <span>{run.error ? t_i18n("Last attempt to read the cryptographic inventory") : t_i18n("Last read of the cryptographic inventory")}</span>
         <DateTimeCell value={run.finished_at} />
       </p>
       {run.error && (

@@ -183,7 +183,7 @@ def test_discovery_viz_carries_only_answered_lists():
         "techniques_by_tactic": [{"tactic": "execution", "count": 3}],
         "top_threats": [{"name": "APT29", "value": 142}],
     }
-    # #7332: a list OpenCTI did not answer is named, so its card says so.
+    # #7332: a list OpenCTI did not answer is named, so it never reads as an empty one.
     unread = ctem_metrics._stage_viz("discovery", {**facts, "discovery_unread": ["target_countries"]}, "cyber")
     assert unread["discovery_unread"] == ["target_countries"]
     # OpenAEV only (no OpenCTI facts): nothing, the page draws its gap filler.

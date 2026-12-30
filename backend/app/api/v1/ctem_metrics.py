@@ -167,7 +167,7 @@ def _stage_viz(stage: str, facts: dict[str, Any], vertical: str) -> dict[str, An
     if vertical == "cyber" and stage == "discovery":
         # The Discovery page's mixed views (#11998): each list only when OpenCTI
         # answered it, so an absent card is a gap filler, never an empty frame.
-        # ``discovery_unread`` names the lists OpenCTI did not answer (#7332): their card says so.
+        # ``discovery_unread`` names the lists OpenCTI did not answer (#7332), never read as empty.
         keys = ("techniques_by_tactic", "top_threats", "target_sectors", "target_countries", "discovery_unread")
         return {k: v for k in keys if (v := facts.get(k))}
     if stage == "scoping":

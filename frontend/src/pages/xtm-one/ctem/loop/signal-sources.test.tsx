@@ -449,6 +449,7 @@ describe("the findings reader of a source (#5219)", () => {
     readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "refused", no_account: true } }]);
     const refused = renderSource();
     expect(await screen.findByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("this source accepts no account or credential of XTM One");
+    expect(screen.getByTestId("ctem-signal-source-crypto-read")).toHaveTextContent("Last attempt to read the cryptographic inventory");
     refused.unmount();
     readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "HTTP 502" } }]);
     const failed = renderSource();

@@ -5,7 +5,7 @@
  * missing module, so no module combination leaves an empty page or an empty frame.
  *
  * Every figure comes from the stage's viz payload (backend `_stage_viz`); a list
- * OpenCTI did not answer says so in its card (#7332). A gap filler shows an outline marked
+ * OpenCTI did not answer is not drawn. A gap filler shows an outline marked
  * Sample (never figures presented as real) and the one Connect action.
  */
 import type { ReactElement } from "react";
@@ -96,16 +96,6 @@ export function StageGapFiller({
   );
 }
 
-/** A list OpenCTI did not answer (#7332): never shown as empty, never as a missing module. */
-function UnreadList({ testId }: { testId: string }) {
-  const { t_i18n } = useFormatter();
-  return (
-    <p className="content-compact text-default-secondary" data-testid={testId}>
-      {t_i18n("Not available: OpenCTI did not answer this request.")}
-    </p>
-  );
-}
-
 /** What a missing module adds on Discovery. */
 function DiscoveryGapFiller({ module, onConnect }: { module: CtemModule; onConnect: () => void }) {
   const { t_i18n } = useFormatter();
@@ -146,7 +136,6 @@ export function DiscoveryMix({
   const threats = named(viz?.top_threats);
   const sectors = named(viz?.target_sectors);
   const countries = named(viz?.target_countries);
-  const unread = new Set(connected.opencti ? viz?.discovery_unread : []);
   let tacticsCard: ReactElement | null = null;
   const sideCards: ReactElement[] = [];
   const gapCards: ReactElement[] = [];
@@ -169,29 +158,21 @@ export function DiscoveryMix({
         <RankedBars rows={threats} testId="ctem-discovery-threats-bars" />
       </HeroCard>,
     );
-  } else if (unread.has("top_threats")) {
-    sideCards.push(
-      <HeroCard key="threats" title={t_i18n("Top threats by technique count")} testId="ctem-discovery-threats">
-        <UnreadList testId="ctem-discovery-threats-unread" />
-      </HeroCard>,
-    );
   }
-  const sectorsShown = sectors.length > 0 || unread.has("target_sectors");
-  const countriesShown = countries.length > 0 || unread.has("target_countries");
-  if (connected.opencti && (sectorsShown || countriesShown)) {
+  if (connected.opencti && (sectors.length > 0 || countries.length > 0)) {
     sideCards.push(
       <HeroCard key="targeting" title={t_i18n("Targeting by the tracked threats")} testId="ctem-discovery-targeting">
         <div className="grid gap-5 2xl:grid-cols-2">
-          {sectorsShown && (
+          {sectors.length > 0 && (
             <div className="space-y-2">
               <h3 className="content-compact font-semibold text-default-secondary">{t_i18n("Sectors")}</h3>
-              {sectors.length > 0 ? <RankedBars rows={sectors} testId="ctem-discovery-sectors-bars" /> : <UnreadList testId="ctem-discovery-sectors-unread" />}
+              <RankedBars rows={sectors} testId="ctem-discovery-sectors-bars" />
             </div>
           )}
-          {countriesShown && (
+          {countries.length > 0 && (
             <div className="space-y-2">
               <h3 className="content-compact font-semibold text-default-secondary">{t_i18n("Countries")}</h3>
-              {countries.length > 0 ? <RankedBars rows={countries} testId="ctem-discovery-countries-bars" /> : <UnreadList testId="ctem-discovery-countries-unread" />}
+              <RankedBars rows={countries} testId="ctem-discovery-countries-bars" />
             </div>
           )}
         </div>
