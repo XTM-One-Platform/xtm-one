@@ -102,9 +102,8 @@ class OrganizationPir(BaseModel):
 
 class OrganizationPirsResponse(BaseModel):
     pirs: list[OrganizationPir]
-    #: ``None`` when read; otherwise why there is none (the page shows the saved names). ``community_edition``:
-    #: that OpenCTI has no PIRs until it is upgraded, nothing failed.
-    unavailable: Literal["not_connected", "unreadable", "community_edition"] | None = None
+    #: ``None`` when read; ``not_connected`` or ``unreadable`` otherwise (the page shows the saved names).
+    unavailable: Literal["not_connected", "unreadable"] | None = None
     #: The connected OpenCTI's base URL, to link each PIR; empty when not connected.
     opencti_url: str = ""
 
@@ -1391,6 +1390,13 @@ async def _audit_rows(
     )
 
 
+async def _signals_to_check(db: AsyncSession, org: uuid.UUID, written: list[Any]) -> int | None:
+    """How many signals the scope gate decides again after a write on the records *written* (#7355); ``None``: not counted."""
+    from app.services.ctem.scoping.changed_recheck import count_held_on
+
+    return await count_held_on(db, org, [r.id for r in written if r.signals_due_at is not None])
+
+
 def _actor(admin: User) -> str:
     return f"form:{admin.id}"
 
@@ -1414,6 +1420,17 @@ async def create_asset_record(
     await _audit_rows(db, admin, "create", record.id, "asset", f"Asset {record.name} added", {"source": record.source})
     await db.commit()
     return out
+
+
+@router.get("/editable-fields")
+async def list_editable_fields(_user: User = Depends(get_current_user)) -> dict[str, list[str]]:
+    """The fields a person may set on a synced asset or asset group (#7355); a row entered by hand takes them all.
+
+    The one list the form, the bulk edit and the write refusals read.
+    """
+    from app.services.inventory.platform_import import person_fields
+
+    return {"assets_exposure": list(person_fields("assets")), "asset_groups": list(person_fields("asset_groups"))}
 
 
 @router.post("/assets/records/batch")
@@ -1458,7 +1475,7 @@ async def update_asset_record(
     except records.RecordError as exc:
         await db.rollback()
         raise _record_http_error(exc) from None
-    out = records.record_out(record)
+    out = {**records.record_out(record), "signals_to_check": await _signals_to_check(db, org, [record])}
     await _audit_rows(
         db, admin, "update", record.id, "asset", f"Asset {record.name} changed: " + ", ".join(sorted(changes)), {}
     )
@@ -1522,8 +1539,14 @@ async def bulk_update_asset_records(
             f"{len(written)} assets changed: " + ", ".join(sorted(body.patch)),
             {"ids": [str(r.id) for r in written]},
         )
+    to_check = await _signals_to_check(db, org, written)
     await db.commit()
-    return {"written": len(written), "refused": refused, "records": [records.record_out(r) for r in written]}
+    return {
+        "written": len(written),
+        "refused": refused,
+        "records": [records.record_out(r) for r in written],
+        "signals_to_check": to_check,
+    }
 
 
 @router.post("/assets/bulk-delete")
@@ -1554,16 +1577,19 @@ async def get_asset_record(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """One asset record with its row version (what ``If-Match`` takes)."""
+    """One asset record with its row version (what ``If-Match`` takes) and the asset groups of its asset (#7355)."""
     from app.services.inventory import asset_records as records
+    from app.services.inventory import asset_store
 
     org = await _built_store(db)
     if org is None:
         raise HTTPException(status_code=404, detail="No asset record with this id")
     try:
-        return records.record_out(await records.get_record(db, org, record_id))
+        record = await records.get_record(db, org, record_id)
     except records.RecordError as exc:
         raise _record_http_error(exc) from None
+    groups = await asset_store.asset_groups(db, org, record.asset_id) if record.asset_id else []
+    return {**records.record_out(record), "groups": groups}
 
 
 @router.get("/asset-groups")
@@ -2459,20 +2485,11 @@ class IntelligencePolicyReadError(BaseModel):
     reason: str
 
 
-class IntelligencePolicyCommunityEdition(BaseModel):
-    """One connected OpenCTI in Community Edition: it has no PIRs until it is upgraded."""
-
-    integration_id: str
-    integration: str
-
-
 class IntelligencePolicyResponse(BaseModel):
     pirs: list[IntelligencePolicyPir]
     total: int
     #: Set by a refresh: the OpenCTIs it could not read (their rows are kept as they were).
     errors: list[IntelligencePolicyReadError] = Field(default_factory=list)
-    #: The OpenCTIs the last refresh found in Community Edition: an invitation on the page, never an error (#7347).
-    community_editions: list[IntelligencePolicyCommunityEdition] = Field(default_factory=list)
 
 
 class IntelligencePolicyPatch(BaseModel):
@@ -2517,18 +2534,14 @@ async def get_intelligence_policy(
     _user: User = Depends(get_current_user),
 ) -> IntelligencePolicyResponse:
     """The stored OpenCTI PIRs with the policy on each (#2435), enabled first, searchable, paged."""
-    from app.services.organization.pirs import community_editions, list_rows
+    from app.services.organization.pirs import list_rows
 
     rows = await list_rows(db)
     needle = search.strip().casefold()
     if needle:
         rows = [r for r in rows if needle in f"{r.name} {r.pir_id} {r.owner} {r.question}".casefold()]
     offset, limit = max(offset, 0), min(max(limit, 1), 200)
-    return IntelligencePolicyResponse(
-        pirs=[_policy_pir(r) for r in rows[offset : offset + limit]],
-        total=len(rows),
-        community_editions=[IntelligencePolicyCommunityEdition(**row) for row in await community_editions(db)],
-    )
+    return IntelligencePolicyResponse(pirs=[_policy_pir(r) for r in rows[offset : offset + limit]], total=len(rows))
 
 
 @router.patch("/intelligence-policy/{row_id}", response_model=IntelligencePolicyPir)
@@ -2570,11 +2583,10 @@ async def refresh_intelligence_policy(
     The background refresh does it hourly. An OpenCTI that could not be read
     is answered in ``errors`` with the reason, never silently.
     """
-    from app.services.organization.pirs import community_editions, list_rows, refresh_all, remember_community
+    from app.services.organization.pirs import list_rows, refresh_all
 
     result = await refresh_all(db, acting_user_id=admin.id)
     await db.commit()
-    await remember_community(result["community"])
     rows = await list_rows(db)
     [pir_source] = sources_of("pirs")
     errors = [
@@ -2585,12 +2597,7 @@ async def refresh_intelligence_policy(
         )
         for integration_id, reason in result.get("errors", {}).items()
     ]
-    return IntelligencePolicyResponse(
-        pirs=[_policy_pir(r) for r in rows[:25]],
-        total=len(rows),
-        errors=errors,
-        community_editions=[IntelligencePolicyCommunityEdition(**row) for row in await community_editions(db)],
-    )
+    return IntelligencePolicyResponse(pirs=[_policy_pir(r) for r in rows[:25]], total=len(rows), errors=errors)
 
 
 class ImportSourceStatus(BaseModel):
