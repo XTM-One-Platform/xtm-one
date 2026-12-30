@@ -17,11 +17,13 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, NamedTuple
 
 from app.core.redaction import redact_secrets
 from app.core.utils import redact_secret_text
+from app.integrations.providers.hubspot_definition import DefinitionChangeError as WorkflowChangeError
+from app.integrations.providers.hubspot_definition import apply_changes, diff, run_operations, shown_value
 
 Flow = dict[str, Any]
 Action = dict[str, Any]
@@ -68,10 +70,6 @@ _SECRET_KEY_RE = re.compile(
 )
 _HIDDEN = "***"
 _HIDDEN_RE = re.compile(r"\*{3}|<redacted-[a-z-]+>")
-
-
-class WorkflowChangeError(ValueError):
-    """A change that cannot be applied; its text is for the caller."""
 
 
 class Slot(NamedTuple):
@@ -211,64 +209,6 @@ def _settle_edges(flow: Flow, targets: Iterable[str]) -> None:
                 slot.connect(target, goto=wanted)
 
 
-# ── Paths ───────────────────────────────────────────────────────────────────
-
-
-def _segments(path: Any) -> list[str]:
-    parts = [p.replace("~1", "/").replace("~0", "~") for p in str(path or "").strip().strip("/").split("/")]
-    if not parts or not all(parts):
-        raise WorkflowChangeError(f"'{path}' is not a path: write the keys separated by '/', e.g. fields/delta")
-    return parts
-
-
-def _index(part: str, size: int, path: Any) -> int:
-    if not part.isdigit() or int(part) >= size:
-        raise WorkflowChangeError(f"'{path}': '{part}' is not a position of a list of {size} (positions start at 0)")
-    return int(part)
-
-
-def _descend(root: Any, parts: Sequence[str], path: Any, *, create: bool) -> Any:
-    node = root
-    for part in parts:
-        if isinstance(node, list):
-            node = node[_index(part, len(node), path)]
-        elif isinstance(node, dict):
-            if part not in node:
-                if not create:
-                    raise WorkflowChangeError(f"'{path}': there is no '{part}'")
-                node[part] = {}
-            node = node[part]
-        else:
-            raise WorkflowChangeError(f"'{path}': '{part}' is inside a plain value")
-    return node
-
-
-def set_path(root: Any, path: Any, value: Any) -> None:
-    """Set *path* (keys separated by ``/``, ``-`` to append to a list) to *value*."""
-    *parents, last = _segments(path)
-    holder = _descend(root, parents, path, create=True)
-    if isinstance(holder, list):
-        if last == "-":
-            holder.append(copy.deepcopy(value))
-        else:
-            holder[_index(last, len(holder), path)] = copy.deepcopy(value)
-    elif isinstance(holder, dict):
-        holder[last] = copy.deepcopy(value)
-    else:
-        raise WorkflowChangeError(f"'{path}': '{last}' is inside a plain value")
-
-
-def unset_path(root: Any, path: Any) -> None:
-    *parents, last = _segments(path)
-    holder = _descend(root, parents, path, create=False)
-    if isinstance(holder, list):
-        del holder[_index(last, len(holder), path)]
-    elif isinstance(holder, dict) and last in holder:
-        del holder[last]
-    else:
-        raise WorkflowChangeError(f"'{path}': there is no '{last}'")
-
-
 # ── Operations ──────────────────────────────────────────────────────────────
 
 
@@ -384,25 +324,6 @@ def _drop_orphans(flow: Flow, before: Iterable[str], op: Mapping[str, Any], what
     _drop(flow, orphans)
 
 
-def _changes(op: Mapping[str, Any]) -> tuple[dict[str, Any], list[Any]]:
-    to_set, to_unset = op.get("set") or {}, op.get("unset") or []
-    if not isinstance(to_set, dict) or not isinstance(to_unset, list) or not (to_set or to_unset):
-        raise WorkflowChangeError("pass set (an object of path to value) and/or unset (a list of paths)")
-    return to_set, to_unset
-
-
-def _apply_changes(root: dict[str, Any], op: Mapping[str, Any], protected: Mapping[str, str]) -> None:
-    to_set, to_unset = _changes(op)
-    for path in [*to_set, *to_unset]:
-        reason = protected.get(_segments(path)[0])
-        if reason:
-            raise WorkflowChangeError(f"'{path}' is not changed this way: {reason}")
-    for path, value in to_set.items():
-        set_path(root, path, value)
-    for path in to_unset:
-        unset_path(root, path)
-
-
 def _op_rename(flow: Flow, op: Mapping[str, Any]) -> None:
     name = str(op.get("name") or "").strip()
     if not name:
@@ -411,7 +332,7 @@ def _op_rename(flow: Flow, op: Mapping[str, Any]) -> None:
 
 
 def _op_change_settings(flow: Flow, op: Mapping[str, Any]) -> None:
-    _apply_changes(flow, op, _PROTECTED)
+    apply_changes(flow, op, _PROTECTED)
 
 
 def _op_add_action(flow: Flow, op: Mapping[str, Any]) -> None:
@@ -439,7 +360,7 @@ def _op_change_action(flow: Flow, op: Mapping[str, Any]) -> None:
         "connection": "use connect or move_action",
         "defaultBranch": "use connect",
     }
-    _apply_changes(action, op, protected)
+    apply_changes(action, op, protected)
 
 
 def _op_remove_action(flow: Flow, op: Mapping[str, Any]) -> None:
@@ -514,7 +435,7 @@ def _position(op: Mapping[str, Any], last: int) -> int:
 
 def _op_change_branch(flow: Flow, op: Mapping[str, Any]) -> None:
     branches, position = _branch_position(_action(flow, op.get("action_id")), op.get("branch"))
-    _apply_changes(branches[position], op, {"connection": "use connect or the action operations"})
+    apply_changes(branches[position], op, {"connection": "use connect or the action operations"})
 
 
 def _op_move_branch(flow: Flow, op: Mapping[str, Any]) -> None:
@@ -567,18 +488,7 @@ def apply_operations(flow: Mapping[str, Any], operations: Any) -> Flow:
     Raises :class:`WorkflowChangeError` naming the operation that cannot be
     applied, or what the operations together would break.
     """
-    if not isinstance(operations, list) or not operations:
-        raise WorkflowChangeError("operations must be a list with at least one operation")
-    changed: Flow = copy.deepcopy(dict(flow))
-    for number, op in enumerate(operations, start=1):
-        name = str(op.get("op") or "") if isinstance(op, Mapping) else ""
-        run = OPERATIONS.get(name)
-        if run is None:
-            raise WorkflowChangeError(f"operation {number}: op must be one of {', '.join(OPERATIONS)}")
-        try:
-            run(changed, op)
-        except WorkflowChangeError as exc:
-            raise WorkflowChangeError(f"operation {number} ({name}): {exc}") from None
+    changed = run_operations(flow, operations, OPERATIONS)
     before, after = _ways_in(flow), _ways_in(changed)
     _settle_edges(changed, [i for i, ways in after.items() if ways != before.get(i)])
     refuse_new(flow_problems(flow), flow_problems(changed))
@@ -663,36 +573,11 @@ def _number_actions(flow: Flow) -> None:
 # ── Differences ─────────────────────────────────────────────────────────────
 
 
-def _shown(value: Any) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
-    text = f"'{text}'" if isinstance(value, str) else text
-    return text if len(text) <= 300 else f"{text[:300]}... ({len(text)} characters)"
-
-
-def _diff(before: Any, after: Any, path: str, out: list[str]) -> None:
-    if before == after:
-        return
-    if isinstance(before, dict) and isinstance(after, dict):
-        for key in dict.fromkeys([*before, *after]):
-            here = f"{path}/{key}" if path else str(key)
-            if key not in after:
-                out.append(f"- {here}: {_shown(before[key])} removed")
-            elif key not in before:
-                out.append(f"- {here}: {_shown(after[key])} added")
-            else:
-                _diff(before[key], after[key], here, out)
-    elif isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
-        for n, (old, new) in enumerate(zip(before, after, strict=True)):
-            _diff(old, new, f"{path}/{n}", out)
-    else:
-        out.append(f"- {path}: {_shown(before)} -> {_shown(after)}")
-
-
 def flow_differences(before: Mapping[str, Any], after: Mapping[str, Any], title: Callable[[Action], str]) -> list[str]:
     """What differs between two definitions, action by action (their order in the list means nothing)."""
     out: list[str] = []
     ignored = _MOVING | {"actions", "nextAvailableActionId"}
-    _diff(
+    diff(
         {k: v for k, v in before.items() if k not in ignored},
         {k: v for k, v in after.items() if k not in ignored},
         "",
@@ -703,9 +588,9 @@ def flow_differences(before: Mapping[str, Any], after: Mapping[str, Any], title:
         if action_id not in new:
             out.append(f"- action {action_id} ({title(old[action_id])}) removed")
         elif action_id not in old:
-            out.append(f"- action {action_id} ({title(new[action_id])}) added: {_shown(new[action_id])}")
+            out.append(f"- action {action_id} ({title(new[action_id])}) added: {shown_value(new[action_id])}")
         else:
-            _diff(old[action_id], new[action_id], f"action {action_id} ({title(new[action_id])})", out)
+            diff(old[action_id], new[action_id], f"action {action_id} ({title(new[action_id])})", out)
     return out
 
 
