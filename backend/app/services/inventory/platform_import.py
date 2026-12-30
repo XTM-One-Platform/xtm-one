@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services import sensor_activity
+from app.services.inventory import person_values
 from app.services.inventory.connectors.reading import FilterOptions as FilterOptions
 from app.services.inventory.connectors.reading import ReadResult as ReadResult
 from app.services.inventory.connectors.reading import SourceStatus as SourceStatus
@@ -247,11 +248,24 @@ SOURCED_FIELDS: dict[str, tuple[str, str, int, tuple[str, ...]]] = {
         "assets_exposure",
         "name",
         5000,
-        ("environment", "asset_owner", "products", "group", "sensor_active_at"),
+        ("environment", "asset_owner", "products", "group", "description", "sensor_active_at"),
     ),
     "asset_groups": ("asset_groups", "name", 500, ("environment", "owner", "products", "description")),
     "primary_assets": ("primary_assets", "name", 200, ("owner", "business_service", "asset_names")),
 }
+#: Fields a person may set on a synced row although its source can send them (#7355): what the person typed is kept
+#: beside the source's value (``person_values``), and the precedence of the asset store picks the one that applies.
+_SHARED_WITH_PERSON: dict[str, tuple[str, ...]] = {"assets": ("criticality", "tags")}
+#: Fields kept across syncs that no person types.
+_KEPT_BY_THE_SYNC: frozenset[str] = frozenset({"sensor_active_at"})
+
+
+def person_fields(section: str) -> tuple[str, ...]:
+    """The fields a person may set on a synced row of *section*: the one list of the form, the bulk edit and the API."""
+    local = tuple(f for f in SOURCED_FIELDS[section][3] if f not in _KEPT_BY_THE_SYNC)
+    return (*local, *_SHARED_WITH_PERSON.get(section, ()))
+
+
 #: Sections where a row of another source with the same name is a second record of the same thing:
 #: added beside it, never skipped; the canonical asset store merges the records (#1178, S3).
 MULTI_SOURCE_SECTIONS: frozenset[str] = frozenset({"assets"})
@@ -484,6 +498,7 @@ def plan_record_import(
     sync_id: str = "",
     organization_id: uuid.UUID,
     marked: Collection[str] = (),
+    precedence: Mapping[str, Sequence[str]] | None = None,
 ) -> ImportPlan:
     """What importing *read* into the asset or group records does (no I/O, #1543).
 
@@ -546,7 +561,8 @@ def plan_record_import(
             kept = {f: before.get(f) for f in local if f in _ALWAYS_LOCAL or (not value.get(f) and before.get(f))}
             if section == "assets":
                 kept |= sensor_activity.kept_silence(source, before, value)
-            merged = validate({**value, **kept, "sync_id": plan.sync_id or before.get("sync_id") or ""})
+            incoming = {**value, **kept, "sync_id": plan.sync_id or before.get("sync_id") or ""}
+            merged = validate(person_values.keep(before, incoming, precedence) if section == "assets" else incoming)
             if merged == before:
                 plan.unchanged.append(name)
             else:
@@ -779,6 +795,7 @@ async def _plan_on_records(
         sync_id=sync_id,
         organization_id=org,
         marked=await records.missing_refs(db, org, source) if section == "assets" and not read.error else (),
+        precedence=await records.person_precedence(db, org, stored.values()),
     )
 
 
