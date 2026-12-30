@@ -72,7 +72,7 @@ const KIND_ICON: Record<FlowEventKind, React.ElementType> = {
 };
 
 function resolveStatus(status: string, outcome?: string | null): StatusConfig {
-  if (outcome === "interrupted") return runStatusConfig({ status, outcome });
+  if (outcome === "interrupted" || outcome === "incomplete") return runStatusConfig({ status, outcome });
   return (
     STATUS_CONFIG[status] ?? {
       icon: Circle,

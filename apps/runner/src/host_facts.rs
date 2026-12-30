@@ -63,6 +63,10 @@ pub struct HostFacts {
     /// can tell the two apart from the facts alone - an empty `monitors` list
     /// is ambiguous (a desktop runner reports that too when capture fails).
     pub runner_flavor: String,
+    /// Whether `browser_control` opens and closes tabs and acts on a named one
+    /// (`tab_id`). A build that predates it reports nothing and ignores the
+    /// `tab_id` of most actions, so the platform sends it none.
+    pub browser_tabs: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -119,6 +123,7 @@ pub async fn collect() -> HostFacts {
         session_type: session_type(),
         runner_version: AGENT_VERSION.to_string(),
         runner_flavor: crate::version::FLAVOR.to_string(),
+        browser_tabs: cfg!(feature = "browser"),
     }
 }
 

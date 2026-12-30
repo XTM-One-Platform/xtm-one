@@ -952,7 +952,8 @@ export default function RunDetail() {
   const isAwaitingHuman = run.status === "awaiting_human";
   const isTerminal = ["completed", "failed", "skipped"].includes(run.status);
   // A completed run that ended on a limit is shown as partial.
-  const unfinishedNotice = run.status === "completed" ? unfinishedRunNotice(run.stop_reason, t_i18n) : null;
+  // One whose whole result was stored before the limit is not (#7330).
+  const unfinishedNotice = run.status === "completed" && !run.result_delivered ? unfinishedRunNotice(run.stop_reason, t_i18n) : null;
   // Waiting while agentic AI is unavailable here: held, not failed.
   const heldReason = runHeldReason(run);
   // A completed external run whose A2A task waits on its caller's answer.
@@ -1041,7 +1042,8 @@ export default function RunDetail() {
                   {t_i18n(statusCfg.label)}
                 </Badge>
                 {heldReason && <HeldBadge reason={heldReason} />}
-                {unfinishedNotice && (
+                {/* The status badge already says "Incomplete" for a run a limit stopped. */}
+                {unfinishedNotice && run.outcome !== "incomplete" && (
                   <Badge variant="outline" className="shrink-0 gap-1 whitespace-nowrap text-feedback-warning-primary border-feedback-warning-primary/40">
                     <AlertTriangle className="h-3 w-3" />
                     {run.stop_reason === "integrations_unreadable" ? t_i18n("Not assessable") : t_i18n("Partial result")}

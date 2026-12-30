@@ -3184,6 +3184,7 @@ async def get_fleet_health(
                 failures_24h=m.failures_24h,
                 recent_runs=m.recent_runs,
                 recent_interruptions=m.recent_interruptions,
+                recent_incomplete=m.recent_incomplete,
                 open_work_items=m.open_work_items,
                 stale_work_items=m.stale_work_items,
             )

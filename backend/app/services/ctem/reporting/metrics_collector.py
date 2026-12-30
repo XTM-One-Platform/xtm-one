@@ -726,8 +726,8 @@ async def _collect_opencti_cyber(
         threat_tech_count,
         threat_tcodes,
         top_data,
-        discovery_tops,
         observable_type_rows,
+        *discovery_top_rows,
     ) = await _gather_bounded(
         _OCTI_MAX_CONCURRENCY,
         octi_posture._log_octi_identity(client, base_url, headers, user_id),
@@ -744,10 +744,14 @@ async def _collect_opencti_cyber(
         octi_posture._octi_threat_tech_count(client, base_url, headers),
         octi_posture._octi_threat_tcodes(client, base_url, headers, tactic_counts, tactic_order, tactic_ids),
         octi_posture._octi_top_vulns(client, base_url, headers),
-        octi_posture._octi_discovery_tops(client, base_url, headers),
         # The Scoping page's mixed views (#11998): the observables in scope by type.
         octi_posture._octi_attr_dist(client, base_url, headers, ["Stix-Cyber-Observable"], "entity_type"),
+        *(
+            octi_posture._octi_discovery_top(client, base_url, headers, fact)
+            for fact in octi_posture.OCTI_DISCOVERY_TOPS
+        ),
     )
+    discovery_tops = dict(zip(octi_posture.OCTI_DISCOVERY_TOPS, discovery_top_rows, strict=True))
     counts["observables"] = observables_total
     cases_total, cases_closed = case_closure
     cov_data, detects_available = coverage
@@ -810,7 +814,9 @@ async def _collect_opencti_cyber(
             {"tactic": tactic, "count": count}
             for tactic, count in sorted(tactic_counts.items(), key=lambda kv: (tactic_order.get(kv[0], 10**6), kv[0]))
         ],
-        **discovery_tops,
+        **{fact: rows for fact, rows in discovery_tops.items() if rows is not None},
+        # The lists OpenCTI did not answer (#7332): said as unavailable, never shown as empty.
+        "discovery_unread": [fact for fact, rows in discovery_tops.items() if rows is None],
         # Threat entities (intrusion sets, campaigns, threat-actor groups &
         # individuals) flagged by PIRs - the prioritized adversaries actively
         # tracked against intelligence requirements (EE; omitted when unavailable).

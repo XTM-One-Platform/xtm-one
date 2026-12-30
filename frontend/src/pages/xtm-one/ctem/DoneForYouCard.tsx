@@ -64,6 +64,7 @@ const TONE_DOT: Record<DfyTone, string> = {
 /** The words of a run's outcome. @i18n-keys */
 const OUTCOME_LABELS = {
   ok: "Run outcome: succeeded",
+  incomplete: "Run outcome: incomplete",
   failed: "Run outcome: failed",
   interrupted: "Run outcome: interrupted",
   active: "Run outcome: running",

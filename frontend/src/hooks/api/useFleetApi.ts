@@ -340,14 +340,15 @@ export interface FleetMemberHealth {
   enabled: boolean;
   last_run_at: string | null;
   last_run_status: string | null;
-  /** `interrupted` when the platform ended the last run. */
+  /** `interrupted` when the platform ended the last run, `incomplete` when a limit stopped it before its work was done. */
   last_run_outcome?: string | null;
   runs_in_flight: number;
   /** The run verdict's counts (`run_outcome.member_verdict`): failed and
-   *  judged runs of the window, and the runs the platform interrupted. */
+   *  judged runs of the window, the runs the platform interrupted and the ones a limit stopped. */
   failures_24h?: number;
   recent_runs?: number;
   recent_interruptions?: number;
+  recent_incomplete?: number;
   open_work_items: number;
   stale_work_items: number;
 }

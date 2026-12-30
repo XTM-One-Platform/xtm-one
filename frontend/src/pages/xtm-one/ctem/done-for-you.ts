@@ -35,7 +35,7 @@ export interface DfyPoint {
   /** What the card says of it: a module event, a run or an outcome. */
   subject:
     | { kind: "event"; event: ActivityEvent }
-    | { kind: "run"; name: string; agent: string; outcome: "ok" | "failed" | "interrupted" | "active" | "other" | null }
+    | { kind: "run"; name: string; agent: string; outcome: "ok" | "incomplete" | "failed" | "interrupted" | "active" | "other" | null }
     | { kind: "actions"; count: number; name: string }
     | { kind: "digest"; name: string };
   /** The run the point opens, when it is one or comes from one. */
@@ -50,7 +50,7 @@ export interface DfyRun {
   agent_name: string;
   assignment_name: string | null;
   status: string;
-  outcome?: "ok" | "failed" | "interrupted" | "active" | "other" | null;
+  outcome?: "ok" | "incomplete" | "failed" | "interrupted" | "active" | "other" | null;
   actions_taken: unknown[] | null;
   created_at: string;
   completed_at: string | null;
@@ -88,7 +88,7 @@ function runOutcome(run: DfyRun): RunOutcome {
 }
 
 const FLEET_OUTCOMES: Record<string, RunOutcome> = {
-  succeeded: "ok", failed: "failed", interrupted: "interrupted", running: "active", pending: "active", cancelled: "other",
+  succeeded: "ok", incomplete: "incomplete", failed: "failed", interrupted: "interrupted", running: "active", pending: "active", cancelled: "other",
 };
 
 /**
@@ -141,7 +141,8 @@ export function doneForYouPoints(input: {
     });
     const actions = run.actions_taken?.length ?? 0;
     const doneAt = valid(run.completed_at) ? run.completed_at : run.created_at;
-    if (outcome === "ok" && actions > 0) {
+    // An action taken before a limit stopped the run was taken all the same.
+    if ((outcome === "ok" || outcome === "incomplete") && actions > 0) {
       points.push({
         id: `outcome:${run.id}`, lane: "outcomes", at: doneAt, tone: "outcome",
         subject: { kind: "actions", count: actions, name }, runId: run.id, from: `run:${run.id}`,
