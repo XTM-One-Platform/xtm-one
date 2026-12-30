@@ -1402,6 +1402,28 @@ shown chooses it too.
 
 "Overdue" and "Accepted risk expiring in 14 days" are computed, never stored.
 
+### By hand, from the case page (#7345)
+
+A person with the decide right takes a case to its end on its page, with no fleet, model or module. The forms
+(`CaseByHandDialogs.tsx`) use the routes and the state rules above; `case-actions.ts` says which one a state takes.
+
+- **Case update.** `PATCH /ctem-cases/{id}` and `POST /ctem-cases/bulk` refuse a field they do not know (422, the
+  field named), never drop it behind a 200.
+- **Fixed version.** `fixed_version`, `fixed_version_source` (required with it) and `fixed_version_product` (the case's
+  own when absent), on one case only (`services/ctem/cases/person_fix.py`). It is written where a source's fix is, so
+  every reading compares the devices with it, and open decisions filed on the former version are flagged as on any
+  retarget. A version a source named is never replaced; recording again corrects the person's own. The case read
+  carries `fixed_version_entry`: `refusal` (`not_by_version`, `closed`, `named_by_source`, or null), the person's
+  record from its `fixed_version` history event, and `named_by_sources`. A refused version answers 422 with `detail`
+  `{code, message, fix}` (`person_fix.refused_detail`): the form words the `code` on the version field.
+- **Validation.** The form sends `evidence_type` `remediation` for "The fix is installed" and `validation` for "The test
+  passed". A passing test on a patch or upgrade case stays not conclusive and the reference keeps
+  `not_conclusive_reason`, with the field to send next; the history event says only why.
+- **Without a fleet.** Where AI is off for everyone or not licensed (`useLoopOff`), no line says that a fleet or a check is
+  missing: "Waits on" gives the person's next step.
+- **History.** A reason the platform wrote under a person's name is never shown as their words
+  (`ctem-case-audit.personReason`, `case-events.validationReasonText`). `cases_view.plain_reason` removes the issue numbers the platform wrote in its own sentences.
+
 ## 7. Screens
 
 ### 7.0 Shared visual language (UX round 1 B4, B5, B7; round 2 B1)
