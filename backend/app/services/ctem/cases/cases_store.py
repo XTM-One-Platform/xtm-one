@@ -76,6 +76,7 @@ from app.services.ctem.scoping import (
     case_history,
     case_relevance,
     fix_resolution,
+    named_updates,
     opening_pause,
     pending_events,
     same_upgrade,
@@ -1696,19 +1697,25 @@ async def _split_keys(db: AsyncSession, origins: list[CtemCase], signals: list[A
     staying: dict[uuid.UUID, list[str]] = {}
     for signal in (await db.execute(query)).scalars():
         if signal.id not in moved_ids and signal.case_id is not None:
-            staying.setdefault(signal.case_id, []).append(fix_resolution.fix_of(signal).key)
+            staying.setdefault(signal.case_id, []).extend(_member_keys(signal))
     by_case = {c.id: c for c in origins}
     keys: list[str] = []
     for signal in signals:
-        key = fix_resolution.fix_of(signal).key
-        if _same_key(key, staying.get(signal.case_id, [])):
-            continue
         origin = by_case.get(signal.case_id)
-        spelled = [k for k in (origin.keys if origin is not None else None) or [] if _same_key(k, [key])]
-        for found in spelled or [key]:
-            if found not in keys:
-                keys.append(found)
+        for key in _member_keys(signal):
+            if _same_key(key, staying.get(signal.case_id, [])):
+                continue
+            spelled = [k for k in (origin.keys if origin is not None else None) or [] if _same_key(k, [key])]
+            for found in spelled or [key]:
+                if found not in keys:
+                    keys.append(found)
     return keys
+
+
+def _member_keys(signal: Any) -> list[str]:
+    """The keys *signal* names as a member: its fix, and the flaw beside the update it is keyed on (#7356, pure)."""
+    fix = fix_resolution.fix_of(signal)
+    return [fix.key, *(fix.extra_keys if named_updates.keyed_on_update(fix) else ())]
 
 
 def _own_issue(signal: Any) -> SourceIssue | None:
