@@ -25962,5 +25962,6 @@
   "What the case waits on": "ケースが待っている内容",
   "What was checked": "確認した内容",
   "Where you read it": "確認した情報源",
-  "The case opens again.": "ケースは再オープンされます。"
+  "The case opens again.": "ケースは再オープンされます。",
+  "A passing test does not show that the fix is installed.": "テストの合格は修正の適用を示すものではありません。"
 }
