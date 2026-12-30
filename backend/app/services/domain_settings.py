@@ -129,7 +129,7 @@ async def save_settings(
     current = row.revision if row is not None else 0
     if expected_revision is not None and expected_revision != current:
         raise StaleSettingsError(domain, expected_revision, current)
-    before = dict(row.settings or {}) if row is not None else {}
+    before: dict[str, Any] = dict(row.settings or {}) if row is not None else {}
     merged = {**before, **domain_values(domain, values)}
     _keep_unmoved(merged, before)
     if row is None:

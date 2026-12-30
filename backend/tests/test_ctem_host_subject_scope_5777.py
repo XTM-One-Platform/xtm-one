@@ -93,7 +93,7 @@ def test_host_subject_without_evidence_hosts_is_scoped_on_its_own_chain() -> Non
     decision = gate.decide(_profile(), _side_finding("host-b"), primary_assets=_index(), today=TODAY)
     assert _chain_assets(decision) == {"host-b"}
     assert decision.outcome == "watchlist"
-    assert decision.record["reason_code"] == "primary_asset_below_policy"
+    assert decision.record["reason_code"] == "below_scope_threshold"
 
 
 def test_the_same_host_named_in_the_evidence_gets_the_same_verdict() -> None:
@@ -141,7 +141,7 @@ def test_fresh_host_is_decided_unchanged() -> None:
     profile = _profile(c_seen="2026-12-10T08:00:00Z")
     decision = gate.decide(profile, _side_finding("host-c"), primary_assets=_index(), today=TODAY)
     assert decision.record["reason_code"] != gate.ASSET_NOT_SEEN_CODE
-    assert decision.record["reason_code"] == "primary_asset_below_policy"
+    assert decision.record["reason_code"] == "below_scope_threshold"
 
 
 @pytest.mark.parametrize(

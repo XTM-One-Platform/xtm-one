@@ -64,6 +64,7 @@ def _decide(profile: oc.OrganizationProfile, *assets: str, index: pa.PrimaryAsse
 
 
 def _check(decision: gate.Decision) -> dict[str, Any]:
+    check: dict[str, Any]
     (check,) = [c for c in decision.record["policy_checks"] if c["rule"] == "criticality"]
     return check
 
@@ -148,8 +149,8 @@ def test_both_needs_one_asset_that_meets_the_two_minimums() -> None:
 
 @pytest.mark.parametrize(("combination", "opens"), zip(COMBINATIONS, (True, True, False), strict=True))
 def test_a_derived_level_is_never_an_own_level(combination: str, opens: bool) -> None:
-    derived = {"value": "very_high", "from": [{"name": "Payments", "criticality": "very_high"}]}
-    asset = _asset("srv-1", "unknown", source="opencrq", external_id="crq-1", criticality_derived=derived)
+    origin = {"declared": "unknown", "criterion": "availability", "primary_assets": ["Payments"]}
+    asset = _asset("srv-1", "very_high", source="opencrq", external_id="crq-1", criticality_derived=origin)
     profile = _profile(
         [asset],
         [_primary("Payments", "critical")],

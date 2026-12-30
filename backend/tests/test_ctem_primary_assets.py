@@ -63,7 +63,8 @@ def _cve(**evidence: object) -> gate.SignalFacts:
 def test_without_links_a_windows_cve_stays_held_by_the_primary_asset_policy() -> None:
     decision = gate.decide(_profile(), _cve(), today=TODAY)
     assert decision.outcome == "watchlist"
-    assert decision.record["reason_code"] == "primary_asset_below_policy"
+    assert decision.record["reason_code"] == "criticality_unknown"
+    assert "no primary asset linked" in decision.reason
     assert decision.record["reconcile"]["inventory_links_read"] is False
 
 
@@ -104,7 +105,7 @@ def test_software_the_devices_do_not_run_reaches_nothing() -> None:
 def test_the_link_removed_sends_it_back_to_the_watchlist() -> None:
     empty = pa.PrimaryAssetIndex(loaded=True)
     decision = gate.decide(_profile(), _cve(), primary_assets=empty, today=TODAY)
-    assert decision.outcome == "watchlist" and decision.record["reason_code"] == "primary_asset_below_policy"
+    assert decision.outcome == "watchlist" and decision.record["reason_code"] == "criticality_unknown"
     assert decision.record["reconcile"]["inventory_links_read"] is True
 
 
@@ -125,16 +126,19 @@ def test_a_manual_link_is_listed_before_a_synced_one() -> None:
 
 
 def test_the_threshold_says_where_it_comes_from() -> None:
-    default = gate.decide(_profile(), _cve(), primary_assets=_index(), today=TODAY)
+    default = gate.decide(_profile(min_primary_asset_criticality=""), _cve(), primary_assets=_index(), today=TODAY)
     assert default.record["scope"]["threshold"] == "high" and default.record["scope"]["threshold_source"] == "default"
     set_ = gate.decide(_profile(scope_min_criticality="medium"), _cve(), primary_assets=_index(), today=TODAY)
     assert set_.record["scope"]["threshold_source"] == "policy"
+    # #7389: the primary asset let it in, so the minimum named is the one it was held to.
+    primary = gate.decide(_profile(), _cve(), primary_assets=_index(), today=TODAY).record["scope"]
+    assert (primary["threshold"], primary["threshold_source"]) == ("medium", "policy")
 
 
 def test_a_stored_policy_without_a_scope_threshold_reads_default() -> None:
     # A profile version is stored with model_dump, defaults included: reloaded, the policy carries
     # scope_min_criticality in model_fields_set although it never set one (ctem.one, 28 Nov 2026).
-    stored = oc.parse_profile(_profile().model_dump(mode="json"))
+    stored = oc.parse_profile(_profile(min_primary_asset_criticality="").model_dump(mode="json"))
     assert "scope_min_criticality" in stored.prioritization_policy.model_fields_set
     decision = gate.decide(stored, _cve(), primary_assets=_index(), today=TODAY)
     assert decision.record["scope"]["threshold"] == "high"

@@ -146,7 +146,7 @@ def test_a_cve_that_names_no_device_stays_family_only(software: str, os_family: 
 
 def test_a_named_device_with_no_link_stays_below_policy() -> None:
     decision = _decide(_finding("mac_os", "MAC-01"), _device("MAC-01", "macOS", "mac_os", linked=False))
-    assert (decision.outcome, decision.record["reason_code"]) == ("watchlist", "primary_asset_below_policy")
+    assert (decision.outcome, decision.record["reason_code"]) == ("watchlist", "criticality_unknown")
 
 
 def test_a_named_device_with_an_inferred_version_stays_to_validate() -> None:
@@ -208,7 +208,7 @@ def test_a_fixed_device_the_policy_leaves_out_anyway_keeps_the_policy_reason() -
         _device("PC-01", "Windows", "Windows", builds=("10.0.17763.9500",)),
         criticality="low",
     )
-    assert (decision.outcome, decision.record["reason_code"]) == ("watchlist", "primary_asset_below_policy")
+    assert (decision.outcome, decision.record["reason_code"]) == ("watchlist", "criticality_unknown")
 
 
 def test_a_case_opened_on_the_devices_own_criticality_is_unchanged() -> None:

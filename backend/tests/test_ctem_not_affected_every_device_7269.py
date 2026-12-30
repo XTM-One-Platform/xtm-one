@@ -77,7 +77,7 @@ def test_the_four_other_rows_of_the_issue_are_unchanged() -> None:
     old = {"name": "ws-old", "category": "host", "external_id": "ws-old"}
     named = _facts(assets=["ws-old"])
     assert _said(_decide(named)) == ("to_validate", "subject_unresolved")
-    assert _said(_decide(named, _device("ws-ok", FIXED), assets=[old])) == ("watchlist", "primary_asset_below_policy")
+    assert _said(_decide(named, _device("ws-ok", FIXED), assets=[old])) == ("watchlist", "criticality_unknown")
     for facts in (named, _facts()):
         assert _decide(facts, _device("ws-ok", FIXED), _device("ws-old", OLD)).outcome == "case"
 

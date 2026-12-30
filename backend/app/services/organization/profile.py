@@ -27,9 +27,9 @@ import json
 import re
 import uuid
 import weakref
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import ColumnElement, func, select
@@ -603,6 +603,19 @@ class AssetEntry(BaseModel):
         return self
 
 
+class GroupCandidate(Protocol):
+    """What says which asset groups an asset belongs to: a profile row, or what the inventory index keeps of one."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def group(self) -> str: ...
+    @property
+    def category(self) -> str: ...
+    @property
+    def tags(self) -> Sequence[str]: ...
+
+
 class GroupMembershipRule(BaseModel):
     """Which assets join an asset group without naming it in their ``group`` (#1773).
 
@@ -626,7 +639,7 @@ class GroupMembershipRule(BaseModel):
     def empty(self) -> bool:
         return not (self.tags or self.categories or self.name_contains)
 
-    def matches(self, asset: AssetEntry) -> bool:
+    def matches(self, asset: GroupCandidate) -> bool:
         """Whether *asset* joins the group by this rule."""
         if self.empty():
             return False
@@ -676,7 +689,7 @@ class AssetGroupEntry(BaseModel):
 _CRITICALITY_RANK: tuple[str, ...] = ("unknown", "low", "medium", "high", "very_high")
 
 
-def groups_of(profile: Any, asset: AssetEntry) -> list[AssetGroupEntry]:
+def groups_of(profile: Any, asset: GroupCandidate) -> list[AssetGroupEntry]:
     """The asset groups *asset* belongs to: the one its ``group`` names, and every group whose rule it matches (#1773)."""
     named = asset.group.strip().lower()
     return [

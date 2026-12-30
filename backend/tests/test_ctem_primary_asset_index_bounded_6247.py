@@ -94,7 +94,8 @@ async def test_the_statement_count_does_not_follow_the_number_of_assets(monkeypa
 async def test_no_statement_carries_one_parameter_per_asset(monkeypatch: pytest.MonkeyPatch) -> None:
     session = await _read(monkeypatch, 2500)
     for sql, params in session.statements:
-        assert len(params) <= 10, f"{len(params)} parameters in {sql[:120]}"
+        # The names of the record fields read are parameters too: a fixed number, whatever the number of assets.
+        assert len(params) <= 20, f"{len(params)} parameters in {sql[:120]}"
         for id_column in ("asset_id IN", ".id IN", "group_id IN", "product_key IN"):
             assert id_column not in sql, f"an expanding IN list binds one parameter per id: {id_column}"
     software = [sql for sql, _ in session.statements if "organization_asset_software" in sql]

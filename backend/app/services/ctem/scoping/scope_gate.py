@@ -3185,7 +3185,7 @@ def decide(
                 params={"note": scenarios.note},
             )
     # #7389: the criticality, read by the one rule: both levels, both minimums, how they combine and what decided.
-    levels_said = {
+    levels_said: dict[str, Any] = {
         "combination": combined.combination,
         "asset": verdict.own or None,
         "asset_minimum": combined.asset_minimum,
@@ -3193,7 +3193,7 @@ def decide(
         "primary_asset_minimum": combined.primary_minimum or None,
         "primary_assets_configured": combined.primary_configured,
     }
-    check = {
+    rule_check: dict[str, Any] = {
         "rule": "criticality",
         "value": criticality or None,
         "threshold": threshold,
@@ -3205,8 +3205,8 @@ def decide(
     }
     if verdict.decided_by == criticality_rule.BY_CONTEXT and resolution.domains:
         # #5628: an account stands for the owned domain it is on, at the policy's identity criticality.
-        check |= {"basis": "owned_domain", "domains": list(resolution.domains)}
-    checks.append(check)
+        rule_check |= {"basis": "owned_domain", "domains": list(resolution.domains)}
+    checks.append(rule_check)
     if not verdict.passed:
         if shared_name_only:
             return shared_name_hold()

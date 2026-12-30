@@ -174,19 +174,19 @@ async def _changes(db: AsyncSession) -> list[_Change]:
             .limit(1)
         )
     ).first()
-    if policy is not None:
-        policy_id, organization_id, at = policy
+    if policy is not None and policy.signals_due_at is not None:
+        policy_id, owner_id, changed_at = policy.id, policy.organization_id, policy.signals_due_at
         out.append(
             _Change(
-                organization_id,
-                at,
-                _held(organization_id),
+                owner_id,
+                changed_at,
+                _held(owner_id),
                 or_(
-                    store.decided_before(literal(at, DateTime(timezone=True))),
+                    store.decided_before(literal(changed_at, DateTime(timezone=True))),
                     CtemSignal.reason_code == REPLACED_REASON,
                 ),
                 update(Policy)
-                .where(Policy.id == policy_id, Policy.signals_due_at <= at)
+                .where(Policy.id == policy_id, Policy.signals_due_at <= changed_at)
                 .values(signals_due_at=None, updated_at=Policy.updated_at),
             )
         )
