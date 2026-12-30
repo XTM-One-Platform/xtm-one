@@ -448,9 +448,14 @@
    XTM One rule outranks the generic one by order within this file only. The
    library's brand family follows the accent on the subtree in XTM One mode,
    or its own components in the bar would paint Copilot blue: the `dark` class
-   re-declares that family on the same element. */
+   re-declares that family on the same element.
+
+   `--icon-highlight` is the library's tertiary button icon ("More actions" in
+   the bar). The library derives it from the brand primary on `:root` only, so
+   it needs the same re-declaration here (F51). */
 [data-mode="dark"] {
   --color-accent: var(--color-filigran-brand-primary);
+  --icon-highlight: var(--color-filigran-brand-primary);
 }
 :where([data-theme="xtm-one"]) [data-mode="dark"] {
   --color-accent: var(--color-filigran-ia-primary);
