@@ -208,6 +208,27 @@ describe("LifecycleBandCard, the exposure story strip", () => {
     expect(within(discovery).queryByRole("img", { name: "Discovery: not configured" })).toBeNull();
   });
 
+  it("says a stage nobody tested is not measured, with the simulations to run and no figure (#7354)", () => {
+    band({
+      stages: [stage("validation", { score: null, band: "unknown", covered: false, not_measured: "no_simulation", missing_products: [] })],
+      simulationsUrl: "https://aev.example.com/admin/simulations",
+    });
+    const validation = column("validation");
+    expect(within(validation).getByText("Not measured")).toBeTruthy();
+    expect(within(validation).getByTestId("ctem-story-score").textContent).toBe("--");
+    expect(within(validation).getByRole("img", { name: /^Validation: Not measured\. No simulation has finished yet/ })).toBeTruthy();
+    expect(within(validation).getByRole("link", { name: "Run a first simulation" }).getAttribute("href")).toBe("https://aev.example.com/admin/simulations");
+    expect(within(validation).queryByText("No data")).toBeNull();
+  });
+
+  it("says when the scoring changed only while the 30 days hold a day before it", () => {
+    const { unmount } = band({ scoringChangedOn: "2026-11-08" });
+    expect(screen.getByTestId("ctem-story-scoring-changed").textContent).toContain("Scoring changed on Nov 8");
+    unmount();
+    band({ scoringChangedOn: "2026-10-01" });
+    expect(screen.queryByTestId("ctem-story-scoring-changed")).toBeNull();
+  });
+
   it("writes every delta with its period, a zero included", () => {
     const flat = [
       { date: "2026-10-20", stage_metrics: { scoping: { score: 64, scope_breadth_pct: 70 } } },

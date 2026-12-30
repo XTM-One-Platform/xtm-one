@@ -50,6 +50,13 @@ equals totals in every capture); section 10 is the self-check of this round.
 5. **Honest data.** A mark is drawn only from a value the posture API returns.
    When a source is missing the viz shows a dashed "not configured" state with
    the one way to connect it (connect a module, or fill the organization field).
+   A stage that rests on simulations and has no result is `not_measured`, never 0
+   (`scoring.SIMULATION_GAP`: `no_simulation`, `no_result`, `no_recent_result`,
+   `unread`): no score, not covered, its real facts kept, its words in
+   `ctem/not-measured.ts`. A change of the scoring rule that moves scores bumps
+   `scoring.SCORING_RULE`: each snapshot carries it, `scoring_changed_on`
+   (`reporting/scoring_rule.py`) names the day, the charts mark it, and
+   `comparableHistory` keeps every delta on one side of it.
    It never shows an invented number. A greyed sample keeps the `SampleBadge`.
 6. **No new chart library.** The charts are SVG, built on the primitives in
    `ctem-viz.tsx` (gauge, trend, bars, donut, meter). Two surfaces draw a flow

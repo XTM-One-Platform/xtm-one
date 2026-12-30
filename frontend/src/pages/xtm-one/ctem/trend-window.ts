@@ -42,6 +42,54 @@ export function historyWindow<T extends { date: string }>(history: readonly T[],
   });
 }
 
+/** A recorded day, as the rule change is read on it. */
+interface ScoredDay {
+  date: string;
+  posture_score?: number | null;
+  stage_metrics: Record<string, Record<string, number | null> | undefined>;
+}
+
+/** The figures the earlier rule filled with 0 when nothing was tested. */
+const FILLED_BEFORE = ["score", "prevention_success_pct", "detection_success_pct"] as const;
+
+/** The stages whose score the new scoring rule moved on `changedOn` (#7354); the others compare across that day. */
+export function stagesMovedByRule(history: readonly ScoredDay[], changedOn: string | null | undefined): Set<string> {
+  const index = scoringChangeIndex(history, changedOn);
+  if (index === null) return new Set();
+  const before = history[index - 1].stage_metrics ?? {};
+  const after = history[index].stage_metrics ?? {};
+  return new Set(
+    Object.keys(before).filter((stage) => FILLED_BEFORE.some((key) => before[stage]?.[key] != null && after[stage]?.[key] == null)),
+  );
+}
+
+/**
+ * The history whose changes can be read (#7354): before `changedOn`, the
+ * posture and the stages the new rule moved have no value, so no trend or
+ * change reports the new rule as the organization's own. Every day stays.
+ */
+export function comparableHistory<T extends ScoredDay>(history: readonly T[], changedOn: string | null | undefined): T[] {
+  const index = scoringChangeIndex(history, changedOn);
+  if (index === null) return [...history];
+  const moved = stagesMovedByRule(history, changedOn);
+  return history.map((day, i) =>
+    i >= index
+      ? day
+      : {
+          ...day,
+          posture_score: null,
+          stage_metrics: Object.fromEntries(Object.entries(day.stage_metrics ?? {}).map(([stage, metrics]) => [stage, moved.has(stage) ? {} : metrics])),
+        },
+  );
+}
+
+/** The index of the first day under the new rule, null when the days shown hold none before it. */
+export function scoringChangeIndex(history: readonly { date: string }[], changedOn: string | null | undefined): number | null {
+  if (!changedOn) return null;
+  const index = history.findIndex((point) => point.date.slice(0, 10) >= changedOn);
+  return index > 0 ? index : null;
+}
+
 /** The live posture against the start of its period (C2 V1, UX r1 B4). */
 interface PeriodChange {
   /** First recorded score of the period. */

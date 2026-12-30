@@ -55,7 +55,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.docs_links import docs_url
-from app.services.health.engine import Check, CheckResult, close_out, register_check
+from app.services.health.engine import Check, CheckResult, Measure, close_out, register_check
 from app.services.health.opencti_checks import _registrations, not_read, with_restart_grace
 from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
 from app.services.health.settings import HealthOpenAEVThresholds, load_health_settings
@@ -147,6 +147,7 @@ def healthcheck(
             True,
             {**_subject(registration), "type": kind},
             evidence={"values": {"type": kind, **counts}, "source": SOURCE},
+            measure=Measure(sum(counts.values())),
             recommendation=(
                 "Open the scenarios and simulations OpenAEV flags for this check and fix the service, "
                 "agent, collector or content it names."
@@ -214,6 +215,7 @@ def agents_offline(
                 "threshold": f"{limits.agents_offline_max_percent:g} % offline",
                 "source": SOURCE,
             },
+            measure=Measure(row["offline"] / row["total"] * 100, percent=True) if row["total"] else None,
             recommendation="Check the endpoints and the agent service: simulations cannot run on offline agents.",
         )
         for row in rows

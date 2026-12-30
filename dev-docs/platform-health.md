@@ -231,11 +231,29 @@ migration, 2.3). `backend/tests/test_health_built_in.py` pins the built-in behav
   (`OPEN_AFTER_FAILS` = 2, `fail_streak`; before, the row is `pending`: not scored, not
   listed, never alerted, deleted by a passing read); auto-resolve when the check passes
   twice in a row; dismiss with a reason and an expiry, reusing the
-  `fleet_health_dismissals` pattern. A dismissed finding resolves on the same two passing
-  reads, counted from the dismissal, whatever its duration: the dismissal is cleared, so a
-  later failure opens, scores and alerts as a new episode (#6611). While the check keeps
-  failing it stays dismissed until the expiry. A restore keeps the evidence and its date
+  `fleet_health_dismissals` pattern. A finding dismissed with no end date resolves on the
+  same two passing reads, counted from the dismissal: the dismissal is cleared, so a later
+  failure opens, scores and alerts as a new episode (#6611). A restore keeps the evidence and its date
   (`last_seen`) and counts the passing reads again.
+- **Dismissal with an end date (#7406).** It holds until `dismissal.until` whatever the check
+  reads: passing reads only count (`pass_streak`; the API says `check_passes`), and a new
+  failure of similar size stays hidden. It ends early on two failing reads in a row worse
+  than what was dismissed (`engine.worse_than_dismissed`; one verdict for an agentic check):
+  the severity rose, or the measure is clearly worse. The dismissal keeps both
+  (`dismissal.severity`, `dismissal.measure`). After the date, a check that passes resolves
+  the finding and one that fails brings it back.
+  - **Measure.** A check whose evidence holds a size supplies `CheckResult.measure`
+    (`Measure(value, percent)`, the higher the worse), stored as `evidence.measure`. Never the
+    time elapsed since an event (a last heartbeat, days before an expiry): it grows by itself.
+    A check with none, and every agentic finding, is compared on severity only.
+  - **Clearly worse** (`engine.clearly_worse`), one rule for every check: at least double
+    (`WORSE_FACTOR`); a percentage at least double or halfway from the dismissed value to 100,
+    and 10 points more (`WORSE_MIN_POINTS`).
+  - **Subject out of scope** (`close_out`): a passing read, so the dismissal still holds (a
+    check that lists only its failing subjects reads a fixed and a deleted subject alike). A
+    product no longer connected still resolves its findings at once.
+  - **Dismissed before the rule**: held until the date too, compared with the severity stored
+    on the finding and the measure of its first failing read after the upgrade.
 - **Restart grace.** A failing `availability` read during a restart is marked `in_grace`
   and never opens a finding (it still refreshes one already open): the XTM One checks for
   `STARTUP_GRACE` (10 minutes) after the process starts (`PROCESS_STARTED_AT`), a
@@ -260,7 +278,7 @@ migration, 2.3). `backend/tests/test_health_built_in.py` pins the built-in behav
 
 **Implementation (S2).** `backend/app/services/health/engine.py` holds the check registry
 (`register_check`), `record_results` (dedupe on `finding_key`, auto-resolve after
-`RESOLVE_AFTER_PASSES` = 2, dismissal with expiry), the score (`score_from_counts`,
+`RESOLVE_AFTER_PASSES` = 2, dismissal with an end date), the score (`score_from_counts`,
 `module_states`, `overall_score`), the daily rollup (`rollup_day`, `health_score_days`, 90 days) and
 `enrolled_agent_ids` (an agent enrolled one by one, or a home member of an enrolled fleet,
 `fleets.health_enrolled`). Findings live in `health_check_findings`

@@ -45,7 +45,7 @@ The XTM Hub pill follows the platform's [registration with the XTM Hub](../admin
 
 ## Exposure posture
 
-The posture score, out of 100, sums up your exposure across the five stages of the exposure lifecycle. Click the posture ring (or the `Exposure posture` card) to see `How the Exposure Posture is computed`: a weighted average of the five stage scores, with the weight and score of each stage. A stage with no connected module is left out of the average, so it never drags the score down.
+The posture score, out of 100, sums up your exposure across the five stages of the exposure lifecycle. Click the posture ring (or the `Exposure posture` card) to see `How the Exposure Posture is computed`: a weighted average of the five stage scores, with the weight and score of each stage. A stage with no connected module is left out of the average, so it never drags the score down. Neither does a stage that waits for a simulation result: `Discovery`, `Validation` and, when nothing else measures it, `Remediation` show `Not measured` until a simulation run in OpenAEV gives a prevention or detection result, and `No result in this period` when the last one finished more than 90 days ago. Such a stage has no score, does not count as covered, and links to the simulations to run. A simulation that ran and blocked nothing is a real 0.
 
 A row of cards follows:
 
@@ -79,7 +79,7 @@ The switcher at the top right of the Dashboard chooses the vertical the command 
 
 The `Exposure lifecycle` row shows one card per stage: `Scoping`, `Discovery`, `Prioritization`, `Validation` and `Remediation`. Each card gives the stage score and its main figures, its trend, the agent that analyses it (`Owned by` its name), and, when a module that feeds it is missing, a button to connect it.
 
-Click a card to open the stage page. It shows the stage score, the AI assessment of the stage (a headline, what it means and a `Recommended action`), all its metrics, its history and the modules that feed it. `Refresh` (or `Generate`, the first time) writes a new assessment for you and your current vertical, using only what you can see in the connected modules. The `Company Context` card invites you to describe your software inventory, primary-asset assets and risk priorities in the Company Context knowledge base, so the analyst can judge what actually matters to you.
+Click a card to open the stage page. It shows the stage score, the AI assessment of the stage (a headline, what it means and a `Recommended action`), all its metrics, its history and the modules that feed it. When a new way of computing the scores moved a stage, a dashed line marks the day on its history, and no change is computed across it. `Refresh` (or `Generate`, the first time) writes a new assessment for you and your current vertical, using only what you can see in the connected modules. The `Company Context` card invites you to describe your software inventory, primary-asset assets and risk priorities in the Company Context knowledge base, so the analyst can judge what actually matters to you.
 
 The sixth card, `Governance & Risk`, is reserved for OpenCRQ: until an OpenCRQ platform joins, it shows greyed sample figures.
 
