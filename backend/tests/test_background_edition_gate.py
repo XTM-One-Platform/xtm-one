@@ -1675,12 +1675,14 @@ async def test_a_refused_one_shot_workset_job_asks_again_later(monkeypatch, job,
     _pin(monkeypatch, **state)
     enqueue, work = _patch_workset_work(monkeypatch)
 
+    # Read before the call: a pause of the runner after it moves nothing.
+    asked_at = int(time.time())
     await getattr(worker, job)({}, **kwargs)
 
     work.assert_not_awaited()
     (queued,), _ = enqueue.await_args
     assert queued.function == job and queued.kwargs == kwargs
-    assert queued.scheduled >= int(time.time()) + worker._AI_UNAVAILABLE_RETRY_SECONDS - 5
+    assert queued.scheduled >= asked_at + worker._AI_UNAVAILABLE_RETRY_SECONDS
     # The job's own timeout, not SAQ's 10 s default: the rescheduled job does
     # the same work as the original.
     assert queued.timeout == worker.app_settings.worker_job_timeout
