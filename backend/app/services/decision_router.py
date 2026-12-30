@@ -28,6 +28,12 @@ The recipient rule is the engine's (the run's access rule, the flow's
 company rule, the work item's ``recipient_clause``), so a person refused by
 the old endpoint is refused here too; every refusal is written to
 ``decision_events`` (``refused``) when the decision row exists.
+
+The AI condition is asked here, per decision (:mod:`app.services.decision_ai_gate`,
+#7346), so every surface that answers through this router has the same rule: an
+answer that starts or resumes an agent is refused while AI may not run, one that
+only records a person's choice is not. :func:`dismiss_decision` ends a decision
+without answering it and has no AI condition: it starts nothing.
 """
 
 from __future__ import annotations
@@ -234,8 +240,10 @@ async def _dispatch(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if item is None:
         raise HTTPException(status_code=404, detail="Decision not found")
-    # An answer recorded but held (#6580) says so on every channel: the reason, and how many signals joined.
-    held = {k: item[k] for k in ("answer_warning", "answer_warning_count") if item.get(k)}
+    # An answer recorded but held (#6580) or waiting for its agent (#7346) says so on every channel: the reason,
+    # how many signals joined, and the agent's name.
+    warned = ("answer_warning", "answer_warning_count", "answer_warning_agent")
+    held = {k: item[k] for k in warned if item.get(k)}
     return {"source_type": "work_item", "source_id": str(ref.source_id), "status": item.get("status"), **held}
 
 
@@ -265,6 +273,10 @@ async def answer_decision(
     ref, row = await resolve(db, raw_id)
     token = answer_surface.set(where)
     try:
+        if row is None or row.status == "open":
+            from app.services.decision_ai_gate import refuse_if_blocked
+
+            await refuse_if_blocked(db, ref.source_type, ref.source_id, getattr(user, "id", None))
         result = await _dispatch(
             db,
             ref,
@@ -293,6 +305,61 @@ async def answer_decision(
     from app.models.decision import public_id
 
     return {"id": public_id(ref.source_type, ref.source_id), **result}
+
+
+async def dismiss_decision(db: AsyncSession, raw_id: str, user: Any, *, surface: str | None = None) -> dict[str, Any]:
+    """End the decision *raw_id* names without answering it, as *user*, through its engine (#7346).
+
+    A paused run ends with no action taken, a parked flow run is cancelled, a
+    work item is cancelled: each engine's own function and access rule. No AI
+    condition, on any edition: it starts nothing, and a decision left from when
+    AI was on must be able to leave the list.
+    """
+    from app.models.decision import public_id
+
+    where = surface if surface in SURFACES else "router"
+    ref, row = await resolve(db, raw_id)
+    if row is not None and row.status != "open":
+        raise HTTPException(status_code=409, detail="This decision is no longer waiting.")
+    token = answer_surface.set(where)
+    try:
+        if ref.source_type == "run":
+            from app.api.v1.assignments import dismiss_run
+
+            status = (await dismiss_run(str(ref.source_id), user, db)).status
+        elif ref.source_type == "flow_run":
+            from app.api.v1.flow_runs import dismiss_flow_park
+
+            status = (await dismiss_flow_park(db, user, str(ref.source_id))).status
+        else:
+            status = await _cancel_item(str(ref.source_id), user)
+    except HTTPException as exc:
+        await _record_refusal(db, row, user, where, exc)
+        raise
+    finally:
+        answer_surface.reset(token)
+    return {"id": public_id(ref.source_type, ref.source_id), "status": status}
+
+
+async def _cancel_item(item_id: str, user: Any) -> str:
+    """Cancel a work item that waits for a person, as *user*; its new status."""
+    from app.services import work_item as work_item_service
+    from app.services.company_managed_writes import CompanyManagedWriteRefusedError, person_writer
+    from app.services.scheduled_work_items import ScheduledWorkItemError
+
+    try:
+        item = await work_item_service.complete_work_item(
+            item_id,
+            user_id=str(user.id),
+            result="Dismissed without an answer.",
+            status="cancelled",
+            writer=person_writer(is_admin=bool(getattr(user, "is_admin", False)), user_id=user.id),
+        )
+    except (CompanyManagedWriteRefusedError, ScheduledWorkItemError) as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="Decision not found")
+    return str(item.get("status") or "cancelled")
 
 
 #: The refreshes in flight: a reference keeps each task alive until it ends.

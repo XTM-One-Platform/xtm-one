@@ -32,7 +32,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * Read only until a person decides: opening the tab starts no run and uses no
  * quota. No ninth tab, no drawer.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, ChevronRight } from "lucide-react";
 
@@ -50,9 +50,11 @@ import {
   useRespondToHumanInput,
   useSubmitApprovalDecisions,
 } from "@/hooks/api/useAssignmentApi";
-import { changedDecisionToast, endDatePassedRefusal, heldAnswerToast } from "@/components/decisions/held-answer";
+import { answerBlockedNote, answerBlockedRefusal } from "@/components/decisions/answer-blocked";
+import { DismissDecision } from "@/components/decisions/DismissDecision";
+import { changedDecisionToast, endDatePassedRefusal } from "@/components/decisions/held-answer";
+import { unappliedAnswerToast } from "@/components/work-items/WorkItemAskAgent";
 import { useAnswerDecision, useWaitingDecisions, type WaitingDecision } from "@/hooks/api/useDecisionApi";
-import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
 import { toolDisplayName } from "@/lib/constants";
 import { formatShortDateTimeIntl, formatTimeAgo } from "@/lib/relative-time";
@@ -123,24 +125,76 @@ function PendingHeading({ summary, description }: { summary: string | null; desc
   );
 }
 
+const TOGGLE_TEST_ID = "fleet-pending-toggle";
+
+/**
+ * Keyboard focus when a decided row leaves the list, as the inbox does it: the row that takes its place, the last one
+ * when it was the last, the table's search field when the search leaves none, the section once nothing waits. A reader
+ * who moved on meanwhile keeps their place.
+ */
+function useFocusAfterDecision(rowIds: string[]) {
+  const section = useRef<HTMLElement>(null);
+  const place = useRef(0);
+  const decided = useRef<string | null>(null);
+  const toggles = () => [...(section.current?.querySelectorAll<HTMLElement>(`[data-testid="${TOGGLE_TEST_ID}"]`) ?? [])];
+  // Each render: the decided row leaves once the list is read again, before or after its answer returns.
+  useEffect(() => {
+    if (decided.current === null) return;
+    if (document.activeElement === null || document.activeElement === document.body) {
+      const rows = toggles();
+      const next = rows[Math.min(place.current, rows.length - 1)] ?? section.current?.querySelector("input") ?? section.current;
+      next?.focus();
+    }
+    if (!rowIds.includes(decided.current)) decided.current = null;
+  });
+  return {
+    section,
+    /** The unfolded panel is drawn: note where its row stands, read when the row leaves. */
+    onPanelDrawn: () => {
+      const at = toggles().findIndex((toggle) => toggle.getAttribute("aria-expanded") === "true");
+      if (at >= 0) place.current = at;
+    },
+    onDecided: (id: string) => {
+      decided.current = id;
+    },
+  };
+}
+
+/** What unfolds under a row: the link to its source, then the decision at full width. */
+function PendingPanel({ source, onDrawn, children }: { source: ReactNode; onDrawn: () => void; children: ReactNode }) {
+  // Each render: a sort or a new row moves the unfolded one.
+  useEffect(onDrawn);
+  return (
+    <div data-testid="fleet-pending-decision" className="flex flex-col items-start gap-3">
+      <Button variant="outline" size="sm" className="h-8 content-compact" asChild>
+        {source}
+      </Button>
+      <div className="w-full min-w-0">{children}</div>
+    </div>
+  );
+}
+
 /** One decision unfolded under its row: the shared card, answered in place (#1493). */
-function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswered: () => void }) {
+function FleetDecisionPanel({ row, onAnswered, onDrawn }: {
+  row: WaitingDecision;
+  onAnswered: () => void;
+  onDrawn: () => void;
+}) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const answer = useAnswerDecision();
-  // The answer resumes an agent: with AI off the card is read only and says why (FR-018).
-  const aiOff = useAiActionDisabled();
-  const aiReason = useAiDisabledReason();
+  // The answer would start an agent while AI may not run: read only with the reason, dismissable (#7346).
+  const blocked = row.answer_blocked ?? null;
   const mine = row.can_answer !== false;
   // Why the server refused the last answer, when sending it again can never work (#7270, UX r1 B1).
   const [answerError, setAnswerError] = useState<string | null>(null);
   const send = async ({ option, text }: { option?: string; text?: string }) => {
-    if (aiOff || !mine || (!option && !text)) return;
+    if (blocked || !mine || (!option && !text)) return;
     setAnswerError(null);
     try {
       const outcome = await answer.mutateAsync({ id: row.id, option, text, ask_revision: row.ask.revision });
       toast(
-        heldAnswerToast(t_i18n, outcome) ?? {
+        unappliedAnswerToast(t_i18n, outcome) ?? {
           title: t_i18n("Answer sent"),
           description: t_i18n("The agent has your answer and goes on."),
           variant: "success",
@@ -149,7 +203,7 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
       onAnswered();
     } catch (e) {
       console.error("decision answer failed", e);
-      const refusal = endDatePassedRefusal(t_i18n, e);
+      const refusal = answerBlockedRefusal(t_i18n, e) ?? endDatePassedRefusal(t_i18n, e);
       if (refusal) {
         setAnswerError(refusal);
         return;
@@ -164,23 +218,33 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
     }
   };
   return (
-    <div data-testid="fleet-pending-decision" className="space-y-3">
-      <Button variant="outline" size="sm" className="h-8 content-compact" asChild>
+    <PendingPanel
+      onDrawn={onDrawn}
+      source={
         <Link to={row.link} data-testid="fleet-pending-open-source">
           {t_i18n("Open the source")}
         </Link>
-      </Button>
+      }
+    >
       <DecisionCard
         view={waitingDecisionView(row, t_i18n)}
-        canAnswer={mine && !aiOff}
-        readOnlyNote={!mine ? t_i18n("Read only: this decision is addressed to someone else.") : (aiReason ?? undefined)}
+        canAnswer={mine && !blocked}
+        readOnlyNote={
+          !mine
+            ? t_i18n("Read only: this decision is addressed to someone else.")
+            : blocked
+              ? answerBlockedNote(t_i18n, blocked)
+              : undefined
+        }
         pending={answer.isPending}
         onAnswer={(a) => void send(a)}
         answerError={answerError}
         onAnswerErrorSeen={() => setAnswerError(null)}
         testId="fleet-pending-card"
-      />
-    </div>
+      >
+        {blocked && row.can_dismiss && <DismissDecision row={row} onDismissed={onAnswered} />}
+      </DecisionCard>
+    </PendingPanel>
   );
 }
 
@@ -194,6 +258,7 @@ function FleetPendingDecisions({ rows, isLoading, isError, onRetry }: {
   const { t_i18n, intl } = useFormatter();
   const [open, setOpen] = useState<string | null>(null);
   const toggle = (id: string) => setOpen((current) => (current === id ? null : id));
+  const focus = useFocusAfterDecision(rows.map((row) => row.id));
   const oldest = rows.reduce<string | null>(
     (min, row) => (row.asked_at && (min === null || row.asked_at < min) ? row.asked_at : min),
     null,
@@ -231,7 +296,7 @@ function FleetPendingDecisions({ rows, isLoading, isError, onRetry }: {
               {row.question}
             </span>
           </Tip>
-          {row.can_answer === false && (
+          {(row.can_answer === false || row.answer_blocked) && (
             <span className="shrink-0 content-compact text-default-secondary" data-testid="fleet-pending-read-only">
               {t_i18n("Read only")}
             </span>
@@ -270,7 +335,14 @@ function FleetPendingDecisions({ rows, isLoading, isError, onRetry }: {
   ];
 
   return (
-    <section className="space-y-3 pt-2" aria-labelledby="fleet-pending-approvals-title" data-testid="fleet-pending-approvals">
+    <section
+      ref={focus.section}
+      // Focusable by script only: where focus goes once the last decision is given.
+      tabIndex={-1}
+      className="space-y-3 pt-2 outline-none"
+      aria-labelledby="fleet-pending-approvals-title"
+      data-testid="fleet-pending-approvals"
+    >
       <PendingHeading
         summary={summary}
         description={t_i18n(
@@ -319,7 +391,7 @@ function FleetPendingDecisions({ rows, isLoading, isError, onRetry }: {
                 e.stopPropagation();
                 toggle(row.id);
               }}
-              data-testid="fleet-pending-toggle"
+              data-testid={TOGGLE_TEST_ID}
             >
               <ChevronRight className={cn("h-3 w-3 transition-transform", open === row.id && "rotate-90")} aria-hidden />
               {open === row.id ? t_i18n("Hide") : t_i18n("Review")}
@@ -329,7 +401,14 @@ function FleetPendingDecisions({ rows, isLoading, isError, onRetry }: {
           onRowClick={(row) => toggle(row.id)}
           expandedRow={(row) =>
             open === row.id ? (
-              <FleetDecisionPanel row={row} onAnswered={() => setOpen((current) => (current === row.id ? null : current))} />
+              <FleetDecisionPanel
+                row={row}
+                onDrawn={focus.onPanelDrawn}
+                onAnswered={() => {
+                  focus.onDecided(row.id);
+                  setOpen((current) => (current === row.id ? null : current));
+                }}
+              />
             ) : null
           }
           rowTestId="fleet-pending-row"
@@ -373,6 +452,11 @@ function FleetPendingRuns({ fleetId }: { fleetId: string }) {
   const rows = stillWaiting(data);
   const oldest = rows.reduce<string | null>((min, run) => (min === null || run.created_at < min ? run.created_at : min), null);
   const toggle = (id: string) => setOpen((current) => (current === id ? null : id));
+  const focus = useFocusAfterDecision(rows.map((run) => run.id));
+  const decided = (id: string) => {
+    focus.onDecided(id);
+    setOpen((current) => (current === id ? null : current));
+  };
 
   const kindLabel = (kind: PendingKind) => (kind === "actions" ? t_i18n("Actions to approve") : t_i18n("Question"));
 
@@ -450,7 +534,14 @@ function FleetPendingRuns({ fleetId }: { fleetId: string }) {
   ];
 
   return (
-    <section className="space-y-3 pt-2" aria-labelledby="fleet-pending-approvals-title" data-testid="fleet-pending-approvals">
+    <section
+      ref={focus.section}
+      // Focusable by script only: where focus goes once the last decision is given.
+      tabIndex={-1}
+      className="space-y-3 pt-2 outline-none"
+      aria-labelledby="fleet-pending-approvals-title"
+      data-testid="fleet-pending-approvals"
+    >
       {/* The strip's heading style, a pending summary and what the list is (UX r1 B5 of #10208, mockup D1). */}
       <PendingHeading
         summary={
@@ -506,7 +597,7 @@ function FleetPendingRuns({ fleetId }: { fleetId: string }) {
                 e.stopPropagation();
                 toggle(run.id);
               }}
-              data-testid="fleet-pending-toggle"
+              data-testid={TOGGLE_TEST_ID}
             >
               <ChevronRight className={cn("h-3 w-3 transition-transform", open === run.id && "rotate-90")} aria-hidden />
               {open === run.id ? t_i18n("Hide") : t_i18n("Review")}
@@ -516,12 +607,14 @@ function FleetPendingRuns({ fleetId }: { fleetId: string }) {
           onRowClick={(run) => toggle(run.id)}
           expandedRow={(run) =>
             open === run.id ? (
-              <div data-testid="fleet-pending-decision" className="space-y-3">
-                <Button variant="outline" size="sm" className="h-8 content-compact" asChild>
+              <PendingPanel
+                onDrawn={focus.onPanelDrawn}
+                source={
                   <Link to={`/operations/executions/${run.id}`} data-testid="fleet-pending-open-run">
                     {t_i18n("Open run")}
                   </Link>
-                </Button>
+                }
+              >
                 <RunPauseDecision
                   run={run}
                   showResolved={false}
@@ -530,7 +623,10 @@ function FleetPendingRuns({ fleetId }: { fleetId: string }) {
                     submitApprovals.mutate(
                       { runId, decisions },
                       {
-                        onSuccess: () => toast({ title: t_i18n("Decision recorded: assignment resuming"), variant: "success" }),
+                        onSuccess: () => {
+                          toast({ title: t_i18n("Decision recorded: assignment resuming"), variant: "success" });
+                          decided(runId);
+                        },
                         onError: (err) => toast({ title: t_i18n("Could not submit decisions"), description: err.message, variant: "error" }),
                       },
                     )
@@ -538,14 +634,24 @@ function FleetPendingRuns({ fleetId }: { fleetId: string }) {
                   onRespond={(runId, response) =>
                     respond.mutate(
                       { runId, response },
-                      { onSuccess: () => toast({ title: t_i18n("Response sent: assignment resuming"), variant: "success" }) },
+                      {
+                        onSuccess: () => {
+                          toast({ title: t_i18n("Response sent: assignment resuming"), variant: "success" });
+                          decided(runId);
+                        },
+                      },
                     )
                   }
                   onDismiss={(runId) =>
-                    dismiss.mutate(runId, { onSuccess: () => toast({ title: t_i18n("Run dismissed"), variant: "success" }) })
+                    dismiss.mutate(runId, {
+                      onSuccess: () => {
+                        toast({ title: t_i18n("Run dismissed"), variant: "success" });
+                        decided(runId);
+                      },
+                    })
                   }
                 />
-              </div>
+              </PendingPanel>
             ) : null
           }
           rowTestId="fleet-pending-row"

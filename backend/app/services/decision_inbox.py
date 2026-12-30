@@ -199,7 +199,39 @@ def demo_card_decisions_clause() -> ColumnElement[bool]:
     return and_(Decision.source_type == "work_item", Decision.source_id.in_(demo_cards))
 
 
-def present(row: Decision, names: SourceNames, *, can_answer: bool = True) -> dict[str, Any]:
+async def _blocked_rows(
+    db: AsyncSession, user: Any, rows: list[Decision]
+) -> tuple[dict[str, str] | None, set[tuple[str, uuid.UUID]], set[tuple[str, uuid.UUID]]]:
+    """``(reason, sources blocked, blocked sources the user may dismiss)`` while AI may not run (#7346).
+
+    The rule the answer route applies (:mod:`app.services.decision_ai_gate`), so
+    the list never offers an answer the platform then refuses. A run or a work
+    item is dismissed by whoever it is addressed to; a flow run is cancelled,
+    which needs control of it (:func:`flow_runs.may_dismiss_flow_park`).
+    """
+    from app.api.v1.flow_runs import may_dismiss_flow_park
+    from app.services.decision_ai_gate import blocked_sources, current_block
+
+    block = await current_block(db, user.id) if rows else None
+    if block is None:
+        return None, set(), set()
+    blocked = await blocked_sources(db, [(row.source_type, row.source_id) for row in rows], block)
+    dismissable = {
+        (kind, source_id)
+        for kind, source_id in blocked
+        if kind != "flow_run" or await may_dismiss_flow_park(db, user, str(source_id))
+    }
+    return block.as_dict(), blocked, dismissable
+
+
+def present(
+    row: Decision,
+    names: SourceNames,
+    *,
+    can_answer: bool = True,
+    answer_blocked: dict[str, str] | None = None,
+    can_dismiss: bool = False,
+) -> dict[str, Any]:
     """One inbox row: the columns of section 4 and what the card and the link need."""
     from app.services.decision_links import decision_link
 
@@ -218,6 +250,10 @@ def present(row: Decision, names: SourceNames, *, can_answer: bool = True) -> di
         "link": decision_link(row.source_type, row.source_id, flow_id=names.flow_id),
         # False on a fleet read for a decision addressed to someone else: shown read only (#1493).
         "can_answer": can_answer,
+        # Why nobody can answer it now (#7346): read only with the reason until AI is back. ``can_dismiss``
+        # is whether the reader may end it without an answer meanwhile.
+        "answer_blocked": answer_blocked,
+        "can_dismiss": can_dismiss,
         # The drafted rules the decision approves, shown as artifacts on the card (#5742).
         "artifacts": list(names.artifacts),
         # Recorded, not applied: the card shows it and why, instead of the options (#6580).
@@ -283,10 +319,20 @@ async def waiting_for(
         ).scalars()
     )
     names = await _source_names(db, rows)
-    items = [
-        present(row, names.get((row.source_type, row.source_id), SourceNames()), can_answer=_reaches(row, keys, groups))
-        for row in rows
-    ]
+    reason, blocked, dismissable = await _blocked_rows(db, user, rows)
+    items = []
+    for row in rows:
+        source = (row.source_type, row.source_id)
+        mine = _reaches(row, keys, groups)
+        items.append(
+            present(
+                row,
+                names.get(source, SourceNames()),
+                can_answer=mine,
+                answer_blocked=reason if source in blocked else None,
+                can_dismiss=mine and source in dismissable,
+            )
+        )
     if fleet_id is None:
         # The home notice also counts the person's ownerless items left open past their due
         # date (``work_item._waits_for_person_clause``): Review lists them here too (#6243).
@@ -353,6 +399,8 @@ async def past_due_rows(
                 "link": work_item_link(item_id),
                 # Nothing to answer: the row opens the item.
                 "can_answer": False,
+                "answer_blocked": None,
+                "can_dismiss": False,
                 "artifacts": [],
                 "held_answer": None,
             }
