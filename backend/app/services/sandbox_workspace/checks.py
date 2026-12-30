@@ -760,8 +760,8 @@ def service_chain(
     """*name* and what it depends on, dependencies first; :class:`ChecksError` on a cycle or a mixed image.
 
     *own_images* are image keys a dependency may name although the chain shares one container elsewhere: an
-    agentic lab runs each service in a container of its own (``AGENTIC_LABS_IMAGES``), so a dependency on one
-    of them is not a mixed image. The started service itself always runs on the chain's image.
+    agentic lab runs each service in a container of its own (``AGENTIC_LABS_IMAGES``, ``OPENSANDBOX_IMAGES``), so a
+    dependency on one of them is not a mixed image. The started service itself always runs on the chain's image.
     """
     order: list[ServiceSpec] = []
     state: dict[str, str] = {}
@@ -787,8 +787,9 @@ def service_chain(
         raise ChecksError(
             f"[service.{name}] and the services it depends on run in one container: they must name the same image "
             f"{started.image or '(none)'!r} ({named}). An agentic lab runs a dependency in a container of its own only "
-            f"when AGENTIC_LABS_IMAGES configures its key (configured: {', '.join(sorted(own_images)) or 'none'}); "
-            "add each key named here to it, or declare the dependency on the same image. Nothing was started."
+            f"when AGENTIC_LABS_IMAGES or OPENSANDBOX_IMAGES configures its key (configured: "
+            f"{', '.join(sorted(own_images)) or 'none'}); add each key named here to one of them, or declare the "
+            "dependency on the same image. Nothing was started."
         )
     ports = [spec.port for spec in order]
     if len(ports) != len(set(ports)):

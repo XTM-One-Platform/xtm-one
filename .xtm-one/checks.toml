@@ -329,6 +329,28 @@ timeout = 900
 lifetime = 7200
 depends_on = ["lab-opencti-search", "lab-opencti-broker", "lab-opencti-redis", "lab-opencti-s3"]
 
+# The same OpenCTI PR-head lab connected to a real XTM One (#7362), for a change of the Ask Ariane panel that depends
+# on the backend (a stream across a hidden tab, Stop, reconnection, tool approval): [service.lab] runs beside it in
+# the same pod and owns XTM One's stores. LAB_XTM_ONE = "live" (.xtm-one/lab/xtm_one.py) gives OpenCTI the lab's
+# XTM One URL and registration token, starts its backend once the lab has seeded, serves its public keys on the
+# preview and logs "lab up" only once its chat route answers. Same nested opencti/ checkout as above, on a full
+# xtm-one checkout (backend and frontend). No page is signed in for you: use the form, lab@filigran.io /
+# lab-only-password. Then "lab:stream 230 500 6" in the panel streams a long answer from the stub model. XTM One
+# itself is on 3100, same account. lab runs on python-dev beside toolchain-node: an agentic lab only. Heavy.
+[service.lab-opencti-xtmone]
+description = "The OpenCTI PR-head lab connected to a real XTM One (this checkout's, on 3100): Ask Ariane answers from it; sign in through the form as lab@filigran.io / lab-only-password"
+argv = ["python", ".xtm-one/lab/opencti_pr_head.py"]
+port = 3500
+image = "toolchain-node"
+ready_path = "/lab/ready"
+ready_log = "lab up: "
+session_log = "seeded opencti page"
+needs = [".xtm-one/lab", ".xtm-one/stores.py"]
+timeout = 900
+lifetime = 7200
+depends_on = ["lab", "lab-opencti-search", "lab-opencti-broker", "lab-opencti-redis", "lab-opencti-s3"]
+env = { LAB_XTM_ONE = "live" }
+
 # OpenAEV's Ask Ariane panel rendered in OpenAEV's own front (xtm-one #11275): no OpenAEV backend runs. Before
 # the start: materialize_repository(OpenAEV-Platform/openaev, ref=<branch or main>, sub_paths=["openaev-front"],
 # path="<this checkout>/openaev"). The script answers /api/xtmone/chat/* from the OpenCTI lab's fixtures (context
@@ -408,6 +430,23 @@ timeout = 900
 lifetime = 7200
 depends_on = ["lab-opencti"]
 env = { LAB_OPENCRQ_OPENCTI = "live" }
+
+# The same OpenCRQ lab connected to a real XTM One (#7362): [service.lab] runs beside it in the same pod and owns the
+# stores, LAB_XTM_ONE = "live" works as on [service.lab-opencti-xtmone] above. Same nested opencrq/ checkout as
+# [service.lab-opencrq], on a full xtm-one checkout. Open /lab/sign-in first.
+[service.lab-opencrq-xtmone]
+description = "The OpenCRQ PR-head lab connected to a real XTM One (this checkout's, on 3100): Ask Ariane answers from it; signed in as lab@filigran.io"
+argv = ["python", ".xtm-one/lab/opencrq_pr_head.py"]
+port = 3600
+image = "python-dev"
+ready_path = "/lab/ready"
+ready_log = "lab up: "
+session_log = "seeded signed-in session"
+needs = [".xtm-one/lab", ".xtm-one/stores.py"]
+timeout = 900
+lifetime = 7200
+depends_on = ["lab"]
+env = { LAB_XTM_ONE = "live" }
 
 # The Filigran licensing application built from the PR head (xtm-one #12370): next dev on the lab's PostgreSQL
 # (database licensing, the app's knex migrations), one seeded customer (/customer/0f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b)
@@ -532,6 +571,25 @@ timeout = 1500
 restart_target = 180
 lifetime = 7200
 depends_on = ["lab-opencti-search", "lab-opencti-broker"]
+
+# The same OpenAEV lab connected to a real XTM One (#7362): [service.lab] runs beside it in the same pod and owns the
+# stores, LAB_XTM_ONE = "live" works as on [service.lab-opencti-xtmone] above. Same nested openaev/ checkout as
+# [service.lab-openaev], on a full xtm-one checkout. Open /lab/sign-in first. lab runs on python-dev beside
+# toolchain-jvm: an agentic lab only. Heavy.
+[service.lab-openaev-xtmone]
+description = "The OpenAEV PR-head lab connected to a real XTM One (this checkout's, on 3100): Ask Ariane answers from it; signed in as lab@filigran.io"
+argv = ["python", ".xtm-one/lab/openaev_pr_head.py"]
+port = 3700
+image = "toolchain-jvm"
+ready_path = "/lab/ready"
+ready_log = "lab up: "
+session_log = "seeded signed-in session"
+needs = [".xtm-one/lab", ".xtm-one/stores.py"]
+timeout = 1500
+restart_target = 180
+lifetime = 7200
+depends_on = ["lab", "lab-opencti-search", "lab-opencti-broker"]
+env = { LAB_XTM_ONE = "live" }
 
 # The default XTM One labs seed the CTEM fleet opt-in states (LAB_CTEM_FLEET_OPTIN unset
 # reads "mixed"): one CTEM fleet on with a run estimate above 0, one partially on, one
