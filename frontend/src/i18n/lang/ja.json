@@ -16931,7 +16931,7 @@
   "Default language": "既定の言語",
   "Automatic reads each person's browser language. A language chosen here applies to every user, except those who set their own in their profile.": "「自動」は各ユーザーのブラウザーの言語を読み取ります。ここで選んだ言語は、プロフィールで独自の言語を設定したユーザーを除くすべてのユーザーに適用されます。",
   "Only company-managed presentation templates are listed.": "会社管理のプレゼンテーションテンプレートのみが表示されます。",
-  "Used when a deck is generated without a template: by automations, and in chats where the assistant cannot ask. In a chat, a user who can see several templates is asked which one to use. When set to the seeded brand template, decks wear the product brand.": "テンプレートなしで資料が生成されるときに使われます(自動化や、アシスタントが確認できないチャット)。チャットでは、複数のテンプレートを利用できるユーザーにどれを使うか確認します。付属のブランドテンプレートを選ぶと、資料には製品のブランドが適用されます。",
+  "Used when a deck is generated without a template: by automations, and in chats where the assistant cannot ask. In a chat, a user who can see several templates is asked which one to use, unless they saved their usual one in their profile. When set to the seeded brand template, decks wear the product brand.": "テンプレートなしで資料が生成されるときに使われます(自動化や、アシスタントが確認できないチャット)。チャットでは、複数のテンプレートを利用できるユーザーに、プロフィールでいつものテンプレートを保存していない限り、どれを使うか確認します。付属のブランドテンプレートを選ぶと、資料には製品のブランドが適用されます。",
   "The program that starts the server, for example npx, uvx or docker.": "サーバーを起動するプログラム（例: npx、uvx、docker）。",
   "Runs as a subprocess of the platform, so it must be installed where the platform runs. Without a command the server cannot start.": "プラットフォームのサブプロセスとして実行されるため、プラットフォームが動作する環境にインストールされている必要があります。コマンドがないとサーバーは起動できません。",
   "Passed to the command in this order, separated by spaces.": "この順序でスペース区切りでコマンドに渡されます。",
@@ -26027,5 +26027,15 @@
   "{source} sends no criticality. The one you set is kept at each sync.": "{source}は重要度を送信しません。設定した値は同期のたびに保持されます。",
   "{source} sends {level}, which does not apply": "{source}が送信する「{level}」は適用されません",
   "PIRs need OpenCTI Enterprise Edition": "PIR には OpenCTI Enterprise Edition が必要です",
-  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, other {{integrations} は Community Edition です。アップグレードすると、1 時間以内に PIR がここに表示されます。}}"
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, other {{integrations} は Community Edition です。アップグレードすると、1 時間以内に PIR がここに表示されます。}}",
+  "Ask me each time": "毎回確認する",
+  "Choose a template": "テンプレートを選択",
+  "New presentations you ask for in a chat use this template and theme without asking you. Name another one in your message to use it once.": "チャットで依頼した新しいプレゼンテーションには、確認なしでこのテンプレートとテーマが使われます。別のものを一度だけ使うには、メッセージでその名前を指定してください。",
+  "Saving usual template": "いつものテンプレートを保存中",
+  "The template's own theme": "テンプレートのテーマ",
+  "The templates could not be loaded. Reload the page to change your choice.": "テンプレートを読み込めませんでした。選択を変更するには、ページを再読み込みしてください。",
+  "Usual presentation template": "いつものプレゼンテーションテンプレート",
+  "Your saved template does not support your saved theme. Choose another theme: until then, you are asked in the chat.": "保存したテンプレートは、保存したテーマに対応していません。別のテーマを選んでください。それまでは、チャットで確認されます。",
+  "Your saved template no longer exists, or is no longer shared with you. Choose another one: until then, you are asked in the chat.": "保存したテンプレートは存在しないか、共有されなくなりました。別のテンプレートを選んでください。それまでは、チャットで確認されます。",
+  "Your usual presentation template was not changed": "いつものプレゼンテーションテンプレートは変更されませんでした"
 }
