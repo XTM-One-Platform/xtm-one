@@ -35,7 +35,7 @@ until an administrator switches an assignment on.
 
 from __future__ import annotations
 
-from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
+from app.agents.fleet_opt_in import REQUIRES_MODULES_KEY, SEEDED_FLEET_OPT_IN
 from app.services.builtin_tool_wiring import seed_selection
 
 ORCHESTRATOR = "ctem-third-party-risk-orchestrator"
@@ -191,6 +191,8 @@ THIRD_PARTY_RISK_ASSIGNMENTS: list[dict] = [
         "description": "Weekly pass over the open third-party cases and the tracked providers of criticality high or critical.",
         "trigger_type": "schedule",
         "trigger_config": {"cron": "0 7 * * 3"},
+        # The review reads the tracked providers' activity in OpenCTI (#7339).
+        REQUIRES_MODULES_KEY: ("opencti",),
         "prompt": (
             "Weekly third-party review. Read the open cases of this fleet (shared state ctem:f5:state), "
             "the approval items still waiting, and the OpenCTI activity of the last 7 days on the "

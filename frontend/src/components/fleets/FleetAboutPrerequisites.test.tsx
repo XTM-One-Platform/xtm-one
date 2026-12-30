@@ -97,6 +97,25 @@ describe("FleetAboutPrerequisites", () => {
     expect(screen.queryByTestId("about-prerequisite-confirm")).toBeNull();
   });
 
+  it("a module nobody connected is an invitation, never a failure nor a count (#7339)", () => {
+    const optional = line({
+      check: "template:opencti",
+      label: "OpenCTI",
+      provider: "opencti",
+      state: "optional",
+      reason_code: "module_optional",
+      fix_route: "/integrations",
+    });
+    renderList([line({}), optional]);
+    const row = screen.getByTestId("about-prerequisite");
+    expect(row).toHaveTextContent("Used by Developer");
+    expect(row).toHaveTextContent("Optional: connect it to add what it covers");
+    expect(within(row).getByTestId("about-prerequisite-connect")).toHaveAttribute("href", "/integrations");
+    expect(screen.queryByTestId("about-prerequisite-fix")).toBeNull();
+    expect(screen.queryByTestId("prerequisites-fix-with-ai")).toBeNull();
+    expect(prerequisiteSummary([line({}), optional])).toMatchObject({ met: 1, total: 1, failing: [], fixable: [] });
+  });
+
   it("a broken line comes first, says why from its reason code and links to its fix", () => {
     renderList([
       line({}),

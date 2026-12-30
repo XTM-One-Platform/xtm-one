@@ -1,5 +1,7 @@
 """merge_github_pr names the real cause of a refusal, read from GitHub.
 
+A base with a merge queue gets the PR queued before any merge call, so an
+account that can bypass the rules never skips it unless asked to (#7386).
 A 405 on the merge endpoint is read back over GraphQL (draft, head, merge
 state, review decision, merge queue of the base): a base protected by a merge
 queue gets the PR enqueued (answered queued, with its position), a PR already
@@ -24,7 +26,7 @@ _NOT_MERGEABLE = (405, {"message": "Pull Request is not mergeable"})
 _RULES = (405, {"message": "Repository rule violations found\n\nChanges must be made through the merge queue"})
 
 
-def _fn():
+def _fn() -> Any:
     ex = MagicMock()
     ex.register = MagicMock()
     build_tools("fake-token", ex)
@@ -79,11 +81,15 @@ class _GitHub:
         facts: dict[str, Any] | None = None,
         enqueue: dict[str, Any] | None = None,
         heads: list[str] | None = None,
+        rules: list[dict[str, Any]] | None = None,
+        checks: list[dict[str, Any] | None] | None = None,
     ) -> None:
         self.merge_answer = merge_answer
         self.facts = facts
         self.enqueue = enqueue
         self.heads = list(heads or [])
+        self.rules = rules
+        self.checks = checks
         self.puts: list[dict] = []
         self.graphql: list[dict] = []
         self.reads = 0
@@ -92,13 +98,21 @@ class _GitHub:
         if method == "put" and url.endswith("/merge"):
             self.puts.append(dict(kwargs.get("json") or {}))
             status, body = self.merge_answer
+            if status < 400:
+                return _resp(body, status), None
             return _resp(body, status), f"Error: GitHub API error ({status}): {body.get('message', '')}"
         if method == "post" and url.endswith("/graphql"):
             body = kwargs.get("json") or {}
             self.graphql.append(body)
             if "enqueuePullRequest" in body.get("query", ""):
                 return _resp(self.enqueue or {"errors": [{"message": "not allowed"}]}), None
+            if "nodes(ids: $ids)" in body.get("query", ""):
+                return _resp({"data": {"nodes": self.checks}} if self.checks is not None else {}), None
             return _resp(self.facts or {}), None
+        if method == "get" and "/rules/branches/" in url:
+            if self.rules is None:
+                return None, "Error: GitHub API error (502): Bad Gateway"
+            return _resp(self.rules), None
         if method == "get" and url.endswith("/pulls/12"):
             self.reads += 1
             index = self.reads - 2
@@ -118,9 +132,11 @@ class _GitHub:
         return _resp({}), None
 
 
-async def _run(github: _GitHub) -> str:
+async def _run(github: _GitHub, **kwargs: Any) -> str:
     with patch("app.integrations.providers.github._common.safe_request", side_effect=github.handle):
-        return await _fn()(repo="acme/app", number=12, merge_method="squash", commit_title="fix(x): y (#1)")
+        return str(
+            await _fn()(repo="acme/app", number=12, merge_method="squash", commit_title="fix(x): y (#1)", **kwargs)
+        )
 
 
 @pytest.mark.asyncio
@@ -138,7 +154,7 @@ async def test_a_base_protected_by_a_merge_queue_gets_the_pr_enqueued_pinned_to_
     assert mutation["variables"] == {"id": "PR_node", "head": _HEAD}
     facts_read = next(g for g in github.graphql if "mergeQueue(branch" in g["query"])
     assert facts_read["variables"]["base"] == "main"
-    assert len(github.puts) == 1
+    assert github.puts == []
 
 
 def _with_timeline(facts: dict[str, Any], nodes: list[dict[str, Any]]) -> dict[str, Any]:
@@ -238,7 +254,7 @@ async def test_a_base_modified_refusal_on_a_queue_protected_base_enqueues_at_onc
     assert result.startswith("PR #12 in acme/app queued")
     assert "position 4" in result
     assert "update_branch" not in result
-    assert len(github.puts) == 1
+    assert github.puts == []
     sleep.assert_not_called()
     mutation = github.graphql[-1]
     assert mutation["variables"] == {"id": "PR_node", "head": _HEAD}
@@ -424,7 +440,8 @@ async def test_a_405_whose_head_moved_names_both_shas_and_the_claim():
 
 @pytest.mark.asyncio
 async def test_a_409_head_modified_names_both_shas_and_the_claim():
-    github = _GitHub((409, {"message": "Head branch was modified. Review and try the merge again."}), heads=[_NEW_HEAD])
+    moved = (409, {"message": "Head branch was modified. Review and try the merge again."})
+    github = _GitHub(moved, facts=_facts(), heads=[_NEW_HEAD])
 
     result = await _run(github)
 
@@ -436,9 +453,204 @@ async def test_a_409_head_modified_names_both_shas_and_the_claim():
 
 @pytest.mark.asyncio
 async def test_an_unreadable_cause_keeps_the_generic_answer():
-    github = _GitHub(_NOT_MERGEABLE, facts=None)
+    github = _GitHub(_NOT_MERGEABLE, facts=None, rules=[])
 
     result = await _run(github)
 
     assert result.startswith("Error: Cannot merge PR #12")
     assert "update_branch" in result
+
+
+# The queue goes first, whatever the account may bypass (#7386).
+
+_MERGED = (200, {"sha": "b" * 40, "merged": True, "message": "Pull Request successfully merged"})
+_QUEUED = {"data": {"enqueuePullRequest": {"mergeQueueEntry": {"position": 1, "state": "QUEUED"}}}}
+
+
+@pytest.mark.asyncio
+async def test_an_account_that_can_bypass_the_rules_still_goes_through_the_queue() -> None:
+    """GitHub would accept the merge call: it is never sent."""
+    facts = _facts(queue=True, state="BLOCKED", review="REVIEW_REQUIRED", bypass=True)
+    github = _GitHub(_MERGED, facts=facts, enqueue=_QUEUED)
+
+    result = await _run(github)
+
+    assert result.startswith("PR #12 in acme/app queued")
+    assert github.puts == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [True, "true"])
+async def test_a_direct_merge_asked_for_merges_and_names_what_it_skipped(value: Any) -> None:
+    facts = _facts(queue=True, state="BLOCKED", review="REVIEW_REQUIRED", bypass=True)
+    github = _GitHub(_MERGED, facts=facts, enqueue=_QUEUED)
+
+    result = await _run(github, direct_merge=value)
+
+    assert len(github.puts) == 1
+    assert result.startswith("PR #12 merged (squash)")
+    assert "This merge skipped the merge queue of main and the required review" in result
+    assert "review required" in result
+    assert not any("enqueuePullRequest" in g["query"] for g in github.graphql)
+
+
+@pytest.mark.asyncio
+async def test_a_false_sent_as_text_is_not_a_direct_merge() -> None:
+    github = _GitHub(_MERGED, facts=_facts(queue=True), enqueue=_QUEUED)
+
+    result = await _run(github, direct_merge="false")
+
+    assert result.startswith("PR #12 in acme/app queued")
+    assert github.puts == []
+
+
+@pytest.mark.asyncio
+async def test_a_direct_merge_whose_state_could_not_be_read_says_so() -> None:
+    github = _GitHub(_MERGED, facts=None)
+
+    result = await _run(github, direct_merge=True)
+
+    assert result.startswith("PR #12 merged (squash)")
+    assert "Whether this merge skipped a merge queue or a required review could not be read." in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("review", "named"), [("REVIEW_REQUIRED", True), ("APPROVED", False), (None, False)])
+async def test_without_a_queue_the_merge_goes_on_and_names_a_skipped_review(review: str | None, named: bool) -> None:
+    github = _GitHub(_MERGED, facts=_facts(review=review))
+
+    result = await _run(github)
+
+    assert len(github.puts) == 1
+    assert result.startswith("PR #12 merged (squash)")
+    assert ("This merge skipped the required review" in result) is named
+    assert "merge queue" not in result
+
+
+@pytest.mark.asyncio
+async def test_an_unread_queue_the_rules_name_sends_no_merge() -> None:
+    github = _GitHub(_MERGED, facts=None, rules=[{"type": "deletion"}, {"type": "merge_queue"}])
+
+    result = await _run(github)
+
+    assert github.puts == []
+    assert result.startswith("Error: PR #12 in acme/app is NOT merged")
+    assert "main is protected by a merge queue" in result
+
+
+@pytest.mark.asyncio
+async def test_a_queue_neither_read_can_tell_merges_nothing_and_says_so() -> None:
+    github = _GitHub(_MERGED, facts=None, rules=None)
+
+    result = await _run(github)
+
+    assert github.puts == []
+    assert result.startswith("Error: PR #12 in acme/app is NOT merged")
+    assert "could not be read" in result
+
+
+@pytest.mark.asyncio
+async def test_rules_without_a_queue_let_the_merge_go_and_say_the_review_was_not_read() -> None:
+    github = _GitHub(_MERGED, facts=None, rules=[{"type": "deletion"}])
+
+    result = await _run(github)
+
+    assert len(github.puts) == 1
+    assert "Whether this merge skipped a required review could not be read." in result
+
+
+@pytest.mark.asyncio
+async def test_a_conflicting_pr_is_not_sent_to_the_queue() -> None:
+    github = _GitHub(_MERGED, facts=_facts(queue=True, state="DIRTY"), enqueue=_QUEUED)
+
+    result = await _run(github)
+
+    assert result.startswith("Error: Cannot merge PR #12 in acme/app")
+    assert "conflicts with its base" in result
+    assert github.puts == []
+    assert not any("enqueuePullRequest" in g["query"] for g in github.graphql)
+
+
+# A removal for a cancelled check is not a failure. Shapes read on live removals, 30 Dec 2026.
+
+
+def _commit(*runs: tuple[str, str], status: str = "", more: bool = False) -> dict[str, Any]:
+    suites: list[dict[str, Any]] = [{"checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": []}}]
+    for name, conclusion in runs:
+        node = {"name": name, "conclusion": conclusion}
+        suites.append({"checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [node]}})
+    return {
+        "status": {"contexts": [{"state": status}]} if status else None,
+        "checkSuites": {"pageInfo": {"hasNextPage": more}, "nodes": suites},
+    }
+
+
+_CANCELLED = _commit(("Flow checkers", "CANCELLED"), status="SUCCESS")
+_FAILED = _commit(("Flow checkers", "CANCELLED"), ("API tests", "FAILURE"))
+
+
+def _removed(count: int) -> dict[str, Any]:
+    nodes: list[dict[str, Any]] = [{"__typename": "PullRequestCommit"}]
+    nodes += [
+        dict(_EJECTED, createdAt=f"2026-12-30T09:0{n}:00Z", beforeCommit={"id": f"C_{n}"}) for n in range(1, count + 1)
+    ]
+    return _with_timeline(_facts(queue=True, bypass=True), nodes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("checks", "removal"),
+    [([_CANCELLED], 1), ([_CANCELLED, _CANCELLED], 2), ([_CANCELLED, _CANCELLED, _FAILED], 2)],
+)
+async def test_a_head_removed_for_a_cancelled_check_is_queued_again(
+    checks: list[dict[str, Any] | None], removal: int
+) -> None:
+    github = _GitHub(_MERGED, facts=_removed(len(checks)), enqueue=_QUEUED, checks=checks)
+
+    result = await _run(github)
+
+    assert result.startswith("PR #12 in acme/app queued")
+    assert "'Flow checkers'" in result
+    assert f"removal {removal} of at most 3" in result
+    assert github.puts == []
+    read = next(g for g in github.graphql if "nodes(ids: $ids)" in g["query"])
+    # Newest first.
+    assert read["variables"]["ids"] == [f"C_{n}" for n in range(len(checks), 0, -1)]
+
+
+@pytest.mark.asyncio
+async def test_three_cancelled_removals_in_a_row_stop_the_loop_and_name_the_check() -> None:
+    github = _GitHub(_MERGED, facts=_removed(4), enqueue=_QUEUED, checks=[_CANCELLED] * 3)
+
+    result = await _run(github)
+
+    assert result.startswith("Error: PR #12 in acme/app is NOT merged and was NOT added to the merge queue")
+    assert "3 times in a row" in result
+    assert "'Flow checkers'" in result
+    assert github.puts == []
+    assert not any("enqueuePullRequest" in g["query"] for g in github.graphql)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "checks",
+    [
+        [_FAILED],
+        [_commit(("Flow checkers", "CANCELLED"), ("E2E", "TIMED_OUT"))],
+        [_commit(("Flow checkers", "CANCELLED"), status="FAILURE")],
+        [_commit()],
+        [_commit(("Flow checkers", "CANCELLED"), more=True)],
+        [None],
+        None,
+    ],
+    ids=["failed", "timed out", "failed status", "nothing cancelled", "list cut", "commit gone", "read failed"],
+)
+async def test_a_removal_a_cancelled_check_does_not_explain_is_still_refused(checks: Any) -> None:
+    github = _GitHub(_MERGED, facts=_removed(1), enqueue=_QUEUED, checks=checks)
+
+    result = await _run(github)
+
+    assert result.startswith("Error: PR #12 in acme/app is NOT merged and was NOT added to the merge queue")
+    assert "for failing checks at 2026-12-30T09:01:00Z" in result
+    assert github.puts == []
+    assert not any("enqueuePullRequest" in g["query"] for g in github.graphql)

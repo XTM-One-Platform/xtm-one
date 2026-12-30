@@ -5,7 +5,7 @@ that carries them gets the policy that reads those markers, with or without
 ``web_fetch``. ``run_agent_chat`` and ``run_general_chat`` run against
 PostgreSQL with the model side and the integration tool builder stubbed; the
 system prompt is read where the turn measures it (agent chat), where it stops
-(agent chat, after the late missing-integration warning) or where the agent
+(agent chat, after the late note on what is not connected) or where the agent
 loop receives it (General Assistant).
 """
 
@@ -69,7 +69,7 @@ def _final_prompt(excinfo) -> str:
 
 @pytest.mark.asyncio
 async def test_a_template_binding_left_unconnected_keeps_the_policy_next_to_the_anchor(monkeypatch):
-    """A template binding brings the policy; the late "NOT connected" warning
+    """A template binding brings the policy; the late note naming the absent module
     goes before the policy, which stays immediately before the anchor."""
     from app.services.agent_chat import run_agent_chat
 
@@ -112,8 +112,8 @@ async def test_a_template_binding_left_unconnected_keeps_the_policy_next_to_the_
     prompt = _final_prompt(excinfo)
     assert prompt.count(UNTRUSTED_CONTENT_POLICY) == 1
     assert prompt.endswith(UNTRUSTED_CONTENT_POLICY + "\n" + _ANCHOR)
-    assert "required integrations are NOT connected" in prompt
-    assert prompt.index("required integrations are NOT connected") < prompt.index(UNTRUSTED_CONTENT_POLICY)
+    assert "Not connected here: OpenCTI." in prompt
+    assert prompt.index("Not connected here: OpenCTI.") < prompt.index(UNTRUSTED_CONTENT_POLICY)
 
 
 class _LoopReachedError(Exception):

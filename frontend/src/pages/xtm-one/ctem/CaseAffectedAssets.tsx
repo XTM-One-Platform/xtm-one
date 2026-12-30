@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 import { SourceMark, VERSION_STATUS_LABEL, VERSION_STATUS_RANK, versionSourceName } from "./CaseRunningVersions";
 import { INVENTORY_PATH } from "./inventory";
 import { cvssCellText } from "./case-cvss-line";
+import { kevCsv, kevLabel, kevRank, kevValue } from "./case-kev";
 
 /** The asset overview of a row, only when the inventory holds the asset (CTEM-20-UI), whether or not it runs the product (#4039). */
 function affectedAssetHref(asset: CtemCaseAffectedAsset): string | undefined {
@@ -288,9 +289,9 @@ export function CaseAffectedAssets({
     {
       key: "kev",
       header: "KEV",
-      cell: (a) => (a.kev ? t_i18n("Yes") : t_i18n("No")),
-      sortValue: (a) => (a.kev ? 1 : 0),
-      csv: (a) => (a.kev ? "yes" : "no"),
+      cell: (a) => <span className="whitespace-nowrap">{t_i18n(kevLabel(a.kev))}</span>,
+      sortValue: (a) => kevRank(a.kev),
+      csv: (a) => kevCsv(a.kev),
       firstSort: "desc",
       hideable: true,
     },
@@ -380,10 +381,11 @@ export function CaseAffectedAssets({
     {
       key: "kev",
       label: "KEV",
-      values: (a) => [a.kev ? "yes" : "no"],
+      values: (a) => [kevValue(a.kev)],
       options: [
         { value: "yes", label: t_i18n("Yes") },
         { value: "no", label: t_i18n("No") },
+        ...((data?.assets ?? []).some((a) => a.kev == null) ? [{ value: "unknown", label: t_i18n("Not known") }] : []),
       ],
     },
     ...(withStatus

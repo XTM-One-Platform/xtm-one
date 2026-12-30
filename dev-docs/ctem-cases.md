@@ -609,7 +609,11 @@ column existed carry no path, so the copy reads unread until the next sync.
   CVEs is KEV). While one open signal member has an unread CVE, `kev_count`,
   `max_cvss` and `max_epss` are `null` with `members_facts_unread` and
   `facts_reason` (`cases_view.FACTS_UNREAD_REASON`), never "0 KEV" or
-  "no CVSS"; `aggregates_restricted` keeps its scope meaning.
+  "no CVSS"; `aggregates_restricted` keeps its scope meaning. The asset rows
+  follow it (#7338, `case_versions.fold_kev`): yes when an issue naming the
+  asset is known exploited, else `null` when one was not read ("Not known" on
+  screen, in the file and in the filter), "No" only when every one was read.
+  An OpenAEV finding reads no KEV: it takes the reading of its CVE, else `null`.
 - CVSS version and source (#4442): one effective CVSS everywhere, v4, then
   v3, then v2, a score of 0 read as none
   (`app/integrations/providers/opencti/cvss.py`: `effective_cvss`,
@@ -1104,6 +1108,13 @@ explained. A single-platform answer draws the card as before.
   credentials for it (`not_connected`) writes nothing on that shared line, so a
   scheduled-pass identity never shows an outage to a viewer whose own read
   answered.
+  A module that is not connected on the platform is no failure at all (#7338,
+  `module_account.module_connected`): the read names it in `SourceRead.absent`,
+  never in `missing`, and the recompute applies the modules present and answers
+  `not_connected`. The members of an absent module are neither read nor closed,
+  and a case holding an open one never relaxes its severity, so a module
+  disconnected by accident closes nothing. The list view is `complete` and names
+  it in `products_not_connected`; the case names it in `sources_disconnected`.
 - One recompute at a time per organization and vertical, across pods (#1953):
   every path takes the Redis lock `ctem:cases:recompute-lock:<org>:<vertical>`
   (10 min TTL, released by its holder only) in `recompute_as`; a recompute that
@@ -2967,6 +2978,8 @@ The refusal names what holds the close, the answer read and why it does not lift
 **The target type follows the retarget (#6668).** A launch on `asset_ids` writes the assets on each inject and empties its asset groups (`simulations.sample_targets_change`). An inject whose content selects its targets by type (`target_selector`: Nuclei, Nmap, Shodan and any contract with that field) on `asset-groups` is set to `assets` in the same write, else OpenAEV finds the emptied group mandatory and ends the inject in ERROR before it runs. Any other type is left as stored. An inject on its own list (`manual`, `simulations.own_target_list`) is never retargeted: a case launch in place runs it on that list and the answer names it, a sample copy leaves it out and names it, since a copy measures only the sampled assets. The scenario inject reads carry no readiness, so it is read from the answer of that write (`inject_ready`, `inject_healthchecks`; `testing.readiness_line`): an inject that is still not ready is named with its missing field, and when none is ready nothing is launched. The new targets and type stay on the case scenario, together, for its later launches. `tests/test_openaev_launch_target_selector_6668.py`.
 
 **A bounded case offers its validation sample (#6272).** A bounded case no longer ignores `validation_sample_groups`: `candidate_scopes` lists `case_assets`, then `sample` with each configured group that the inventory holds and whose platform one of the case's assets runs (any held group when the platforms are unknown; a `Generic` group matches every platform), then `custom`. `recommended_because` says why one is recommended: the sample when it covers every platform the case's assets run, else the case's own assets. `rule` states how the suggestion is made; an organization decision or the agent's judgment wins over it; `left_out` names each group not offered with its reason (not in the inventory, another platform, no member, every member's OpenAEV executor inactive), and `case_assets.inactive_assets` names each case asset whose OpenAEV record says `inactive` or `stale`; it is not counted in the suggested run. The platform and the executor state are read from the inventory records (`os_family`, OpenAEV `status`, `validation_scopes.asset_facts`, `active_member_counts`). The validation card is completed from the same read (`services/ctem/validation/validation_scope_card.py`, after the scenario completion in `work_item._complete_case_ask`): it adds "Run on the sample (<group>, N devices)" when no agent option runs on a sample and "Run on another scope" (`needs_text`: the person types the scope, the gate is filed again, the case stays open), leads the context with `Validation scope:`, `Sample group not offered:` and `Executor inactive:` lines, and keeps the agent's recommendation. The sample is recommended when the agent recommended nothing, or when the validation gate waits for no person at the fleet's autonomy level and the agent recommended a run on other hosts. Answering one of those options stamps `scope`, `scope_label` and `asset_count` (or `rescope: true`) on `payload.answer`, the keywords `record_ctem_case_validation` takes. A close answered on a validation gate whose words ask for another scope (sample, scope, run on, other assets) is recorded `not_applied: rescope_requested` and never applied, so the case stays open and its threat package is kept; the same close answered again is the person's confirmation and is applied. A case already closed `not_relevant` through this path before the fix needs a manual reopen.
+
+**Without OpenAEV the card offers no run (#7339).** `scope_card_ask.complete_gate_ask` leaves the ask as given when the module is not connected (`missing_scenario.validation_module_absent`): no sample, no re-scope, no "Validation scope" line beside "Validate manually" and "Close on evidence". A connection that cannot be read is not an absence.
 
 **Validation scopes read without a gate (#3052).** `get_ctem_case` (both handlers, through `case_read_extra`) and `GET /ctem-cases/{id}` answer `validation_scopes` (`services/ctem/validation/validation_scopes.py`): `{bounded, case_asset_count, scopes}`. A bounded case lists `case_assets` with its count, the matching `sample` and `custom` (#6272 above); a broad case lists `default` (no count: the scenario's target groups are counted from OpenAEV when the gate is filed), `sample` (each `validation_sample_groups` entry with its inventory member count, `in_inventory` false and no count for a group the inventory does not hold; `agent_pick` 3 when none is set) and `custom`. Exactly one is `recommended` (#5355): `sample` when a configured sample group is held by the inventory, the same scope the validation card and the agent recommend, else `default`. Read-only; `null` when the profile or the inventory cannot be read, never a failed case read.
 
