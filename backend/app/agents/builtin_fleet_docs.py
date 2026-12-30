@@ -71,6 +71,8 @@ CTEM_LOOP_DOC: dict[str, str] = {
     "triggers": (
         "- **Case opened or reopened**: a CTEM case opens, reopens on a failed re-test or breaches "
         "its SLA; one loop per case, on every trigger path (a use-case fleet takes the cases of its paths only while its own case automation is on). Cases opened before the fleet was enabled are taken on enable and on the hourly case sweep.\n"
+        "- **Case check requested**: a person asks for a check of an open case this fleet owns; the run reads "
+        "the source again and records what it says. It launches nothing.\n"
         "- **Gate answered**: a person answers a gate a case waits on; the loop goes on from that step, "
         "or stops on a rejection.\n"
         "- **Work item released**: a loop item waiting on another item (a hold, another member's decision, "
@@ -191,6 +193,8 @@ CTEM_VULN_PRIORITIZATION_DOC: dict[str, str] = {
         "- **Case opened or reopened**: while this automation is on, a CTEM case on the new vulnerability "
         "path is opened, reopened by a failed re-test, past its SLA, or an OpenAEV result it waits on arrived; "
         "the case is the record of the loop. Off, the CTEM loop runs those cases.\n"
+        "- **Case check requested**: a person asks for a check of an open case this fleet owns; the run reads "
+        "the source again and records what it says. It launches nothing.\n"
         "- **OpenAEV results into cases**: listens to OpenAEV with no run of its own; a finished "
         "simulation or a changed finding moves the case it concerns, a degraded scenario score records "
         "a regression signal, an attack path reaching a critical asset records a proven-exploitable signal.\n"
