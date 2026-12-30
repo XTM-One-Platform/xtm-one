@@ -25993,5 +25993,16 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Join # case} other {Join # cases}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Joins # open case} other {Joins # open cases}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Open # case} other {Open # cases}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Opens # case} other {Opens # cases}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Opens # case} other {Opens # cases}}",
+  "Once AI is available on this platform, {agent} goes on with your answer.": "Once AI is available on this platform, {agent} goes on with your answer.",
+  "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.": "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.",
+  "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.": "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.",
+  "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.": "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.",
+  "Could not dismiss the decision": "Could not dismiss the decision",
+  "Decision dismissed": "Decision dismissed",
+  "Dismissing cancels the flow run.": "Dismissing cancels the flow run.",
+  "Dismissing cancels the work item.": "Dismissing cancels the work item.",
+  "Dismissing ends the run with no action taken.": "Dismissing ends the run with no action taken.",
+  "Try again, or reload the page if it changed.": "Try again, or reload the page if it changed.",
+  "Dismiss decision": "Dismiss decision"
 }
