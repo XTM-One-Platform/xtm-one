@@ -26011,5 +26011,8 @@
   "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}": "{count, plural, one {Se aplica a # fila. Una fila sincronizada conserva la exposición que envía su fuente.} other {Se aplica a # filas. Una fila sincronizada conserva la exposición que envía su fuente.}}",
   "{level}, set by a person, does not apply": "{level}, definida por una persona, no se aplica",
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} no envía ninguna criticidad. La que usted defina se conserva en cada sincronización.",
-  "{source} sends {level}, which does not apply": "{source} envía {level}, que no se aplica"
+  "{source} sends {level}, which does not apply": "{source} envía {level}, que no se aplica",
+  "Reading the devices of this case": "Leyendo los dispositivos de este caso",
+  "The devices of this case could not be read, trying again": "No se pudieron leer los dispositivos de este caso, se vuelve a intentar",
+  "The last update failed, trying again": "La última actualización falló, se vuelve a intentar"
 }
