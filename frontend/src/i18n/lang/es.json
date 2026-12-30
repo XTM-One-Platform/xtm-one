@@ -25960,5 +25960,16 @@
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "Abra CTEM > Señales > Configuración > Fuentes. Dé al usuario «Ejecutar como» de la fuente OpenCTI una cuenta de OpenCTI que pueda leer su conocimiento, o elija otro usuario. Las señales en espera se deciden después sin otra acción.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Desde {time}: {count, plural, one {{shown} señal espera} other {{shown} señales esperan}} en Nuevo. Dé al usuario «Ejecutar como» de la fuente OpenCTI una cuenta de OpenCTI que pueda leer su conocimiento, o elija otro usuario.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "Desde {time}: {count, plural, one {{shown} señal espera} other {{shown} señales esperan}} en Nuevo. Pida a un administrador que dé a XTM One una cuenta que pueda leer OpenCTI.",
-  "No OpenCTI account": "Sin cuenta de OpenCTI"
+  "No OpenCTI account": "Sin cuenta de OpenCTI",
+  "AI is not available on this platform now. {agent} goes on with your answer once it is.": "La IA no está disponible ahora en esta plataforma. {agent} continuará con su respuesta cuando lo esté.",
+  "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.": "Responder inicia un agente, y la IA está desactivada para su grupo. Consulte a un administrador si la necesita.",
+  "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.": "Responder inicia un agente, y la IA está desactivada en esta plataforma. Podrá responder cuando un administrador active la IA.",
+  "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.": "Responder inicia un agente, y los agentes requieren Enterprise Edition. Podrá responder cuando Enterprise Edition esté activa.",
+  "Could not dismiss the decision": "No se pudo descartar la decisión",
+  "Decision dismissed": "Decisión descartada",
+  "Dismissing cancels the flow run.": "Descartar cancela la ejecución del flujo.",
+  "Dismissing cancels the work item.": "Descartar cancela el elemento de trabajo.",
+  "Dismissing ends the run with no action taken.": "Descartar termina la ejecución sin realizar ninguna acción.",
+  "Try again, or reload the page if it changed.": "Inténtelo de nuevo o recargue la página si ha cambiado.",
+  "Dismiss decision": "Descartar la decisión"
 }
