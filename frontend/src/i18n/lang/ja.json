@@ -22495,6 +22495,7 @@
   "Turn the source on again on an existing integration.": "既存の統合でソースを再度オンにしてください。",
   "The next check removes them again; remove them by hand in the source platform if it keeps failing.": "次回のチェックで再度削除されます。失敗が続く場合は、ソースプラットフォームで手動で削除してください。",
   "Wait for the next check, or turn the source off and on again.": "次回のチェックを待つか、ソースをオフにしてから再度オンにしてください。",
+  "Ask an administrator to check the integration's connection and permissions.": "統合の接続と権限の確認を管理者に依頼してください。",
   "Check the integration's connection and permissions. The next successful read clears this error.": "統合の接続と権限を確認してください。次回の読み取りが成功すると、このエラーは解消されます。",
   "Check the integration's connection and the run-as user's rights in the source platform.": "ソースプラットフォームで統合の接続と実行ユーザーの権限を確認してください。",
   "Choose who XTM One acts as in {module}.": "{module} で XTM One が代理で操作するユーザーを選択してください。",
