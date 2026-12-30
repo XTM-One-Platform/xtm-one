@@ -257,6 +257,28 @@ describe("decisionSentence", () => {
     expect(seen[seen.length - 1]).toEqual({ score: "CVSS", value: 5.3, minimum: 7 });
   });
 
+  // #7338: no CVSS in any connected module: the source's severity was weighed, and the sentence says so.
+  it("says a signal was weighed on its severity when no CVSS was read", () => {
+    const below = { outcome: "watchlist", reason_code: "score_below_policy", reason_params: { score: "CVSS", value: "medium", minimum: 7 } };
+    const seen: Record<string, string | number>[] = [];
+    const capture = (id: string, values?: Record<string, string | number>) => {
+      if (values) seen.push(values);
+      return id;
+    };
+    expect(decisionSentence(below, capture)).toBe("Severity {value}, with no CVSS read: below the policy minimum of {minimum}");
+    expect(seen[seen.length - 1]).toMatchObject({ value: "Medium (severity)", minimum: 7 });
+  });
+
+  // #7338: OpenCRQ not connected at all is no failed read.
+  it("names OpenCRQ as not connected, apart from a read that failed", () => {
+    const t = (id: string) => id;
+    const absent = { outcome: "watchlist", reason_code: "risk_scenario_unreadable", reason_params: { note: "OpenCRQ is not connected", not_connected: 1 } };
+    expect(decisionSentence(absent, t)).toBe("A risk scenario is required and OpenCRQ is not connected");
+    expect(nextStepSentence(absent, t)).toBe("Becomes a case once OpenCRQ is connected and a risk scenario holds it");
+    const failed = { ...absent, reason_params: { note: "OpenCRQ not read: 503" } };
+    expect(decisionSentence(failed, t)).not.toBe(decisionSentence(absent, t));
+  });
+
   // #851 UX round 4 B7: the exclusion kind is a word, never the raw identifier.
   it("translates the kind of a policy exclusion", () => {
     const excluded = { outcome: "discarded", reason_code: "excluded_by_policy", reason_params: { kind: "asset_group", value: "DMZ" } };

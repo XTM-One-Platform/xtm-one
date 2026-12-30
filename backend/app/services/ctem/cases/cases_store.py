@@ -265,6 +265,7 @@ async def apply_recompute(
     vertical: str,
     issues: Iterable[SourceIssue],
     closed: Iterable[str] = (),
+    absent: Iterable[str] = (),
     actor: str = SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
@@ -277,7 +278,8 @@ async def apply_recompute(
     case the pass already wrote, or has not reached, no longer waits minutes and answers Busy).
 
     *issues* are the open issues that user sees, *closed* the member ids their
-    read confirmed closed. Answers the counts written: created, updated,
+    read confirmed closed. *absent* (#7338) are the products not connected on the platform: an open
+    member of theirs is unseen, so its case never relaxes. Answers the counts written: created, updated,
     resolved, reopened, signals, no_known_fix (counts of this user's own view only).
 
     The recompute never builds a case (#1529): an issue whose fix no case
@@ -294,6 +296,7 @@ async def apply_recompute(
     """
     now = now or datetime.now(UTC)
     issues = list(issues)
+    unseen_sources = frozenset(absent)
     # A member the declared version puts outside every affected range is closed with that reason (CTEM-11).
     not_affected = {i.member_id: i.not_affected for i in issues if i.not_affected}
     closed = list(dict.fromkeys([*closed, *not_affected]))
@@ -522,7 +525,7 @@ async def apply_recompute(
         if case.id in flaws:
             # #6726: a flaw the acceptance does not cover never raises the priority of its case.
             still_open = [issue for issue in still_open if flaws[case.id].covers(issue)]
-        if settled:
+        if settled and not any(row.open and row.source in unseen_sources for row in rows.values()):
             # #2047: the CVEs that left the case no longer drive it; its priority is the one of those left.
             _reprioritize(db, case, _rerank, still_open, now)
         else:
