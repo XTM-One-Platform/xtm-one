@@ -37,6 +37,7 @@ import { signalLoop, type LoopStageView } from "./loop-stages";
 import { PORT_SCAN_INTERNAL_KEYS, PORT_SCAN_ROW_KEYS, portScanFacts } from "./port-scan-facts";
 import { isPlaceholderSoftware } from "./signal-row-subject";
 import { caseDetailPath } from "../cases-kanban";
+import { OpenSignalCaseButton } from "../OpenCaseDialog";
 
 const LENS_LABEL: Record<string, string> = { inside: "Inside", outside: "Outside", world: "World" };
 
@@ -860,6 +861,8 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
                 </RouterLink>
               </Button>
             )}
+            {/* #7337: whatever the loop decided, a person may open the case. */}
+            {stage.key === "case" && !signal.case_id && <OpenSignalCaseButton signalId={signal.id} />}
           </li>
         );
       })}

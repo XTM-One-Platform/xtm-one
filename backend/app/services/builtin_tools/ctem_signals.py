@@ -223,7 +223,7 @@ def signal_sources_report(
     """Every trigger path with its status and its sources' state, each error with its reason, last
     attempt and fix (#2637): the same status and text the Signal sources page reads. Pure.
 
-    With *activity* (``signals.activity_by_path``), each path also carries ``count_30d``,
+    With *activity* (``signals.path_activity``), each path also carries ``count_30d``,
     ``last_signal_at``, ``quiet_reason`` (from *quiet*) and ``silent_reason`` (with *evaluations*),
     and with *by_source* each source its own ``count_30d`` and ``last_signal_at``: the page's reads.
 
@@ -749,11 +749,10 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         since = datetime.now(UTC) - timedelta(days=30)
         job = await ctem_signal_purge.read_status() or {}
         replaying = job.get("state") == "running" and bool(job.get("resync"))
+        seen = await signals.path_activity(db, organization_id=primary.id, recorded_by=reader, since=since)
         return {
-            "activity": await signals.activity_by_path(db, organization_id=primary.id, recorded_by=reader, since=since),
-            "by_source": await signals.activity_by_source(
-                db, organization_id=primary.id, recorded_by=reader, since=since
-            ),
+            "activity": seen.by_path,
+            "by_source": seen.by_source,
             "quiet": await quiet_reasons(db, primary.id, resync_running=replaying),
             "evaluations": {"stale_asset": await last_outcome()},
         }

@@ -830,6 +830,14 @@ class _Store:
                     row["last_signal_at"] = r.last_seen_at.isoformat()
         return out
 
+    async def path_activity(self, _db: Any, **scope: Any) -> signals.PathActivity:
+        seen = {key: scope[key] for key in ("organization_id", "recorded_by")}
+        return signals.PathActivity(
+            await self.counts_by_path(_db, **seen),  # type: ignore[no-untyped-call]
+            await self.activity_by_path(_db, **scope),
+            await self.activity_by_source(_db, **scope),
+        )
+
 
 class _Db:
     commits = 0
@@ -858,9 +866,7 @@ def store(monkeypatch):
     monkeypatch.setattr(signal_record, "record_signal", fake.record)
     monkeypatch.setattr(signals, "list_signals", fake.list)
     monkeypatch.setattr(signals, "get_signal", fake.get)
-    monkeypatch.setattr(signals, "counts_by_path", fake.counts_by_path)
-    monkeypatch.setattr(signals, "activity_by_path", fake.activity_by_path)
-    monkeypatch.setattr(signals, "activity_by_source", fake.activity_by_source)
+    monkeypatch.setattr(signals, "path_activity", fake.path_activity)
     fake.bound = set()  # type: ignore[attr-defined]
 
     async def _bound(_db: Any, _user_id: Any) -> set[tuple[str, str]]:

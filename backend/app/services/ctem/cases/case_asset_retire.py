@@ -85,7 +85,14 @@ from app.services.ctem.cases import case_routing as ctem_case_routing
 from app.services.ctem.core import deadline as ctem_deadline
 from app.services.ctem.core import sweep_round, system_actor
 from app.services.ctem.risks import case_events, close_reasons
-from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade, stale_decisions
+from app.services.ctem.scoping import (
+    case_history,
+    open_cases,
+    pending_events,
+    person_choice,
+    same_upgrade,
+    stale_decisions,
+)
 from app.services.ctem.signals import case_link
 
 if TYPE_CHECKING:
@@ -1016,7 +1023,12 @@ async def _close_batch(
         case = await open_cases.locked_case(db, case_id)
         if case is None or case.state not in OPEN_STATES:
             continue
+        chosen = {str(s.id) for s in signals if s.case_id == case_id and person_choice.opened_by_person(s)}
         if len(retired_members) < len(members):
+            # #7337: a member a person opened the case on is not closed on its asset's state.
+            retired_members = [m for m in retired_members if m.external_id not in chosen]
+            if not retired_members:
+                continue
             # #4330: other members stay open (another repository of a multi-asset case): close the
             # retired ones one by one; the case and its decisions stay as they are.
             found = [retired_signal[m.external_id] for m in retired_members]
@@ -1032,7 +1044,8 @@ async def _close_batch(
         subject = ", ".join(dict.fromkeys(s for _, s in found))
         reason = _reason(found[0][0], subject) if len(found) == 1 else f"{evidence}: {subject}"[:300]
         held = await _gate_holds(db, case)
-        if held and not all(r.evidence == close_reasons.ARCHIVED for r, _ in found):
+        # #7337: a case a person opened is never closed on its asset's state, only proposed.
+        if chosen or (held and not all(r.evidence == close_reasons.ARCHIVED for r, _ in found)):
             # #3802: a gate that waits for a person is never bypassed on a removal inferred from the change
             # log: the close is proposed, the person decides. A lifecycle tag the code host or the source
             # wrote (archived, decommissioned, retired) is the source's own fact and resolves through the
