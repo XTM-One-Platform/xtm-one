@@ -363,7 +363,7 @@ export function CaseValidation({
                   {needsVersionRead && (
                     <span className="text-default-secondary" data-testid="ctem-case-validation-hint">
                       {v.provider === BY_PERSON
-                        ? t_i18n("The case stays open: a passing test does not show that the fix is installed.")
+                        ? t_i18n("A passing test does not show that the fix is installed.")
                         : t_i18n("To make it conclusive, run a check that reads the running version on the asset: an authenticated scan or an agent.")}
                     </span>
                   )}

@@ -25962,5 +25962,6 @@
   "What the case waits on": "What the case waits on",
   "What was checked": "What was checked",
   "Where you read it": "Where you read it",
-  "The case opens again.": "The case opens again."
+  "The case opens again.": "The case opens again.",
+  "A passing test does not show that the fix is installed.": "A passing test does not show that the fix is installed."
 }
