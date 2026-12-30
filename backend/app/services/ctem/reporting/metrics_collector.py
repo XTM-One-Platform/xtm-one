@@ -44,7 +44,14 @@ from app.services.ctem.assets import primary_assets as ctem_primary_assets
 from app.services.ctem.assets import product_identity
 from app.services.ctem.cases import stack_matcher
 from app.services.ctem.core import product_credentials
-from app.services.ctem.core.scoring import pct
+from app.services.ctem.core.scoring import (
+    GAP_NO_RECENT_RESULT,
+    GAP_NO_RESULT,
+    GAP_NO_SIMULATION,
+    GAP_UNREAD,
+    SIMULATION_GAP,
+    pct,
+)
 from app.services.ctem.core.verticals import (
     VERTICAL_CYBER,
     VERTICAL_FIMI,
@@ -1101,8 +1108,28 @@ async def _collect_opencti_fraud(
 
 
 def _aev_success_pct(buckets: dict[str, int]) -> float | None:
+    """The SUCCESS share of a distribution, ``None`` while it holds no verdict (empty, or all PENDING)."""
     total = sum(buckets.values())
-    return pct(buckets.get("SUCCESS", 0), total) if total else None
+    if total <= buckets.get("PENDING", 0):
+        return None
+    return pct(buckets.get("SUCCESS", 0), total)
+
+
+def _simulation_gap(finished: int | None, finished_ever: int | None, *, answered: bool) -> str | None:
+    """Why OpenAEV simulations give no prevention or detection result (``scoring.SIMULATION_GAP``), else ``None``.
+
+    *finished* counts the simulations of the validation window, *finished_ever* every one (read only when
+    the window is empty); ``None``: OpenAEV did not answer.
+    """
+    if answered:
+        return None
+    if finished is None:
+        return GAP_UNREAD
+    if finished > 0:
+        return GAP_NO_RESULT
+    if finished_ever is None:
+        return GAP_UNREAD
+    return GAP_NO_RECENT_RESULT if finished_ever > 0 else GAP_NO_SIMULATION
 
 
 def _aev_pending_pct(type_buckets: dict[str, dict[str, int]]) -> float | None:
@@ -1450,13 +1477,18 @@ async def _collect_openaev(
     # Validation success rates mirror the OpenAEV home DONUTS: the SUCCESS share
     # of the expectation-result distribution (Success / Success+Partial+Pending+
     # Failed) aggregated over the windowed finished simulations - the SAME
-    # aggregation AND time window the home uses, so the card matches it. OpenAEV
-    # is connected here (this collector only runs when registered), so an empty
-    # distribution is a real 0 ("no results in the window"), not a blind spot.
+    # aggregation AND time window the home uses, so the card matches it. A
+    # distribution without a verdict is None, never 0: nothing was tested, which
+    # ``simulation_gap`` explains (#7354). Tested and never blocked is a real 0.
     # (The all-time ATT&CK coverage matrix still drives the technique-coverage
     # facts below - exercised / validated techniques - which are cumulative.)
-    prevention_success_pct = _aev_success_pct(prevention) or 0.0
-    detection_success_pct = _aev_success_pct(detection) or 0.0
+    prevention_success_pct = _aev_success_pct(prevention)
+    detection_success_pct = _aev_success_pct(detection)
+    answered = prevention_success_pct is not None or detection_success_pct is not None
+    finished_ever = (
+        await aev_posture._aev_finished_total(base_url, headers, client) if sims_total == 0 and not answered else None
+    )
+    simulation_gap = _simulation_gap(sims_total, finished_ever, answered=answered)
     # Open validation gaps (failed expectations) feed Discovery/Remediation; use
     # the matrix totals (SUCCESS+FAILED minus SUCCESS) when the per-exercise
     # buckets are empty so the gap count tracks the same source.
@@ -1480,6 +1512,7 @@ async def _collect_openaev(
 
     stages["validation"] = {
         "finished_simulations": sims_total,
+        SIMULATION_GAP: simulation_gap,
         "expectation_buckets": type_buckets,
         "prevention_success_pct": prevention_success_pct,
         "detection_success_pct": detection_success_pct,
@@ -1489,13 +1522,15 @@ async def _collect_openaev(
         # "0% pending" / "0 drifted", which would read as a clean bill of health.
         "expectation_pending_pct": expectation_pending_pct,
         "drifted_simulations": drifted_simulations,
-        "vulnerability_success_pct": _aev_success_pct(type_buckets.get("VULNERABILITY", {})) or 0.0,
-        "human_response_success_pct": _aev_success_pct(type_buckets.get("HUMAN_RESPONSE", {})) or 0.0,
+        "vulnerability_success_pct": _aev_success_pct(type_buckets.get("VULNERABILITY", {})),
+        "human_response_success_pct": _aev_success_pct(type_buckets.get("HUMAN_RESPONSE", {})),
         "techniques_exercised": len(exercised),
         "techniques_total": attack_patterns_total,
         "techniques_validated": techniques_validated,
         "techniques_with_detection": techniques_with_detection,
-        "exercised_coverage_pct": pct(len(exercised), attack_patterns_total or 0) or 0.0,
+        "exercised_coverage_pct": (
+            None if simulation_gap and not exercised else pct(len(exercised), attack_patterns_total or 0) or 0.0
+        ),
         "security_platforms": security_platforms_total,
         "collectors_active": collectors_active,
         "failed_partial_expectations": failed_partial,
@@ -1514,6 +1549,7 @@ async def _collect_openaev(
         "open_findings": stages["prioritization"]["findings_total"],
         "failed_partial_expectations": failed_partial,
         "prevention_success_pct": prevention_success_pct,
+        SIMULATION_GAP: simulation_gap,
         # The Mobilization page's mixed views (#11998): what OpenAEV still finds open,
         # the same two counts as above, nested so the history snapshot reads nothing new.
         "fix_backlog": _named_counts(
@@ -1709,17 +1745,20 @@ async def build_posture_for_user(
         val = stage_facts.get("validation", {})
         threat = set(disc.get("threat_technique_tcodes") or [])
         # Compute whenever OpenAEV is connected (validation collected) and the
-        # threat techniques are known - even with NOTHING exercised yet. That is a
-        # real state (0 exercised, the whole threat set untested, 0% coverage), not
-        # a blind spot, so surface real zeros instead of None (which the UI renders
-        # as a greyed sample despite the data being real).
+        # threat techniques are known. With no simulation result and nothing
+        # exercised the coverage is not measured (#7354): the counts say the whole
+        # threat set is untested, and the percentage has no value.
         if threat and "openaev" in present:
             exercised = set(val.get("exercised_tcodes") or [])
             covered_t = threat & exercised
             disc["covered_techniques"] = len(covered_t)
             disc["untested_techniques"] = len(threat - exercised)
             disc["exercised_techniques"] = len(exercised)
-            disc["threat_informed_coverage_pct"] = pct(len(covered_t), len(threat))
+            gap = val.get(SIMULATION_GAP)
+            if gap and not exercised:
+                disc[SIMULATION_GAP] = gap
+            else:
+                disc["threat_informed_coverage_pct"] = pct(len(covered_t), len(threat))
         if tailored is not None and "opencti" in present:
             stage_facts.setdefault("prioritization", {}).update(tailored)
         exposed = await _exposed_join(

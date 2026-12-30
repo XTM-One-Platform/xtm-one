@@ -23,6 +23,11 @@ collector only ever emits facts for CONNECTED products (``build_posture_for_user
 adds facts solely for present providers), a stage whose primary product is missing
 has no facts and is therefore an uncovered *blind spot* - its missing product is
 surfaced for the UI Connect call-to-action.
+
+A stage that rests on OpenAEV simulations is ``not_measured`` while they gave no
+result (#7354): the reason is the ``SIMULATION_GAP`` fact. It has no score, is not
+``covered`` and never lowers the composite. A simulation that ran and blocked
+nothing is a measured 0.
 """
 
 from __future__ import annotations
@@ -61,6 +66,27 @@ STAGE_LABELS: dict[str, str] = STAGE_LABELS_BY_VERTICAL[DEFAULT_VERTICAL]
 
 def stage_label(stage: str, vertical: str = DEFAULT_VERTICAL) -> str:
     return STAGE_LABELS_BY_VERTICAL.get(vertical, STAGE_LABELS).get(stage, stage.title())
+
+
+#: The fact naming why OpenAEV simulations give a stage no result (absent: they give one).
+SIMULATION_GAP = "simulation_gap"
+#: No simulation ever finished.
+GAP_NO_SIMULATION = "no_simulation"
+#: Simulations finished in the validation window, none with a prevention or detection result yet.
+GAP_NO_RESULT = "no_result"
+#: The last simulation finished before the validation window.
+GAP_NO_RECENT_RESULT = "no_recent_result"
+#: OpenAEV did not answer: nothing is claimed about its simulations.
+GAP_UNREAD = "unread"
+#: The stages of each vertical whose score rests on simulations.
+SIMULATION_STAGES: dict[str, frozenset[str]] = {
+    DEFAULT_VERTICAL: frozenset({STAGE_DISCOVERY, STAGE_VALIDATION, STAGE_REMEDIATION}),
+    "fraud": frozenset({STAGE_VALIDATION}),
+}
+#: The version of the scoring rule a posture snapshot was built under. 2: a stage without a
+#: simulation result has no score, where it scored 0 (#7354). Bump it when a change of rule moves
+#: scores nobody's work moved, so the trend names the date (``reporting/scoring_rule.py``).
+SCORING_RULE = 2
 
 
 # Posture / sub-score bands. Ordered low -> high.
@@ -142,6 +168,10 @@ def _score_cyber_scoping(facts: dict[str, Any]) -> float | None:
 def _score_cyber_discovery(facts: dict[str, Any]) -> float | None:
     # Prefer threat-informed defense coverage (threats' techniques exercised by
     # OpenAEV); fall back to OpenCTI ATT&CK detection coverage when no BAS data.
+    # OpenAEV connected with nothing simulated is not measured, never the fallback:
+    # the stage would jump to another measure at the first simulation (#7354).
+    if facts.get(SIMULATION_GAP):
+        return None
     tic = facts.get("threat_informed_coverage_pct")
     if tic is not None:
         return clamp(float(tic))
@@ -150,6 +180,8 @@ def _score_cyber_discovery(facts: dict[str, Any]) -> float | None:
 
 
 def _score_cyber_validation(facts: dict[str, Any]) -> float | None:
+    if facts.get(SIMULATION_GAP):
+        return None
     parts: list[float] = []
     weights: list[float] = []
     for key, weight in (
@@ -176,7 +208,8 @@ def _score_cyber_remediation(facts: dict[str, Any]) -> float | None:
     #    total playbooks);
     #  - when OpenAEV is connected, prevention efficacy
     #    (``prevention_success_pct``: the share of simulated attacks actually
-    #    blocked) - a real remediation / mitigation signal.
+    #    blocked) - a real remediation / mitigation signal, absent until a
+    #    simulation gave a result (#7354).
     # Averaging the available signals: a strong automation + prevention program
     # credits Remediation while the case backlog is worked down, and nothing
     # inflates the score on an empty case queue.
@@ -259,6 +292,10 @@ def score_stage(
     # connected. ``scored`` (a numeric score) gates the composite so a null score
     # neither fakes nor tanks the headline posture.
     has_data = score is not None or any(v is not None for v in facts.values())
+    # Simulations are what this stage lacks to have a score: not measured, whatever other facts it shows.
+    not_measured = (
+        facts.get(SIMULATION_GAP) if score is None and stage in SIMULATION_STAGES.get(vertical, frozenset()) else None
+    )
     return {
         "key": stage,
         "label": stage_label(stage, vertical),
@@ -266,7 +303,8 @@ def score_stage(
         # Band the *rounded* score so the displayed number and its band label can
         # never disagree at a boundary (e.g. 89.6 -> shown "90" must read "strong").
         "band": band(rounded),
-        "covered": has_data,
+        "covered": has_data and not not_measured,
+        "not_measured": not_measured,
         "scored": score is not None,
         "confidence": _confidence(stage, score, present_products, vertical),
         "primary_products": primary,

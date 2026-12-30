@@ -38,10 +38,14 @@ Layers, in order (the PR body carries the same table):
 * ``policy``: that set narrowed by the saved prioritization policy, with the
   scope gate's rules: CVSS and EPSS minimums (an unscored vulnerability passes
   only when ``missing_score`` is ``pass``, KEV passes when ``kev_always_in``),
-  product and asset-group exclusions, the CVEs accepted as a risk everywhere
-  (the accepted-risk ledger), and the minimum primary asset criticality. Not configured only when
-  no policy was saved. Without a primary asset link it narrows the exploitable
-  layer (``basis``).
+  the vulnerability severity minimum, product and asset-group exclusions, the
+  CVEs accepted as a risk everywhere (the accepted-risk ledger), and the minimum
+  primary asset criticality. ``gate_rules`` names the saved rules the count cannot
+  apply, since they weigh a signal and its asset (the scope minimum, the internet
+  exposure, a required risk scenario, a tag exclusion): the gate applies them when
+  a case opens. Not configured only when no policy was saved (one that says nothing
+  beyond the defaults is none, as on its settings page). Without a primary asset
+  link it narrows the exploitable layer (``basis``).
 * ``open_issues``: the CTEM Cases, filled by the UI from the Cases API.
 
 :func:`funnel_scope` is the pure part of the two organization layers: which
@@ -54,6 +58,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from app.services.ctem.assets import primary_assets
+from app.services.organization.profile import policy_is_set
 
 #: EPSS above which a vulnerability counts as likely exploited (the collector's
 #: ``_F_HIGH_EPSS`` and ``_F_EXPLOITABLE`` filters use the same value).
@@ -83,6 +88,8 @@ LAYERS: tuple[tuple[str, str, str | None], ...] = (
 
 
 _CRITICALITY = ("low", "medium", "high", "critical")
+#: The lowest CVSS base score of each severity (``scope_gate.cvss_severity``); ``low`` drops nothing.
+_SEVERITY_CVSS: dict[str, float] = {"medium": 4.0, "high": 7.0, "critical": 9.0}
 #: Most accepted CVE ids a policy filter carries (the rest stay counted, said in ``accepted_unfiltered``).
 MAX_ACCEPTED_FILTER = 200
 
@@ -92,14 +99,16 @@ def _norm(value: Any) -> str:
 
 
 def policy_rules(policy: Any) -> list[str]:
-    """The rules of *policy* (a :class:`PrioritizationPolicy`) the funnel applies; ``[]`` when none was set."""
-    if policy is None:
+    """The rules of *policy* (a :class:`PrioritizationPolicy`) the count applies; ``[]`` when none was saved."""
+    if policy is None or not policy_is_set(policy):
         return []
     rules: list[str] = []
     if getattr(policy, "cvss_min", None) is not None:
         rules.append("cvss_min")
     if getattr(policy, "epss_min", None) is not None:
         rules.append("epss_min")
+    if policy.vulnerability_severity_min:
+        rules.append("vulnerability_severity_min")
     if any(e.kind == "product" for e in getattr(policy, "exclusions", []) or []):
         rules.append("product_exclusions")
     if any(e.kind == "asset_group" for e in getattr(policy, "exclusions", []) or []):
@@ -107,6 +116,32 @@ def policy_rules(policy: Any) -> list[str]:
     if getattr(policy, "min_primary_asset_criticality", ""):
         rules.append("min_primary_asset_criticality")
     return rules
+
+
+def policy_gate_rules(policy: Any) -> list[str]:
+    """The rules of *policy* the scope gate applies when a case opens, out of the count's reach."""
+    if policy is None or not policy_is_set(policy):
+        return []
+    rules = ["scope_min_criticality"]
+    if policy.internet_exposure_required:
+        rules.append("internet_exposure_required")
+    if policy.require_risk_scenario:
+        rules.append("require_risk_scenario")
+    if any(e.kind == "tag" for e in policy.exclusions):
+        rules.append("tag_exclusions")
+    return rules
+
+
+def _severity_filter(policy: Any) -> dict[str, Any] | None:
+    """The severity minimum as the gate weighs it: KEV (``kev_always_in``), an EPSS at its minimum and an
+    unknown severity pass. ``None`` when it drops nothing."""
+    minimum = _SEVERITY_CVSS.get(policy.vulnerability_severity_min)
+    if minimum is None:
+        return None
+    group = _score_filter("x_opencti_cvss_base_score", minimum, policy.kev_always_in, keep_unscored=True)
+    if policy.epss_min is not None:
+        group["filters"].append({"key": ["x_opencti_epss_score"], "values": [str(policy.epss_min)], "operator": "gte"})
+    return group
 
 
 def _score_filter(key: str, minimum: float, kev: bool, *, keep_unscored: bool) -> dict[str, Any]:
@@ -178,8 +213,9 @@ def funnel_scope(
         _mark_empty(business, labels, stack)
         business["basis"] = "exploitable"
 
-    out_policy: dict[str, Any] = {"configured": bool(rules)}
-    if not rules or policy is None:
+    gate_rules = policy_gate_rules(policy)
+    out_policy: dict[str, Any] = {"configured": bool(rules or gate_rules)}
+    if not out_policy["configured"] or policy is None:
         return {"business": business, "policy": out_policy}
     excluded_products = {_norm(e.value) for e in policy.exclusions if e.kind == "product"}
     excluded_groups = {_norm(e.value) for e in policy.exclusions if e.kind == "asset_group"}
@@ -221,6 +257,8 @@ def funnel_scope(
         groups.append(
             _score_filter("x_opencti_epss_score", policy.epss_min, policy.kev_always_in, keep_unscored=keep_unscored)
         )
+    if "vulnerability_severity_min" in rules and (severity := _severity_filter(policy)):
+        groups.append(severity)
     if accepted:
         groups.append(
             {
@@ -231,6 +269,7 @@ def funnel_scope(
         )
     out_policy |= {
         "rules": rules,
+        "gate_rules": gate_rules,
         "basis": basis,
         "labels": labels or None,
         "filter_groups": groups,
