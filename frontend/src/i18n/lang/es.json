@@ -25919,5 +25919,6 @@
   "Decided again once an account can read OpenCTI": "Se decide de nuevo cuando una cuenta pueda leer OpenCTI",
   "No account can read OpenCTI": "Ninguna cuenta puede leer OpenCTI",
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "Abra CTEM > Señales > Configuración > Fuentes. Dé al usuario «Ejecutar como» de la fuente OpenCTI una cuenta de OpenCTI que pueda leer su conocimiento, o elija otro usuario. Las señales en espera se deciden después sin otra acción.",
-  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Desde {time}: {count, plural, one {# señal espera} other {# señales esperan}} en Nuevo. Dé al usuario «Ejecutar como» de la fuente OpenCTI una cuenta de OpenCTI que pueda leer su conocimiento, o elija otro usuario."
+  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Desde {time}: {count, plural, one {# señal espera} other {# señales esperan}} en Nuevo. Dé al usuario «Ejecutar como» de la fuente OpenCTI una cuenta de OpenCTI que pueda leer su conocimiento, o elija otro usuario.",
+  "No OpenCTI account": "Sin cuenta de OpenCTI"
 }
