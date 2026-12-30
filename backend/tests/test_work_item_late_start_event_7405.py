@@ -7,6 +7,7 @@ once, and never a verdict of a head the pull request has left.
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -271,3 +272,127 @@ async def test_the_run_end_tells_a_verdict_recorded_and_never_told(world: Any) -
     await _deliver(world, _run(OLD, 1), _run(NEW, 2), _run(OLD, 3, name="e2e"), _run(NEW, 2, "failure"))
     _, _, decided = wipr.refresh_open_from_live(world.row.payload, {KEY: _live(NEW, "failure")})
     assert decided == {KEY}
+
+
+# -- the run records the head it just pushed, before the push event ------------------------
+
+
+def _bind(world: Any, sha: str) -> None:
+    """The run holding the item names the pull request again, on the commit it just made."""
+    world.row.payload = wipr.bind_pull_request(world.row.payload, repo=REPO, number=7, head_sha=sha)
+
+
+def _small(sha: str) -> PullRequestEvent:
+    """A run of the base's own workflow that passed: it never makes a head green alone."""
+    return _run(sha, 9, "success", name="labels", advisory=True)
+
+
+@pytest.mark.parametrize("old_ends", ["success", "failure"])
+async def test_the_ci_of_the_old_head_is_not_counted_for_the_recorded_one(world: Any, old_ends: str) -> None:
+    await _deliver(world, _run(OLD, 1), _run(OLD, 1, old_ends))
+    _bind(world, NEW)
+    assert await _deliver(world, _push(NEW), _small(NEW)) == [(OLD, old_ends)]
+    assert set(_binding(world)["ci"]["runs"]) == {"workflow:labels"}
+    assert await _deliver(world, _run(NEW, 2), _run(NEW, 2, "failure")) == [(OLD, old_ends), (NEW, "failure")]
+
+
+@pytest.mark.parametrize("old_ends", ["success", "failure"])
+async def test_a_push_repairs_a_record_whose_two_heads_differ(world: Any, old_ends: str) -> None:
+    # Written before the CI moved with the recorded head.
+    await _deliver(world, _run(OLD, 1), _run(OLD, 1, old_ends))
+    world.row.payload["pull_requests"][0]["head_sha"] = NEW
+    assert await _deliver(world, _push(NEW), _small(NEW)) == [(OLD, old_ends)]
+    assert _binding(world)["ci"]["head_sha"] == NEW and set(_binding(world)["ci"]["runs"]) == {"workflow:labels"}
+
+
+@pytest.mark.parametrize("old_ends", ["success", "failure"])
+async def test_the_old_head_ending_before_the_push_event_is_not_told(world: Any, old_ends: str) -> None:
+    await _deliver(world, _run(OLD, 1))
+    _bind(world, NEW)
+    assert await _deliver(world, _run(OLD, 1, old_ends), _push(NEW)) == []
+    assert await _deliver(world, _run(NEW, 2), _run(NEW, 2, "success")) == [(NEW, "success")]
+
+
+@pytest.mark.parametrize("verdict", ["success", "failure"])
+async def test_the_new_head_ending_before_its_push_event_is_told_once(world: Any, verdict: str) -> None:
+    await _deliver(world, _run(OLD, 1))
+    _bind(world, NEW)
+    assert await _deliver(world, _run(NEW, 2, verdict), _push(NEW)) == [(NEW, verdict)]
+    assert _binding(world)["ci"]["runs"]["workflow:ci"]["run_id"] == 2
+
+
+@pytest.mark.parametrize("old_ends", ["success", "failure"])
+async def test_the_run_that_recorded_the_new_head_is_not_told_the_old_one(world: Any, old_ends: str) -> None:
+    world.row.status = "in_progress"
+    await _deliver(world, _run(OLD, 1))
+    _bind(world, NEW)
+    await _deliver(world, _run(OLD, 1, old_ends), _push(NEW), _run(NEW, 2), _run(NEW, 2, "success"))
+    notes = " ".join(n["text"] for n in world.row.claim_notes)
+    assert OLD[:12] not in notes and notes.count(NEW[:12]) == 1
+
+
+@pytest.mark.parametrize("doubted", [True, False])
+async def test_the_ci_of_the_new_head_started_before_it_is_recorded_is_kept(world: Any, doubted: bool) -> None:
+    late = (_run(OLD, 3, name="e2e"),) if doubted else ()
+    await _deliver(world, _run(OLD, 1), _run(NEW, 2), _run(NEW, 4, name="lint"), *late)
+    _bind(world, NEW)
+    assert set(_binding(world)["ci"]["runs"]) == {"workflow:ci", "workflow:lint"}
+    assert await _deliver(world, _push(NEW), _run(NEW, 4, "success", name="lint")) == []
+    assert await _deliver(world, _run(NEW, 2, "success")) == [(NEW, "success")]
+
+
+async def test_recording_the_same_head_again_keeps_its_ci(world: Any) -> None:
+    await _deliver(world, _run(OLD, 1), _run(OLD, 1, "success"))
+    before = _binding(world)["ci"]
+    _bind(world, OLD)
+    assert _binding(world)["ci"] == before
+
+
+async def test_the_ci_received_before_the_push_is_kept_after_a_late_start_of_the_old_head(world: Any) -> None:
+    await _deliver(world, _run(OLD, 1), _run(NEW, 2), _run(NEW, 4, name="lint"), _run(OLD, 3, name="e2e"))
+    await _deliver(world, _run(NEW, 2, "success"), _push(NEW))
+    assert set(_binding(world)["ci"]["runs"]) == {"workflow:ci", "workflow:lint"}
+    assert await _deliver(world, _run(NEW, 4, "success", name="lint")) == [(NEW, "success")]
+
+
+async def test_a_red_told_before_the_push_event_never_turns_green_after_it(world: Any) -> None:
+    first = (_run(OLD, 1), _run(NEW, 2), _run(NEW, 4, name="lint"), _run(NEW, 2, "failure"))
+    await _deliver(world, *first, _run(OLD, 3, name="e2e"), _push(NEW), _run(NEW, 4, "success", name="lint"))
+    assert set(world.said) == {(NEW, "failure")}
+
+
+async def test_a_push_back_to_a_commit_kept_aside_is_told_again(world: Any) -> None:
+    first = (_run(OLD, 1), _run(OLD, 1, "success"), _run(NEW, 2, name="e2e"))
+    back = (_push(OLD), _run(OLD, 3), _run(OLD, 3, "success"))
+    assert await _deliver(world, *first, *back) == [(OLD, "success")] * 2
+
+
+# -- a late start event of a run that ended ------------------------------------------------
+
+
+@pytest.mark.parametrize("ends", ["success", "skipped"])
+async def test_a_late_start_of_an_ended_run_does_not_hide_the_green(world: Any, ends: str) -> None:
+    _bind(world, NEW)
+    e2e = (_run(NEW, 3, ends, name="e2e"), _run(NEW, 3, name="e2e"))
+    said = await _deliver(world, _push(NEW), _run(NEW, 2), *e2e, _run(NEW, 2, "success"))
+    assert said == [(NEW, "success")]
+    assert _binding(world)["ci"]["runs"]["workflow:e2e"]["conclusion"] == ends
+
+
+@pytest.mark.parametrize(("run_id", "attempt"), [(3, 2), (5, 1)])
+async def test_a_new_attempt_or_a_new_run_reopens_an_ended_one(world: Any, run_id: int, attempt: int) -> None:
+    again = _run(NEW, run_id, name="e2e", attempt=attempt)
+    await _deliver(world, _push(NEW), _run(NEW, 3, "success", name="e2e"), again)
+    assert wipr.ci_pending(_binding(world))
+    said = await _deliver(world, replace(again, status="completed", conclusion="failure"))
+    assert said == [(NEW, "success"), (NEW, "failure")]
+
+
+async def test_a_check_suite_requested_again_is_reopened(world: Any) -> None:
+    # A suite keeps its id and names no attempt: its new start is a real one.
+    def suite(conclusion: str | None = None) -> PullRequestEvent:
+        return replace(_run(NEW, 8, conclusion, name="scan", advisory=True), run_attempt=None)
+
+    await _deliver(world, _push(NEW), _run(NEW, 2), suite("success"), suite(), _run(NEW, 2, "success"))
+    assert world.said == []
+    assert await _deliver(world, suite("success")) == [(NEW, "success")]

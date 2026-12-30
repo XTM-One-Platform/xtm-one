@@ -13,6 +13,7 @@ agent's or another user's is refused.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -145,6 +146,18 @@ async def _seed(sessions):
     return user, rows
 
 
+async def _write_checks_done() -> None:
+    """Wait for the check each blocked item starts at its creation.
+
+    It runs in the background: one still pending when the test ends the tasks would
+    release an item itself, and the pass under test would then count one less.
+    """
+    from app.services.work_item_blocked_refs import _checks
+
+    loop = asyncio.get_running_loop()
+    await asyncio.gather(*[task for task in _checks if task.get_loop() is loop])
+
+
 async def _end(sessions, row_id, outcome: str) -> None:
     from app.models.a2a import A2ADelegation
 
@@ -180,6 +193,7 @@ async def test_an_item_waits_for_its_a2a_task_and_is_released_at_its_end():
         bad = await blocked(rows["bad"].partner_task_id, "completed")
         assert ok["status"] == "blocked"
 
+        await _write_checks_done()
         assert await release_ended_a2a_tasks() == 0
         assert (await wi_service.get_work_item(ok["id"], user_id=str(user.id)))["status"] == "blocked"
 
@@ -294,6 +308,7 @@ async def test_a_person_less_item_waits_for_its_agent_task_and_refuses_anyone_el
             with pytest.raises(BlockedRefError, match="creator or owner agent has task"):
                 await blocked(task)
 
+        await _write_checks_done()
         assert await release_ended_a2a_tasks() == 0
         await _end(sessions, rows["ok"].id, "completed")
         await _end(sessions, rows["bad"].id, "partner_failed")
