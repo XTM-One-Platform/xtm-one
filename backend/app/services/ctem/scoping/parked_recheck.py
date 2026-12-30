@@ -16,7 +16,7 @@ from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.scoping import gate_reads, watched_findings
+from app.services.ctem.scoping import catalogue_vulnerabilities, gate_reads, watched_findings
 from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 from app.services.ctem.signals import gate_clock
 
@@ -44,13 +44,20 @@ async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:
 
 
 def _watched_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime]) -> Any:
-    """#7317: the findings on hosts outside the inventory that are due a decision, oldest attempt first.
+    """The signals that wait for no person and are due a decision, oldest attempt first.
 
-    Three reasons, each a selection of its own on the organization and reason indexes, so no index is added for them:
+    Each reason is a selection of its own on the organization and reason indexes, so no index is added for them.
+    #7317, the findings on hosts outside the inventory:
 
     - an earlier build parked it as an unknown asset: decided once, which moves it;
     - an asset record written since its decision names its host, whoever wrote it (a sync, a person, an import);
     - it is a weakness and the profile was saved since its decision, as for a parked signal.
+
+    #7333, the vulnerabilities another catalogue than CVE names:
+
+    - an earlier build parked it without reading its OpenCTI record: decided once, which reads it;
+    - its record named no product, and is read again once a day;
+    - its record named a CVE that a signal of its own follows since: decided once, which closes it.
 
     The pile itself is never decided again. A row tried waits :data:`PARKED_RETRY_SECONDS`.
     """
@@ -82,6 +89,9 @@ def _watched_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime
                 before(ctem_scope_gate_store._readable_saves(saves, copies)),
             )
         ),
+        due(lambda _saves: (catalogue_vulnerabilities.parked_unread(),)),
+        due(lambda _saves: (catalogue_vulnerabilities.record_due(clock, at),)),
+        due(lambda _saves: (catalogue_vulnerabilities.followed_by_its_cve(),)),
     )
     return select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(clock).limit(size)
 

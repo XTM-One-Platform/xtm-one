@@ -479,3 +479,19 @@ async def cve_software(
     if found is None:
         return (), LOOKUP_FAILED
     return tuple(found), LOOKUP_READ
+
+
+async def vulnerability_record(
+    db: AsyncSession, reader: uuid.UUID | None, vulnerability: str, *, release: bool = False
+) -> tuple[cve_reads.VulnerabilityRecord, str]:
+    """#7333: ``((CVE ids, software), how the read went)`` of the vulnerability OpenCTI holds under this id.
+
+    *release* as :func:`cve_software`.
+    """
+    found, how = await _read_with_access(
+        db, reader, [vulnerability], cve_reads.read_vulnerability_records, release=release, what="vulnerability record"
+    )
+    record = found.get(vulnerability) if isinstance(found, dict) else None
+    if record is None:
+        return ((), ()), LOOKUP_FAILED if how == LOOKUP_READ else how
+    return record, how

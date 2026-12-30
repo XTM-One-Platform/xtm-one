@@ -109,6 +109,11 @@ LOOKUP_NOT_APPLICABLE = "not applicable"
 LOOKUP_NOT_READ = "not read"
 #: The lookups that settle a decision; any other one leaves it incomplete (#2542).
 LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOKUP_NOT_APPLICABLE})
+#: #7333: the record reads with no OpenCTI to ask: decided on what the signal holds, never a wait.
+NO_OPENCTI: frozenset[str] = frozenset({"no reader", "no OpenCTI access"})
+#: #7333: the ``reason_code`` of a vulnerability no CVE and no product is known for, and of one another signal follows.
+NO_PRODUCT_CODE = "no_product_named"
+SAME_VULNERABILITY_CODE = "same_vulnerability"
 #: #3044: the version rule a ``version_not_verified`` decision records (``version_rule``). A record of an
 #: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
 #: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
@@ -232,6 +237,9 @@ class SignalFacts:
     cve_ranges: tuple[tuple[str, str], ...] = ()
     #: #2829: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     fix_lookup: str = ""
+    #: #7333: how the OpenCTI read of a vulnerability another catalogue than CVE names went, the ``LOOKUP_*`` of the
+    #: other reads; ``""`` when the signal is not one. Its CVE aliases are in ``evidence``, its software in ``cve_software``.
+    vulnerability_lookup: str = ""
     #: #4205: the repository kinds (:data:`REPOSITORY_LEFT_OUT`) the GitHub asset sync leaves out, read by
     #: the store for a GitHub signal whose evidence flags its repository a fork or archived.
     repositories_left_out: tuple[str, ...] = ()
@@ -2398,6 +2406,7 @@ def decide(
     resolution: Resolution | None = None,
     accepted: tuple[str, str, dict[str, Any]] | None = None,
     devices: DeviceCheck | None = None,
+    followed_as: str = "",
 ) -> Decision:
     """Both gates on one signal; the record lists every input it read.
 
@@ -2409,6 +2418,7 @@ def decide(
     context and weigh nothing (#7007, :func:`split_related`).
     *devices* (#7269): what the store found on every inventory device running the CVE's products, read when the signal
     would be closed ``version_not_affected``; without it the signal alone is read (:func:`signal_devices`).
+    *followed_as* (#7333): the CVE another signal already follows this same vulnerability under.
     """
     related, context = split_related(facts, list(related or []))
     scenarios = scenarios or ScenarioIndex()
@@ -2427,7 +2437,10 @@ def decide(
     threat_lookup = lookup_value(
         facts.threat_lookup, applicable=bool(threat_opencti_id(facts)), resolved=resolution.resolved
     )
-    incomplete = not resolution.resolved and any(value not in LOOKUP_SETTLED for value in (cve_lookup, threat_lookup))
+    record_unread = bool(facts.vulnerability_lookup) and facts.vulnerability_lookup not in LOOKUP_SETTLED | NO_OPENCTI
+    incomplete = not resolution.resolved and (
+        record_unread or any(value not in LOOKUP_SETTLED for value in (cve_lookup, threat_lookup))
+    )
     fixes, fix_source = signal_fixes(facts)
     if not fixes and (bounds := _range_fixes(facts, resolution)):
         # #6609, #6750: the ends of the affected ranges the reached products were compared with.
@@ -2498,6 +2511,8 @@ def decide(
             # #2523: the software read from OpenCTI for a threat subject, and how that read went.
             "threat_software": list(facts.threat_software),
             "threat_lookup": threat_lookup,
+            # #7333: how the read of a vulnerability named by another catalogue than CVE went.
+            **({"vulnerability_lookup": facts.vulnerability_lookup} if facts.vulnerability_lookup else {}),
             # #2829: the fixed versions a versionless reference was checked on, where they came from,
             # and how the OpenCTI fix read went ("" when the store took none).
             "fixed_versions": fixes,
@@ -2562,6 +2577,15 @@ def decide(
             params={"name": str(shared["name"]), "assets": int(shared["assets"])},
         )
 
+    if followed_as:
+        # #7333: one vulnerability, one signal: the one its CVE names is kept.
+        record["incomplete"] = False
+        return done(
+            "discarded",
+            f"the same vulnerability as {followed_as}, which another signal follows",
+            code=SAME_VULNERABILITY_CODE,
+            params={"cve": followed_as},
+        )
     if contradicted:
         others = [c for c in contradicted if c != "this signal"]
         code = "contradicted_by_signals" if others else "contradicted_by_evidence"
@@ -2693,6 +2717,13 @@ def decide(
             # #7317: an address a scan resolved belongs to a provider as often as not: a host to review, never an
             # asset the inventory misses. A finding that names an asset is none of these and stays unresolved.
             return watch_finding(unmatched_class)
+        if facts.vulnerability_lookup and not matched_cves and not resolution.software_refs:
+            # #7333: neither a CVE nor a product is known: nothing for a person to act on until its record names one.
+            return done(
+                "watchlist",
+                "no CVE and no affected product is known for this vulnerability yet",
+                code=NO_PRODUCT_CODE,
+            )
         # #5579: a source id the listener could not resolve (an Aikido repository id) is named, so the cause reads.
         unresolved_ids = [str(i) for i in facts.evidence.get("unresolved_source_ids") or [] if i]
         # #6136: a bare repository name two inventory repositories carry is named with its candidates.

@@ -12,7 +12,7 @@ The top of the page shows a summary strip: the signals of the last 30 days, the 
 
 ## Filter the list
 
-- **State**: the buttons above the table filter on the signal's place in the loop, each with its count: `All`, `New`, `Confirmed`, `Unmatched` (the signal does not match an asset in your scope yet), `Discarded`, `Watchlist` and `Case opened`.
+- **State**: the buttons above the table filter on the signal's place in the loop, each with its count: `All`, `New`, `Confirmed`, `Unmatched` (the signal does not match an asset in your scope yet), `Discarded`, `Watchlist` and `Case opened`. A vulnerability named by another catalogue than CVE (an EUVD id, for example) is read as its CVE when OpenCTI knows one; with no CVE and no affected product known yet, it stays in `Watchlist` and is decided again once OpenCTI names one.
 - **Trigger path** and **Source**: the filters of the table keep one or more trigger paths (see below) or one or more sources, for example `Shodan`.
 - **Search**: the search box looks in the subject of the signal, its trigger path and its source.
 
