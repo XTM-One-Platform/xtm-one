@@ -88,7 +88,7 @@ def test_two_lenses_raise_the_confidence_and_a_proof_makes_it_high():
 def test_below_the_threshold_goes_to_the_watchlist_with_the_threshold_named():
     decision = gate.decide(_profile(), _facts(ref="printer-3"), today=TODAY)
     assert decision.outcome == "watchlist" and decision.state == "watchlist"
-    assert "below the scope threshold high" in decision.reason
+    assert "asset criticality low, below high" in decision.reason
     assert decision.severity is None
     lowered = gate.decide(_profile(scope_min_criticality="low"), _facts(ref="printer-3"), today=TODAY)
     assert lowered.outcome == "case" and lowered.severity == "P3"
@@ -337,7 +337,7 @@ def test_internet_exposure_and_primary_asset_minimum_are_honoured():
         _facts(ref="wiki.example.com"),
         today=TODAY,
     )
-    assert pa_row.outcome == "watchlist" and "primary asset at or above critical" in pa_row.reason
+    assert pa_row.outcome == "watchlist" and "primary asset criticality medium, below critical" in pa_row.reason
 
 
 def test_risk_scenarios_add_criticality_and_can_be_required():
@@ -412,7 +412,16 @@ def test_every_outcome_carries_a_reason_code_the_frontend_translates():
     for code, decision in cases.items():
         assert decision.record["reason_code"] == code, decision.reason
         assert isinstance(decision.record["reason_params"], dict)
-    assert cases["below_scope_threshold"].record["reason_params"] == {"criticality": "low", "threshold": "high"}
+    assert cases["below_scope_threshold"].record["reason_params"] == {
+        "criticality": "low",
+        "threshold": "high",
+        "combination": "either",
+        "asset": "low",
+        "asset_minimum": "high",
+        "primary_asset": None,
+        "primary_asset_minimum": None,
+        "primary_assets_configured": True,
+    }
     assert cases["contradicted_by_signals"].record["reason_params"] == {"count": 1}
 
 

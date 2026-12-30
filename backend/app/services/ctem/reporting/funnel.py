@@ -39,9 +39,12 @@ Layers, in order (the PR body carries the same table):
   scope gate's rules: CVSS and EPSS minimums (an unscored vulnerability passes
   only when ``missing_score`` is ``pass``, KEV passes when ``kev_always_in``),
   product and asset-group exclusions, the CVEs accepted as a risk everywhere
-  (the accepted-risk ledger), and the minimum primary asset criticality. Not configured only when
+  (the accepted-risk ledger), and the criticality rule of the gate
+  (``scoping/criticality_rule.py``, #7389) on each supporting asset. Not configured only when
   no policy was saved. Without a primary asset link it narrows the exploitable
-  layer (``basis``).
+  layer (``basis``), where no asset is there to judge. An asset that supports no primary
+  asset is out of the ``business_impact`` layer above, so out of this one, though the gate
+  may open a case on its own level.
 * ``open_issues``: the CTEM Cases, filled by the UI from the Cases API.
 
 :func:`funnel_scope` is the pure part of the two organization layers: which
@@ -54,6 +57,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from app.services.ctem.assets import primary_assets
+from app.services.ctem.scoping import criticality_rule, scope_gate
 
 #: EPSS above which a vulnerability counts as likely exploited (the collector's
 #: ``_F_HIGH_EPSS`` and ``_F_EXPLOITABLE`` filters use the same value).
@@ -82,7 +86,8 @@ LAYERS: tuple[tuple[str, str, str | None], ...] = (
 )
 
 
-_CRITICALITY = ("low", "medium", "high", "critical")
+#: The rule of the two criticalities (``criticality_rule``), named among the ones the policy layer applies.
+CRITICALITY_RULE = "criticality"
 #: Most accepted CVE ids a policy filter carries (the rest stay counted, said in ``accepted_unfiltered``).
 MAX_ACCEPTED_FILTER = 200
 
@@ -183,22 +188,24 @@ def funnel_scope(
         return {"business": business, "policy": out_policy}
     excluded_products = {_norm(e.value) for e in policy.exclusions if e.kind == "product"}
     excluded_groups = {_norm(e.value) for e in policy.exclusions if e.kind == "asset_group"}
-    floor = policy.min_primary_asset_criticality
     if reachers:
+        combined = criticality_rule.CriticalityPolicy.of(profile)
         kept: list[Any] = []
         for r in reachers:
             links = [
-                (link, kind, through)
+                link
                 for link, kind, through in r.links
                 if not (kind == "asset_group" and _norm(through) in excluded_groups)
-                and (
-                    not floor
-                    or _CRITICALITY.index(getattr(primaries.get(link.primary_asset_key), "criticality", "high"))
-                    >= _CRITICALITY.index(floor)
-                )
             ]
-            if links:
+            # #7389: the scope gate's rule, on the asset's own level and the primary assets it supports.
+            supported = [primaries[link.primary_asset_key] for link in links if link.primary_asset_key in primaries]
+            levels = criticality_rule.AssetLevels(
+                own=scope_gate.own_level(profile, r),
+                primary=criticality_rule.highest(p.criticality for p in supported),
+            )
+            if links and criticality_rule.judge(combined, [levels]).passed:
                 kept.append(r)
+        rules = [*(r for r in rules if r != "min_primary_asset_criticality"), CRITICALITY_RULE]
         candidates = labels_run_by(kept) if stack else []
         basis = "business_impact"
     else:

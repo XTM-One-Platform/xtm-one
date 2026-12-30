@@ -60,6 +60,7 @@ class _Record:
             asset_name=self.current,
             name=self.name,
             external_id=self.external_id,
+            settled_criticality=None,
             last_seen_at=datetime(2026, 12, self.seen, tzinfo=UTC) if self.seen else None,
             **{name: self.fields.get(name) for name in pa._NAMING_FIELDS},
         )

@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The signals held on an asset, decided again once a person changes its level (#7355).
+"""The signals held for their scope, decided again once a person changes what holds them (#7355, #7389).
 
 The scope gate reads the level of an asset from its criticality, its groups and its tags. A signal held because no
 level was known, or one below the threshold, stays on the watchlist until something decides it again: a write by a
-person marks the asset record (``signals_due_at``) and this pass takes the signals that name it.
+person marks the asset record (``signals_due_at``) and this pass takes the signals that name it. A change of the
+criticality settings marks the exposure policy the same way, and the pass takes every signal held for its scope, once
+no changed asset has any left to decide.
 
 A change on many assets never opens a wave of cases: one run confirms at most ``CTEM_RECHECK_HELD_OPEN_CAP`` signals
 (``scope_gate_store.held_open_cap``) then rests, and the case sweep opens under its own budget per minute. A signal
@@ -17,6 +19,7 @@ import logging
 import time
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -24,6 +27,7 @@ from sqlalchemy import DateTime, bindparam, func, literal, or_, select, text, up
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import HELD_SCOPE_WHERE, MATCHED_ASSETS, CtemSignal
+from app.models.domain_settings import ExposurePolicySettings as Policy
 from app.models.organization_asset_record import OrganizationAssetRecord as Record
 from app.services.ctem.scoping import gate_reads
 from app.services.ctem.scoping import scope_gate_store as store
@@ -45,6 +49,8 @@ COUNT_MAX = 10_000
 COUNT_MS = 3_000
 #: The ``time.monotonic()`` value before which this process does not run the pass again.
 _rest: list[float] = [0.0]
+#: The reason of the rule #7389 replaced: no decision writes it any more, so a signal that holds it is always owed one.
+REPLACED_REASON = "primary_asset_below_policy"
 
 
 def changed_recheck_due() -> bool:
@@ -65,30 +71,43 @@ async def _names(db: AsyncSession, organization_id: uuid.UUID, record_ids: Seque
     return sorted({str(name) for name in rows.scalars() if name})
 
 
+def _held(organization_id: uuid.UUID) -> tuple[Any, ...]:
+    """The signals of the organization held for their scope."""
+    return (CtemSignal.organization_id == organization_id, text(HELD_SCOPE_WHERE), store.not_rolled_back())
+
+
 def _held_on(organization_id: uuid.UUID, names: Sequence[str]) -> tuple[Any, ...]:
-    """The signals held for their scope on one of the assets *names*, as ``ix_ctem_signals_held_assets`` holds them."""
+    """Those held on one of the assets *names*, as ``ix_ctem_signals_held_assets`` holds them."""
     return (
-        CtemSignal.organization_id == organization_id,
-        text(HELD_SCOPE_WHERE),
+        *_held(organization_id),
         text(f"{MATCHED_ASSETS} ?| CAST(:held_on AS text[])").bindparams(bindparam("held_on", list(names))),
-        store.not_rolled_back(),
     )
 
 
 async def count_held_on(db: AsyncSession, organization_id: uuid.UUID, record_ids: Sequence[uuid.UUID]) -> int | None:
-    """How many signals held on the assets of *record_ids* will be decided again, ``COUNT_MAX + 1`` at most.
+    """How many signals held on the assets of *record_ids* will be decided again (:func:`_count`)."""
+    return await _count(db, organization_id, record_ids) if record_ids else 0
+
+
+async def count_held(db: AsyncSession, organization_id: uuid.UUID) -> int | None:
+    """How many signals a change of the criticality settings decides again (#7389, :func:`_count`)."""
+    return await _count(db, organization_id, None)
+
+
+async def _count(db: AsyncSession, organization_id: uuid.UUID, record_ids: Sequence[uuid.UUID] | None) -> int | None:
+    """The signals held for their scope, on the assets of *record_ids* when given, ``COUNT_MAX + 1`` at most.
 
     ``None`` when they could not be counted in time: the write stands whatever the count answers.
     """
-    if not record_ids:
-        return 0
     try:
         async with db.begin_nested():
             limit = text("SELECT set_config('statement_timeout', :ms, true)")
             before = str((await db.execute(text("SELECT current_setting('statement_timeout')"))).scalar_one())
             await db.execute(limit, {"ms": str(COUNT_MS)})
-            names = await _names(db, organization_id, record_ids)
-            held = select(CtemSignal.id).where(*_held_on(organization_id, names)).limit(COUNT_MAX + 1).subquery()
+            where = _held(organization_id)
+            if record_ids is not None:
+                where = _held_on(organization_id, await _names(db, organization_id, record_ids))
+            held = select(CtemSignal.id).where(*where).limit(COUNT_MAX + 1).subquery()
             total = int((await db.execute(select(func.count()).select_from(held))).scalar_one())
             # The setting outlives a released savepoint: given back for the rest of the write.
             await db.execute(limit, {"ms": before})
@@ -96,7 +115,7 @@ async def count_held_on(db: AsyncSession, organization_id: uuid.UUID, record_ids
     except Exception as exc:
         if store.session_unusable(exc):
             raise
-        logger.info("CTEM #7355: the signals held on the changed assets were not counted", exc_info=True)
+        logger.info("CTEM #7355: the signals a change decides again were not counted", exc_info=True)
         return None
 
 
@@ -117,6 +136,90 @@ async def _due_records(db: AsyncSession) -> tuple[uuid.UUID, list[uuid.UUID], da
     return organization_id, [record_id for record_id, _at in mine], max(at for _id, at in mine)
 
 
+@dataclass(frozen=True)
+class _Change:
+    """One change whose signals are owed a new decision."""
+
+    organization_id: uuid.UUID
+    at: datetime
+    #: The held signals it concerns, and those among them it still owes.
+    held: tuple[Any, ...]
+    owed: Any
+    #: Clears the mark once nothing is owed; a mark set again meanwhile stays.
+    settle: Any
+
+
+async def _changes(db: AsyncSession) -> list[_Change]:
+    """The changes to work, in order: the changed records of one organization, then one changed policy."""
+    out: list[_Change] = []
+    due = await _due_records(db)
+    if due is not None:
+        organization_id, record_ids, at = due
+        out.append(
+            _Change(
+                organization_id,
+                at,
+                _held_on(organization_id, await _names(db, organization_id, record_ids)),
+                store.decided_before(literal(at, DateTime(timezone=True))),
+                update(Record)
+                .where(Record.id.in_(record_ids), Record.signals_due_at <= at)
+                .values(signals_due_at=None, updated_at=Record.updated_at),
+            )
+        )
+    policy = (
+        await db.execute(
+            select(Policy.id, Policy.organization_id, Policy.signals_due_at)
+            .where(Policy.signals_due_at.is_not(None))
+            .order_by(Policy.signals_due_at)
+            .limit(1)
+        )
+    ).first()
+    if policy is not None:
+        policy_id, organization_id, at = policy
+        out.append(
+            _Change(
+                organization_id,
+                at,
+                _held(organization_id),
+                or_(
+                    store.decided_before(literal(at, DateTime(timezone=True))),
+                    CtemSignal.reason_code == REPLACED_REASON,
+                ),
+                update(Policy)
+                .where(Policy.id == policy_id, Policy.signals_due_at <= at)
+                .values(signals_due_at=None, updated_at=Policy.updated_at),
+            )
+        )
+    return out
+
+
+async def _select_owed(
+    db: AsyncSession, change: _Change, *, at: datetime, progress: store.LookupRetryProgress
+) -> list[CtemSignal]:
+    """The next signals *change* owes a decision; ``[]`` when none can be taken now, its mark cleared once none is owed."""
+    read_at = store.profile_read_at(db, change.organization_id)
+    if read_at is not None and read_at <= change.at:
+        # The kept copy of the inventory and the policy predates the change: a decision on it would hold the signal
+        # again.
+        await gate_reads.refresh_gate_reads()
+        return []
+    owed = [*change.held, change.owed]
+    tried = func.greatest(literal(change.at, DateTime(timezone=True)), at - timedelta(seconds=RETRY_SECONDS))
+    started = time.monotonic()
+    due = select(CtemSignal).where(*owed, gate_clock.recheck_clock() < tried).limit(READ_BATCH)
+    rows = list((await db.execute(due)).scalars())
+    progress.selected = len(rows)
+    progress.phases["select"] = round(time.monotonic() - started, 3)
+    if rows:
+        return rows
+    if (await db.execute(select(CtemSignal.id).where(*owed).limit(1))).first() is None:
+        await db.execute(change.settle.execution_options(synchronize_session=False))
+        await db.commit()
+    else:
+        _rest[0] = time.monotonic() + RETRY_SECONDS
+    return []
+
+
 async def recheck_changed(
     db: AsyncSession,
     *,
@@ -127,35 +230,12 @@ async def recheck_changed(
     """One run of the pass; commits as it goes and keeps *progress* current."""
     at = now or datetime.now(UTC)
     progress = progress if progress is not None else store.LookupRetryProgress()
-    due = await _due_records(db)
-    if due is None:
-        return {}
-    organization_id, record_ids, changed_at = due
-    read_at = store.profile_read_at(db, organization_id)
-    if read_at is not None and read_at <= changed_at:
-        # The kept copy of the inventory predates the change: a decision on it would hold the signal again.
-        await gate_reads.refresh_gate_reads()
-        return {}
-    since = store.decided_before(literal(changed_at, DateTime(timezone=True)))
-    owed = [*_held_on(organization_id, await _names(db, organization_id, record_ids)), since]
-    clock = gate_clock.recheck_clock()
-    tried = func.greatest(literal(changed_at, DateTime(timezone=True)), at - timedelta(seconds=RETRY_SECONDS))
-    started = time.monotonic()
-    rows = list((await db.execute(select(CtemSignal).where(*owed, clock < tried).limit(READ_BATCH))).scalars())
-    progress.selected = len(rows)
-    progress.phases["select"] = round(time.monotonic() - started, 3)
+    rows: list[CtemSignal] = []
+    for change in await _changes(db):
+        rows = await _select_owed(db, change, at=at, progress=progress)
+        if rows:
+            break
     if not rows:
-        if (await db.execute(select(CtemSignal.id).where(*owed).limit(1))).first() is None:
-            # Every signal held on them was decided since the change; one changed again meanwhile stays due.
-            await db.execute(
-                update(Record)
-                .where(Record.id.in_(record_ids), Record.signals_due_at <= changed_at)
-                .values(signals_due_at=None, updated_at=Record.updated_at)
-                .execution_options(synchronize_session=False)
-            )
-            await db.commit()
-        else:
-            _rest[0] = time.monotonic() + RETRY_SECONDS
         return {}
     cap = store.held_open_cap()
     left = cap if cap > 0 else len(rows)
@@ -198,6 +278,7 @@ __all__ = [
     "READ_BATCH",
     "RECORD_BATCH",
     "changed_recheck_due",
+    "count_held",
     "count_held_on",
     "recheck_changed",
 ]

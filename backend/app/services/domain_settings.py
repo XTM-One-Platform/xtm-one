@@ -21,6 +21,7 @@ field no table holds yet; the fields then leave the profile JSON.
 import logging
 import uuid
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel
@@ -98,6 +99,14 @@ def _keep_unmoved(merged: dict[str, Any], stored: Mapping[str, Any]) -> None:
         merged["prioritization_policy"] = {**policy, "accepted_risks": was["accepted_risks"]}
 
 
+def _changes_criticality(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    """Whether the scope gate reads another criticality rule in *after* (#7389), a field never saved at its default."""
+    from app.services.organization.profile import criticality_settings
+
+    was, now = (criticality_settings(s.get("prioritization_policy")) for s in (before, after))
+    return was != now
+
+
 async def save_settings(
     db: AsyncSession,
     domain: str,
@@ -120,8 +129,9 @@ async def save_settings(
     current = row.revision if row is not None else 0
     if expected_revision is not None and expected_revision != current:
         raise StaleSettingsError(domain, expected_revision, current)
-    merged = {**(dict(row.settings or {}) if row is not None else {}), **domain_values(domain, values)}
-    _keep_unmoved(merged, dict(row.settings or {}) if row is not None else {})
+    before = dict(row.settings or {}) if row is not None else {}
+    merged = {**before, **domain_values(domain, values)}
+    _keep_unmoved(merged, before)
     if row is None:
         row = model(organization_id=organization_id, revision=1, settings=merged, author_user_id=author_user_id)
         db.add(row)
@@ -129,6 +139,9 @@ async def save_settings(
         row.revision = current + 1
         row.settings = merged
         row.author_user_id = author_user_id
+    if domain == "exposure_policy" and _changes_criticality(before, merged):
+        # The signals held for their scope are decided again (``ctem/scoping/changed_recheck.py``).
+        row.signals_due_at = datetime.now(UTC)
     await db.flush()
     return row
 

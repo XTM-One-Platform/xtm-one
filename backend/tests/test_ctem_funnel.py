@@ -247,7 +247,7 @@ def test_policy_scope_applies_exclusions_criticality_and_scores():
     assert policy["configured"] is True and policy["basis"] == "business_impact"
     # Laptops excluded, the Wiki (low) under the floor: only OpenSSL on db-1 stays.
     assert policy["labels"] == ["OpenSSL"]
-    assert policy["rules"] == ["cvss_min", "asset_group_exclusions", "min_primary_asset_criticality", "accepted_risks"]
+    assert policy["rules"] == ["cvss_min", "asset_group_exclusions", "accepted_risks", "criticality"]
     cvss, accepted = policy["filter_groups"]
     assert cvss["mode"] == "or" and {"key": ["x_opencti_cisa_kev"], "values": ["true"]} in cvss["filters"]
     # missing_score defaults to hold: the gate holds an unscored vulnerability, so the funnel drops it too.

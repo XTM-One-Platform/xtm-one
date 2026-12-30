@@ -52,6 +52,9 @@ class DomainSettingsResponse(BaseModel):
     author_user_id: str | None
     #: Every field of the domain, a field never saved at its default.
     settings: dict[str, Any]
+    #: #7389: on a save that changed the criticality settings, how many held signals are decided again
+    #: (``{signals_to_check}``, ``None`` when not counted in time).
+    criticality_recheck: dict[str, int | None] | None = None
 
 
 class SaveDomainSettingsRequest(BaseModel):
@@ -127,7 +130,10 @@ async def _save(db: AsyncSession, admin: User, domain: str, body: SaveDomainSett
         raise HTTPException(
             status_code=409, detail="Another save came in at the same time. Reload and save again."
         ) from None
-    return await _answer(db, domain)
+    answer = await _answer(db, domain)
+    if primary is not None and domain == "exposure_policy":
+        answer.criticality_recheck = await profile_api.criticality_recheck(db, primary.id, stored, answer.settings)
+    return answer
 
 
 @signals_router.get("/settings", response_model=DomainSettingsResponse)
