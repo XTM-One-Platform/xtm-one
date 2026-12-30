@@ -11,8 +11,6 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-# SPDX-License-Identifier: Apache-2.0
-
 """What a run may do, held at the dispatch of its tool calls and carried to the tasks it delegates.
 
 A trigger can start a run that is allowed less than its agent (a check of one CTEM case reads and records,
