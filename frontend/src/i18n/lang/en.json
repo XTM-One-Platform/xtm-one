@@ -26011,5 +26011,8 @@
   "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}": "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}",
   "{level}, set by a person, does not apply": "{level}, set by a person, does not apply",
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} sends no criticality. The one you set is kept at each sync.",
-  "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply"
+  "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply",
+  "Reading the devices of this case": "Reading the devices of this case",
+  "The devices of this case could not be read, trying again": "The devices of this case could not be read, trying again",
+  "The last update failed, trying again": "The last update failed, trying again"
 }
