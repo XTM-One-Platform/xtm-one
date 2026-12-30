@@ -299,7 +299,10 @@ def _row(status: str, **fields) -> dict:
     }
 
 
+#: Sent to a runner that sends no receipts, to one that never confirmed it, and confirmed.
 DISPATCHED = _row("dispatched", dispatched_at=datetime.now(UTC))
+UNCONFIRMED = {**DISPATCHED, "receipt_expected": True, "received_at": None}
+CONFIRMED = {**DISPATCHED, "receipt_expected": True, "received_at": datetime.now(UTC)}
 PENDING = _row("pending")
 
 
@@ -398,6 +401,23 @@ def test_an_operator_set_wait_is_what_the_agent_is_told(monkeypatch):
     content, _, _ = _shell(monkeypatch, DISPATCHED)
     assert "within the 180 s this platform waits" in content
     assert "RUNNER_RESULT_WAIT_TIMEOUT_SECONDS" in content
+
+
+@pytest.mark.parametrize("fixed", [None, 180])
+@pytest.mark.parametrize("call_timeout", [None, TOOL_ANSWER_RESERVE_SECONDS])
+def test_only_a_confirmed_command_is_said_to_have_been_taken(monkeypatch, fixed, call_timeout):
+    monkeypatch.setattr(settings, "runner_result_wait_timeout_seconds", fixed)
+    confirmed, _, _ = _shell(monkeypatch, CONFIRMED, call_timeout=call_timeout)
+    assert confirmed.startswith("Runner 'build-box' took the command")
+    unconfirmed, _, _ = _shell(monkeypatch, UNCONFIRMED, call_timeout=call_timeout)
+    assert unconfirmed.startswith("Runner 'build-box' never confirmed that it received the command")
+    # Nothing to look for there: the machine most likely never had it.
+    assert "command history" not in unconfirmed
+    unknown, _, _ = _shell(monkeypatch, DISPATCHED, call_timeout=call_timeout)
+    assert "does not confirm what it receives" in unknown
+    for content in (unconfirmed, unknown):
+        assert "took the command" not in content
+        assert "not be sent again" in content
 
 
 def test_an_undelivered_command_the_call_ran_out_on_is_cancelled_with_why(monkeypatch):

@@ -20,7 +20,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //!
 //! * enrollment (`renr-` -> `run-`): [`EnrollRequest`] / [`EnrollResponse`];
 //! * the WebSocket fast path: the runner sends [`ClientFrame`] (`hello` /
-//!   `heartbeat`), the server pushes [`ServerFrame::Command`];
+//!   `heartbeat` / `received`), the server pushes [`ServerFrame::Command`];
 //! * the HTTP long-poll fallback returns [`PollResponse`];
 //! * results always upload over HTTP multipart as [`ResultMeta`] (+ an optional
 //!   binary part), never over the socket.
@@ -119,8 +119,9 @@ pub enum ClientFrame {
         host_facts: serde_json::Value,
         agent_version: String,
     },
-    /// Best-effort acknowledgement (ignored server-side, kept for symmetry).
-    Ack { command_id: String },
+    /// A command reached this runner, sent before it runs: the server never
+    /// sends it again. A server that does not know the frame ignores it.
+    Received { command_id: String },
 }
 
 /// `GET /api/v1/runners/poll` response.

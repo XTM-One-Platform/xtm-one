@@ -27,6 +27,11 @@ Performance model (the user's hard requirement — real-time, not polling):
 * **Durable backstop (Postgres).** Every command is a row. If the socket is
   down the runner's long-poll drains the same queue, and a redelivery after a
   crash is safe because claiming is atomic (``FOR UPDATE SKIP LOCKED``).
+* **Receipts.** A send that succeeds proves nothing: a socket whose peer is gone
+  still accepts writes. A runner that names its process confirms each command as
+  it arrives (:func:`record_receipt`); one it never confirmed is sent again on
+  the next connection of that same process, which ignores a repeat. Only the
+  connection the runner last spoke on is handed commands (:class:`RunnerLink`).
 
 Large binary results (screenshots, file reads) travel over HTTP multipart, not
 the WebSocket, so control frames stay tiny and reuse the existing
@@ -44,8 +49,10 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import time
 import uuid
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -240,6 +247,34 @@ async def publish_runner_control(runner_id: Any, signal: str) -> None:
         )
 
 
+# ── The connection commands are handed to ───────────────────────────────────
+
+_PROCESS_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
+def runner_process_id(value: str | None) -> str | None:
+    """The process id a runner named when it connected, ``None`` for a runner that sends no receipts."""
+    return value if value and _PROCESS_ID.fullmatch(value) else None
+
+
+@dataclass
+class RunnerLink:
+    """One connection a runner opened: a WebSocket, or one long-poll request.
+
+    ``Runner.connection_id`` holds the ``id`` of the link the runner last spoke
+    on, whichever replica serves it, and the claim hands commands to that one
+    alone: a socket whose peer went away stops taking them the moment the
+    runner is back anywhere else. ``process_id`` is what a runner that sends
+    receipts says of itself, new at each start: a command is sent again only to
+    the process that would recognise a repeat.
+    """
+
+    process_id: str | None = None
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    #: Whether the last claim found this link to be the runner's current one.
+    live: bool = True
+
+
 # ── In-process WebSocket registry (per replica) ─────────────────────────────
 
 
@@ -252,9 +287,10 @@ class RunnerConnection:
     back to the durable queue via long-poll.
     """
 
-    def __init__(self, runner_id: str, websocket: WebSocket) -> None:
+    def __init__(self, runner_id: str, websocket: WebSocket, process_id: str | None = None) -> None:
         self.runner_id = runner_id
         self.websocket = websocket
+        self.link = RunnerLink(process_id=process_id)
         self._lock = asyncio.Lock()
         self.alive = True
 
@@ -273,13 +309,14 @@ class RunnerConnection:
 _connections: dict[str, RunnerConnection] = {}
 
 
-def register_connection(runner_id: Any, websocket: WebSocket) -> RunnerConnection:
-    """Register (replacing any stale) the live WS for a runner on this replica."""
+def register_connection(runner_id: Any, websocket: WebSocket, process_id: str | None = None) -> RunnerConnection:
+    """Register the newest WS of a runner on this replica.
+
+    One it replaces keeps being served until it closes, but is handed nothing:
+    the claim refuses every link but the runner's current one.
+    """
     key = str(runner_id)
-    existing = _connections.get(key)
-    if existing is not None:
-        existing.alive = False
-    conn = RunnerConnection(key, websocket)
+    conn = RunnerConnection(key, websocket, process_id)
     _connections[key] = conn
     return conn
 
@@ -306,9 +343,13 @@ async def touch_runner(
     status: str = "online",
     host_facts: dict | None = None,
     agent_version: str | None = None,
+    connection_id: str | None = None,
     db: AsyncSession | None = None,
 ) -> bool:
     """Refresh ``last_seen_at`` (+ optional host_facts / version) for a runner.
+
+    ``connection_id`` makes that link the one commands are handed to
+    (:class:`RunnerLink`): the runner just spoke on it.
 
     ``last_seen_at`` recency is the authoritative online signal, so this is
     called on connect and on every heartbeat. Returns ``False`` when the runner
@@ -333,6 +374,8 @@ async def touch_runner(
         values["host_facts"] = host_facts
     if agent_version is not None:
         values["agent_version"] = agent_version
+    if connection_id is not None:
+        values["connection_id"] = connection_id
 
     async def _run(session: AsyncSession) -> bool:
         # Presence transition, decided under the row lock: the sweep's guarded
@@ -531,20 +574,43 @@ def _command_lease_seconds() -> int:
     return runner_execution_ceiling_seconds() + _RUNNER_UPLOAD_GRACE_SECONDS
 
 
-async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | None:
+async def _is_live_link(session: AsyncSession, runner_id: Any, link: RunnerLink) -> bool:
+    """Whether *link* is the one the runner last spoke on, held true until this transaction ends.
+
+    The share lock makes a new connection wait for a claim in flight on the
+    old one: its first drain then sees that command and takes it over, so none
+    slips between the two.
+    """
+    current = await session.scalar(
+        select(Runner.connection_id).where(Runner.id == runner_id).with_for_update(read=True)
+    )
+    link.live = current == link.id
+    return link.live
+
+
+async def claim_next_command(session: AsyncSession, runner_id: Any, link: RunnerLink | None = None) -> dict | None:
     """Atomically claim the next deliverable command for a runner.
 
-    Deliverable = a ``pending`` row, OR a ``dispatched`` row whose lease has
-    expired (a redelivery after a crashed / dropped runner — the durable
-    backstop the module promises). ``FOR UPDATE SKIP LOCKED`` guarantees exactly
-    one transport (WS on some replica, or a long-poll) claims a given row even
-    under concurrent drains.
+    Deliverable =
 
-    Redelivery is at-least-once: a command the runner executed but whose result
-    upload was lost can be redelivered. Read-only kinds are idempotent; the
-    mutating kinds are exactly the ones an operator gates behind the approval /
-    ``full_control`` opt-in, and a duplicate terminal result is dropped by
-    :func:`submit_result` (first result wins).
+    * a ``pending`` row;
+    * a ``dispatched`` row the runner never confirmed, sent to this same
+      process over another link: that link is gone, and the process ignores the
+      command if it did arrive;
+    * a ``dispatched`` row never confirmed whose lease has expired (a crashed
+      runner, or one that sends no receipts: the durable backstop).
+
+    A confirmed command is never sent again: it may have run. ``FOR UPDATE SKIP
+    LOCKED`` guarantees exactly one transport (WS on some replica, or a
+    long-poll) claims a given row even under concurrent drains, and nothing is
+    claimed over a *link* the runner has left (:class:`RunnerLink`).
+
+    Redelivery after a lease is at-least-once: a command an older runner
+    executed but whose result upload was lost can be redelivered. Read-only
+    kinds are idempotent; the mutating kinds are exactly the ones an operator
+    gates behind the approval / ``full_control`` opt-in, and a duplicate
+    terminal result is dropped by :func:`submit_result` (first result wins).
+    A command someone stopped is ended rather than sent again.
 
     Never for a revoked runner - read in the same statement, so a socket whose
     revoke signal was lost is handed nothing once the revoke commits -
@@ -556,9 +622,18 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
     with the refusal and the next one is claimed. What is checked is
     the payload the runner gets, its secret variables restored.
     """
-    from app.services.runners import authorize_command, delivery_payload
+    from app.services.runners import STOPPED_BY_KEY, authorize_command, delivery_payload
 
     lease_cutoff = datetime.now(UTC) - timedelta(seconds=_command_lease_seconds())
+    lost = RunnerCommand.dispatched_at < lease_cutoff
+    if link is not None and link.process_id is not None:
+        lost = or_(
+            lost,
+            and_(
+                RunnerCommand.delivered_to == link.process_id,
+                RunnerCommand.delivered_over != link.id,
+            ),
+        )
     stmt = (
         select(RunnerCommand)
         .where(
@@ -570,7 +645,8 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
                 and_(
                     RunnerCommand.status == "dispatched",
                     RunnerCommand.dispatched_at.is_not(None),
-                    RunnerCommand.dispatched_at < lease_cutoff,
+                    RunnerCommand.received_at.is_(None),
+                    lost,
                 ),
             ),
         )
@@ -579,6 +655,9 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
         .with_for_update(skip_locked=True)
     )
     while True:
+        if link is not None and not await _is_live_link(session, runner_id, link):
+            await session.rollback()
+            return None
         cmd = (await session.execute(stmt)).scalar_one_or_none()
         if cmd is None:
             await session.rollback()
@@ -589,14 +668,20 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
         else:
             payload, delivered = await restored_command_payload(session, cmd)
             refusal = authorize_command(runner, cmd.kind, payload)
+        if refusal is not None:
+            refusal = f"Blocked by current runner policy at delivery: {refusal}"
+        elif cmd.status == "dispatched" and (cmd.payload or {}).get(STOPPED_BY_KEY):
+            refusal = "Stopped before the machine confirmed that it received the command: it is not sent again."
         if refusal is None:
             break
-        _finish(cmd, "cancelled", f"Blocked by current runner policy at delivery: {refusal}")
+        _finish(cmd, "cancelled", refusal)
         await _emit_command_terminal(session, cmd)
         await session.commit()
         await _announce_command_terminal(cmd.id, cmd.status)
     cmd.status = "dispatched"
     cmd.dispatched_at = datetime.now(UTC)
+    cmd.delivered_to = link.process_id if link is not None else None
+    cmd.delivered_over = link.id if link is not None else None
     _record_delivered_secrets(cmd, delivered)
     # The runner's allowed folders and the read cap are added at delivery,
     # from the runner as it is now; the stored payload stays what was
@@ -609,6 +694,34 @@ async def claim_next_command(session: AsyncSession, runner_id: Any) -> dict | No
         "payload": payload,
         "timeout": settings.runner_command_default_timeout_seconds,
     }
+
+
+async def record_receipt(runner_id: Any, command_id: Any) -> bool:
+    """Record that the machine has a command it was sent; ``True`` when this call did.
+
+    Sent by the runner as the command arrives, before it runs: from then on the
+    command is never sent again. Never raises: a receipt that is not recorded
+    is repeated by the runner if the command is sent to it once more.
+    """
+    try:
+        cid = uuid.UUID(str(command_id))
+        async with async_session() as db:
+            result = await db.execute(
+                update(RunnerCommand)
+                .where(
+                    RunnerCommand.id == cid,
+                    RunnerCommand.runner_id == runner_id,
+                    RunnerCommand.status == "dispatched",
+                    RunnerCommand.delivered_to.is_not(None),
+                    RunnerCommand.received_at.is_(None),
+                )
+                .values(received_at=datetime.now(UTC))
+            )
+            await db.commit()
+        return bool(result.rowcount)
+    except Exception:
+        logger.debug("Receipt of runner command %s not recorded", command_id, exc_info=True)
+        return False
 
 
 #: What a command nobody waits for says when the transport finishes it instead
@@ -643,6 +756,9 @@ async def _requeue_command(command_id: Any) -> None:
             if cmd.given_up_at is None:
                 cmd.status = "pending"
                 cmd.dispatched_at = None
+                cmd.delivered_to = None
+                cmd.delivered_over = None
+                cmd.received_at = None
                 await db.commit()
                 return
             _finish(cmd, "timeout", _GIVEN_UP_UNDELIVERED)
@@ -654,11 +770,15 @@ async def _requeue_command(command_id: Any) -> None:
 
 
 async def _drain_and_push(conn: RunnerConnection, runner_id: Any) -> int:
-    """Claim + push every currently-deliverable command to a live local WS."""
+    """Claim + push every currently-deliverable command to a live local WS.
+
+    Pushes nothing once the runner has moved to another link: ``conn.link.live``
+    then says so.
+    """
     pushed = 0
     while conn.alive:
         async with async_session() as db:
-            cmd = await claim_next_command(db, runner_id)
+            cmd = await claim_next_command(db, runner_id, conn.link)
         if cmd is None:
             break
         if not await conn.send({"type": "command", "command": cmd}):
@@ -809,11 +929,16 @@ async def dispatch_command(
 
 
 async def _notify_new_command(runner_id: Any) -> None:
-    """Instant dispatch: push locally if we hold the WS, else wake via Redis."""
+    """Instant dispatch: push locally if we hold the WS, else wake via Redis.
+
+    Holding a WS is not enough: the runner may be polling, or connected to
+    another replica, while this one has not noticed that its socket is dead.
+    """
     conn = _connections.get(str(runner_id))
     if conn is not None and conn.alive:
         await _drain_and_push(conn, runner_id)
-        return
+        if conn.alive and conn.link.live:
+            return
     try:
         redis = await redis_client()
         await redis.publish(_wake_channel(runner_id), "1")
@@ -937,6 +1062,8 @@ def _snapshot(cmd: RunnerCommand) -> dict:
         "result_file_id": str(cmd.result_file_id) if cmd.result_file_id else None,
         "kind": cmd.kind,
         "dispatched_at": cmd.dispatched_at,
+        "receipt_expected": cmd.delivered_to is not None,
+        "received_at": cmd.received_at,
     }
 
 
@@ -966,6 +1093,12 @@ _UNDELIVERED_STATUSES: tuple[str, ...] = ("pending", "pending_approval")
 #: What a given-up command says once its lease ran out with no result.
 _GIVEN_UP_LEASE_EXPIRED = (
     "No result within the runner's lease, and whoever dispatched it had stopped waiting: it is not sent again."
+)
+
+
+#: What a confirmed command says once its lease ran out with no result.
+_CONFIRMED_LEASE_EXPIRED = (
+    "The machine received the command but sent no result within its lease. It is not sent again: it may have run."
 )
 
 
@@ -1058,11 +1191,12 @@ async def give_up_flow_run_commands(db: AsyncSession, flow_run_id: Any, reason: 
 
 
 async def expire_given_up_commands(now: datetime | None = None) -> int:
-    """Finish the given-up commands whose lease ran out; return how many.
+    """Finish the commands never sent again whose lease ran out; return how many.
 
-    A command whose waiter gave up while a runner held it is never delivered
-    again, so once its lease - the runner's whole execute-and-upload window -
-    runs out without a result, none is coming: it is finished as a timeout.
+    A command whose waiter gave up while a runner held it, or one the machine
+    confirmed, is never delivered again, so once its lease - the runner's whole
+    execute-and-upload window - runs out without a result, none is coming: it
+    is finished as a timeout.
     Runs on the scheduler tick next to the presence sweep; rows another
     replica or a result upload holds are skipped (``SKIP LOCKED``).
     """
@@ -1076,7 +1210,10 @@ async def expire_given_up_commands(now: datetime | None = None) -> int:
                     select(RunnerCommand)
                     .where(
                         RunnerCommand.status == "dispatched",
-                        RunnerCommand.given_up_at.is_not(None),
+                        or_(
+                            RunnerCommand.given_up_at.is_not(None),
+                            RunnerCommand.received_at.is_not(None),
+                        ),
                         or_(
                             RunnerCommand.dispatched_at.is_(None),
                             RunnerCommand.dispatched_at < cutoff,
@@ -1091,7 +1228,11 @@ async def expire_given_up_commands(now: datetime | None = None) -> int:
             .all()
         )
         for cmd in rows:
-            _finish(cmd, "timeout", _GIVEN_UP_LEASE_EXPIRED)
+            _finish(
+                cmd,
+                "timeout",
+                _GIVEN_UP_LEASE_EXPIRED if cmd.given_up_at is not None else _CONFIRMED_LEASE_EXPIRED,
+            )
             await _emit_command_terminal(db, cmd)
             finished.append(cmd.id)
         await db.commit()
@@ -1291,16 +1432,18 @@ async def _wake_listener(conn: RunnerConnection, runner_id: Any) -> None:
         await close_pubsub(pubsub, pubsub_client)
 
 
-async def serve_runner_websocket(websocket: WebSocket, runner: Runner) -> None:
-    """Serve a runner's WebSocket: push commands, absorb heartbeats.
+async def serve_runner_websocket(websocket: WebSocket, runner: Runner, process_id: str | None = None) -> None:
+    """Serve a runner's WebSocket: push commands, absorb heartbeats and receipts.
 
     Control frames only. The runner executes each pushed command and uploads
     its result over HTTP; heartbeats keep ``last_seen_at`` fresh so the
     online signal stays accurate without a dedicated ping/pong protocol.
+    ``process_id`` is what a runner that sends receipts says of itself
+    (:class:`RunnerLink`).
     """
     runner_id = runner.id
-    conn = register_connection(runner_id, websocket)
-    if not await touch_runner(runner_id, transport="ws"):
+    conn = register_connection(runner_id, websocket, process_id)
+    if not await touch_runner(runner_id, transport="ws", connection_id=conn.link.id):
         # Revoked between the credential check and here.
         unregister_connection(runner_id, conn)
         with contextlib.suppress(Exception):
@@ -1308,7 +1451,8 @@ async def serve_runner_websocket(websocket: WebSocket, runner: Runner) -> None:
         return
     listener = asyncio.create_task(_wake_listener(conn, runner_id))
     try:
-        # Drain anything queued while the runner was away.
+        # Drain anything queued while the runner was away, and what its last
+        # connection was sent and never confirmed.
         await _drain_and_push(conn, runner_id)
         while True:
             try:
@@ -1326,6 +1470,7 @@ async def serve_runner_websocket(websocket: WebSocket, runner: Runner) -> None:
                     transport="ws",
                     host_facts=message.get("host_facts"),
                     agent_version=message.get("agent_version"),
+                    connection_id=conn.link.id,
                 ):
                     # Revoked: the database says so whatever became of the
                     # Redis revoke signal, which is only the fast path.
@@ -1333,10 +1478,15 @@ async def serve_runner_websocket(websocket: WebSocket, runner: Runner) -> None:
                     with contextlib.suppress(Exception):
                         await websocket.close(code=4401)
                     break
-                # A hello may report new capabilities becoming ready; re-drain.
-                if msg_type == "hello":
-                    await _drain_and_push(conn, runner_id)
-            # "ack" and unknown frames are intentionally ignored.
+                # The runner just spoke here, so this is the link to push to, even
+                # if a late request of an earlier one had taken its place. A
+                # hello may also report new capabilities becoming ready.
+                _connections[str(runner_id)] = conn
+                await _drain_and_push(conn, runner_id)
+            elif msg_type == "received":
+                await record_receipt(runner_id, message.get("command_id"))
+            # "ack" (older runners, after the result) and unknown frames are
+            # intentionally ignored.
     except Exception:
         logger.debug("Runner WS loop ended for %s", runner_id, exc_info=True)
     finally:
