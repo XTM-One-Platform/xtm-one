@@ -422,6 +422,10 @@ def upgrade_legacy_type(data: dict[str, Any]) -> dict[str, Any]:
 CRITICALITY_DERIVED = "criticality_derived"
 
 
+#: The key of an asset row that says its ``subcategory`` was guessed from the platform, never stated (#7380).
+SUBCATEGORY_GUESSED = "subcategory_guessed"
+
+
 class DerivedCriticality(BaseModel):
     """Where a derived ``criticality`` comes from (#7321): the need of the primary assets the asset supports."""
 
@@ -500,6 +504,9 @@ class AssetEntry(BaseModel):
     ] = "generic_asset"
     #: A subcategory of ``category`` (empty: none chosen).
     subcategory: str = Field(default="", max_length=50)
+    #: Set when the source names no subcategory and it was guessed from the platform (#7380): it gives way to one
+    #: another source states.
+    subcategory_guessed: bool = False
     criticality: Literal["unknown", "low", "medium", "high", "very_high"] = "unknown"
     #: Set when the source derived ``criticality`` instead of declaring it (#7321); ``None``: declared or typed.
     criticality_derived: DerivedCriticality | None = None

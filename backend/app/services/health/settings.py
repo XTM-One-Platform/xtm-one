@@ -164,7 +164,6 @@ class HealthOpenAEVThresholds(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     integration_silent_minutes: int = Field(default=60, ge=5, le=10_080)
-    agents_offline_max_percent: float = Field(default=50, ge=0, lt=100)
 
 
 #: The most recipients the alert emails may list.

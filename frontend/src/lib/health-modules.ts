@@ -140,6 +140,11 @@ const HEALTH_EVIDENCE_LABELS = {
   newer: "Newer version",
   oauth_status: "OAuth status",
   offline: "Offline",
+  servers_offline: "Servers offline",
+  servers: "Servers",
+  user_devices_offline: "User devices offline",
+  type_unknown_offline: "Unknown type, offline",
+  tenant_known: "OpenAEV tenant known",
   oldest_age_seconds: "Oldest wait",
   high_for_seconds: "High for",
   overdue_since: "Overdue since",
@@ -222,7 +227,8 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "agents.orphaned_claims": "Released by the platform's claim sweep; if it persists, read the item's last run.",
   "agents.owner_disabled": "Hand the agent to an active owner or disable it.",
   "agents.schedule_silent": "A due slot did not fire: check the scheduler and the activation gate.",
-  "openaev.agents_offline": "Check the endpoints and the agent service: simulations cannot run on offline agents.",
+  "openaev.agents_offline":
+    "Start the servers listed below, or restart the agent on them: simulations cannot run on them meanwhile. Tag a server that is gone for good as retired in the inventory.",
   "openaev.healthcheck": "Open the scenarios and simulations OpenAEV flags for this check and fix the service, agent, collector or content it names.",
   "openaev.heartbeat": "Check that OpenAEV is running and reaches XTM One (the XTM One URL and token on the OpenAEV side, PLATFORM_REGISTRATION_TOKEN here).",
   "openaev.integration_silent": "Restart the injector, collector or executor, or check its logs; it has stopped reporting.",
@@ -352,8 +358,29 @@ export function ctemSourceEvidenceValue(key: string, value: unknown, t: (key: st
   if (key !== "source" || typeof value !== "string") return null;
   return signalProviderName(value, t);
 }
+
+/** A server the OpenAEV agents check names (#7380). */
+type OfflineServer = { name: string; last_seen_at?: string | null };
+
+/** The servers of the OpenAEV agents check's evidence (null: not that value). */
+export function offlineServers(checkId: string, key: string, value: unknown): OfflineServer[] | null {
+  if (checkId !== "openaev.agents_offline" || key !== "servers" || !Array.isArray(value)) return null;
+  return value.filter((server): server is OfflineServer => typeof server?.name === "string");
+}
+
+/** The order the OpenAEV agents check reads in: the store keeps no order of its own (#7380). */
+const OFFLINE_AGENTS_ORDER = ["tenant", "servers_offline", "servers", "tenant_known", "user_devices_offline", "type_unknown_offline", "offline", "total"];
+
+/** The evidence values in the order they are drawn: the servers to act on first for the agents check, as stored otherwise. */
+export function orderedEvidence(checkId: string, values: Record<string, unknown>): [string, unknown][] {
+  const entries = Object.entries(values);
+  if (checkId !== "openaev.agents_offline") return entries;
+  const rank = (key: string) => (OFFLINE_AGENTS_ORDER.includes(key) ? OFFLINE_AGENTS_ORDER.indexOf(key) : OFFLINE_AGENTS_ORDER.length);
+  return entries.sort(([a], [b]) => rank(a) - rank(b));
+}
+
 /** The checks whose evidence values and threshold are durations in seconds, drawn as a duration (UX round 1 B1 on #5711). */
-const DURATION_EVIDENCE_CHECKS = new Set(["xtm_one.assignment_dispatch_lag", "xtm_one.worker_memory_high"]);
+const DURATION_EVIDENCE_CHECKS = new Set(["openaev.agents_offline", "xtm_one.assignment_dispatch_lag", "xtm_one.worker_memory_high"]);
 
 /**
  * A duration in seconds in the app language: "45 s", "10 min", "1 h 12 min", never a raw 4-digit number of
@@ -382,11 +409,22 @@ export function checkDurationEvidenceValue(
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>
   Object.prototype.hasOwnProperty.call(HEALTH_PERIOD_LABELS, period) ? t(HEALTH_PERIOD_LABELS[period as keyof typeof HEALTH_PERIOD_LABELS]) : period;
-/** The translated recommendation of a check; a check newer than this build keeps the backend's text. */
-export const checkRecommendation = (checkId: string, fallback: string, t: (key: string) => string) =>
-  Object.prototype.hasOwnProperty.call(HEALTH_CHECK_RECOMMENDATIONS, checkId)
+/**
+ * The advice on offline agents whose evidence names no server, as on a finding stored before the check named them (#7380).
+ * @i18n-keys
+ */
+const OFFLINE_AGENTS_UNNAMED = { recommendation: "Check the endpoints and the agent service: simulations cannot run on offline agents." } as const;
+
+/**
+ * The translated recommendation of a check; a check newer than this build keeps the backend's text.
+ * `values` is the finding's evidence: the offline agents advice points at the servers listed only when it lists one.
+ */
+export function checkRecommendation(checkId: string, fallback: string, t: (key: string) => string, values: Record<string, unknown> = {}): string {
+  if (checkId === "openaev.agents_offline" && !offlineServers(checkId, "servers", values.servers)?.length) return t(OFFLINE_AGENTS_UNNAMED.recommendation);
+  return Object.prototype.hasOwnProperty.call(HEALTH_CHECK_RECOMMENDATIONS, checkId)
     ? t(HEALTH_CHECK_RECOMMENDATIONS[checkId as keyof typeof HEALTH_CHECK_RECOMMENDATIONS])
     : fallback;
+}
 /**
  * A time of the evidence (a key ending in _at) in the app language, as the Last seen column draws it;
  * a missing one "Never" (UX round 1 B2 and round 2 B1 on #2724).

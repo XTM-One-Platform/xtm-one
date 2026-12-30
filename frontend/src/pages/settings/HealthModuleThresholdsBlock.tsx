@@ -43,7 +43,6 @@ const OPENCTI_BOUNDS: Record<keyof HealthOpenCTIThresholds, { min: number; max: 
 
 const OPENAEV_BOUNDS: Record<keyof HealthOpenAEVThresholds, { min: number; max: number }> = {
   integration_silent_minutes: { min: 5, max: 10080 },
-  agents_offline_max_percent: { min: 0, max: 99 },
 };
 
 const within = (value: number, { min, max }: { min: number; max: number }) => Number.isFinite(value) && value >= min && value <= max;
@@ -136,15 +135,6 @@ export function ModuleThresholdsBlock({ draft, editing, onChange }: BlockProps) 
               {...OPENAEV_BOUNDS.integration_silent_minutes}
               editing={editing}
               onChange={setAev("integration_silent_minutes")}
-            />
-            <NumberField
-              label={t_i18n("Agents offline above")}
-              info={t_i18n("More agents offline than this share raises a warning, e.g. 50.")}
-              unit="%"
-              value={aev.agents_offline_max_percent}
-              {...OPENAEV_BOUNDS.agents_offline_max_percent}
-              editing={editing}
-              onChange={setAev("agents_offline_max_percent")}
             />
           </div>
         </div>

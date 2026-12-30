@@ -9,6 +9,7 @@ This writes them through the engine's own writer (``engine.record_results``: two
 
 * :func:`results`: one finding per severity on ``xtm_one`` (checks that genuinely fail in a lab), one agentic
   finding (``<module>.agentic.<slug>``) on each of ``opencti``, ``openaev`` and ``opencrq`` the lab registered;
+* ``openaev.agents_offline`` (#7380) with the evidence its check writes: ten of twelve servers named, the counts and the delay;
 * the first ``info`` finding dismissed with a reason, the ``smtp`` one resolved.
 
 Arguments: the administrator who dismisses (the lab administrator) and the JSON file the answer
@@ -47,8 +48,33 @@ def results(failing: bool = True) -> list[dict]:
         ("opencrq.agentic.scenario_without_assets", "opencrq", "coverage", "info",
          "Link the scenario to the assets it quantifies."),
     ]
+    seen = datetime.now(UTC) - timedelta(days=4)
+    offline = {
+        "check_id": "openaev.agents_offline",
+        "module": "openaev",
+        "category": "availability",
+        "severity": "warning",
+        "failing": failing,
+        "evidence": {
+            "values": {
+                "total": 297,
+                "offline": 184,
+                "servers_offline": 12,
+                "servers": [
+                    {"name": f"build-{n:02}", "last_seen_at": (seen + timedelta(hours=6 * n)).isoformat()}
+                    for n in range(1, 11)
+                ],
+                "user_devices_offline": 166,
+                "type_unknown_offline": 6,
+            },
+            "threshold": 86_400,
+            "source": SEEDED_BY,
+        },
+        "recommendation": "Start these servers, or restart the agent on them: build-01 and 11 more.",
+    }
     return [
-        {
+        offline,
+        *({
             "check_id": check_id,
             "module": module,
             "category": category,
@@ -57,15 +83,18 @@ def results(failing: bool = True) -> list[dict]:
             "evidence": {"values": {"seeded": True}, "source": SEEDED_BY},
             "recommendation": recommendation,
         }
-        for check_id, module, category, severity, recommendation in rows
+        for check_id, module, category, severity, recommendation in rows),
     ]
 
 
 async def seed(admin_id: str) -> dict:
     """Open every finding of :func:`results`, dismiss one, resolve one; answer the ids by status."""
+    from sqlalchemy import select
+
     import app.models  # noqa: F401 - every table, so the foreign keys resolve
     from app.core.database import async_session, engine as db_engine
     from app.models.health_check import STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
+    from app.models.platform_registration import PlatformRegistration
     from app.services.health import engine
     from app.services.health.engine import CheckResult, finding_key
 
@@ -73,7 +102,16 @@ async def seed(admin_id: str) -> dict:
     async with async_session() as db:
         # A product with no registration has no card and no finding (#7330).
         connected = await engine.connected_modules(db)
-        failing = [CheckResult(**row) for row in results() if row["module"] in connected]
+        openaev = await db.scalar(
+            select(PlatformRegistration.id).where(PlatformRegistration.platform_identifier == "openaev")
+        )
+        # Its check runs in the lab too: a finding on no registration left its scope, and two passes resolve it.
+        subjects = {"openaev.agents_offline": {"registration_id": str(openaev)}}
+        failing = [
+            CheckResult(**row, subject=subjects.get(row["check_id"], {}))
+            for row in results()
+            if row["module"] in connected
+        ]
         for step in range(engine.OPEN_AFTER_FAILS):
             await engine.record_results(db, failing, now=now - timedelta(minutes=engine.OPEN_AFTER_FAILS - step))
         passing = [CheckResult(**row) for row in results(failing=False) if row["check_id"] == RESOLVED]

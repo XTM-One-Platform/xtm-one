@@ -17485,7 +17485,6 @@ export interface HealthOpenCTIThresholds {
 /** `HealthOpenAEVThresholds` of `services/health/settings.py`. */
 export interface HealthOpenAEVThresholds {
   integration_silent_minutes: number;
-  agents_offline_max_percent: number;
 }
 
 /** A pet of the Health companion's library (#8261). */

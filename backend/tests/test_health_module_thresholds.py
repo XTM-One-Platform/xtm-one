@@ -40,7 +40,7 @@ def test_the_defaults_are_the_thresholds_the_checks_shipped_with() -> None:
     assert (cti.connector_stale_minutes, cti.connector_errors_max, cti.queue_depth_max) == (30, 10, 100_000)
     assert (cti.search_disk_max_percent, cti.ingestion_lag_minutes) == (85, 15)
     aev = HealthSettings().openaev
-    assert (aev.integration_silent_minutes, aev.agents_offline_max_percent) == (60, 50)
+    assert aev.model_dump() == {"integration_silent_minutes": 60}
 
 
 def test_a_value_stored_before_the_thresholds_existed_reads_their_defaults() -> None:
@@ -48,6 +48,18 @@ def test_a_value_stored_before_the_thresholds_existed_reads_their_defaults() -> 
     assert settings.enabled is True
     assert settings.opencti == HealthOpenCTIThresholds()
     assert settings.openaev == HealthOpenAEVThresholds()
+
+
+def test_stored_settings_that_still_hold_the_removed_agents_share_keep_the_others() -> None:
+    stored = {
+        "enabled": True,
+        "openaev": {"integration_silent_minutes": 30, "agents_offline_max_percent": 70},
+        "opencti": {"queue_depth_max": 5},
+    }
+    settings = _read(stored)
+    assert settings.enabled is True
+    assert settings.openaev == HealthOpenAEVThresholds(integration_silent_minutes=30)
+    assert settings.opencti.queue_depth_max == 5
 
 
 @pytest.mark.parametrize(
@@ -58,7 +70,6 @@ def test_a_value_stored_before_the_thresholds_existed_reads_their_defaults() -> 
         (HealthOpenCTIThresholds, "search_disk_max_percent", 100),
         (HealthOpenCTIThresholds, "ingestion_lag_minutes", 0),
         (HealthOpenAEVThresholds, "integration_silent_minutes", 4),
-        (HealthOpenAEVThresholds, "agents_offline_max_percent", 100),
     ],
 )
 def test_a_threshold_out_of_bounds_is_refused(model: type, field: str, value: float) -> None:
@@ -106,11 +117,7 @@ def test_the_openaev_checks_compare_against_the_thresholds_given() -> None:
         "integrations": [
             {"id": "i1", "name": "I1", "kind": "injector", "updated_at": (NOW - timedelta(minutes=30)).isoformat()}
         ],
-        "agents": {"total": 10, "offline": 3},
     }
-    tight = HealthOpenAEVThresholds(integration_silent_minutes=15, agents_offline_max_percent=20)
-    for read in (openaev_checks.integration_silent, openaev_checks.agents_offline):
-        assert [r.failing for r in read(REG, snapshot, NOW)] == [False], read.__name__
-        assert [r.failing for r in read(REG, snapshot, NOW, tight)] == [True], read.__name__
-    offline = openaev_checks.agents_offline(REG, snapshot, NOW, tight)[0]
-    assert offline.evidence["threshold"] == "20 % offline"
+    tight = HealthOpenAEVThresholds(integration_silent_minutes=15)
+    assert [r.failing for r in openaev_checks.integration_silent(REG, snapshot, NOW)] == [False]
+    assert [r.failing for r in openaev_checks.integration_silent(REG, snapshot, NOW, tight)] == [True]

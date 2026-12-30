@@ -236,6 +236,8 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/dashboard_platform/openaev.py",
         "services/dashboard_platform/opencrq.py",
         "services/dashboard_platform/opencti.py",
+        # The offline OpenAEV agents in the stored inventory, read by openaev_checks alone.
+        "services/health/openaev_agents.py",
         "services/health/openaev_checks.py",
         "services/health/opencrq_checks.py",
         "services/health/opencti_checks.py",
