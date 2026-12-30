@@ -88,6 +88,27 @@ async def test_the_ctem_group_read_answers_no_decision_as_an_empty_list(decided:
     assert body["pending_decisions"] == []
 
 
+@pytest.mark.parametrize("asks", [True, False])
+async def test_a_fault_holds_the_case_only_while_it_waits_for_a_person(decided: SimpleNamespace, asks: bool) -> None:
+    # #7396: an open fault with no question and no answer is an agent's own work: the case waits on nobody for it.
+    case_id = str(decided.case.id)
+    decided.open_items = [
+        {
+            "id": "fault-1",
+            "correlation_key": "openaev:detection-desk:execution-failure:inj-1:asset:host-1",
+            "title": "Injector failed on host-1",
+            "needs_human": asks,
+            "payload": {"case_ids": [case_id]},
+            "created_at": "2026-11-28T10:00:00",
+        }
+    ]
+    body = json.loads(await decided.read("get_ctem_case", case_id=case_id))
+    assert [(p["work_item_id"], p["blocks"]) for p in body["pending_decisions"]] == (
+        [("fault-1", "validation")] if asks else []
+    )
+    assert (body.get("waiting_on") or {}).get("decisions") == (1 if asks else None)
+
+
 async def test_both_handlers_answer_the_same_keys_apart_from_the_enriched_ones(decided: SimpleNamespace) -> None:
     case_id = str(decided.case.id)
     decided.open_items = _items(case_id)

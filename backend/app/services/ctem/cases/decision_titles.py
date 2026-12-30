@@ -45,12 +45,19 @@ _ASK_TEXT_FIELDS: tuple[str, ...] = ("question", "context", "context_full")
 _TITLE_CHARS = 200
 
 
+def stored_answer(payload: object) -> Mapping[str, Any] | None:
+    """The answer a person gave, stored on the item's *payload* (``answer.answered_at``), else ``None`` (pure).
+
+    The one rule that says an item was answered: an item that no longer waits and stores none was never
+    decided by anyone (#7396).
+    """
+    answer = payload.get("answer") if isinstance(payload, Mapping) else None
+    return answer if isinstance(answer, Mapping) and answer.get("answered_at") else None
+
+
 def _answered(item: Any) -> bool:
     """An item no longer waiting whose answer is stored: the decision it records is kept as asked (pure)."""
-    if getattr(item, "needs_human", None):
-        return False
-    answer = (getattr(item, "payload", None) or {}).get("answer") if isinstance(item.payload, dict) else None
-    return isinstance(answer, Mapping) and bool(answer.get("answered_at"))
+    return not getattr(item, "needs_human", None) and stored_answer(item.payload) is not None
 
 
 def retitled_text(text: object, old: str, new: str) -> str | None:

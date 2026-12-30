@@ -135,7 +135,7 @@ def _is_uuid(value: str) -> bool:
     return True
 
 
-def _person(raw: Any, names: Mapping[str, str]) -> dict[str, Any] | None:
+def person_of(raw: Any, names: Mapping[str, str]) -> dict[str, Any] | None:
     """``{id, name}`` of who answered; a free-text ``by`` (a person's name, #2256) is its own name.
 
     The CTEM case tools record a gate answer with ``by`` = the person's name as
@@ -382,7 +382,7 @@ def _record(
         "asked_by_agent": {"id": str(agent_id), "name": names.get(str(agent_id))} if agent_id else None,
         "deadline": _iso(decision.get("deadline")),
         "answered_at": answered_at.isoformat() if answered_at and status == ANSWERED else None,
-        "answered_by": _person(answered_by, names) if status == ANSWERED else None,
+        "answered_by": person_of(answered_by, names) if status == ANSWERED else None,
         "surface": decision.get("surface") if status == ANSWERED else None,
         "option": (
             {
