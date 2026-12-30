@@ -25960,5 +25960,16 @@
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "CTEM > シグナル > 設定 > ソース を開いてください。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。待機中のシグナルはその後自動的に判定されます。",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "{time} 以降: {count, plural, other {{shown} 件のシグナル}}が「新規」で待機しています。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "{time} 以降: {count, plural, other {{shown} 件のシグナル}}が「新規」で待機しています。XTM One に OpenCTI を読み取れるアカウントを付与するよう、管理者に依頼してください。",
-  "No OpenCTI account": "OpenCTI アカウントなし"
+  "No OpenCTI account": "OpenCTI アカウントなし",
+  "AI is not available on this platform now. {agent} goes on with your answer once it is.": "現在、このプラットフォームではAIを利用できません。利用可能になると、{agent}があなたの回答をもとに処理を続けます。",
+  "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.": "回答するとエージェントが起動しますが、お使いのグループではAIが無効です。必要な場合は管理者に依頼してください。",
+  "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.": "回答するとエージェントが起動しますが、このプラットフォームではAIが無効です。管理者がAIを有効にすると回答できます。",
+  "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.": "回答するとエージェントが起動しますが、エージェントにはEnterprise Editionが必要です。Enterprise Editionが有効になると回答できます。",
+  "Could not dismiss the decision": "終了できませんでした",
+  "Decision dismissed": "回答せずに終了しました",
+  "Dismissing cancels the flow run.": "回答せずに終了すると、フロー実行がキャンセルされます。",
+  "Dismissing cancels the work item.": "回答せずに終了すると、ワークアイテムがキャンセルされます。",
+  "Dismissing ends the run with no action taken.": "回答せずに終了すると、アクションを行わずに実行が終了します。",
+  "Try again, or reload the page if it changed.": "もう一度お試しいただくか、変更されている場合はページを再読み込みしてください。",
+  "Dismiss decision": "回答せずに終了"
 }
