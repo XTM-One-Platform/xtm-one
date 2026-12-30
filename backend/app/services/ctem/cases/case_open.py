@@ -34,6 +34,7 @@ from app.services.ctem.cases import (
     opening_budget,
     product_labels,
     silence_ended,
+    stale_computers,
     sweep_pace,
 )
 from app.services.ctem.cases import case_fixes as ctem_case_fixes
@@ -318,6 +319,10 @@ async def open_from_signal(
     # #7356: a signal that names a flaw and its update meets an opening on either.
     for key in sorted({fix.key, *fix.extra_keys}):
         await ctem_open_cases.hold_key_lock(db, signal.organization_id, vertical, key)
+    # #7440: two records of one silent computer meet on the computer, whatever name each gives it.
+    computer = await stale_computers.computer_of(db, signal)
+    for key in computer.lock_keys if computer is not None else ():
+        await ctem_open_cases.hold_key_lock(db, signal.organization_id, vertical, key)
     # #6221: the lookup that decides between joining and opening reads the open cases fresh, under the key lock,
     # never the per-pass read of :func:`open_cases_per_pass`: a case another worker opened since must be joined.
     ctem_open_cases.forget_open_cases(signal.organization_id, vertical)
@@ -333,6 +338,11 @@ async def open_from_signal(
     if case is not None and case.state not in OPEN_STATES:
         signal.case_id = case = None
     while case is None or case.id != signal.case_id:
+        if computer is not None:
+            case = await stale_computers.open_case(
+                db, computer, organization_id=signal.organization_id, vertical=vertical, key=fix.key
+            )
+            break
         case, extra = await named_updates.open_case(db, signal.organization_id, vertical, fix)
         if case is not None and await case_join.upgrade_join_refused(db, signal, case):
             # #6328: an upgrade case is joined only by a signal whose assets run its product.
@@ -370,11 +380,16 @@ async def open_from_signal(
         keys = await named_updates.closed_keys(db, signal, fix, vertical)
         if await resolved_sighting.hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
+        # #7440: a silent computer nobody saw active since its case closed opens nothing. Its case answers for it,
+        # never the relevance settled on its name, which another computer may bear.
+        if computer is not None:
+            if await stale_computers.hold_same_silence(db, signal, computer, vertical=vertical, now=now) is not None:
+                return None
         # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
         # case not_relevant with a not-relevant record) opens nothing either, active or passive. A device signal
         # naming several CVEs is held only when each of them is settled (#6438).
 
-        if await settled_relevance.hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+        elif await settled_relevance.hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5961: a signal with no new fact (no KEV, PIR, proof, score rise or new fixed version) on a key whose
         # newest resolved case a person closed by decision opens nothing either, active or passive, while it names
@@ -502,6 +517,8 @@ async def open_from_signal(
         # #5587, #6497: a cause roll-up counts its devices; a newer reading of one replaces the earlier member.
         # #6682: a signal of another kind that joins it changes the count and the words too.
         await coverage_cases.settle_coverage_case(db, case, now=now)
+    if created and computer is not None:
+        await stale_computers.note_possible_duplicates(db, case, computer, now=now)
     if created and by is None and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:

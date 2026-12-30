@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset
-from app.services.ctem.cases import case_open, case_topics, signal_record
+from app.services.ctem.cases import case_open, case_topics, signal_record, stale_computers
 from app.services.ctem.cases.case_severity import DEFAULT_SLA_HOURS
 from app.services.ctem.risks import case_keys
 from app.services.ctem.scoping import (
@@ -188,7 +188,10 @@ async def _hold_fixes(db: AsyncSession, organization_id: uuid.UUID, vertical: st
     fixes = [fix_resolution.fix_of(signal) for signal in rows]
     families = sorted({fix.family for fix in fixes if fix.family})
     keys = sorted({case_keys.canonical_key(key) for fix in fixes for key in (fix.key, *fix.extra_keys)})
-    for key in (*families, *keys):
+    # #7440: then the silent computers, as one opening does.
+    silent = [await stale_computers.computer_of(db, signal) for signal in rows]
+    computers = sorted({key for computer in silent if computer is not None for key in computer.lock_keys})
+    for key in (*families, *keys, *computers):
         await open_cases.hold_key_lock(db, organization_id, vertical, key)
 
 
