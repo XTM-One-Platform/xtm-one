@@ -39,7 +39,8 @@ def test_the_ports_never_meet_another_lab():
     module = _module()
     ours = {module.PORT, module.VITE_PORT, module.BACKEND_PORT, module.HEALTH_PORT}
     assert len(ours) == 4
-    others = {spec["port"] for name, spec in _services().items() if name not in ("lab-opencrq", "lab-opencrq-opencti")}
+    same = ("lab-opencrq", "lab-opencrq-opencti", "lab-opencrq-xtmone")
+    others = {spec["port"] for name, spec in _services().items() if name not in same}
     assert not ours & others
 
 

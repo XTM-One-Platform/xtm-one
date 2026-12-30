@@ -1,7 +1,7 @@
 """The OpenCTI PR-head lab: OpenCTI's backend AND front built from a nested checkout, seeded, signed in (#11862).
 
 ``[service.lab-opencti-pr-head]`` in ``.xtm-one/checks.toml`` runs this script (standard library only) on the
-``python-dev`` image. The release-tag lab (``lab-opencti`` + ``lab-opencti-ask-ariane``) renders a master PR head
+``toolchain-node`` image. The release-tag lab (``lab-opencti`` + ``lab-opencti-ask-ariane``) renders a master PR head
 blank: its front queries fields the tag's backend lacks. Here both halves come from the same checkout:
 
 1. The OpenCTI source is a nested checkout under this checkout, ``opencti/`` by default (``LAB_OPENCTI_CHECKOUT``):
@@ -40,6 +40,10 @@ blank: its front queries fields the tag's backend lacks. Here both halves come f
    The filled vulnerability is in both products, the empty one in neither (the not-found state), and OpenAEV answers
    the filled malware with a type OpenCTI does not know. ``LAB_OPENCTI_XTM=off`` in the service's ``env`` leaves
    both products not connected.
+10. XTM One: not connected by default. ``LAB_XTM_ONE=live`` (``[service.lab-opencti-xtmone]``, which starts ``lab``
+   first) connects OpenCTI to the XTM One of the same pod (``xtm_one.py``) and accepts the Filigran AI terms. The
+   preview then adds no token: sign in through the form (``ADMIN_EMAIL`` / ``ADMIN_PASSWORD``). The seed and the theme
+   switch keep their own admin calls, and the counterpart stub stays connected beside XTM One.
 """
 
 from __future__ import annotations
@@ -66,6 +70,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lab  # noqa: E402 - .xtm-one/lab/lab.py: the pinned toolchain and the process helpers
+import xtm_one  # noqa: E402 - the link to the XTM One of the same pod
 
 PORT = 3500
 VITE_PORT = 3501
@@ -135,6 +140,7 @@ def backend_env(encryption_key: str) -> dict[str, str]:
         "MINIO__SECRET_KEY": "lab-only-opencti-s3",
         "MINIO__BUCKET_NAME": f"{PREFIX}-bucket",
         **xtm_env(),
+        **xtm_one_env(),
     }
 
 
@@ -372,6 +378,11 @@ def xtm_env() -> dict[str, str]:
     if not xtm_connected():
         return {}
     return {"XTM__OPENAEV_URL": XTM_STUB_URL, "XTM__OPENCRQ_URL": XTM_STUB_URL, "XTM__OPENCRQ_TOKEN": XTM_STUB_TOKEN}
+
+
+def xtm_one_env() -> dict[str, str]:
+    """OpenCTI's ``xtm:xtm_one_*`` keys onto the XTM One of the same pod, nothing when it is not connected."""
+    return {"XTM__XTM_ONE_URL": xtm_one.URL, "XTM__XTM_ONE_TOKEN": xtm_one.TOKEN} if xtm_one.connected() else {}
 
 
 def counterparts(product: str, kind: object, keys: object) -> list[dict]:
@@ -810,6 +821,18 @@ def seed_playbook(playbook: dict, base: str, ids: dict[str, str], label: str = "
     return f"{label} {playbook['name']}", url
 
 
+def accept_ai_terms() -> None:
+    """Accept the Filigran AI terms: the chat routes refuse without them, and Ask Ariane opens the terms dialog."""
+    settings = (graphql("query { settings { id } }").get("data") or {}).get("settings") or {}
+    answer = graphql(
+        "mutation($id: ID!, $input: [EditInput]!) { settingsEdit(id: $id) { fieldPatch(input: $input) { id } } }",
+        {"id": settings.get("id"), "input": [{"key": "filigran_chatbot_ai_cgu_status", "value": ["enabled"]}]},
+    )
+    if answer.get("errors"):
+        raise SystemExit(f"opencti-pr-head: the Filigran AI terms were not accepted: {str(answer['errors'])[:300]}")
+    lab.log("opencti-pr-head: Filigran AI terms accepted")
+
+
 def seed_label() -> str:
     answer = graphql("mutation LabLabel($input: LabelAddInput!) { labelAdd(input: $input) { id } }", {"input": LABEL})
     if not created_id(answer):
@@ -876,10 +899,16 @@ def lab_route(path: str) -> tuple[str, str] | None:
 
 
 def forwarded_headers(headers: list[tuple[str, str]]) -> dict[str, str]:
-    """The request's headers for Vite: the Host rewritten, the admin's bearer token set (no cookie session needed)."""
-    kept = {k: v for k, v in headers if k.lower() not in ("host", "connection", "content-length", "authorization")}
+    """The request's headers for Vite: the Host rewritten, the admin's bearer token set (no cookie session needed).
+
+    Connected to XTM One, the credentials go as they came: the browser's session, signed in through the form, or the
+    token XTM One signs for a user when it calls this OpenCTI.
+    """
+    kept = {k: v for k, v in headers if k.lower() not in ("host", "connection", "content-length")}
     kept["Host"] = f"127.0.0.1:{VITE_PORT}"
-    kept["Authorization"] = f"Bearer {ADMIN_TOKEN}"
+    if not xtm_one.connected():
+        kept = {k: v for k, v in kept.items() if k.lower() != "authorization"}
+        kept["Authorization"] = f"Bearer {ADMIN_TOKEN}"
     return kept
 
 
@@ -948,6 +977,8 @@ class Preview(http.server.BaseHTTPRequestHandler):
             route = lab_route(self.path)
             if self.path.split("?", 1)[0] == READY_PATH:
                 self._ready()
+            elif xtm_one.serve_keys(self, BACKEND_PORT):
+                return
             elif route:
                 self._theme(*route)
             else:
@@ -1016,6 +1047,7 @@ def main() -> None:
     lab.run("backend-build", [str(node), "builder/builder.ts", "--development"], cwd=graphql_dir, env=env)
     encryption_key = base64.b64encode(secrets.token_bytes(32)).decode()
     start_xtm_stub()
+    xtm_one.wait_seeded()
     lab.spawn("opencti-backend", [str(node), "--enable-source-maps", "build/back.mjs"], cwd=graphql_dir,
               env={**env, **backend_env(encryption_key)})
     lab.run("relay", [str(node), str(yarn), "relay"], cwd=front, env=env)
@@ -1030,12 +1062,18 @@ def main() -> None:
     server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Preview)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://localhost:{PORT}"
+    if xtm_one.connected():
+        accept_ai_terms()
     seed_vocabulary()
     plan = [*seed_plan(seed_label()), playbook_entry(), *extra_seed(lab.CHECKOUT)]
     pages = run_seed(plan, base)
     version = json.loads((front / "package.json").read_text(encoding="utf-8")).get("version", "")
-    lab.log(f"lab up: {base}/dashboard, OpenCTI {version} backend and front from {root.name}/, signed in as the lab admin "
-            f"on every page; {len(pages)} seeded pages; theme: {base}/lab/theme/dark or /lab/theme/light (?next=<path>)")
+    # The sessions route, not the agents one: OpenCTI answers its agents from the catalog of the last registration.
+    xtm_one.wait_chat("opencti-pr-head", f"{BACKEND_URL}/chatbot/sessions", {"Authorization": f"Bearer {ADMIN_TOKEN}"})
+    signed_in = (f"sign in through the form as {ADMIN_EMAIL} / {ADMIN_PASSWORD}, xtm one: {xtm_one.URL}"
+                 if xtm_one.connected() else "signed in as the lab admin on every page")
+    lab.log(f"lab up: {base}/dashboard, OpenCTI {version} backend and front from {root.name}/, {signed_in}; "
+            f"{len(pages)} seeded pages; theme: {base}/lab/theme/dark or /lab/theme/light (?next=<path>)")
     while True:
         for child in lab.CHILDREN:
             if child.poll() is not None:
