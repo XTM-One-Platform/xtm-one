@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -37,7 +38,7 @@ from app.services.ctem.cases import (
 from app.services.ctem.cases.signal_admission import evaluate_after_record
 from app.services.ctem.core import access, sweep_round
 from app.services.ctem.risks import close_reasons
-from app.services.ctem.scoping import opening_pause, person_choice
+from app.services.ctem.scoping import fix_resolution, opening_pause, person_choice
 from app.services.ctem.signals import signals
 from tests import test_ctem_decision_devices_6703_postgres as decisions
 from tests import test_ctem_settled_devices_6685_postgres as base
@@ -104,7 +105,7 @@ async def by_hand(world: Any, monkeypatch: pytest.MonkeyPatch) -> _Api:
 
 async def _held(world: Any, *hosts: str, code: str = "criticality_unknown", **over: Any) -> uuid.UUID:
     """A signal the gate keeps on the watchlist."""
-    decision = {"outcome": "watchlist", "state": "watchlist", "reason_code": code, "severity": None, "scope": {}}
+    decision: dict[str, Any] = {"outcome": "watchlist", "state": "watchlist", "reason_code": code, "scope": {}}
     async with world.sessions() as session:
         row = world.signal(*hosts, **{"state": "watchlist", "decision": decision, **over})
         session.add(row)
@@ -159,7 +160,7 @@ async def test_the_next_sighting_leaves_the_case_open(world: Any, by_hand: _Api)
             row, created = await signal_record.record_signal(
                 session,
                 organization_id=world.org,
-                signal=signals.replace(seen, evidence={**seen.evidence, **evidence}),
+                signal=replace(seen, evidence={**seen.evidence, **evidence}),
                 recorded_via="listener",
                 recorded_by="system",
             )
@@ -229,7 +230,7 @@ async def test_a_service_with_nothing_to_upgrade_opens(world: Any, by_hand: _Api
         evidence={"cve_id": None},
     )
     row = await _get(world, CtemSignal, signal)
-    assert case_open.nothing_to_upgrade(row, case_open.fix_resolution.fix_of(row))
+    assert case_open.nothing_to_upgrade(row, fix_resolution.fix_of(row))
     (case,) = (await by_hand.open(signal)).json()["cases"]
     assert case["created"] is True
 
@@ -342,7 +343,12 @@ async def test_a_case_with_no_asset_opens(world: Any, by_hand: _Api) -> None:
 
 async def _two_drifts(world: Any, by_hand: _Api) -> tuple[uuid.UUID, uuid.UUID]:
     """``(chosen, opened)``: the case a person opened, and the one the gate opened."""
-    about = {"trigger_path": "surface_drift", "subject_kind": "asset", "lens": "outside", "evidence": {"cve_id": None}}
+    about: dict[str, Any] = {
+        "trigger_path": "surface_drift",
+        "subject_kind": "asset",
+        "lens": "outside",
+        "evidence": {"cve_id": None},
+    }
     signal = await _held(world, subject_ref="one.example", subject_label="one.example", **about)
     (case,) = (await by_hand.open(signal)).json()["cases"]
     opened = await world.open(world.signal(subject_ref="two.example", subject_label="two.example", **about))
