@@ -25985,5 +25985,13 @@
   "What was checked": "確認した内容",
   "Where you read it": "確認した情報源",
   "The case opens again.": "ケースは再オープンされます。",
-  "A passing test does not show that the fix is installed.": "テストの合格は修正の適用を示すものではありません。"
+  "A passing test does not show that the fix is installed.": "テストの合格は修正の適用を示すものではありません。",
+  "A connected source already names the fixed version: {version}.": "接続済みのソースが修正バージョンをすでに示しています：{version}。",
+  "Enter a version number, for example 1.27.4.": "バージョン番号を入力してください（例：1.27.4）。",
+  "Record the fixed version, so the devices can be compared with it.": "デバイスと比較できるように、修正バージョンを登録してください。",
+  "Reference: {ref}": "参照：{ref}",
+  "Still exposed, reference {ref}": "まだ露出している（参照：{ref}）",
+  "The case cannot hold another fixed version for this product.": "このケースには、この製品の修正バージョンをこれ以上登録できません。",
+  "The case changed since you opened this form. Reload the page.": "このフォームを開いた後にケースが変更されました。ページを再読み込みしてください。",
+  "a person recorded that it is still exposed (why now)": "まだ露出していると担当者が記録した"
 }
