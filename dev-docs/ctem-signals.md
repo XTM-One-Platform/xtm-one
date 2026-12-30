@@ -1948,7 +1948,8 @@ retentions):
 - **A weakness on an unknown host is kept (#7317):** a `finding_unlinked`,
   `finding_orphan` or `finding_unread` signal whose type is a weakness, or was
   never read, is not deleted by the watchlist window: it was parked, so never
-  deleted, before it was watched. An address or a note ages out.
+  deleted, before it was watched. An address or a note ages out. A vulnerability
+  watched `no_product_named` (#7333) is kept the same way.
 - **Parked signals kept and re-decided whatever their age (#4282, replaces
   #2726):** the sweep never deletes a `to_validate` signal
   (`signal_retention.NEVER_DELETED`; `expired_rules` refuses the state), and

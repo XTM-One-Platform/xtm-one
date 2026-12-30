@@ -47,7 +47,7 @@ from sqlalchemy import String, cast, delete, exists, or_, select
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.cases import intake_pause
-from app.services.ctem.scoping import watched_findings
+from app.services.ctem.scoping import catalogue_vulnerabilities, watched_findings
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +96,8 @@ def expired_rules(state: str, cutoff: datetime) -> list[Any]:
     if state == "watchlist":
         # #7317: a finding on an unknown address ages out; a weakness nobody could place is kept, as when it was parked.
         rules.append(~watched_findings.possible_weakness())
+        # #7333: so is a vulnerability no product is known for yet.
+        rules.append(~catalogue_vulnerabilities.without_product())
     return rules
 
 

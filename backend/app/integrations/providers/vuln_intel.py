@@ -187,6 +187,12 @@ def _fmt_date(value: Any) -> str:
     return s[:10] if len(s) >= 10 else s
 
 
+def _names_one_version(cpe: str) -> bool:
+    """Whether a CPE 2.3 name states its part, vendor, product and version, the least NVD's ``cpeName`` accepts."""
+    parts = re.split(r"(?<!\\):", cpe)[2:6]
+    return len(parts) == 4 and not any(part in ("", "*") for part in parts)
+
+
 def _nvd_datetime(dt: datetime) -> str:
     """Format a datetime in the extended ISO-8601 form the NVD expects (UTC).
 
@@ -865,7 +871,8 @@ def build_tools(
         now = datetime.now(UTC)
         params: dict[str, Any] = {
             "keywordSearch": keyword,
-            "cpeName": cpe_name,
+            # NVD reads `cpeName` as one exact product and version; anything shorter is a match string.
+            "cpeName" if _names_one_version(cpe_name) else "virtualMatchString": cpe_name,
             "cvssV3Severity": cvss_v3_severity,
             "cvssV4Severity": cvss_v4_severity,
             "cweId": cwe,
