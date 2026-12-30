@@ -134,6 +134,8 @@ async def test_the_dead_letters_are_listed_with_their_error_and_no_payload(ask: 
             "provider": "opencti",
             "integration_id": "integration-1",
             "event_key": "update",
+            "resource_type": None,
+            "resource_id": None,
             "attempts": 10,
             "accepted_at": str(NOW - timedelta(hours=3)),
             "dead_lettered_at": str(NOW - timedelta(hours=1)),
@@ -141,6 +143,19 @@ async def test_the_dead_letters_are_listed_with_their_error_and_no_payload(ask: 
         }
     ]
     assert "delivery content" not in raw and "administrator" in answer["note"]
+
+
+async def test_an_openaev_dead_letter_names_the_object_it_is_about(ask: Any) -> None:
+    """#7373: which scenario a dead-lettered score drop is about, and nothing else of the delivery."""
+    row = _row(1)
+    row.provider = "openaev"
+    row.payload = {
+        "_openaev_event": {"resource_type": "SCENARIO", "resource_id": "scenario-1", "message": "delivery content"}
+    }
+    raw = await ask(_Table([row]), inbox="dead_letters")
+    (listed,) = json.loads(raw)["rows"]
+    assert (listed["resource_type"], listed["resource_id"]) == ("SCENARIO", "scenario-1")
+    assert "delivery content" not in raw
 
 
 async def test_the_limit_bounds_the_rows_and_the_count_stays_the_total(ask: Any) -> None:
