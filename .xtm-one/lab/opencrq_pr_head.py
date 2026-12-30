@@ -35,6 +35,9 @@ migrations and seeded data, not a stub (xtm-one #11799, item 5):
    (``[service.lab-opencrq-opencti]``, which starts ``lab-opencti`` first) connects the Fresh Start tenant to the
    lab's OpenCTI (:func:`opencti_connectors`): its Get started Threats step and Integrations > OpenCTI then talk to
    a running OpenCTI.
+9. XTM One: not connected by default (nothing answers at ``xtm_one.url``). ``LAB_XTM_ONE=live``
+   (``[service.lab-opencrq-xtmone]``, which starts ``lab`` first) connects OpenCRQ to the XTM One of the same pod
+   (``xtm_one.py``): Ask Ariane, the Enterprise Edition and the tenants then come from it.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lab  # noqa: E402 - .xtm-one/lab/lab.py: the pinned downloads, the stores and the process helpers
 import opencti_ask_ariane as proxy  # noqa: E402 - the preview Front: forward and websocket tunnel to Vite
+import xtm_one  # noqa: E402 - the link to the XTM One of the same pod
 
 PORT = 3600
 VITE_PORT = 3601
@@ -147,6 +151,13 @@ def opencti_connectors(value: str | None = None) -> dict:
     }
 
 
+def xtm_one_config() -> dict[str, str]:
+    """The ``xtm_one`` block the config parse requires: the XTM One of the same pod, else an address nothing answers at
+    (the Ask Ariane launcher then reads unavailable)."""
+    url, token = (xtm_one.URL, xtm_one.TOKEN) if xtm_one.connected() else ("http://127.0.0.1:9", "lab")
+    return {"url": url, "token": token, "platform_url": f"http://localhost:{PORT}"}
+
+
 def local_config(admin_email: str = LAB_ADMIN_EMAIL) -> dict:
     """``back/config/development.local.json`` for the lab's PostgreSQL and ports, the platform seed on."""
     return {
@@ -170,8 +181,7 @@ def local_config(admin_email: str = LAB_ADMIN_EMAIL) -> dict:
         "dev_server": {"port": VITE_PORT},
         "platform_seed": {"enabled": True, "admin": {"email": admin_email, "password": LAB_ADMIN_PASSWORD}},
         "feature_flags": feature_flags(),
-        # Required by the config parse; nothing answers there, so the Ask Ariane launcher reads unavailable.
-        "xtm_one": {"url": "http://127.0.0.1:9", "token": "lab", "platform_url": f"http://localhost:{PORT}"},
+        "xtm_one": xtm_one_config(),
         **opencti_connectors(),
     }
 
@@ -297,6 +307,8 @@ class Front(proxy.Front):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+            elif xtm_one.serve_keys(self, BACKEND_PORT):
+                return
             elif path == "/lab/sign-in":
                 self._redirect(f"{session_cookie_name()}={SESSION.get('id', '')}; Path=/; HttpOnly; SameSite=Lax")
             elif path in ("/lab/theme/dark", "/lab/theme/light"):
@@ -326,14 +338,13 @@ def main() -> None:
     root = opencrq_checkout()
     back, front = root / "back", root / "front"
     node, yarn, env = toolchain()
-    lab.start_stores()
     # A restart in place (sync with restart, #12198) finds the database of the previous run: kept.
-    dest = lab.stores.STORES_DIR if lab.stores.installed(lab.stores.STORES_DIR) else lab.CACHE / "stores"
-    lab.stores.ensure_database(dest, DATABASE)
+    lab.stores.ensure_database(xtm_one.stores_dir(), DATABASE)
     (back / "config" / "development.local.json").write_text(json.dumps(local_config(), indent=2) + "\n", encoding="utf-8")
     run_env = {**env, "NODE_ENV": "development"}
     lab.run("yarn", [str(node), str(yarn), "install"], cwd=root, env=run_env)
     lab.run("back-build", [str(node), str(yarn), "tsx", "esbuild.ts", "--development"], cwd=back, env=run_env)
+    xtm_one.wait_seeded()
     lab.spawn("opencrq-back", [str(node), "--enable-source-maps", "dist/index-pm.mjs"], cwd=back,
               env={**run_env, "INIT_CWD": str(back)})
     seed_session()
@@ -347,12 +358,15 @@ def main() -> None:
     lab.wait_http(f"http://127.0.0.1:{VITE_PORT}/", 300, "opencrq-front")
     server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Front)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    xtm_one.wait_chat("opencrq", f"http://127.0.0.1:{BACKEND_PORT}/api/xtm-one/chat/agents",
+                      {"Cookie": f"{session_cookie_name()}={SESSION['id']}"})
     lab.log(
         f"lab up: http://localhost:{PORT}/lab/sign-in signs in as {LAB_ADMIN_EMAIL} (OpenCRQ built from {root.name}/, "
         f"seeded); theme at /lab/theme/dark or /lab/theme/light; language at /lab/locale/<{'|'.join(LOCALES)}|default>; "
         f"tenant at /lab/tenant/<name> ({tenant_names()}); ?next=<path> after a switch; "
         f"feature flags: {', '.join(feature_flags()) or 'none'}; "
-        f"opencti: {'lab OpenCTI on the Fresh Start tenant' if opencti_connectors() else 'off'}"
+        f"opencti: {'lab OpenCTI on the Fresh Start tenant' if opencti_connectors() else 'off'}; "
+        f"xtm one: {xtm_one.URL if xtm_one.connected() else 'off'}"
     )
     while True:
         for child in lab.CHILDREN:
