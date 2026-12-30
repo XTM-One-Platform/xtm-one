@@ -26014,5 +26014,12 @@
   "Tag exclusions": "Exclusions de tags",
   "{count, plural, one {# policy rule applied} other {# policy rules applied}}: {rules}.": "{count, plural, one {# règle de politique appliquée} other {# règles de politique appliquées}} : {rules}.",
   "{stages}: no score until a simulation gives a result": "{stages} : pas de score tant qu'aucune simulation ne donne de résultat",
-  "{stage}: {state}. {reason}": "{stage} : {state}. {reason}"
+  "{stage}: {state}. {reason}": "{stage} : {state}. {reason}",
+  "Attack surface": "Surface d'attaque",
+  "Corroborated channels": "Canaux corroborés",
+  "Human response success": "Réponse humaine réussie",
+  "Monitoring depth": "Profondeur de surveillance",
+  "Non-critical share": "Part non critique",
+  "Playbook automation": "Automatisation des playbooks",
+  "Vulnerability success": "Vulnérabilités réussies"
 }
