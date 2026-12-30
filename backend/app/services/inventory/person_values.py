@@ -79,13 +79,18 @@ def _source_level(row: Mapping[str, Any]) -> tuple[str, Any]:
 
 
 def typed(
-    before: Mapping[str, Any], after: Mapping[str, Any], precedence: Mapping[str, Sequence[str]] | None = None
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    precedence: Mapping[str, Sequence[str]] | None = None,
+    *,
+    level_named: bool = False,
 ) -> dict[str, Any]:
     """The row a person's write leaves: *after* is what they saved over *before*.
 
     On a row a person or an agent owns, the values are simply the row's; a level typed there is no derived one. On a
     synced row a changed level is recorded as typed (``unknown`` gives the source's back) and the tags added are kept
-    apart: a tag the source sends stays.
+    apart: a tag the source sends stays. *level_named*: the write names the level, so it replaces the one the person
+    held even when it is the level that already applied.
     """
     row = {k: v for k, v in after.items() if k not in (SET_BY_PERSON, CRITICALITY_DERIVED)}
     changed = _level(after.get("criticality")) != _level(before.get("criticality"))
@@ -98,8 +103,10 @@ def typed(
     source_tags = _without(_tags(before), held.get("tags") or [])
     added = _without(_tags(after), source_tags)
     row["tags"] = [*source_tags, *added][:_MAX_TAGS]
+    held_level = _level(held.get("criticality"))
+    replaced = changed or (level_named and held_level != _UNKNOWN)
     values = {
-        "criticality": _level(after.get("criticality")) if changed else _level(held.get("criticality")),
+        "criticality": _level(after.get("criticality")) if replaced else held_level,
         "source_criticality": source_level,
         "source_derived": source_derived,
         "tags": added,

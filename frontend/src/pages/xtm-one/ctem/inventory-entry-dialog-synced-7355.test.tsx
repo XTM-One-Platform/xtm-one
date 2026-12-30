@@ -104,6 +104,15 @@ describe("the criticality of a synced asset", () => {
     expect(await screen.findByText("1 asset keeps the criticality OpenCRQ sends.")).toBeInTheDocument();
   });
 
+  it("a save that leaves the level as it was does not send it", async () => {
+    render({ kind: "update", id: "r-1" });
+    fireEvent.change(await screen.findByRole("textbox", { name: "Description" }), { target: { value: "Runs payments" } });
+    fireEvent.click(screen.getByTestId("ctem-entry-save"));
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1]).toMatchObject({ description: "Runs payments" });
+    expect(patch.mock.calls[0][1]).not.toHaveProperty("criticality");
+  });
+
   it("a signal count that did not answer is said without a figure", async () => {
     post.mockResolvedValue({ written: 2, refused: [], signals_to_check: null });
     render({ kind: "bulk", rows: ROWS });

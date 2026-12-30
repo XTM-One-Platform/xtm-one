@@ -1026,7 +1026,7 @@ def _changed_row(
     for name in ("criticality", "tags"):
         if name in changes:  # read as the row holds them: "High" or a tag typed twice is no other value
             row[name] = validate_asset({**before, name: changes[name]})[name]
-    return person_values.typed(before, row, precedence)
+    return person_values.typed(before, row, precedence, level_named="criticality" in changes)
 
 
 async def person_precedence(

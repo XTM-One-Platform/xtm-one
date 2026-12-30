@@ -74,6 +74,14 @@ def test_a_level_a_person_types_stands_over_a_derived_one_when_opencrq_declares_
     assert row["criticality"] == "very_high" and "criticality_derived" not in row
 
 
+def test_the_level_a_person_names_replaces_the_one_they_held_even_when_it_already_applied() -> None:
+    row = _typed(_row("opencrq", criticality="low"), criticality="very_high")
+    named = person_values.typed(row, {**row, "criticality": "low"}, level_named=True)
+    assert (named["criticality"], named["set_by_person"]["criticality"]) == ("low", "low")
+    # Another field saved leaves the person's level as it was.
+    assert _typed(row, environment="production")["set_by_person"]["criticality"] == "very_high"
+
+
 def test_unknown_gives_the_level_of_the_source_back() -> None:
     row = _typed(_typed(_row(criticality="low"), criticality="high"), criticality="unknown")
     assert row["criticality"] == "low"

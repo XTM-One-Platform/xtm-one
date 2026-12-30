@@ -408,6 +408,8 @@ function EntryForm({
 
   const onSubmit = () => {
     const patch = patchOf(section, draft, bulk);
+    // A level left as it was is not sent: named, it would replace the one a person set and a source outranks (#7355).
+    if (!isGroup && mode.kind === "update" && patch.criticality === (text(row?.criticality) || "unknown")) delete patch.criticality;
     if (!bulk && !locked("name")) {
       const problem = nameProblem(isGroup ? groups : [], typeof patch.name === "string" ? patch.name : "", mode.kind === "update" ? mode.id : undefined);
       if (problem) {

@@ -154,6 +154,11 @@ async def test_the_level_opencrq_sends_applies_and_the_typed_one_is_kept(world: 
     async with world.sessions() as session:
         row = records.record_row(await records.get_record(session, world.org, (await world.ids())["srv-3"]))
     assert (row["criticality"], row["set_by_person"]["criticality"]) == ("low", "high")
+    # The level that applies, named in a later change, replaces the one the person had set.
+    await world.change(["srv-3"], criticality="low")
+    async with world.sessions() as session:
+        row = records.record_row(await records.get_record(session, world.org, (await world.ids())["srv-3"]))
+    assert (row["criticality"], row["set_by_person"]["criticality"]) == ("low", "low")
 
 
 async def test_the_asset_names_the_level_its_group_gives_it(world: _World) -> None:
