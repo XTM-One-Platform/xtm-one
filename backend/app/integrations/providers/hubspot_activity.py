@@ -198,6 +198,8 @@ _RECORD_WRITE_SCOPES = (
     "tickets",
 )
 _SCHEMA_SCOPES = ("crm.schemas.contacts.read", "crm.schemas.companies.read", "crm.schemas.deals.read")
+#: What a workflow's description looks names up with; without one, ids are shown.
+_WORKFLOW_NAME_SCOPES = ("crm.lists.read", "forms", "content", "crm.objects.owners.read", *_SCHEMA_SCOPES)
 
 #: The private-app scopes each HubSpot tool may need: its description states them
 #: and a 403 names them when HubSpot does not.
@@ -279,6 +281,15 @@ TOOL_SCOPES: dict[str, tuple[str, ...]] = {
     "list_hubspot_teams": ("settings.users.teams.read", "crm.objects.owners.read"),
     "list_hubspot_sequences": ("automation.sequences.read", "crm.objects.owners.read"),
     "get_hubspot_sequence_enrollments": ("automation.sequences.read", "crm.objects.contacts.read", "sales-email-read"),
+    "list_hubspot_workflows": ("automation",),
+    "get_hubspot_workflow": ("automation", *_WORKFLOW_NAME_SCOPES),
+    "list_hubspot_workflow_action_types": ("automation",),
+    "get_hubspot_workflow_performance": ("automation",),
+    "create_hubspot_workflow": ("automation",),
+    "update_hubspot_workflow": ("automation",),
+    "set_hubspot_workflow_status": ("automation",),
+    "delete_hubspot_workflow": ("automation",),
+    "set_hubspot_workflow_enrollment": ("automation",),
     "get_hubspot_inbound_engagement_report": (
         "forms",
         "crm.objects.contacts.read",

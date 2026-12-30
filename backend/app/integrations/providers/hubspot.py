@@ -69,6 +69,7 @@ from app.integrations.providers.hubspot_records import (
     engagement_type as as_engagement_type,
 )
 from app.integrations.providers.hubspot_scope import api_object_type, apply_object_type_scope
+from app.integrations.providers.hubspot_workflows import HubSpotWorkflows, workflow_definitions
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
 
@@ -2369,6 +2370,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         _register(name, handler)
     for name, handler in HubSpotNotes(_throttled, headers=headers).handlers().items():
         _register(name, handler)
+    workflows = HubSpotWorkflows(_throttled, headers=headers, activity=activity, persist_file_fn=persist_file_fn)
+    for name, handler in workflows.handlers().items():
+        _register(name, handler)
 
     # ── Tool definitions ─────────────────────────────────────────────────
 
@@ -3445,6 +3449,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         *activity_definitions(src),
         *line_item_definitions(src),
         *note_definitions(src),
+        *workflow_definitions(src),
     ]
     definitions = [replace(d, description=d.description + scopes_sentence(d.name)) for d in definitions]
     if object_type_scope is not None:

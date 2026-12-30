@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -105,7 +106,8 @@ async def test_close_then_reintroduced_reopens_the_member_once() -> None:
     assert case.state == "analyzing" and events.items == []
 
 
-async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved() -> None:
+async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(member_reopen.case_asset_table, "names_of_signals", AsyncMock(return_value={"lap-a"}))
     case = _case(state="analyzing")
     signal = _signal(case_id=case.id, trigger_path="code_flaw", state="case_opened")
     member = _member(case, signal, open_=True)
@@ -131,6 +133,8 @@ async def test_a_reopened_alert_reopens_a_case_its_source_close_resolved() -> No
     assert member.open is True and case.state == "new" and case.resolution_kind is None
     assert [name for name, _, _ in events.items] == [case_topics.CASE_REOPENED]
     assert db.events("state")[-1].to_value == "new"
+    # #7343: the source's own close proves nothing any more of the device it reports again.
+    assert case.validations[-1]["before_reopening"] == {"at": NOW.isoformat(), "devices": ["lap-a"]}
 
 
 async def test_a_reopened_alert_whose_member_is_open_writes_nothing() -> None:

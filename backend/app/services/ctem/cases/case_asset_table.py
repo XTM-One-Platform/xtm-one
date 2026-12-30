@@ -2728,6 +2728,15 @@ async def signal_issues(
     return [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)], {str(s.id): s for s in signals}
 
 
+async def names_of_signals(db: AsyncSession, case: Any, signal_ids: set[str]) -> set[str] | None:
+    """Every name of the devices the signals *signal_ids* of *case* are about (#7343); ``None``: one names none."""
+    issues, _signals = await signal_issues(db, case)
+    about = [issue for issue in issues if issue["external_id"] in signal_ids]
+    if not about or signal_ids - {issue["external_id"] for issue in about}:
+        return None
+    return {n for i in about for n in (*i["assets"], *(a for others in i["asset_aliases"].values() for a in others))}
+
+
 async def case_input(
     db: AsyncSession, case: Any, *, sighted: uuid.UUID | None = None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
