@@ -334,7 +334,7 @@ def modules_posture(state: str, reachability: dict[str, int] | None = None) -> t
     from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
 
     facts, present = ctem_sample.modules_facts(state)
-    if "openaev" in present:
+    if "openaev" in present and state != "cti-aev-untested":
         rows = [dict(row) for row in ctem_sample.OUTCOME_ROWS]
         phases = [dict(phase) for phase in ctem_sample.OUTCOME_PHASES]
         facts["validation"]["outcome_matrix"] = ctem_metrics_collector._outcome_matrix(rows, phases)

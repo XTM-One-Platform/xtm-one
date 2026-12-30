@@ -142,9 +142,7 @@ async def test_every_other_reason_is_named(monkeypatch, openaev, reason):
 
 async def test_remediation_keeps_the_signals_that_need_no_simulation(monkeypatch):
     _openaev(monkeypatch, recent=[], ever=0)
-    _, stages, _ = await _posture(
-        monkeypatch, remediation={"case_closure_pct": 60.0, "playbook_automation_pct": 40.0}
-    )
+    _, stages, _ = await _posture(monkeypatch, remediation={"case_closure_pct": 60.0, "playbook_automation_pct": 40.0})
     assert stages["remediation"]["score"] == 50 and stages["remediation"]["not_measured"] is None
 
 

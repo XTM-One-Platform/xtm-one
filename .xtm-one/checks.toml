@@ -1026,6 +1026,7 @@ env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", S
 # Every card answers data with no fetch override (#12220): Scoping's observables by type and CVSS severities,
 # Prioritization's top vulnerabilities and funnel (findings with OpenAEV), and with OpenAEV the Validation
 # outcome matrix. "cti-unscored" is OpenCTI alone with Discovery scored 0 (the page says it needs OpenAEV),
+# "cti-aev-untested" is OpenAEV connected with no simulation run (three stages not measured, #7354),
 # "none" no module at all. Each has its -light twin (LAB_THEME = "light").
 [service.lab-ctem-modules-cti]
 description = "xtm-one from this checkout with OpenCTI alone on the CTEM stage pages: sign in as lab@filigran.io / lab-only-password"
@@ -1082,6 +1083,34 @@ timeout = 280
 restart_target = 120
 lifetime = 7200
 env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_CTEM_MODULES = "cti-unscored" }
+
+[service.lab-ctem-modules-cti-aev-untested]
+description = "xtm-one from this checkout with OpenCTI and an OpenAEV that never ran a simulation, three CTEM stages not measured: sign in as lab@filigran.io / lab-only-password"
+argv = ["python", ".xtm-one/lab/lab.py"]
+port = 3100
+image = "python-dev"
+ready_path = "/"
+ready_log = "lab up: "
+session_log = "seeded signed-in session"
+needs = [".xtm-one/lab", ".xtm-one/stores.py", "backend", "frontend"]
+timeout = 280
+restart_target = 120
+lifetime = 7200
+env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_CTEM_MODULES = "cti-aev-untested" }
+
+[service.lab-ctem-modules-cti-aev-untested-light]
+description = "xtm-one from this checkout with OpenCTI and an OpenAEV that never ran a simulation, three CTEM stages not measured, light theme: lab@filigran.io / lab-only-password"
+argv = ["python", ".xtm-one/lab/lab.py"]
+port = 3100
+image = "python-dev"
+ready_path = "/"
+ready_log = "lab up: "
+session_log = "seeded signed-in session"
+needs = [".xtm-one/lab", ".xtm-one/stores.py", "backend", "frontend"]
+timeout = 280
+restart_target = 120
+lifetime = 7200
+env = { ADMIN_EMAIL = "lab@filigran.io", ADMIN_PASSWORD = "lab-only-password", SECRET_KEY = "lab-only-secret-key-never-used-outside-the-lab", PLATFORM_MODE = "xtm_one", ENABLED_FEATURES = "*", LAB_CTEM_MODULES = "cti-aev-untested", LAB_THEME = "light" }
 
 [service.lab-ctem-modules-none]
 description = "xtm-one from this checkout with no CTEM module answering on the CTEM stage pages: sign in as lab@filigran.io / lab-only-password"
