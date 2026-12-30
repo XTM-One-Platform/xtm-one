@@ -21183,7 +21183,7 @@
   "Scheduled run": "スケジュール実行",
   "Settings changed": "設定の変更",
   "Disabled: enable it to run again": "無効: 再度実行するには有効にしてください",
-  "Not scheduled: repeat it to detect missing assets": "未スケジュール: 消えた資産を検出するには繰り返しに設定してください",
+  "Repeat it to detect missing assets": "繰り返すと消えたアセットを検出します",
   "{count, plural, one {# row} other {# rows}}": "{count, plural, other {# 行}}",
   "Group by: {group}": "グループ化: {group}",
   "No automation works this case yet": "このケースを処理している自動化はまだありません",
