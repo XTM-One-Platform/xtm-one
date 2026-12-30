@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,7 +13,14 @@ import pytest
 
 from app.integrations.providers.defender import control_members as defender
 from app.services import sensor_activity as activity
-from app.services.ctem.cases import case_fold, case_rescope, sensor_coverage, silent_sensor_cases, source_control_reads
+from app.services.ctem.cases import (
+    case_fold,
+    case_merge,
+    case_rescope,
+    sensor_coverage,
+    silent_sensor_cases,
+    source_control_reads,
+)
 from app.services.ctem.risks import case_keys
 from app.services.ctem.scoping import fix_resolution
 from app.services.inventory import asset_records, platform_import
@@ -276,6 +283,29 @@ def test_the_survivor_holds_the_approved_repair_or_the_ticket_else_is_the_oldest
     assert silent_sensor_cases.survivor_first([new, old])[0] is old
     for worked in (_case("k", days=1, tickets=1), _case("k", days=1, state="remediating")):
         assert silent_sensor_cases.survivor_first([old, worked])[0] is worked
+
+
+@pytest.mark.parametrize(
+    ("due", "said"),
+    [
+        (
+            [datetime(2027, 1, 4, 9, 30, tzinfo=UTC)],
+            "A reminder set on a merged case now belongs to this case. It is due on 4 Jan 2027 at 09:30 UTC.",
+        ),
+        (
+            [datetime(2027, 1, 6, 12, 0, tzinfo=timezone(timedelta(hours=2))), datetime(2027, 1, 4, 9, 30, tzinfo=UTC)],
+            "2 reminders set on a merged case now belong to this case. "
+            "They are due on 4 Jan 2027 at 09:30 UTC and 6 Jan 2027 at 10:00 UTC.",
+        ),
+        (
+            [datetime(2027, 1, 4, 9, 30, tzinfo=UTC)] * 2,
+            "2 reminders set on a merged case now belong to this case. They are due on 4 Jan 2027 at 09:30 UTC.",
+        ),
+    ],
+    ids=["one", "two-in-order-and-in-utc", "two-on-one-date"],
+)
+def test_the_note_of_the_kept_reminders_reads_as_a_sentence(due: list[datetime], said: str) -> None:
+    assert case_merge.reminders_note(due) == said
 
 
 # --- One rule to end it ------------------------------------------------------------------------

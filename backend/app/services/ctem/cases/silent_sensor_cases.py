@@ -29,8 +29,10 @@ from app.services.ctem.scoping import open_cases
 
 logger = logging.getLogger(__name__)
 
-#: Why a control case folds into the case of the silent sensors, or takes its key.
+#: Why a control case folds into the case of the silent sensors: on the merge event, which the History does not print.
 MERGE_REASON = "one case for a sensor that sends no data (#7319)"
+#: The History note of a case that takes the key of the silent sensors: a person reads it, so no key and no issue number.
+ADOPTED_NOTE = "This case now follows the devices whose EDR sensor checks in but sends no data."
 #: The ``reason`` lead of a member closed because its device is followed on the case of the silent sensors.
 FOLLOWED = "the same silent sensor is followed by"
 #: The states a case is in once its repair was approved.
@@ -86,7 +88,7 @@ async def adopt(db: AsyncSession, case: CtemCase, *, now: datetime) -> bool:
         rekeyed = old[:1] != keys[:1]
         case.keys, case.remediation_kind, case.trigger_path = keys, "restore_coverage", "blind_spot"
         if rekeyed:
-            db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, to_value=keys[0], reason=MERGE_REASON))
+            db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, to_value=keys[0], reason=ADOPTED_NOTE))
         await coverage_titles.retitle_coverage_cause(db, case, now=now, rolled_up=rekeyed)
     await coverage_cases.settle_coverage_case(db, case, now=now)
     return changed

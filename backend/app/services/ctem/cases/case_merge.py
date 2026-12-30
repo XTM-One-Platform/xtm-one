@@ -386,6 +386,16 @@ def _merged_view(source: Any, target: Any) -> Any:
     return SimpleNamespace(id=source.id, demo=getattr(source, "demo", False), validations=own, attack_path=None)
 
 
+def reminders_note(due: Sequence[datetime]) -> str:
+    """The History note of the reminders a merge keeps, one date per reminder (pure); a person reads it: no id, no key."""
+    moments = sorted({at.astimezone(UTC).replace(second=0, microsecond=0) for at in due})
+    *first, last = [f"{at.day} {at:%b %Y} at {at:%H:%M} UTC" for at in moments]
+    dates = f"{', '.join(first)} and {last}" if first else last
+    if len(due) == 1:
+        return f"A reminder set on a merged case now belongs to this case. It is due on {dates}."
+    return f"{len(due)} reminders set on a merged case now belong to this case. They are due on {dates}."
+
+
 async def cancel_merged_work(
     db: AsyncSession, source: Any, target: Any, *, now: datetime, keep_held: bool
 ) -> tuple[list[Any], list[Any]]:
@@ -403,8 +413,7 @@ async def cancel_merged_work(
         # #7319: a reminder about a device of the merged case is kept: the survivor follows the device now.
         reminders = await case_delete.hand_timers(db, source, target.id)
         if reminders:
-            kept = "; ".join(f"{t.correlation_key}, due {t.due_at.isoformat()}" for t in reminders)
-            said = f"{len(reminders)} reminder(s) of the merged case {source.id} kept on this case: {kept}"
+            said = reminders_note([t.due_at for t in reminders])
             db.add(case_event_rows.stamped_event(target.id, SYSTEM_ACTOR, "note", reason=said[:2000], at=now))
     items, timers = await case_delete.cancel_case_work(
         db,

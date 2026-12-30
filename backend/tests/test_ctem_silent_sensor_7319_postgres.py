@@ -9,6 +9,7 @@ what the source answers on the activity is given.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
@@ -324,36 +325,57 @@ async def test_an_existing_pair_folds_into_the_case_with_the_work(newer: bool, m
         assert await _sweep(estate) == 0
 
 
-async def test_a_reminder_of_the_folded_case_is_kept_on_the_survivor() -> None:
+async def _notes(estate: World, case_id: uuid.UUID) -> list[str]:
+    """The History notes of *case_id*, each one checked: no case id, no reminder key, no issue number."""
+    async with estate.sessions() as session:
+        rows = await session.execute(
+            select(CtemCaseEvent.reason).where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "note")
+        )
+        notes = [str(reason) for reason in rows.scalars()]
+    for note in notes:
+        assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-|ctem-loop-reminder|#\d", note), note
+    return notes
+
+
+@pytest.mark.parametrize(
+    ("suffixes", "said"),
+    [
+        ([""], "A reminder set on a merged case now belongs to this case. It is due on {0}."),
+        (["", ":2"], "2 reminders set on a merged case now belong to this case. They are due on {0} and {1}."),
+    ],
+    ids=["one", "two"],
+)
+async def test_the_reminders_of_the_folded_case_are_kept_on_the_survivor(suffixes: list[str], said: str) -> None:
     async with _estate([_mac()], "sensor_silent") as estate:
         await _raise_on(estate, "d-1", "sensor_silent")
         control = await _control_case(
             estate, _reading(estate.org, "mac-1", "d-1"), state="remediating", created_at=NOW - DAY
         )
-        due = NOW + 15 * DAY
+        due = [NOW + (15 + n) * DAY for n in range(len(suffixes))]
         async with estate.sessions() as session:
             agent = Agent(id=uuid.uuid4(), name="Loop", user_id=estate.admin)
             session.add(agent)
             await session.flush()
-            session.add(
+            session.add_all(
                 PlatformTimer(
                     user_id=estate.admin,
                     agent_id=agent.id,
-                    correlation_key=f"ctem-loop-reminder:{estate.case}",
-                    due_at=due,
+                    correlation_key=f"ctem-loop-reminder:{estate.case}{suffix}",
+                    due_at=at,
                     payload={"case_id": str(estate.case)},
                 )
+                for suffix, at in zip(suffixes, due, strict=True)
             )
             await session.commit()
         assert await _sweep(estate) == 1
         async with estate.sessions() as session:
-            timer = (await session.execute(select(PlatformTimer))).scalar_one()
-            assert (timer.state, timer.due_at, timer.payload) == ("armed", due, {"case_id": str(control)})
-            assert timer.correlation_key == f"ctem-loop-reminder:{control}"
-            notes = await session.execute(
-                select(CtemCaseEvent.reason).where(CtemCaseEvent.case_id == control, CtemCaseEvent.kind == "note")
-            )
-            assert any("reminder" in str(reason) for reason in notes.scalars())
+            timers = (await session.execute(select(PlatformTimer).order_by(PlatformTimer.due_at))).scalars().all()
+            assert [(t.correlation_key, t.state, t.due_at, t.payload) for t in timers] == [
+                (f"ctem-loop-reminder:{control}{suffix}", "armed", at, {"case_id": str(control)})
+                for suffix, at in zip(suffixes, due, strict=True)
+            ]
+        dates = [f"{at.day} {at:%b %Y} at {at:%H:%M} UTC" for at in due]
+        assert said.format(*dates) in await _notes(estate, control)
 
 
 async def test_a_lone_control_case_takes_the_key_and_ends_by_the_daily_evaluation(answers: Any) -> None:
@@ -361,6 +383,8 @@ async def test_a_lone_control_case_takes_the_key_and_ends_by_the_daily_evaluatio
         control = await _control_case(estate, _reading(estate.org, "mac-1", "d-1"), state="remediating")
         await _sweep(estate)
         assert (await _open_cases(estate))[control].keys[0] == case_keys.SILENT_SENSOR_KEY
+        said = "This case now follows the devices whose EDR sensor checks in but sends no data."
+        assert said in await _notes(estate, control)
         answers(NONE)
         await _evaluate(estate)
         assert await _open_members(estate, control) == ["mac-1"]
