@@ -20,10 +20,12 @@ from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import live_devices
 from app.services.ctem.cases import (
     case_open,
+    case_rescope,
     decision_titles,
     member_ends,
     sensor_coverage,
     side_finding_record,
+    silence_ended,
     silent_sensor_cases,
     source_control_reads,
 )
@@ -139,9 +141,10 @@ async def join_loose_control_signals(
         ]
         if not matching:
             return 0
+        ended = await silence_ended.ended(db, matching, now=now)
         async with db.begin_nested():
             for signal in matching:
-                if await case_open.join_case(db, signal, case, events=events, now=now):
+                if await case_open.join_case(db, signal, case, events=events, now=now, ended=ended):
                     joined += 1
         return joined
     except Exception:
@@ -190,25 +193,30 @@ async def _members_held_elsewhere(
     attached to another case, none of them under the key of this control, was taken by another control's
     case before the key named the control. A signal in no case yet (the gate, the opening) still counts,
     and so does one already recorded under this control's key: recording it again would change nothing
-    and add one more history event each sweep. No read when *recorded* is empty.
+    and add one more history event each sweep. A signal withdrawn before it joined (#7436, its sensor sent data again)
+    no longer counts: the device the read lists again is a new finding. No read when *recorded* is empty.
     """
     ids = {signal_id for named in recorded.values() for signal_id in named}
     if not ids:
         return set()
     rows = (
         await db.execute(
-            select(CtemSignal.id, CtemSignal.case_id, CtemSignal.dedupe_key).where(
+            select(CtemSignal.id, CtemSignal.case_id, CtemSignal.dedupe_key, CtemSignal.state).where(
                 CtemSignal.organization_id == case.organization_id, CtemSignal.id.in_(ids)
             )
         )
     ).all()
-    stored = {signal_id: (case_id, key) for signal_id, case_id, key in rows}
+    stored = {signal_id: (case_id, key, state) for signal_id, case_id, key, state in rows}
     controls = [key.partition(":")[2] for key in read_keys(fix.key)]
     out: set[str] = set()
     for device, named in recorded.items():
         own_keys = {ctem_signals.control_member_key(device, control) for control in controls}
         held = [stored[signal_id] for signal_id in named if signal_id in stored]
-        if held and all(at is not None and at != case.id and key not in own_keys for at, key in held):
+        if held and all(
+            (at is None and state == "discarded" and case_rescope.key_freed(key))
+            or (at is not None and at != case.id and key not in own_keys)
+            for at, key, state in held
+        ):
             out.add(device)
     return out
 

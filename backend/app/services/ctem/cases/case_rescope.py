@@ -602,7 +602,13 @@ def _decide_unmatched_pair(signal: Any, device: str, coverage: CoverageContext) 
 
 
 def _decide_blind_spot(
-    signal: Any, key: str, evidence: dict[str, Any], coverage: CoverageContext, limit: datetime, stale_days: int
+    signal: Any,
+    key: str,
+    evidence: dict[str, Any],
+    coverage: CoverageContext,
+    limit: datetime,
+    stale_days: int,
+    since: datetime | None = None,
 ) -> Verdict:
     detail, device = member_ends.sensor_device(key)
     if detail:
@@ -641,9 +647,10 @@ def _decide_blind_spot(
         if seen is None:
             return Verdict(True, NOT_READABLE)
         before = _instant(evidence.get("sensor_last_seen_at"))
-        sighting = _instant(getattr(signal, "first_seen_at", None))
+        sighting = since or _instant(getattr(signal, "first_seen_at", None))
         newer = before is None or seen > before
-        if newer and device in coverage.silent_sensors and sighting is not None and seen <= sighting:
+        dated = since is not None or (newer and device in coverage.silent_sensors)
+        if dated and sighting is not None and seen <= sighting:
             # #7319: a silent sensor is back once it sent data after the finding was first seen, not before.
             return Verdict(True, STILL_STALE)
         return Verdict(
@@ -705,7 +712,12 @@ def _decide_blind_spot(
 
 
 def _decide_silent_control(
-    signal: Any, evidence: dict[str, Any], coverage: CoverageContext, limit: datetime, stale_days: int
+    signal: Any,
+    evidence: dict[str, Any],
+    coverage: CoverageContext,
+    limit: datetime,
+    stale_days: int,
+    since: datetime | None = None,
 ) -> Verdict:
     """A control reading of a silent sensor (#7319, pure): the coverage rule on its device, as for the coverage finding.
 
@@ -714,11 +726,11 @@ def _decide_silent_control(
     device = coverage.control_devices.get(str(getattr(signal, "id", None)))
     if device:
         key = f"{member_ends.SENSOR_GAP}sensor_silent:{device}"
-        return _decide_blind_spot(signal, key, evidence, coverage, limit, stale_days)
+        return _decide_blind_spot(signal, key, evidence, coverage, limit, stale_days, since)
     at = edr_activity.stamp(evidence.get(edr_activity.LAST_EVENT))
     if at is None:
         return Verdict(True, NOT_READABLE)
-    if not edr_activity.ends_silence(at, _instant(getattr(signal, "first_seen_at", None)), limit):
+    if not edr_activity.ends_silence(at, since or _instant(getattr(signal, "first_seen_at", None)), limit):
         return Verdict(True, STILL_STALE)
     return Verdict(
         False,
@@ -964,6 +976,7 @@ def decide_member(
     validations: Any = None,
     live: Any = None,
     looks: source_looks.Looks | None = None,
+    since: datetime | None = None,
 ) -> Verdict:
     """Whether *signal* still holds today (pure): see the module rule.
 
@@ -976,6 +989,9 @@ def decide_member(
 
     *record_sources* narrows the rule to inventory records of those sources (#4210): any other
     member holds (``no_rescope_rule``), so the case stays open.
+
+    *since* (#7436): only activity after it ends a silent sensor, whatever its record says today. A signal in no
+    case gives its latest sighting; without it, a member is judged from its first one.
     """
     key = str(signal.dedupe_key or "")
     if not member_ends.has_rule(signal):
@@ -999,12 +1015,12 @@ def decide_member(
             )
         if coverage is None:
             return Verdict(True, NOT_READABLE)
-        return _decide_blind_spot(signal, key, evidence, coverage, now - timedelta(days=stale_days), stale_days)
+        return _decide_blind_spot(signal, key, evidence, coverage, now - timedelta(days=stale_days), stale_days, since)
     if signal.trigger_path == "control_decay":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
         if coverage is None:
             return Verdict(True, NOT_READABLE)
-        return _decide_silent_control(signal, evidence, coverage, now - timedelta(days=stale_days), stale_days)
+        return _decide_silent_control(signal, evidence, coverage, now - timedelta(days=stale_days), stale_days, since)
     if signal.trigger_path == "surface_drift":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
         if drift is None:
@@ -1762,6 +1778,33 @@ def _rekeyed(key: str, at: datetime) -> str:
     """A closed signal's key, freed for the next sighting of the same record or host."""
     suffix = f":rescoped:{int(at.timestamp())}"
     return f"{key[: 200 - len(suffix)]}{suffix}"
+
+
+def key_freed(key: str) -> bool:
+    """Whether :func:`_rekeyed` wrote *key*: its signal no longer stands for the record or host (pure)."""
+    return ":rescoped:" in key
+
+
+def withdraw(signal: CtemSignal, *, reason: str, code: str, params: dict[str, Any], at: datetime) -> str:
+    """Discard a *signal* that no longer holds, before any case took it; answers the key it held.
+
+    Its key is freed, so the next sighting of the same record or host records a new signal.
+    """
+    old = str(signal.dedupe_key)
+    signal.dedupe_key = _rekeyed(old, at)
+    signal.state = "discarded"
+    signal.evidence = {**(signal.evidence if isinstance(signal.evidence, dict) else {}), "rescoped": code, "key": old}
+    signal.decision = {
+        **(signal.decision if isinstance(signal.decision, dict) else {}),
+        "outcome": "discarded",
+        "state": "discarded",
+        "reason": reason[:300],
+        "reason_code": code,
+        "reason_params": params,
+        "decided_at": at.isoformat(),
+    }
+    signal.updated_at = at
+    return old
 
 
 def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days: int) -> str | None:

@@ -157,6 +157,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "row); the isolated form runs it under no_autoflush in a savepoint. Past the "
         "depth since the platform flow route (#4749) deepened the shared summaries"
     ),
+    r"depth limit at _record_names in app\.services\.ctem\.cases\.sensor_coverage\.match_sensors"
+    r"|depth limit at load_decisions in app\.services\.inventory\.asset_records\.split_assets": (
+        "#7436: the inventory reads of the silent-sensor rule (the names of an asset's records, the administrator's "
+        "split decisions), SELECTs only; past the depth since the opening of a case asks that rule, in begin_nested"
+    ),
     r"depth limit at (find_assets_by_identifier|match_assets_by_identifier|identifier_index|inventory_names"
     r"|assets_by_reference"
     r"|name_candidates|_record_candidates|host_candidates|_case_assets) in "
