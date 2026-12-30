@@ -1982,7 +1982,7 @@ async def read_open_issues(
     finally:
         _clear_read_context()
     logger.info(
-        "CTEM cases: source read of %s: %s (%d members, %d open, %d closed, %d looked up, missing %s, not connected %s)",
+        "CTEM cases: source read of %s: %s (%d members, %d open, %d closed, %d looked up), missing %s, not connected %s",
         user_id,
         ", ".join(f"{name} {ms:.0f} ms" for name, ms in phases.items()),
         len(members or []),
