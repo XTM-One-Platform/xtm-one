@@ -2781,6 +2781,21 @@ def test_every_command_image_runs_the_workspace_helper_as_python():
             assert "@sha256:" in line.split()[1], line
 
 
+def test_python_dev_ships_the_node_binary_its_tests_need_and_no_package_manager():
+    """Every sandbox command sets CI=true, under which the backend tests that need node fail without it (#7432)."""
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "backend" / "sandbox" / "Dockerfile.sandbox.dev").read_text(encoding="utf-8")
+    pins = [line for line in text.splitlines() if line.startswith("FROM docker.io/library/node:")]
+    assert len(pins) == 1 and "@sha256:" in pins[0] and pins[0].endswith(" AS node-base"), pins
+    stage = text.split(" AS python-dev\n", 1)[1].split("\nFROM ", 1)[0]
+    copied = [line for line in stage.splitlines() if line.startswith("COPY --from=node-base ")]
+    assert copied == ["COPY --from=node-base /usr/local/bin/node /usr/local/bin/node"]
+    # Checked at build time as the user the checks run as, then offline in the image's smoke test.
+    assert "\nRUN node --version\n" in stage.split("\nUSER sandboxuser\n", 1)[1]
+    workflow = (root / ".github" / "workflows" / "sandbox-images.yml").read_text(encoding="utf-8")
+    assert 'docker run --rm --network none "$IMAGE" node --version' in workflow
+
+
 def test_the_repository_declares_its_own_checks():
     text = (Path(__file__).resolve().parents[2] / checks.CHECKS_FILE).read_text(encoding="utf-8")
     specs = checks.load_checks(text)

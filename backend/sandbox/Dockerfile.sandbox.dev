@@ -14,8 +14,10 @@
 #                 /opt/stores (PostgreSQL 16 + pgvector, Dragonfly, Silo;
 #                 .xtm-one/stores.py), Playwright's headless
 #                 Chromium under /ms-playwright (the lab's presentation
-#                 export) and tiktoken's cl100k_base encoding under
-#                 /opt/tiktoken (TIKTOKEN_CACHE_DIR). Non-root.
+#                 export), tiktoken's cl100k_base encoding under
+#                 /opt/tiktoken (TIKTOKEN_CACHE_DIR) and the Node 24 binary
+#                 the backend tests run frontend code with (no npm, no yarn).
+#                 Non-root.
 #   nodejs-dev  - Node 24 + yarn (corepack, the version package.json pins)
 #                 with the frontend's yarn.lock fully in the yarn global cache,
 #                 so `yarn install --immutable` in a checkout links node_modules
@@ -24,7 +26,8 @@
 #
 # Hardening (dev-docs/sandbox-image-hardening.md): compilers and *-dev headers
 # stay in the builder stages (rule 1); git is the one runtime CLI exception of
-# both targets, named in apt.sandbox.dev.runtime.txt (rule 2); nodejs-dev's
+# both targets, named in apt.sandbox.dev.runtime.txt (rule 2); python-dev's
+# others (the stores, Chromium, node) are named in its stage below; nodejs-dev's
 # second one is the CPython interpreter, named in its stage below (rule 2:
 # sandbox_workspace/remote.py runs its helper as `python /tmp/.xtm/ws_tool.py`
 # in every command container, before and after the check); every FROM is
@@ -38,6 +41,16 @@
 #   backend/sandbox/build-dev-image.sh nodejs-dev sandbox-nodejs-dev:<version>
 # then OPENSANDBOX_IMAGES="python-dev:sandbox-python-dev:<version>,nodejs-dev:sandbox-nodejs-dev:<version>"
 # (and SANDBOX_CPU / SANDBOX_RAM per key: a test suite needs more than 128Mi).
+
+# ---------------------------------------------------------------------------
+# Stage 0: node-base - the one Node pin of this file: python-dev copies its
+# binary, node-builder and nodejs-dev start from it.
+# ---------------------------------------------------------------------------
+# Debian trixie, as python:3.14-slim: apt.sandbox.dev.runtime.txt names trixie
+# packages (libmagic1t64), the interpreter copied into nodejs-dev below links
+# against trixie's glibc, and python-dev runs this node on its own trixie
+# libraries. node:24-slim is bookworm and fails the first two.
+FROM docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node-base
 
 # ---------------------------------------------------------------------------
 # Stage 1: python-builder - the backend's locked environment. Never shipped.
@@ -91,7 +104,7 @@ COPY .xtm-one/stores.py /tmp/stores.py
 RUN python /tmp/stores.py install /opt/stores
 
 # ---------------------------------------------------------------------------
-# Stage 2: python-dev - Debian-slim, the venv, git, the stores. Non-root (sandboxuser).
+# Stage 2: python-dev - Debian-slim, the venv, git, the stores, node. Non-root (sandboxuser).
 # ---------------------------------------------------------------------------
 FROM docker.io/library/python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS python-dev
 
@@ -118,6 +131,12 @@ COPY --from=stores-fetch /opt/stores /opt/stores
 # actionlint (a static Go binary) for the detected actions-lint check, which a
 # declared checkout gets too; PyYAML comes with the backend's venv.
 COPY --from=docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 /usr/local/bin/actionlint /usr/local/bin/actionlint
+# Node (hardening rule 2, a named runtime exception): backend tests run the
+# frontend's schema dump, the widget and the stdio bridge with it, and fail
+# without it under CI=true, which every sandbox command sets, as the CI job
+# that installs Node expects (#7432). The binary alone: no npm, npx, corepack
+# or yarn, so nothing here installs a package.
+COPY --from=node-base /usr/local/bin/node /usr/local/bin/node
 ENV PATH="/opt/venv/bin:$PATH" \
     VIRTUAL_ENV="/opt/venv" \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -143,16 +162,15 @@ WORKDIR /workspace
 RUN chown sandboxuser:sandboxuser /workspace
 
 USER sandboxuser
+# Fails the build when the copied node cannot start on this base as this user.
+RUN node --version
 
 # ---------------------------------------------------------------------------
 # Stage 3: node-builder - the frontend's lock in the yarn global cache. Never
 # shipped as such: only /opt/yarn (the cache) and /opt/corepack (the yarn
 # release package.json pins) are copied out.
 # ---------------------------------------------------------------------------
-# Debian trixie, as python:3.14-slim: apt.sandbox.dev.runtime.txt names trixie
-# packages (libmagic1t64), and the interpreter copied into nodejs-dev below
-# links against trixie's glibc. node:24-slim is bookworm and fails both.
-FROM docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node-builder
+FROM node-base AS node-builder
 
 ENV COREPACK_HOME=/opt/corepack \
     YARN_ENABLE_GLOBAL_CACHE=true \
@@ -173,7 +191,7 @@ RUN corepack enable \
 # Stage 4: nodejs-dev - Node 24, yarn from the corepack cache, the yarn global
 # cache, git. Non-root (the image's own node user, 1000).
 # ---------------------------------------------------------------------------
-FROM docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS nodejs-dev
+FROM node-base AS nodejs-dev
 
 ARG RUNTIME_APT_FILE=backend/sandbox/apt.sandbox.dev.runtime.txt
 

@@ -45,6 +45,11 @@ request changes citing the specific rule number.
    and its OS libraries under `/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`), installed at build time for the release `uv.lock` pins, owned by
    root: the lab's presentation export (PDF, PPTX) renders the deck with it,
    and the dev image smoke test prints a PDF with it under `--network none`.
+   `python-dev` names a fifth: the `node` binary, copied alone (no npm, npx,
+   corepack or yarn) from the digest-pinned Node image `nodejs-dev` starts
+   from, for the backend tests that run frontend code with it (#7432). The
+   build runs `node --version` as `sandboxuser`, and the dev image smoke test
+   runs it again under `--network none`.
    The first two were found by actually running
    the built image and importing every package, not by inspecting
    requirements files — **a package can need a runtime CLI tool
