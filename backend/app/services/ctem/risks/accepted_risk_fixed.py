@@ -84,10 +84,10 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
     """
     from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
-    from app.services.exposure_finding_holds import _stamp
     from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
     from app.services.exposure_replaced_records import current_findings
+    from app.services.sensor_activity import stamp
 
     by_pair: dict[tuple[str, str], list[CtemSignal]] = {}
     for signal in signals:
@@ -104,7 +104,7 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
     out: dict[uuid.UUID, str] = {}
     for row, now in zip(rows, await current_findings(db, organization_id, rows, products, flaw), strict=True):
         for signal in by_pair.get((str(row.source_provider).lower(), str(row.external_id)), ()):
-            mark = _stamp((signal.decision or {}).get(signal_facts.CLOSED_AT_SOURCE)) if now.row is row else None
+            mark = stamp((signal.decision or {}).get(signal_facts.CLOSED_AT_SOURCE)) if now.row is row else None
             seen = clock.as_utc(row.last_seen_at)
             is_open = now.open and not (mark is not None and seen is not None and mark >= seen)
             unfixed = row.state in UNFIXED_STATES or bool(close_reasons.ended_unfixed(signal))

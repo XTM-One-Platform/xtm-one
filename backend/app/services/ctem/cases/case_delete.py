@@ -44,6 +44,7 @@ OpenAEV) are not recreated by a recompute alone: recompute never builds a case
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Iterable
@@ -459,6 +460,32 @@ async def _armed_timers(db: AsyncSession, case: Any) -> list[Any]:
             )
         ).scalars()
     )
+
+
+async def hand_timers(db: AsyncSession, case: Any, survivor_id: uuid.UUID) -> list[Any]:
+    """Re-point the armed timers of a merged-away *case* to the survivor (#7319); the timers moved.
+
+    One the survivor already has under the same key stays with *case*, whose merge cancels it.
+    """
+    from app.models.platform_timer import TIMER_ARMED, PlatformTimer
+
+    old, new = str(case.id), str(survivor_id)
+    timers = await _armed_timers(db, case)
+    keys = {t.id: t.correlation_key.replace(old, new) for t in timers}
+    rows = await db.execute(
+        select(PlatformTimer.agent_id, PlatformTimer.correlation_key).where(
+            PlatformTimer.state == TIMER_ARMED,
+            PlatformTimer.correlation_key.in_(sorted(set(keys.values()))),
+            PlatformTimer.id.not_in(list(keys)),
+        )
+    )
+    taken = {(agent, key) for agent, key in rows.all()}
+    moved = [t for t in timers if (t.agent_id, keys[t.id]) not in taken]
+    for timer in moved:
+        timer.correlation_key = keys[timer.id]
+        timer.payload = json.loads(json.dumps(timer.payload or {}).replace(old, new))
+    await db.flush()
+    return moved
 
 
 async def _record_decisions(db: AsyncSession, items: list[Any]) -> None:
