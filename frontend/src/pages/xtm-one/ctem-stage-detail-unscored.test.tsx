@@ -106,7 +106,7 @@ describe("CtemStageDetail on a stage without a simulation result (#7354)", () =>
     state.history = {
       scoring_changed_on: at(1),
       history: [
-        { date: at(3), posture_score: 35, stage_metrics: { discovery: { score: 0 } } },
+        { date: at(3), posture_score: 35, stage_metrics: { discovery: { score: 0, exercised_coverage_pct: 0 } } },
         { date: at(2), posture_score: 35, stage_metrics: { discovery: { score: 0 } } },
         { date: at(1), posture_score: 87, stage_metrics: { discovery: { score: null } } },
         { date: at(0), posture_score: 87, stage_metrics: { discovery: { score: null } } },
@@ -114,6 +114,8 @@ describe("CtemStageDetail on a stage without a simulation result (#7354)", () =>
     };
     page();
     expect(screen.getByTestId("ctem-trend-mark")).toBeTruthy();
+    // The legend reads the catalog's words, not the field's name.
+    expect(screen.getByText("ATT&CK exercised")).toBeTruthy();
     expect(screen.getByTestId("ctem-trend-mark-label").textContent).toContain("Scoring changed on");
     expect(screen.getByTestId("ctem-stage-history-change").textContent).toContain("No change to show yet");
     state.notMeasured = null;

@@ -109,6 +109,39 @@ export function phaseMetricTextKeys(): readonly string[] {
   return PHASE_METRIC_TEXT;
 }
 
+/** The percentages a day's snapshot records, in words, for the legend of a stage's history. @i18n-keys */
+const HISTORY_METRIC_LABEL = {
+  scope_completeness_pct: "Scope completeness",
+  scope_breadth_pct: "Scope breadth",
+  attack_surface_pct: "Attack surface",
+  detection_coverage_pct: "Detection coverage",
+  threat_informed_coverage_pct: "Threat-informed coverage",
+  noncritical_share_pct: "Non-critical share",
+  prevention_success_pct: "Prevention success",
+  detection_success_pct: "Detection success",
+  vulnerability_success_pct: "Vulnerability success",
+  human_response_success_pct: "Human response success",
+  expectation_pending_pct: "Pending expectations",
+  exercised_coverage_pct: "ATT&CK exercised",
+  detection_rule_coverage_pct: "Detection rule coverage",
+  case_closure_pct: "Case closure",
+  playbook_automation_pct: "Playbook automation",
+  monitoring_depth_pct: "Monitoring depth",
+  attribution_pct: "Attributed channels",
+  corroboration_pct: "Corroborated channels",
+  discovery_pct: "Discovery",
+  containment_pct: "Containment",
+  confirmed_pct: "Confirmed",
+} as const;
+
+/** A recorded percentage in words; one this version does not know reads as its name. */
+export function historyMetricLabel(key: string, t: (key: string) => string): string {
+  const label = (HISTORY_METRIC_LABEL as Readonly<Record<string, string>>)[key];
+  if (label) return t(label);
+  const words = key.replace(/_pct$/, "").replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /** The two widgets of each phase, cyber vertical. */
 export const PHASE_METRICS: Record<CtemStageKey, [PhaseMetricSpec, PhaseMetricSpec]> = {
   scoping: [

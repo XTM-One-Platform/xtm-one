@@ -57,7 +57,7 @@ import { Spinner } from "@filigran/design-system";
 import { CtemPageHeader } from "./ctem/CtemPageHeader";
 import { CasesInPhaseCard } from "./ctem/CasesInPhaseCard";
 import { PhaseMetricCard } from "./ctem/PhaseMetricCard";
-import { PHASE_METRICS } from "./ctem/phase-metrics";
+import { PHASE_METRICS, historyMetricLabel } from "./ctem/phase-metrics";
 
 export default function CtemStageDetail() {
   const { t_i18n, intl } = useFormatter();
@@ -171,10 +171,6 @@ export default function CtemStageDetail() {
       ),
     ),
   );
-  const humanizeMetric = (k: string) => {
-    const s = k.replace(/_pct$/, "").replace(/_/g, " ").trim();
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  };
   const histSeries: TrendSeries[] = [
     {
       key: "score",
@@ -184,7 +180,7 @@ export default function CtemStageDetail() {
     },
     ...histMetricKeys.map((k) => ({
       key: k,
-      label: humanizeMetric(k),
+      label: historyMetricLabel(k, t_i18n),
       values: history.map((h) => h.stage_metrics?.[stage]?.[k] ?? null),
     })),
   ];
