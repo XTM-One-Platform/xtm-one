@@ -1365,7 +1365,9 @@ fleet that owns the case.
   source, compact counts with the exact numbers on hover), then the summary of the agent through the header guard
   (`case-header-text.ts`: no id, no tool name). Two lines at most, one from 1440 px, where the header keeps
   to 140 px from the back link to the first block (`tests_e2e/entity-header-budget.spec.ts`): the facts run under
-  the buttons at full width and the result ends their second row when it has room. "Read more" opens the rest.
+  the buttons at full width and the result ends their second row when it has room. The next check beside the
+  button keeps to two lines and shrinks to 320 px before it takes a row of its own, its "after SLA" cue outside
+  the cut; the Validation card draws its whole sentence. "Read more" opens the rest of either.
   The History shows the sentence of a `case_check` row through the same guard, never its stored record.
 
 ## 5. Model (additive, reversible migration)

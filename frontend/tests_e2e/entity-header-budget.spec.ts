@@ -199,8 +199,16 @@ test.describe('Case page header: a long check result', () => {
     ).catch(() => undefined);
   });
 
+  const failedCheck = { state: 'failed', read_at: null, devices_read: 0, devices_open: 0, devices_not_read: 0 };
+
   /** Opens the case in `language` with a long result of its last check, and answers the lines that result takes. */
-  async function openCase(page: Page, language: string, width: number, result: Record<string, unknown> = {}): Promise<number> {
+  async function openCase(
+    page: Page,
+    language: string,
+    width: number,
+    result: Record<string, unknown> = {},
+    facts: Record<string, unknown> = {},
+  ): Promise<number> {
     const at = new Date(Date.now() - 3_600_000).toISOString();
     const last = {
       state: 'read',
@@ -222,7 +230,7 @@ test.describe('Case page header: a long check result', () => {
       async (route) => {
         if (route.request().method() !== 'GET') return route.fallback();
         const response = await route.fetch();
-        await route.fulfill({ response, json: { ...(await response.json()), check: { last, unavailable: null } } });
+        await route.fulfill({ response, json: { ...(await response.json()), ...facts, check: { last, unavailable: null } } });
       },
     );
     await page.setViewportSize({ width, height: 900 });
@@ -243,10 +251,24 @@ test.describe('Case page header: a long check result', () => {
 
   test('stays within the budget at 1440 px in fr-fr when the check failed', async ({ page }) => {
     test.skip(!!caseSkip, caseSkip);
-    const failed = { state: 'failed', read_at: null, devices_read: 0, devices_open: 0, devices_not_read: 0 };
-    expect(await openCase(page, 'fr-fr', 1440, failed)).toBe(1);
+    expect(await openCase(page, 'fr-fr', 1440, failedCheck)).toBe(1);
     expect(await heightToNextBlock(page)).toBeLessThanOrEqual(BUDGET_PX);
   });
+
+  // UX round 4 B1: a next check that names its step took a row of its own, then the result a third one (153 px).
+  for (const language of ['fr-fr', 'es-es']) {
+    for (const [name, result] of [['read', {}], ['failed', failedCheck]] as const) {
+      test(`stays within the budget at 1440 px in ${language} beside a next check with a long step, check ${name}`, async ({ page }) => {
+        test.skip(!!caseSkip, caseSkip);
+        const action = 'Read the scanner again after the maintenance window, then compare the open devices with the last read and tell the owner what is left to do.';
+        const next_check = { kind: 'time', due_at: new Date(Date.now() + 10 * 86_400_000).toISOString(), action, after_sla: true };
+        await openCase(page, language, 1440, result, { next_check });
+        await expect(page.getByTestId('ctem-case-next-check')).toContainText('what is left to do');
+        await expect(page.getByTestId('ctem-case-next-check-after-sla')).toBeVisible();
+        expect(await heightToNextBlock(page)).toBeLessThanOrEqual(BUDGET_PX);
+      });
+    }
+  }
 
   test('takes two lines below 1440 px, where one would hide the counts', async ({ page }) => {
     test.skip(!!caseSkip, caseSkip);
