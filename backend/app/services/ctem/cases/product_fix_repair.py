@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.assets import case_versions, signal_facts
+from app.services.ctem.assets import case_versions, opencti_reader, signal_facts
 from app.services.ctem.assets import cve_software as ctem_cve_software
 from app.services.ctem.assets.signal_facts import MAX_FIX_LINES
 from app.services.ctem.cases import case_fixes as ctem_case_fixes
@@ -109,7 +109,7 @@ async def _write_product_fix_cursor(vertical: str, value: str, seconds: int) -> 
 async def _opencti_product_fixes(db: AsyncSession, cves: list[str]) -> Mapping[str, Any]:
     """#4331: per CVE, the products and fixes OpenCTI's ``remediates`` Software give, ``{}`` when unread.
 
-    Read with the account that reads the platform's system signals (``default_scenario_reader``),
+    Read with the account that reads OpenCTI for the platform's own signals (``opencti_reader``, #7323),
     once for the batch's CVEs; a read that fails or has no reader answers ``{}``, so the pass
     still folds the signals' own fixes. Never raises.
     """
@@ -117,7 +117,10 @@ async def _opencti_product_fixes(db: AsyncSession, cves: list[str]) -> Mapping[s
         return {}
     try:
         async with db.begin_nested():
-            reader = await scope_gate_store.default_scenario_reader(db)
+            last = await scope_gate_store.default_scenario_reader(db)
+        reader = await opencti_reader.system_reader(db, integration_id="", kind="", last=last)
+        if reader is None:
+            return {}
         found: dict[str, Any] = {}
         for start in range(0, len(cves), ctem_cve_software.MAX_CVES):
             chunk, how = await ctem_cve_software.cve_product_fixes(

@@ -62,7 +62,7 @@ async def threat_software(
     caller with no savepoint open (the bulk prefetch, ``prepare_cve_reads``) passes it (#2516).
     """
     if reader is None:
-        return (), LOOKUP_NO_READER
+        return (), await cve_software.unread_reason(db, LOOKUP_NO_READER)
     timeout = read_timeout()
     if timeout is None:
         logger.info("CTEM scope gate: OpenCTI threat lookup not read, the pass deadline has passed")
@@ -75,7 +75,7 @@ async def threat_software(
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return (), LOOKUP_NO_ACCESS
     if cred is None:
-        return (), LOOKUP_NO_ACCESS
+        return (), await cve_software.unread_reason(db, LOOKUP_NO_ACCESS)
     base_url, headers = cred
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:

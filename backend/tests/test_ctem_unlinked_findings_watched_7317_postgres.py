@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_signal import CtemSignal
+from app.models.integration import Integration
 from app.models.organization import Organization
 from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
 from app.models.organization_profile import OrganizationContextSync, OrganizationProfileRecord
@@ -199,7 +200,11 @@ async def test_a_profile_save_decides_the_weaknesses_again_and_leaves_the_addres
 
 async def test_a_decision_without_its_opencti_read_is_never_settled_as_watched(world: _World) -> None:
     named = {**UNLINKED, "finding_type": "cve", "cve": "CVE-2026-1234"}
-    await world.add(world.signal(ADDRESS, named, state="new", decision=None))
+    # #7323: only a connected OpenCTI is waited for.
+    await world.add(
+        Integration(provider="opencti", name="OpenCTI", status="connected", is_company_managed=True),
+        world.signal(ADDRESS, named, state="new", decision=None),
+    )
     async with world.sessions() as session:
         row = (await session.execute(select(CtemSignal))).scalar_one()
         assert await store.evaluate(session, row, scenarios=gate.ScenarioIndex(), now=world.now) is None

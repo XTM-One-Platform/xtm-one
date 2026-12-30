@@ -70,8 +70,12 @@ export interface CtemDecisionRecord {
 
 /** #6237: the signals waiting for an OpenCTI read, said once at the page level; null when none waits. */
 interface CtemOpenctiWait {
+  /** The signals OpenCTI did not answer for. */
   count: number;
   since: string | null;
+  /** #7323: the signals no account could read OpenCTI for: not an outage. */
+  no_account?: number;
+  no_account_since?: string | null;
   last_attempt: string | null;
 }
 

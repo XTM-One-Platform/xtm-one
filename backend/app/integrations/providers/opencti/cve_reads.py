@@ -135,6 +135,17 @@ def highest_scores(nodes: list[dict[str, Any]]) -> tuple[float | None, float | N
     return (highest_cvss_of(nodes).score, max(epss) if epss else None, kev)
 
 
+#: #7323: what every read of the gate needs the right to ask.
+_GATE_READ = "query XtmOneGateAccess { vulnerabilities(first: 1) { edges { node { id } } } }"
+
+
+async def may_read(base_url: str, headers: Any) -> bool:
+    """#7323: whether the account of *headers* holds the rights the gate's reads need (its capability probe)."""
+    from app.integrations.providers.opencti.capabilities import attach_probe, unsent_reason
+
+    return await unsent_reason(attach_probe(headers, base_url), _GATE_READ) is None
+
+
 async def read_cve_scores(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
 ) -> tuple[float | None, float | None, bool, str | None] | None:

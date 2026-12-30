@@ -30,17 +30,15 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Final
 
-from app.core.egress import egress_client
 from app.core.utils import format_exception_message
+from app.services.ctem.core.module_account import AccountState, classify_status, probe_identity
 
 logger = logging.getLogger(__name__)
 
 #: The reason a run skipped by the preflight carries.
 NO_MODULE_ACCOUNT: Final = "no_module_account"
-
-AccountState = Literal["present", "missing", "unknown"]
 
 #: Display names of the modules the preflight reads.
 MODULE_LABELS: Final[dict[str, str]] = {"opencti": "OpenCTI", "openaev": "OpenAEV"}
@@ -66,13 +64,8 @@ STAGE_NEEDS: Final[dict[str, Need]] = {
 #: Seconds an identity answer is reused for the same member and integration.
 _PRESENT_TTL_SECS: Final = 30 * 60
 _MISSING_TTL_SECS: Final = 10 * 60
-#: Seconds one identity read may take.
-_PROBE_TIMEOUT_SECS: Final = 8.0
 
 _cache: dict[tuple[str, str, str], tuple[float, AccountState]] = {}
-
-#: Substrings of an OpenCTI GraphQL error meaning the identity is not known.
-_OCTI_NO_ACCOUNT_MARKERS: Final = ("auth_required", "you must be logged in", "forbidden_access")
 
 
 @dataclass(frozen=True)
@@ -130,61 +123,6 @@ def decide(need: Need, states: dict[str, AccountState]) -> PreflightVerdict:
     """The verdict for *need* given the account *states* read."""
     missing = unmet_modules(need, states)
     return PreflightVerdict(proceed=not missing, states=dict(states), missing=missing)
-
-
-def classify_status(module: str, status: int, body: object) -> AccountState:
-    """An identity read's answer as an account state.
-
-    OpenCTI answers an unknown identity with HTTP 401, or 200 carrying an
-    ``AUTH_REQUIRED`` GraphQL error; OpenAEV with 401 or 403. A 200 naming the
-    user is an account. Everything else is unknown.
-    """
-    if status in (401, 403):
-        return "missing"
-    if status != 200 or not isinstance(body, dict):
-        return "unknown"
-    if module == "opencti":
-        me = (body.get("data") or {}).get("me") if isinstance(body.get("data"), dict) else None
-        if isinstance(me, dict) and me.get("id"):
-            return "present"
-        errors = body.get("errors")
-        if isinstance(errors, list):
-            text = " ".join(
-                f"{e.get('message', '')} {(e.get('extensions') or {}).get('code', '')}".lower()
-                for e in errors
-                if isinstance(e, dict)
-            )
-            if any(marker in text for marker in _OCTI_NO_ACCOUNT_MARKERS):
-                return "missing"
-        return "unknown"
-    if module == "openaev":
-        return "present" if body.get("user_id") or body.get("user_email") or body.get("id") else "unknown"
-    return "unknown"
-
-
-async def probe_identity(module: str, base_url: str, token: str) -> AccountState:
-    """Read the member's identity on *module* once; never raises."""
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    try:
-        # Through the egress funnel: the probe reads the same module URLs as
-        # the module tools, so it follows the run's relay route like them.
-        async with egress_client(timeout=_PROBE_TIMEOUT_SECS) as client:
-            if module == "opencti":
-                resp = await client.post(
-                    f"{base_url}/graphql", headers=headers, json={"query": "query XtmOnePreflight { me { id } }"}
-                )
-            elif module == "openaev":
-                resp = await client.get(f"{base_url}/api/me", headers=headers)
-            else:
-                return "unknown"
-        try:
-            body: object = resp.json()
-        except ValueError:
-            body = None
-        return classify_status(module, resp.status_code, body)
-    except Exception as exc:  # a probe never blocks a run
-        logger.info("CTEM preflight: %s identity read failed: %s", module, format_exception_message(exc))
-        return "unknown"
 
 
 def _cached(key: tuple[str, str, str]) -> AccountState | None:

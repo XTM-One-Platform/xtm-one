@@ -64,6 +64,7 @@ export const HEALTH_CHECK_TITLES = {
   "opencti.search_engine": "OpenCTI search engine unhealthy",
   "xtm_one.assignment_dispatch_lag": "Assignment queue waiting",
   "xtm_one.certificate_expiry": "Certificate expiring",
+  "xtm_one.ctem_reader_missing": "No account can read OpenCTI",
   "xtm_one.ctem_source_unresolved": "CTEM source signals not resolved",
   "xtm_one.default_model": "No default model",
   "xtm_one.dependency_unreachable": "Dependency unreachable",
@@ -239,6 +240,8 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "opencti.search_engine": "Check the Elasticsearch or OpenSearch cluster health: unassigned shards or a lost node.",
   "xtm_one.assignment_dispatch_lag": "Check that the workers run and do not restart, then add workers or raise MAX_CONCURRENT_RUNS if they are only busy.",
   "xtm_one.certificate_expiry": "Renew the TLS certificate of the public URL, or fix its chain and host name.",
+  "xtm_one.ctem_reader_missing":
+    "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.",
   "xtm_one.ctem_source_unresolved":
     "Open CTEM > Signals filtered on this source and read the signals that name an asset: the source names its assets by an id the inventory does not know, or the asset sync that brings them in has not run.",
   "xtm_one.default_model": "Choose a default model in Settings > Platform.",
