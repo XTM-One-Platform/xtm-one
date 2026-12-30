@@ -132,7 +132,8 @@ async def _open(world: World) -> dict[str, int]:
 
 async def _signal(world: World, signal_id: uuid.UUID) -> CtemSignal:
     async with world.sessions() as session:
-        return await session.get_one(CtemSignal, signal_id)
+        signal: CtemSignal = await session.get_one(CtemSignal, signal_id)
+        return signal
 
 
 async def _with_first(world: World, *, validated: bool = False) -> str:
