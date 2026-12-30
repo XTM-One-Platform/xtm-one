@@ -31,7 +31,7 @@ from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
 
-#: The signals one request opens cases from.
+#: The signals one request opens cases from; the dialog says it before asking (OpenCaseDialog.tsx SIGNALS_MAX).
 MAX_SIGNALS = 100
 #: The assets a case opened from nothing names.
 MAX_ASSETS = 50
@@ -141,9 +141,11 @@ async def _open_one(
         del events.frames[frames:]
         done.refused.append(Refused(signal_id, label, choice.refused or person_choice.IN_CASE, held_in))
         return
-    await savepoint.commit()
     if any(name == case_topics.CASE_OPENED for name, _data, _id in events.items[items:]):
         done.created.add(case.id)
+    if case.id not in done.created:
+        signal.decision = person_choice.joined_record(signal.decision or {}, choice)
+    await savepoint.commit()
     done.taken.setdefault(case.id, []).append(signal_id)
 
 

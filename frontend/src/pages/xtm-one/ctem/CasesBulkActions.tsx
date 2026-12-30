@@ -88,13 +88,17 @@ const OPTION_CLASS =
  * A search over people (the non-admin directory) and teams (the platform groups) together (#5246):
  * type two letters, pick one. Each result says what it is, with its icon and its secondary line.
  * Teams come first, then people, each under its labelled group (UX r1 B1 on #5250: the few
- * teams stay visible above a long people list); every cut name carries its tooltip (B2).
+ * teams stay visible above a long people list); every cut name carries its tooltip (B2). A list that
+ * cannot be read says so here, with a retry: the form around the picker stays (#7337).
  */
 export function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoice | null; onChange: (c: CaseOwnerChoice | null) => void }) {
   const { t_i18n } = useFormatter();
   const [query, setQuery] = useState("");
-  const { data: people } = useUserDirectory(query);
-  const { data: groups } = useGroups();
+  const directory = useUserDirectory(query, { throwOnError: false });
+  const platformGroups = useGroups({ throwOnError: false });
+  const people = directory.data;
+  const groups = platformGroups.data;
+  const failed = [directory, platformGroups].filter((read) => read.isError);
   if (value) {
     const label = value.kind === "team" ? value.team.name : value.person.full_name || value.person.email;
     return (
@@ -123,7 +127,15 @@ export function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOw
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
-      {query.trim().length >= 2 && (
+      {failed.length > 0 && (
+        <p role="alert" className="content-compact text-feedback-error-primary">
+          {t_i18n("The people and teams could not be read")}{" "}
+          <button type="button" className="underline" onClick={() => failed.forEach((read) => void read.refetch())}>
+            {t_i18n("Retry")}
+          </button>
+        </p>
+      )}
+      {query.trim().length >= 2 && (failed.length === 0 || persons.length + teams.length > 0) && (
         <div className="max-h-48 overflow-y-auto rounded-sm border border-elevation-subtle" role="listbox" aria-label={t_i18n("People and teams")}>
           {persons.length + teams.length === 0 ? (
             <div className="px-3 py-2 content-compact text-default-secondary">{t_i18n("No match")}</div>

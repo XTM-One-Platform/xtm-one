@@ -1155,7 +1155,8 @@ explained. A single-platform answer draws the card as before.
     (`asset_not_running_product`). A signal already in a case answers `already_in_case`. From signals, each is listed
     in `refused` and the others still open.
   - The decision record keeps the gate's outcome under `opened_by_person` (who, when, why, the previous state and
-    reason) with `reason_code: opened_by_person`; the history rows carry the person and the reason. With no owner
+    reason) with `reason_code: opened_by_person`, or `joined_by_person` when the case was already open
+    (`person_choice.opened_by_person` covers both); the history rows carry the person and the reason. With no owner
     chosen, the routing rules give one, else the person who opened the case owns it.
   - No later pass takes the choice back. A sighting never decides a `case_opened` signal again, and the passes that
     close on a judgement (the daily rescope, a drift declared since, the unaffected sweep, a retired asset, the policy

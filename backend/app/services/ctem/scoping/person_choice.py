@@ -11,6 +11,9 @@ from typing import Any
 
 #: The ``reason_code`` of a signal a person opened a case on.
 OPENED_BY_PERSON_CODE = "opened_by_person"
+#: The ``reason_code`` of a signal a person added to a case that was already open.
+JOINED_BY_PERSON_CODE = "joined_by_person"
+_BY_PERSON_CODES: frozenset[str] = frozenset({OPENED_BY_PERSON_CODE, JOINED_BY_PERSON_CODE})
 
 #: Why a case is not opened although a person asked for it.
 PAUSED = "case_opening_paused"
@@ -63,12 +66,21 @@ def choice_record(
     }
 
 
+def joined_record(decision: dict[str, Any], choice: PersonChoice) -> dict[str, Any]:
+    """*decision*, once the case the person's choice led to turns out to have been open already (pure)."""
+    return {
+        **decision,
+        "reason": f"added to an open case by {choice.name}: {choice.reason}"[:500],
+        "reason_code": JOINED_BY_PERSON_CODE,
+    }
+
+
 def opened_by_person(signal: Any) -> bool:
-    """Whether a person opened the case of *signal* (pure)."""
+    """Whether a person put *signal* in its case, opened for it or open already (pure)."""
     decision = getattr(signal, "decision", None)
-    return isinstance(decision, dict) and decision.get("reason_code") == OPENED_BY_PERSON_CODE
+    return isinstance(decision, dict) and decision.get("reason_code") in _BY_PERSON_CODES
 
 
 def any_opened_by_person(signals: Iterable[Any]) -> bool:
-    """Whether a person opened the case on one of *signals*: a pass that judges proposes its close, never applies it."""
+    """Whether a person put one of *signals* in its case: a pass that judges proposes its close, never applies it."""
     return any(opened_by_person(s) for s in signals)

@@ -11,7 +11,7 @@
  *
  * Both ask for the reason, which goes on the case's history. Nothing here is drawn without the CTEM decide right.
  */
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icon, Textarea } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SettingsField, settingsFieldLabelId } from "@/components/ui/settings-form";
+import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
@@ -32,6 +32,7 @@ import {
 } from "@/hooks/api/useCtemCasesApi";
 import { useCanonicalAssets } from "@/hooks/api/useInventoryApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
+import { useDebounce } from "@/hooks/useDebounce";
 import { useFormatter } from "@/i18n";
 import { CASE_SEVERITIES } from "@/lib/organization-profile";
 import { CASE_PRIORITY_LABEL } from "./cases-shared";
@@ -42,6 +43,8 @@ const REASON_MAX = 1000;
 const TITLE_MAX = 300;
 /** The assets one case names, as the server accepts them (manual_opening.MAX_ASSETS). */
 const ASSETS_MAX = 50;
+/** The signals one request opens cases from (manual_opening.MAX_SIGNALS); the sentence below spells it. */
+const SIGNALS_MAX = 100;
 /** The rows a list of the dialog draws before it says how many more. */
 const LISTED = 5;
 
@@ -144,7 +147,9 @@ export function OpenCaseFromSignalsDialog({ signalIds, onClose, onOpened }: { si
   // The signals the dialog was opened on: a list refreshed behind it changes nothing here.
   const [ids] = useState(signalIds);
   const [reason, setReason] = useState("");
-  const preview = useCtemCaseOpeningPreview(ids);
+  // Past the limit nothing is asked of the server: the dialog says how to go on instead.
+  const tooMany = ids.length > SIGNALS_MAX;
+  const preview = useCtemCaseOpeningPreview(tooMany ? [] : ids);
   const open = useOpenCtemCases();
   const result = preview.data;
   const count = result?.cases.length ?? 0;
@@ -191,7 +196,8 @@ export function OpenCaseFromSignalsDialog({ signalIds, onClose, onOpened }: { si
           <DialogDescription>{t_i18n("Signals with the same fix share one case.")}</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          {preview.isPending && (
+          {tooMany && <FormError text={t_i18n("You can open cases from 100 signals at most. {count} are selected: select fewer.", { count: ids.length })} />}
+          {!tooMany && preview.isPending && (
             <p role="status" className="content-compact text-default-secondary">
               {t_i18n("Checking...")}
             </p>
@@ -218,29 +224,60 @@ interface PickedAsset {
   name: string;
 }
 
-/** The affected assets: a search over the inventory, run by the server, and the ones picked under it. */
+/**
+ * The affected assets: a search over the inventory, run by the server, and the ones picked under it. A search that
+ * fails says so in the field, with a retry: the form and what was typed in it stay.
+ */
 function AssetsField({ value, onChange }: { value: PickedAsset[]; onChange: (next: PickedAsset[]) => void }) {
   const { t_i18n } = useFormatter();
   const [query, setQuery] = useState("");
-  const { data } = useCanonicalAssets({ q: query, offset: 0, limit: 20 });
+  const q = useDebounce(query, 300);
+  const { data, isError, isPlaceholderData, isPending, refetch } = useCanonicalAssets({ q, offset: 0, limit: 20 }, { throwOnError: false });
+  // Until the server answers what is typed, no row is offered: Enter never picks an asset the field does not match.
+  const searching = query !== q || isPending || isPlaceholderData;
   const picked = new Set(value.map((a) => a.id));
-  const options = (data?.items ?? []).filter((a) => !picked.has(a.id));
+  const options = searching || isError ? [] : (data?.items ?? []).filter((a) => !picked.has(a.id));
+  // Each pick starts an empty field again (its key), which takes the focus back for the next one.
+  const [picks, setPicks] = useState(0);
+  useLayoutEffect(() => {
+    if (picks > 0) document.getElementById("open-case-assets")?.focus();
+  }, [picks]);
   return (
-    <SettingsField id="open-case-assets" label={t_i18n("Affected assets")} helper={t_i18n("Leave empty when no asset of the inventory is concerned.")}>
+    <SettingsField
+      id="open-case-assets"
+      label={t_i18n("Affected assets")}
+      helper={t_i18n("Leave empty when no asset of the inventory is concerned.")}
+      error={
+        isError && (
+          <>
+            {t_i18n("The assets could not be read")}{" "}
+            <button type="button" className="underline" onClick={() => void refetch()}>
+              {t_i18n("Retry")}
+            </button>
+          </>
+        )
+      }
+    >
       <div className="flex min-w-0 flex-col gap-2">
         <SearchableSelect
+          key={picks}
           id="open-case-assets"
           aria-labelledby={settingsFieldLabelId("open-case-assets")}
+          aria-describedby={settingsFieldHintId("open-case-assets")}
+          aria-invalid={isError}
           className="w-full"
           placeholder={t_i18n("Search an asset")}
-          emptyMessage={t_i18n("No asset matches")}
+          emptyMessage={isError ? t_i18n("The assets could not be read") : searching ? t_i18n("Searching…") : t_i18n("No asset matches")}
           disabled={value.length >= ASSETS_MAX}
           options={options.map((a) => ({ value: a.id, label: a.name }))}
           onSearchChange={setQuery}
           value=""
           onValueChange={(id) => {
             const asset = options.find((a) => a.id === id);
-            if (asset) onChange([...value, { id: asset.id, name: asset.name }]);
+            if (!asset) return;
+            onChange([...value, { id: asset.id, name: asset.name }]);
+            setQuery("");
+            setPicks((n) => n + 1);
           }}
         />
         {value.length > 0 && (

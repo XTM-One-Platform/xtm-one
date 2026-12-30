@@ -199,6 +199,10 @@ async def test_one_case_per_fix_said_before_and_nothing_written(world: Any, by_h
         (str(other),),
     }
     assert await world.count(CtemCase) == 2
+    # Both signals of a case this request opened say it was opened, never that it was open already.
+    for signal in (first, second, other):
+        row = await _get(world, CtemSignal, signal)
+        assert row.decision["reason_code"] == person_choice.OPENED_BY_PERSON_CODE
 
 
 async def test_an_open_case_of_the_same_fix_is_joined(world: Any, by_hand: _Api) -> None:
@@ -210,6 +214,12 @@ async def test_an_open_case_of_the_same_fix_is_joined(world: Any, by_hand: _Api)
     assert case["id"] == str(opened.id) and case["created"] is False
     joined = [e for e in await _events(world, case["id"], "signal") if e.issue == f"signal:{signal}"]
     assert [(e.actor, e.reason) for e in joined] == [(str(by_hand.people["decide"].id), REASON)]
+    # The signal says it was added to an open case, and it is still the person's choice for every later pass.
+    row = await _get(world, CtemSignal, signal)
+    assert row.decision["reason_code"] == person_choice.JOINED_BY_PERSON_CODE
+    assert row.decision["reason_params"] == {"by": "Person decide", "reason": REASON}
+    assert row.decision["reason"] == f"added to an open case by Person decide: {REASON}"
+    assert person_choice.opened_by_person(row)
     assert await world.count(CtemCase) == 1
 
 

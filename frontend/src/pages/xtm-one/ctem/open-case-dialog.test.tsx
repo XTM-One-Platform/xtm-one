@@ -91,6 +91,14 @@ describe("Open cases from signals", () => {
     expect(screen.getByTestId("ctem-open-case-confirm")).toBeDisabled();
   });
 
+  it("asks for fewer signals past 100, with no call to the server", () => {
+    page(<OpenCaseFromSignalsDialog signalIds={Array.from({ length: 113 }, (_, i) => `s${i}`)} onClose={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("You can open cases from 100 signals at most. 113 are selected: select fewer.");
+    expect(screen.queryByText("Checking...")).toBeNull();
+    expect(screen.getByTestId("ctem-open-case-confirm")).toBeDisabled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("says that case opening is off", async () => {
     answer(Object.assign(new Error("server words"), { status: 409, detail: { code: "case_opening_paused", message: "server words" } }));
     page(<OpenCaseFromSignalsDialog signalIds={["s1"]} onClose={vi.fn()} />);
@@ -132,11 +140,48 @@ describe("Open a case no source reported", () => {
     fireEvent.change(assets, { target: { value: "srv" } });
     fireEvent.click(await screen.findByRole("option", { name: "srv-a" }));
     expect(within(dialog).getByTestId("ctem-open-case-assets")).toHaveTextContent("srv-a");
+    // The field is empty again and keeps the focus, ready for the next asset.
+    const next = within(dialog).getByRole("combobox", { name: /Affected assets/ });
+    expect(next).toHaveValue("");
+    expect(next).toHaveFocus();
     reason("Found in a review");
     await act(async () => confirm.click());
     expect(post).toHaveBeenCalledWith("/ctem-cases", { title: "Open share", severity: "P3", asset_ids: ["a1"], reason: "Found in a review" });
     expect(await screen.findByText("the case page")).toBeInTheDocument();
   });
+
+  it("keeps the form when the assets cannot be read, and reads them again on Retry", async () => {
+    let fails = true;
+    get.mockImplementation((path: string) => {
+      if (!path.startsWith("/inventory/assets")) return Promise.resolve([]);
+      return fails ? Promise.reject(Object.assign(new Error("boom"), { status: 500 })) : Promise.resolve({ items: [{ id: "a1", name: "srv-a" }], total: 1 });
+    });
+    page(<OpenCaseButton />);
+    await act(async () => screen.getByTestId("ctem-cases-open-case").click());
+    fireEvent.change(screen.getByLabelText(/Case title/), { target: { value: "Open share" } });
+    const alert = await screen.findByRole("alert", {}, { timeout: 10_000 });
+    expect(alert).toHaveTextContent("The assets could not be read");
+    expect(screen.getByRole("combobox", { name: /Affected assets/ })).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText(/Case title/)).toHaveValue("Open share");
+
+    fails = false;
+    await act(async () => within(alert).getByRole("button", { name: "Retry" }).click());
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByLabelText(/Case title/)).toHaveValue("Open share");
+  }, 15_000);
+
+  it("keeps the form when the teams cannot be read", async () => {
+    get.mockImplementation((path: string) =>
+      path === "/groups" ? Promise.reject(Object.assign(new Error("boom"), { status: 500 })) : Promise.resolve({ items: [], total: 0 }),
+    );
+    page(<OpenCaseButton />);
+    await act(async () => screen.getByTestId("ctem-cases-open-case").click());
+    fireEvent.change(screen.getByLabelText(/Case title/), { target: { value: "Open share" } });
+    const alert = await screen.findByRole("alert", {}, { timeout: 10_000 });
+    expect(alert).toHaveTextContent("The people and teams could not be read");
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByLabelText(/Case title/)).toHaveValue("Open share");
+  }, 15_000);
 
   it("keeps the form and says why when the risk is accepted", async () => {
     answer(null, Object.assign(new Error("server words"), { status: 409, detail: { code: "accepted_risk", message: "server words" } }));
