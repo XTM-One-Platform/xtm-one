@@ -24068,10 +24068,6 @@
   "Becomes a case if OpenAEV links it to an asset": "OpenAEV が資産に紐付けるとケースになります",
   "Becomes a case once your inventory holds this exact host": "インベントリにこのホストが完全一致で登録されるとケースになります",
   "Decided again once OpenAEV can be read": "OpenAEV を読み込めるようになると再判定されます",
-  "Same vulnerability as {cve}, which another signal follows": "{cve} と同じ脆弱性で、別のシグナルが追跡しています",
-  "No CVE and no affected product known for this vulnerability yet": "この脆弱性の CVE も影響を受ける製品もまだ判明していません",
-  "Decided again once OpenCTI names a CVE or an affected product for it": "OpenCTI が CVE または影響を受ける製品を示すと再判定されます",
-  "Becomes a case through the signal of {cve}": "{cve} のシグナルを通じてケースになります",
   "OpenAEV finding type": "OpenAEV の検出結果の種類",
   "Passive observation": "パッシブ観測",
   "Linked to nothing": "紐付けなし",
@@ -25919,5 +25915,10 @@
   "No device of the case is left to act on.": "ケースに対応が必要なデバイスは残っていません。",
   "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.": "対応が残っていない資産です（修正済み、ケースでクローズ済み、露出なし、影響なし、またはリスク受容）。",
   "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}": "{count, plural, other {このケースの {total} 台中 {shown} 台のデバイスが未解決です}}",
-  "Assets still open": "未解決の資産"
+  "Assets still open": "未解決の資産",
+  "Decided again once an account can read OpenCTI": "アカウントが OpenCTI を読み取れるようになると再度判定されます",
+  "No account can read OpenCTI": "OpenCTI を読み取れるアカウントがありません",
+  "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "CTEM > シグナル > 設定 > ソース を開いてください。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。待機中のシグナルはその後自動的に判定されます。",
+  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "{time} 以降: {count, plural, other {# 件のシグナル}}が「新規」で待機しています。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。",
+  "No OpenCTI account": "OpenCTI アカウントなし"
 }

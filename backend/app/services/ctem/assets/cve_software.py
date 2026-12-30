@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
 from app.integrations.providers.opencti import cve_reads
-from app.services.ctem.core import product_credentials
+from app.services.ctem.core import module_account, product_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +39,13 @@ MAX_CVES = 20
 #: Seconds the whole OpenCTI read of one signal may take; past it the gate decides without it.
 LOOKUP_TIMEOUT_SECONDS = 15.0
 
-#: #7333: the ``source_provider`` of the signals whose vulnerability :func:`vulnerability_record` reads by its id.
-RECORD_SOURCE = cve_reads.SOURCE_PROVIDER
-
 LOOKUP_READ = "read"
 LOOKUP_NO_READER = "no reader"
 LOOKUP_NO_ACCESS = "no OpenCTI access"
+#: #7323: OpenCTI is not connected: the read does not apply (``scope_gate.LOOKUP_NOT_CONNECTED``).
+LOOKUP_NOT_CONNECTED = "not connected"
+#: #7323: the lookups of a connected OpenCTI nobody could be found to read, or that refuses the reader.
+ACCOUNT_LOOKUPS: tuple[str, ...] = (LOOKUP_NO_READER, LOOKUP_NO_ACCESS)
 LOOKUP_FAILED = "OpenCTI did not answer"
 #: #6221: a bulk read that never reached OpenCTI because its read deadline had passed: not an OpenCTI timeout.
 LOOKUP_NOT_READ = "not read, the pass deadline passed"
@@ -100,8 +101,13 @@ _cve_cache: dict[tuple[str, str], tuple[float, list[str], list[dict[str, Any]]]]
 #: reaches the gate within this window, as the case views' credential memo (``ctem_cases_source``, 60 s).
 ACCESS_MEMO_SECONDS = 60.0
 ACCESS_MEMO_MAX = 256
-#: #6221 slice 5: per reader, ``(time.monotonic(), (base_url, headers))`` of a resolved OpenCTI access.
-_access_memo: dict[str, tuple[float, tuple[str, Any]]] = {}
+#: #6221 slice 5: per reader, ``(time.monotonic(), (base_url, headers))`` of a resolved OpenCTI access; #7323:
+#: ``None`` in place of the access when OpenCTI refused the reader.
+_access_memo: dict[str, tuple[float, tuple[str, Any] | None]] = {}
+#: #7323: the most seconds the check that OpenCTI accepts a reader may take; past them the reader is used.
+ACCEPT_CHECK_SECONDS = 5.0
+#: #7323: what every read of the gate needs the right to ask.
+_GATE_READ = "query XtmOneGateAccess { vulnerabilities(first: 1) { edges { node { id } } } }"
 
 
 async def cves_bulk(
@@ -132,7 +138,7 @@ async def cves_bulk(
         stats[name] = round(stats.get(name, 0.0) + value, 3)
 
     if reader is None or not cves:
-        return {}, LOOKUP_NO_READER if reader is None else LOOKUP_READ
+        return {}, await unread_reason(db, LOOKUP_NO_READER) if reader is None else LOOKUP_READ
     out: dict[str, tuple[list[str] | None, list[dict[str, Any]]]] = _cached_cves(str(reader), cves)
     if out:
         _add("bulk_cves_cached", len(out))
@@ -155,7 +161,7 @@ async def cves_bulk(
     finally:
         _add("bulk_credentials", time.monotonic() - started)
     if cred is None:
-        return {}, LOOKUP_NO_ACCESS
+        return {}, await unread_reason(db, LOOKUP_NO_ACCESS)
     timeout = read_timeout()
     if timeout is None:
         # #4409 fifth reopen: the credential lookup itself can spend the window; nothing is left to read.
@@ -202,7 +208,7 @@ async def scores_bulk(
     it (what is missing was then never answered for lack of time, not refused by OpenCTI).
     """
     if reader is None or not cves:
-        return {}, LOOKUP_NO_READER if reader is None else LOOKUP_READ, False
+        return {}, await unread_reason(db, LOOKUP_NO_READER) if reader is None else LOOKUP_READ, False
     if read_timeout() is None:
         return {}, LOOKUP_NOT_READ, True
     from app.integrations.providers.opencti.capabilities import attach_probe
@@ -213,7 +219,7 @@ async def scores_bulk(
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return {}, LOOKUP_NO_ACCESS, False
     if cred is None:
-        return {}, LOOKUP_NO_ACCESS, False
+        return {}, await unread_reason(db, LOOKUP_NO_ACCESS), False
     timeout = read_timeout()
     if timeout is None:
         return {}, LOOKUP_NOT_READ, True
@@ -273,7 +279,9 @@ async def opencti_access(db: AsyncSession, reader: uuid.UUID | str, *, release: 
     On ctem.one every gate read (the bulk CVE read, each row's threat, fix and score reads) resolved the access
     again: an integration query, the visibility filter and a token mint, up to 15 s of a 50 s prefetch for 18
     reads. Only a resolved access is kept; ``None`` (no integration, no token) and a failure are asked again at
-    the next read. *release* hands the pooled connection back before the caller's OpenCTI I/O, on a hit too.
+    the next read. #7323: a reader OpenCTI refuses has no access either (:func:`_refused`), asked again past the
+    same delay, and nobody has one while OpenCTI is not connected. *release* hands the pooled connection back
+    before the caller's OpenCTI I/O, on a hit too.
     Raises what ``user_creds`` raises.
     """
     from app.core.database import release_db_connection_before_loop
@@ -285,14 +293,52 @@ async def opencti_access(db: AsyncSession, reader: uuid.UUID | str, *, release: 
         if release:
             await release_db_connection_before_loop(db)
         return held[1]
-    cred = await product_credentials.user_creds(db, key, "opencti", release=release)
+    cred = (
+        await product_credentials.user_creds(db, key, "opencti", release=release)
+        if await opencti_connected(db)
+        else None
+    )
     if cred is None:
         _access_memo.pop(key, None)
         return None
+    access: tuple[str, Any] | None = None if await _refused(*cred) else cred
     if len(_access_memo) >= ACCESS_MEMO_MAX:
         _access_memo.clear()
-    _access_memo[key] = (now, cred)
-    return cred
+    _access_memo[key] = (now, access)
+    return access
+
+
+async def opencti_connected(db: AsyncSession) -> bool:
+    """#7323: whether OpenCTI is connected (:func:`module_account.module_connected`)."""
+    return await module_account.module_connected(db, "opencti")
+
+
+async def unread_reason(db: AsyncSession, how: str) -> str:
+    """#7323: why nobody could read: *how*, or that OpenCTI is not connected, which settles the read."""
+    return how if await opencti_connected(db) else LOOKUP_NOT_CONNECTED
+
+
+async def _refused(base_url: str, headers: Any) -> bool:
+    """#7323: whether OpenCTI does not know this identity, or gives it no right to read its knowledge.
+
+    An OpenCTI that does not answer refuses nobody: the read that follows says it did not answer.
+    """
+    timeout = read_timeout()
+    if timeout is None:
+        return False
+    from app.integrations.providers.opencti.capabilities import attach_probe, unsent_reason
+
+    async def asked() -> bool:
+        token = str(headers.get("Authorization") or "").removeprefix("Bearer ")
+        state = await module_account.probe_identity("opencti", base_url, token)
+        if state != "present":
+            return state == "missing"
+        return await unsent_reason(attach_probe(headers, base_url), _GATE_READ) is not None
+
+    try:
+        return await asyncio.wait_for(asked(), timeout=min(timeout, ACCEPT_CHECK_SECONDS))
+    except TimeoutError:
+        return False
 
 
 #: #4524: the OpenCTI reads :func:`reads_with_access` keeps in flight at once, on one client.
@@ -372,7 +418,7 @@ async def _read_with_access(
 ) -> tuple[Any, str]:
     """``(answer, how the read went)``: *read* run with *reader*'s own OpenCTI access (#2631)."""
     if reader is None:
-        return None, LOOKUP_NO_READER
+        return None, await unread_reason(db, LOOKUP_NO_READER)
     timeout = read_timeout()
     if timeout is None:
         logger.info("CTEM scope gate: OpenCTI %s not read, the pass deadline has passed", what)
@@ -385,7 +431,7 @@ async def _read_with_access(
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return None, LOOKUP_NO_ACCESS
     if cred is None:
-        return None, LOOKUP_NO_ACCESS
+        return None, await unread_reason(db, LOOKUP_NO_ACCESS)
     base_url, headers = cred
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -449,7 +495,7 @@ async def cve_software(
     caller with no savepoint open (the bulk prefetch, ``prepare_cve_reads``) passes it.
     """
     if reader is None:
-        return (), LOOKUP_NO_READER
+        return (), await unread_reason(db, LOOKUP_NO_READER)
     timeout = read_timeout()
     if timeout is None:
         logger.info("CTEM scope gate: OpenCTI CVE lookup not read, the pass deadline has passed")
@@ -465,7 +511,7 @@ async def cve_software(
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return (), LOOKUP_NO_ACCESS
     if cred is None:
-        return (), LOOKUP_NO_ACCESS
+        return (), await unread_reason(db, LOOKUP_NO_ACCESS)
     base_url, headers = cred
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -482,19 +528,3 @@ async def cve_software(
     if found is None:
         return (), LOOKUP_FAILED
     return tuple(found), LOOKUP_READ
-
-
-async def vulnerability_record(
-    db: AsyncSession, reader: uuid.UUID | None, vulnerability: str, *, release: bool = False
-) -> tuple[cve_reads.VulnerabilityRecord, str]:
-    """#7333: ``((CVE ids, software), how the read went)`` of the vulnerability OpenCTI holds under this id.
-
-    *release* as :func:`cve_software`.
-    """
-    found, how = await _read_with_access(
-        db, reader, [vulnerability], cve_reads.read_vulnerability_records, release=release, what="vulnerability record"
-    )
-    record = found.get(vulnerability) if isinstance(found, dict) else None
-    if record is None:
-        return ((), ()), LOOKUP_FAILED if how == LOOKUP_READ else how
-    return record, how
