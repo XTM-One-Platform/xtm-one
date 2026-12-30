@@ -361,6 +361,7 @@ export function DismissDialog({ findings, onClose }: { findings: HealthFinding[]
               selection="radio"
               size="md"
               ariaLabel={t_i18n("For how long")}
+              ariaDescribedBy={settingsFieldHintId("health-dismiss-days")}
               testId="health-dismiss-days"
               value={days}
               onChange={setDays}

@@ -79,7 +79,8 @@ describe("FindingDetail", () => {
 describe("DismissDialog", () => {
   it("says a new outage of similar size stays hidden until the end date, and only then (#7406)", () => {
     renderWithProviders(<DismissDialog findings={[FINDING]} onClose={vi.fn()} />);
-    expect(screen.getByText(/a new outage of similar size stays hidden until then/)).toBeTruthy();
+    const help = screen.getByText(/a new outage of similar size stays hidden until then/);
+    expect(screen.getByRole("radiogroup").getAttribute("aria-describedby")).toBe(help.id);
     fireEvent.click(screen.getByText("Until it resolves"));
     expect(screen.queryByText(/stays hidden until then/)).toBeNull();
     expect(screen.getByText(/It ends as soon as the check passes again/)).toBeTruthy();
