@@ -5,6 +5,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -38,11 +39,11 @@ class _FakeNested:
         return False
 
 
-async def _tick_and_run(monkeypatch, db) -> int:
+async def _tick_and_run(monkeypatch: pytest.MonkeyPatch, db: Any) -> int:
     """One tick whose started syncs run at once on *db*, as the worker's jobs do; how many ran."""
     ran = 0
 
-    async def _free(_db) -> bool:
+    async def _free(_db: object) -> bool:
         return True
 
     async def _start(source_id: str, _due_at: datetime, _timeout_secs: int) -> bool:

@@ -94,7 +94,6 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from app.core.cancellation import run_cleanup_to_completion
-from app.core.config import settings
 from app.core.pool_share import PoolShare
 from app.core.utils import format_exception_message
 from app.llm.cut_answers import chat_retrying_a_cut

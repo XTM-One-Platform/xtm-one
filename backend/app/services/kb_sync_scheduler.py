@@ -1631,7 +1631,7 @@ async def reset_stale_syncs(db: AsyncSession) -> int:
     return len(stale_sources)
 
 
-def _claim_source_stmt(source_id: uuid.UUID) -> Select[tuple[KBSyncSource]]:
+def _claim_source_stmt(source_id: uuid.UUID) -> Select[KBSyncSource]:
     """Build the atomic claim query for one due sync source.
 
     ``FOR UPDATE SKIP LOCKED`` makes a concurrent worker replica that already
@@ -1774,7 +1774,9 @@ async def run_scheduled_sync(source_id: str) -> None:
             if await agentic_refusal(db) is None:
                 await process_scheduled_kb_syncs(db)
     except Exception as exc:
-        logger.error("Scheduled KB sync of source %s failed: %s", source_id, format_exception_message(exc), exc_info=True)
+        logger.error(
+            "Scheduled KB sync of source %s failed: %s", source_id, format_exception_message(exc), exc_info=True
+        )
 
 
 async def _sync_slot_free(db: AsyncSession) -> bool:

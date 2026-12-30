@@ -62,6 +62,8 @@ Each described page costs one model call, and at most 30 pages are described per
 
 Sync entries follow the same rule as `Import Sources`: a failed sync, a sync alert, a quarantined source and a configuration error show the full error to people who can manage the knowledge base, and a fixed sentence to everyone else. The activity search only looks through what you are shown, so it never finds text you cannot see.
 
+Scheduled syncs run in the background, two at a time on the whole platform, the source due for the longest first: when many sources are due together, the last ones start a little after their time.
+
 When a sync source is quarantined (disabled after repeated failures, repeated "not found" errors or repeated hangs), the knowledge base owner gets a notification in the platform naming the knowledge base; on a company-managed knowledge base every administrator gets it too, each person once. The source stays disabled until it is re-enabled or force re-synced.
 
 ## Badges that set expectations
