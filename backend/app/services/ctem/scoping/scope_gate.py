@@ -108,8 +108,12 @@ LOOKUP_READ = "read"
 LOOKUP_NOT_NEEDED = "not needed"
 LOOKUP_NOT_APPLICABLE = "not applicable"
 LOOKUP_NOT_READ = "not read"
+#: #7323: OpenCTI is not connected: the signal is decided on what is known, and decided again once it is.
+LOOKUP_NOT_CONNECTED = "not connected"
 #: The lookups that settle a decision; any other one leaves it incomplete (#2542).
-LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOKUP_NOT_APPLICABLE})
+LOOKUP_SETTLED: frozenset[str] = frozenset(
+    {LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOKUP_NOT_APPLICABLE, LOOKUP_NOT_CONNECTED}
+)
 #: #3044: the version rule a ``version_not_verified`` decision records (``version_rule``). A record of an
 #: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
 #: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
