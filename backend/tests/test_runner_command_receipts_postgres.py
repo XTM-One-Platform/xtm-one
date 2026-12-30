@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -81,7 +82,7 @@ async def runner(maker) -> SimpleNamespace:
 
 
 @pytest.fixture(autouse=True)
-async def own_redis_pool(monkeypatch):
+async def own_redis_pool(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
     """Subscriptions (a result wait, a long poll) on a pool of this test's event loop.
 
     The shared pool may hold connections an earlier test opened on its own loop,
