@@ -72,6 +72,19 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   The others are never decided again in bulk, so an asset sync no longer goes
   through the whole pile. The selection reads the reason and source indexes that
   exist: no index of its own.
+- After a person changes the criticality, the group or the tags of an asset
+  (#7355): the signals held for their scope (`HELD_BY_SCOPE`) on that asset are
+  decided again. The write marks the record (`signals_due_at`) and answers how many
+  signals that is (`signals_to_check`, counted up to 10,000, `null` when the count
+  took over 3 s). The pass `changed_recheck` (`scoping/changed_recheck.py`) takes
+  the marked records, oldest change first, 50 records and 200 signals a run, and
+  clears the mark once every signal was decided on an inventory read after the
+  change. A signal names its assets in `decision.reconcile.assets`; the partial GIN
+  index `ix_ctem_signals_held_assets` holds those names, so neither the count nor the
+  selection reads the other held signals. A bulk change never opens a wave of
+  cases: a run confirms at most `CTEM_RECHECK_HELD_OPEN_CAP` signals (50 by default)
+  then rests 10 minutes, and the case sweep opens at `CTEM_CASE_OPEN_PER_MINUTE`.
+  A sync marks nothing: its own held recheck follows it.
 - After an inbound asset sync (#3509): an asset sync writes records, never a
   profile version, so the pass above never sees it. A run of an inbound
   `assets` sync that wrote asset rows, and the run after it, decides again the `to_validate` / `subject_unresolved` signals
