@@ -1142,6 +1142,28 @@ explained. A single-platform answer draws the card as before.
   members, the inventory-fixed and not-affected rules. A source signal is as
   visible as its issue (`cases_view.source_signal_members`). A merge moves
   the merged case's signals to the survivor.
+- A person opens a case by hand (#7337), with no model and no source needed, so it works in Community Edition.
+  `POST /api/v1/ctem-cases` (decide right, a reason required) takes either `signal_ids` (100 at most) or a `title`
+  with `severity`, `asset_ids` (50 at most) and an owner. Both go through `open_from_signal(by=PersonChoice)`
+  (`services/ctem/cases/manual_opening.py`): one case per fix, an open case of the same fix is joined. A title is
+  first recorded as a manual signal (`source_provider: manual`, fix key `manual:person/<digest>` of the title and
+  assets), since a case with no signal is visible to nobody; the same title on the same assets is one case, and a new
+  one once that case is closed.
+  - The choice wins over what holds a sighting back on a judgement: a declared drift, nothing to upgrade, a fix
+    already resolved, settled or decided, the opening budget. Three stops stay, each with its code: a paused opening
+    (409 `case_opening_paused`), an accepted risk (`accepted_risk`), assets that do not run the case's product
+    (`asset_not_running_product`). A signal already in a case answers `already_in_case`. From signals, each is listed
+    in `refused` and the others still open.
+  - The decision record keeps the gate's outcome under `opened_by_person` (who, when, why, the previous state and
+    reason) with `reason_code: opened_by_person`, or `joined_by_person` when the case was already open
+    (`person_choice.opened_by_person` covers both); the history rows carry the person and the reason. With no owner
+    chosen, the routing rules give one, else the person who opened the case owns it.
+  - No later pass takes the choice back. A sighting never decides a `case_opened` signal again, and the passes that
+    close on a judgement (the daily rescope, a drift declared since, the unaffected sweep, a retired asset, the policy
+    backfill) propose the close of a case holding such a signal instead of closing it
+    (`person_choice.any_opened_by_person`).
+  - `POST /api/v1/ctem-cases/preview` runs the same opening and rolls it back, so what it announces is what the
+    opening does: the cases created (no id) or joined, and the refused signals.
 - `POST /api/v1/ctem-cases/recompute` stays as an INTERNAL route for agents and
   administrators (no screen calls it): any user, one per minute per user
   (`services/ctem/cases/cases_source.py`). Every path reads OpenCTI and OpenAEV with the
@@ -1401,28 +1423,6 @@ shown chooses it too.
   urgent first, each with an event id of its SLA date.
 
 "Overdue" and "Accepted risk expiring in 14 days" are computed, never stored.
-
-### By hand, from the case page (#7345)
-
-A person with the decide right takes a case to its end on its page, with no fleet, model or module. The forms
-(`CaseByHandDialogs.tsx`) use the routes and the state rules above; `case-actions.ts` says which one a state takes.
-
-- **Case update.** `PATCH /ctem-cases/{id}` and `POST /ctem-cases/bulk` refuse a field they do not know (422, the
-  field named), never drop it behind a 200.
-- **Fixed version.** `fixed_version`, `fixed_version_source` (required with it) and `fixed_version_product` (the case's
-  own when absent), on one case only (`services/ctem/cases/person_fix.py`). It is written where a source's fix is, so
-  every reading compares the devices with it, and open decisions filed on the former version are flagged as on any
-  retarget. A version a source named is never replaced; recording again corrects the person's own. The case read
-  carries `fixed_version_entry`: `refusal` (`not_by_version`, `closed`, `named_by_source`, or null), the person's
-  record from its `fixed_version` history event, and `named_by_sources`. A refused version answers 422 with `detail`
-  `{code, message, fix}` (`person_fix.refused_detail`): the form words the `code` on the version field.
-- **Validation.** The form sends `evidence_type` `remediation` for "The fix is installed" and `validation` for "The test
-  passed". A passing test on a patch or upgrade case stays not conclusive and the reference keeps
-  `not_conclusive_reason`, with the field to send next; the history event says only why.
-- **Without a fleet.** Where AI is off for everyone or not licensed (`useLoopOff`), no line says that a fleet or a check is
-  missing: "Waits on" gives the person's next step.
-- **History.** A reason the platform wrote under a person's name is never shown as their words
-  (`ctem-case-audit.personReason`, `case-events.validationReasonText`). `cases_view.plain_reason` removes the issue numbers the platform wrote in its own sentences.
 
 ## 7. Screens
 
