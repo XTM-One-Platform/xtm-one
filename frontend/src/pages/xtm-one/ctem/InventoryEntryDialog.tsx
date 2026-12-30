@@ -5,7 +5,8 @@
  * management", as in OpenAEV). One dialog for the assets and the asset groups: Add creates a row entered by hand,
  * Update changes one row, the bulk form changes the selected rows. Since #1543 each write is one row API call (the
  * asset record or the group, by id), never the whole profile. A field a platform sync sends is locked on its rows
- * (point 3): it renders disabled with the reason, and the backend refuses the same change. The owner (#5205) is a
+ * (point 3): it renders disabled with the reason, and the backend, which gives the list of the fields a synced row takes
+ * (#7355: the criticality is one), refuses the same change. The owner (#5205) is a
  * team or a person picked as on the asset page, set through the owner API once the rows are written, never the free
  * text `owner` of the row; only an administrator sees it.
  */
@@ -27,6 +28,7 @@ import {
   useAssetRecord,
   useCreateAssetGroup,
   useCreateAssetRecord,
+  useEditableFields,
   useRefreshAssets,
   useUpdateAssetGroups,
   useUpdateAssetRecords,
@@ -35,12 +37,15 @@ import {
   type RowsOutcome,
 } from "@/hooks/api/useInventoryApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { ASSET_CATEGORY_LABELS, ASSET_CRITICALITY_LABELS, parseTypeValue, typeOptions, typeValue } from "@/lib/asset-taxonomy";
 import { ENVIRONMENT_LABELS, EXPOSURE_LABELS } from "@/lib/organization-import-filters";
 import type { GroupMembershipRule } from "@/lib/organization-profile";
+import { criticalityLines, noLevelLine, recordCriticality } from "./criticality-origin";
+import { sourceLabel } from "./inventory";
 import { AssetOwnerInput, NO_OWNER, OwnerSelect, assetPickerOwners, fallbackLabel, ownerChoice, ownerValue } from "./AssetOwner";
-import { fieldEditable, membershipRuleOf, nameProblem, newAssetGroupRow, newAssetRow, ownerSubjects, rowPatches, type InventorySection, type RowRef } from "./inventory-entries";
+import { fieldEditable, isSyncedRow, membershipRuleOf, nameProblem, newAssetGroupRow, newAssetRow, ownerSubjects, rowPatches, type InventorySection, type RowRef } from "./inventory-entries";
 
 /** What the dialog does: create a row, change one (by id), or change the selected rows. */
 export type EntryDialogMode = { kind: "add" } | { kind: "update"; id: string } | { kind: "bulk"; rows: RowRef[] };
@@ -99,6 +104,8 @@ function draftOf(section: InventorySection, row: RowValues | undefined, bulk: bo
   const a = row ?? (newAssetRow({}) as unknown as RowValues);
   return {
     name: text(a.name),
+    description: text(a.description),
+    tags: JSON.stringify(a.tags ?? []),
     type: typeValue(text(a.category), text(a.subcategory)),
     criticality: text(a.criticality) || "unknown",
     environment: text(a.environment) || NONE,
@@ -116,17 +123,43 @@ function patchOf(section: InventorySection, draft: Draft, bulk: boolean): RowPat
     if (value === undefined || value === KEEP) return;
     out[key] = value === NONE ? "" : key === "name" || key === "description" ? value.trim() : value;
   };
-  const keys = section === "asset_groups" ? ["name", "description", "criticality", "environment", "internet_facing"] : ["name", "criticality", "environment", "internet_facing", "group"];
+  const keys = section === "asset_groups" ? ["name", "description", "criticality", "environment", "internet_facing"] : ["name", "description", "criticality", "environment", "internet_facing", "group"];
   keys.forEach(take);
   // The membership rule of a group (#1773): one value, set whole from its three fields.
   if (section === "asset_groups" && !bulk) out.membership_rule = membershipRuleOf(listOf(draft.rule_tags), listOf(draft.rule_categories), draft.rule_name_contains ?? "");
   if (section === "assets_exposure" && draft.type && !bulk) Object.assign(out, parseTypeValue(draft.type));
+  if (section === "assets_exposure" && !bulk) out.tags = listOf(draft.tags);
   // The asset owner (#5583 UX r2 B2), a local field a sync never sends: an empty bulk value keeps each row's own.
   if (section === "assets_exposure" && draft.asset_owner !== undefined) {
     const assetOwner = draft.asset_owner.trim();
     if (assetOwner || !bulk) out.asset_owner = assetOwner;
   }
   return out;
+}
+
+/** Past it the count of the signals to check again is not exact (the backend stops there, `COUNT_MAX`). */
+const COUNTED_SIGNALS_MAX = 10_000;
+
+type Translate = ReturnType<typeof useFormatter>["t_i18n"];
+/** How a count is written: compact in the toast, exact in its tip. */
+type Figure = (count: number) => string;
+
+/** What a write says of the signals held on the changed assets (#7355); empty when none is to be checked again. */
+function recheckNote(count: number | null | undefined, t: Translate, figure: Figure): string {
+  if (count === null) return t("The signals on the watchlist for these assets will be checked again.");
+  if (!count) return "";
+  if (count > COUNTED_SIGNALS_MAX) return t("More than {shown} signals on the watchlist will be checked again. Cases open a few at a time.", { shown: figure(COUNTED_SIGNALS_MAX) });
+  return t("{count, plural, one {{shown} signal on the watchlist will be checked again.} other {{shown} signals on the watchlist will be checked again. Cases open a few at a time.}}", { count, shown: figure(count) });
+}
+
+/** The written assets whose source keeps its own level over the one *picked* (#7355), one sentence per source. */
+function keptLevelNotes(records: RowsOutcome["records"], picked: unknown, t: Translate, figure: Figure): string[] {
+  if (typeof picked !== "string") return [];
+  const kept = new Map<string, number>();
+  for (const { source, criticality } of records ?? []) if (criticality !== picked) kept.set(source, (kept.get(source) ?? 0) + 1);
+  return [...kept].map(([source, count]) =>
+    t("{count, plural, one {{shown} asset keeps the criticality {source} sends.} other {{shown} assets keep the criticality {source} sends.}}", { count, shown: figure(count), source: sourceLabel(t, source) }),
+  );
 }
 
 interface InventoryEntryDialogProps {
@@ -167,6 +200,8 @@ function EntryLoader({ section, mode, onClose, onSaved }: { section: InventorySe
   const isGroup = section === "asset_groups";
   const groups = useAssetGroups({ throwOnError: false });
   const record = useAssetRecord(!isGroup && mode.kind === "update" ? mode.id : undefined);
+  // What a synced row takes from a person (#7355): the backend's list, never a copy here.
+  const editable = useEditableFields(mode.kind !== "add");
   // The owner one row starts from (#5205), for an administrator: an asset's effective owner, a group's own owner.
   const ownerAssetId = isAdmin && !isGroup && mode.kind === "update" ? ((record.data as AssetRecord | undefined)?.asset_id ?? undefined) : undefined;
   const assetOwner = useEffectiveOwners(ownerAssetId ? [ownerAssetId] : []);
@@ -193,7 +228,10 @@ function EntryLoader({ section, mode, onClose, onSaved }: { section: InventorySe
     if (!row && (gone || read.isError)) {
       return <EntryReadFailure section={section} mode={mode} gone={gone} onRetry={() => void read.refetch()} onClose={onClose} />;
     }
-    if (!row || ownerPending) {
+    if (row && isSyncedRow(row) && editable.isError) {
+      return <EntryReadFailure section={section} mode={mode} gone={false} onRetry={() => void editable.refetch()} onClose={onClose} />;
+    }
+    if (!row || ownerPending || (isSyncedRow(row) && !editable.data)) {
       return (
         <DialogContent size="md" data-testid="ctem-entry-dialog">
           <DialogHeader>
@@ -207,7 +245,22 @@ function EntryLoader({ section, mode, onClose, onSaved }: { section: InventorySe
       );
     }
   }
-  return <EntryForm section={section} mode={mode} row={row} rowOwner={rowOwner} canSetOwner={isAdmin} groups={groups.data?.items ?? []} onClose={onClose} onSaved={onSaved} />;
+  if (mode.kind === "bulk" && mode.rows.some(isSyncedRow) && editable.isError) {
+    return <EntryReadFailure section={section} mode={mode} gone={false} onRetry={() => void editable.refetch()} onClose={onClose} />;
+  }
+  return (
+    <EntryForm
+      section={section}
+      mode={mode}
+      row={row}
+      rowOwner={rowOwner}
+      canSetOwner={isAdmin}
+      groups={groups.data?.items ?? []}
+      editable={editable.data?.[section]}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
+  );
 }
 
 /** The dialog's own error state when the row it updates cannot be read: the list behind it stays on screen. */
@@ -257,6 +310,7 @@ function EntryForm({
   rowOwner,
   canSetOwner,
   groups,
+  editable,
   onClose,
   onSaved,
 }: {
@@ -266,18 +320,22 @@ function EntryForm({
   rowOwner: RowOwner;
   canSetOwner: boolean;
   groups: { id: string; name: string }[];
+  /** The fields a synced row takes from a person; undefined until they are read (a bulk form opens meanwhile). */
+  editable: string[] | undefined;
   onClose: () => void;
   onSaved?: () => void;
 }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
+  const numbers = useNumberFormat();
   const isGroup = section === "asset_groups";
   const createAsset = useCreateAssetRecord();
   const updateAssets = useUpdateAssetRecords();
   const createGroup = useCreateAssetGroup();
   const updateGroups = useUpdateAssetGroups();
   const setOwner = useSetOwner();
-  const pending = createAsset.isPending || updateAssets.isPending || createGroup.isPending || updateGroups.isPending || setOwner.isPending;
+  const synced = mode.kind === "bulk" && mode.rows.some(isSyncedRow);
+  const pending = (synced && !editable) || createAsset.isPending || updateAssets.isPending || createGroup.isPending || updateGroups.isPending || setOwner.isPending;
   const bulk = mode.kind === "bulk";
   const [draft, setDraft] = useState<Draft>(() => draftOf(section, row, bulk));
   // The owner picked (#5205): a bulk form keeps each row's owner until a choice is made, Update opens on the row's own.
@@ -304,22 +362,44 @@ function EntryForm({
   const set = (key: string) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
   const groupNames = groups.map((g) => g.name).filter((n) => n.trim());
   // A field the row's source sends is locked on that row (the bulk form skips the rows it cannot change).
-  const locked = (key: string) => mode.kind === "update" && Boolean(row) && !fieldEditable(section, row!, key);
-  const lockedHelper = t_i18n("Set by the source that syncs this row.");
+  const locked = (key: string) => mode.kind === "update" && Boolean(row) && !fieldEditable(row!, key, editable ?? []);
+  // Why a field is locked: its source sent the value, or is the only one that may and sent none (#7355).
+  const lockedHelper = (key: string) => {
+    const source = sourceLabel(t_i18n, row?.source ?? "");
+    const value = text(row?.[key]);
+    return value && value !== "unknown" ? t_i18n("Sent by {source}, which keeps it up to date.", { source }) : t_i18n("Only {source} can set it, and it sends no value.", { source });
+  };
+  // Where the saved criticality comes from; a level just picked reads the field's own helper.
+  const criticalityHelper = () => {
+    const plain = t_i18n("How much harm a compromise of this asset would cause.");
+    if (mode.kind !== "update" || !row || draft.criticality !== (text(row.criticality) || "unknown")) return plain;
+    const asset = row as unknown as AssetRecord;
+    const lines = criticalityLines(recordCriticality(asset), t_i18n, intl.locale);
+    return lines.length ? lines.map((line) => <span key={line} className="block">{line}</span>) : noLevelLine(asset, t_i18n);
+  };
 
   const title = t_i18n(dialogTitle(section, mode));
 
-  const done = (locks: number, outcome?: RowsOutcome, owners?: OwnersOutcome) => {
+  const done = (locks: number, outcome?: RowsOutcome, owners?: OwnersOutcome, picked?: unknown) => {
     const problems = [...(outcome?.refused.map((r) => r.reason) ?? []), ...(owners?.failed ? [ownersNotSaved(owners.failed)] : [])];
     if (problems.length > 0) {
       setError(problems.join("\n"));
       if ((outcome?.written ?? 0) === 0 && (owners?.written ?? 0) === 0) return;
     }
+    const notes = (figure: Figure) =>
+      [
+        locks ? t_i18n("{count, plural, one {{shown} synced row kept the values its source sends} other {{shown} synced rows kept the values their source sends}}", { count: locks, shown: figure(locks) }) : "",
+        ...keptLevelNotes(outcome?.records, picked, t_i18n, figure),
+        recheckNote(outcome?.signalsToCheck, t_i18n, figure),
+      ]
+        .filter(Boolean)
+        .join("\n");
+    const shown = notes(numbers.count);
+    const exact = notes(numbers.exactCount);
     toast({
       title: mode.kind === "add" ? t_i18n("Entry added") : t_i18n("Changes saved"),
-      description: locks
-        ? t_i18n("{count, plural, one {# synced row kept the values its source sends} other {# synced rows kept the values their source sends}}", { count: locks })
-        : undefined,
+      description: shown || undefined,
+      descriptionTip: exact === shown ? undefined : exact,
       variant: "success",
     });
     onSaved?.();
@@ -328,6 +408,8 @@ function EntryForm({
 
   const onSubmit = () => {
     const patch = patchOf(section, draft, bulk);
+    // A level left as it was is not sent: named, it would replace the one a person set and a source outranks (#7355).
+    if (!isGroup && mode.kind === "update" && patch.criticality === (text(row?.criticality) || "unknown")) delete patch.criticality;
     if (!bulk && !locked("name")) {
       const problem = nameProblem(isGroup ? groups : [], typeof patch.name === "string" ? patch.name : "", mode.kind === "update" ? mode.id : undefined);
       if (problem) {
@@ -341,7 +423,7 @@ function EntryForm({
       const value = isGroup ? newAssetGroupRow(patch as never) : newAssetRow(patch as never);
       // The strings of the new row, and a group's membership rule (#1773); never the legacy free-text owner (#5205).
       const body = Object.fromEntries(
-        Object.entries(value).filter(([key, v]) => key !== "owner" && (typeof v === "string" || key === "membership_rule")),
+        Object.entries(value).filter(([key, v]) => key !== "owner" && (typeof v === "string" || key === "membership_rule" || key === "tags")),
       ) as RowPatch;
       // The owner picked is set once the row exists; the row is added either way, a refused owner is said in a toast.
       const added = (subject: string | null | undefined) => {
@@ -356,7 +438,7 @@ function EntryForm({
       return;
     }
     const rows = mode.kind === "update" ? [row!] : mode.rows;
-    const { patches, locked: locks } = rowPatches(section, rows, patch);
+    const { patches, locked: locks } = rowPatches(rows, patch, editable ?? []);
     const ownerIds = ownerWanted ? ownerSubjects(section, rows) : [];
     if (patches.length === 0 && ownerIds.length === 0) {
       if (locks) done(locks);
@@ -378,10 +460,12 @@ function EntryForm({
         : Promise.all([...groupsOfPatch.values()].map((g) => update.mutateAsync(g))).then((outcomes) => ({
             written: outcomes.reduce((n, o) => n + o.written, 0),
             refused: outcomes.flatMap((o) => o.refused),
+            signalsToCheck: outcomes.some((o) => o.signalsToCheck === null) ? null : outcomes.reduce((n, o) => n + (o.signalsToCheck ?? 0), 0),
+            records: outcomes.flatMap((o) => o.records ?? []),
           }));
     // The rows first, then the owner of each asset or group they are (#5205).
     void rowsWrite
-      .then(async (outcome) => done(locks, outcome, ownerIds.length > 0 ? await writeOwners(ownerIds, owner) : undefined))
+      .then(async (outcome) => done(locks, outcome, ownerIds.length > 0 ? await writeOwners(ownerIds, owner) : undefined, patch.criticality))
       .catch(onError);
   };
 
@@ -414,7 +498,7 @@ function EntryForm({
         <DialogTitle>{title}</DialogTitle>
         {bulk && (
           <DialogDescription>
-            {t_i18n("{count, plural, one {Applies to # row. A synced row keeps the values its source sends.} other {Applies to # rows. A synced row keeps the values its source sends.}}", {
+            {t_i18n("{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}", {
               count: mode.rows.length,
             })}
           </DialogDescription>
@@ -426,7 +510,7 @@ function EntryForm({
             id="entry-name"
             label={t_i18n("Name")}
             required
-            helper={locked("name") ? lockedHelper : isGroup ? t_i18n("A unique name for the group, for example Payment platform.") : t_i18n("The name your teams use for this asset, for example payments-api-prod.")}
+            helper={locked("name") ? lockedHelper("name") : isGroup ? t_i18n("A unique name for the group, for example Payment platform.") : t_i18n("The name your teams use for this asset, for example payments-api-prod.")}
             info={
               isGroup
                 ? t_i18n("Shown in the inventory and on every asset of the group. Two groups cannot share a name. Required.")
@@ -440,7 +524,7 @@ function EntryForm({
           <SettingsField
             id="entry-type"
             label={t_i18n("Category")}
-            helper={locked("category") ? lockedHelper : t_i18n("What kind of asset this is, for example Web application.")}
+            helper={locked("category") ? lockedHelper("category") : t_i18n("What kind of asset this is, for example Web application.")}
             info={t_i18n("The asset type of the OpenAEV taxonomy. CTEM agents read it to match vulnerabilities and attack paths to the asset. Left as a generic asset, nothing is matched by type.")}
           >
             <SearchableSelect
@@ -455,14 +539,18 @@ function EntryForm({
             />
           </SettingsField>
         )}
-        {!bulk && isGroup && (
+        {!bulk && (
           <SettingsField
             id="entry-description"
             label={t_i18n("Description")}
-            helper={t_i18n("What the group holds and why it matters, in one or two sentences.")}
-            info={t_i18n("Shown on the group and read by the CTEM agents when they explain why a case matters. Left empty, the group has no description.")}
+            helper={isGroup ? t_i18n("What the group holds and why it matters, in one or two sentences.") : t_i18n("What the asset does and why it matters, in one or two sentences.")}
+            info={
+              isGroup
+                ? t_i18n("Shown on the group and read by the CTEM agents when they explain why a case matters. Left empty, the group has no description.")
+                : t_i18n("Shown on the asset. No source sends it, so a sync never changes it. Left empty, the asset has no description.")
+            }
           >
-            <Textarea id="entry-description" aria-labelledby={settingsFieldLabelId("entry-description")} rows={3} value={draft.description} onChange={(e) => set("description")(e.target.value)} disabled={locked("description")} />
+            <Textarea id="entry-description" aria-labelledby={settingsFieldLabelId("entry-description")} rows={3} value={draft.description} onChange={(e) => set("description")(e.target.value)} disabled={locked("description")} maxLength={1000} />
           </SettingsField>
         )}
         {(!isGroup || !bulk) && (
@@ -471,10 +559,10 @@ function EntryForm({
             label={t_i18n("Criticality")}
             helper={
               locked("criticality")
-                ? lockedHelper
+                ? lockedHelper("criticality")
                 : isGroup
                   ? t_i18n("The criticality a member takes when it has none of its own.")
-                  : t_i18n("How much harm a compromise of this asset would cause.")
+                  : criticalityHelper()
             }
             info={t_i18n("Very high, high, medium or low, as in OpenAEV. CTEM agents read it to rank the cases on this asset. Left unknown, the agents cannot weigh its cases by criticality.")}
           >
@@ -484,7 +572,7 @@ function EntryForm({
         <SettingsField
           id="entry-internet_facing"
           label={t_i18n("Exposure")}
-          helper={locked("internet_facing") ? lockedHelper : t_i18n("Whether it can be reached from the internet.")}
+          helper={locked("internet_facing") ? lockedHelper("internet_facing") : t_i18n("Whether it can be reached from the internet.")}
           info={t_i18n("An internet-facing asset is the first an attacker reaches. CTEM agents read it to rank the cases. Left unknown, the agents cannot weigh its exposure.")}
         >
           {select("internet_facing", translated(EXPOSURE_LABELS))}
@@ -544,6 +632,16 @@ function EntryForm({
             info={t_i18n("Groups gather the assets of one business service, so cases and briefings can be read per group. Left empty, the asset belongs to no group.")}
           >
             {select("group", Object.fromEntries(groupNames.map((g) => [g, g])), { none: true, sort: true })}
+          </SettingsField>
+        )}
+        {!isGroup && !bulk && (
+          <SettingsField
+            id="entry-tags"
+            label={t_i18n("Tags")}
+            helper={row && isSyncedRow(row) ? t_i18n("Add your own tags, for example pci. A tag its source sends stays.") : t_i18n("Words that gather assets, for example pci.")}
+            info={t_i18n("An asset group can take every asset carrying a tag. The tags you add are kept at each sync. Left empty, no tag is added.")}
+          >
+            <TagInput id="entry-tags" suggestFromPlatformTags={false} value={listOf(draft.tags)} onChange={(tags) => set("tags")(JSON.stringify(tags))} disabled={locked("tags")} />
           </SettingsField>
         )}
         {isGroup && !bulk && (

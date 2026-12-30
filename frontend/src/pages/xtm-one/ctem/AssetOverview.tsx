@@ -21,11 +21,11 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Tip } from "@/components/ui/tooltip";
 import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useAuth } from "@/hooks/useAuth";
-import type { AssetFieldOrigin, AssetPerson, AssetSourceRecord, CanonicalAssetDetail, DerivedCriticality } from "@/hooks/api/useInventoryApi";
+import type { AssetFieldOrigin, AssetPerson, AssetSourceRecord, CanonicalAssetDetail } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
-import { formatList } from "@/lib/format-list";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
+import { assetCriticality, criticalityLines, groupLevel, groupLevelLine } from "./criticality-origin";
 import { INVENTORY_PATH, assetCategoryLabel, assetFieldLabel, sourceLabel } from "./inventory";
 import { CategoryMark, OsMark, SourceLogo } from "./inventory-icons";
 import { OwnerPicker, assetPickerOwners, ownerDetail, ownerName, ownerOrigin } from "./AssetOwner";
@@ -188,33 +188,6 @@ export function fieldText(fields: Record<string, AssetFieldOrigin> | undefined, 
   return text.toLowerCase() === "unknown" ? "" : text;
 }
 
-/** Where a derived criticality comes from, per security need (#7321). @i18n-keys */
-const DERIVED_FROM_LABELS = {
-  availability: "Derived from the availability need of {names}",
-  integrity: "Derived from the integrity need of {names}",
-  confidentiality: "Derived from the confidentiality need of {names}",
-  traceability: "Derived from the traceability need of {names}",
-} as const;
-
-/** Primary assets named on the line of a derived criticality; the others are counted. */
-const DERIVED_NAMES_SHOWN = 2;
-
-/** The line under a criticality its source derived: the security need and the primary assets behind it; empty when it is declared. */
-export function derivedCriticalityLine(
-  derived: DerivedCriticality | null | undefined,
-  t: (text: string, values?: Record<string, string | number>) => string,
-  locale: string,
-): string {
-  if (!derived) return "";
-  const sentence = (DERIVED_FROM_LABELS as Readonly<Record<string, string>>)[derived.criterion];
-  const shown = derived.primary_assets.slice(0, DERIVED_NAMES_SHOWN);
-  if (!sentence || !shown.length) return t("Derived");
-  const count = derived.primary_assets_total - shown.length;
-  // One list, the count its last item (UX round 1 B1): the viewer's language joins it, never a fixed comma.
-  const more = count > 0 ? [t("{count, plural, one {# more} other {# more}}", { count })] : [];
-  return t(sentence, { names: formatList([...shown, ...more], locale) });
-}
-
 /**
  * The EDR records of the asset whose sensor is silent (#5617): the EDR still sees the device check in (its
  * `last_seen`), but the sensor sends no activity (Defender `NoSensorData`). `since` is the sensor's last known
@@ -291,17 +264,24 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
     ["internet_facing", "earth", "Internet facing"],
     ["environment", "layers", "Environment"],
   ] as const) {
-    const text = assetFieldLabel(t_i18n, name, fieldText(fields, name));
+    let text = assetFieldLabel(t_i18n, name, fieldText(fields, name));
+    let lines: string[] = [];
+    if (name === "criticality") {
+      // #7355: where the level comes from, in words; an asset without one takes its group's (#1773).
+      const given = text ? undefined : groupLevel(asset.groups);
+      if (given) text = assetFieldLabel(t_i18n, name, given.level);
+      lines = given ? [groupLevelLine(given.group, t_i18n)] : criticalityLines(assetCriticality(fields), t_i18n, intl.locale);
+    }
     if (!text) continue;
-    const derived = name === "criticality" ? derivedCriticalityLine(fields?.[name]?.derived, t_i18n, intl.locale) : "";
-    const values: ReactNode[] = [text];
-    if (derived)
-      values.push(
-        <span className="whitespace-normal break-words font-normal text-default-secondary" data-testid="ctem-asset-criticality-derived">
-          {derived}
-        </span>,
-      );
-    facts.push(<Fact key={name} icon={icon} label={t_i18n(label)} values={values} hint={origin(name)} />);
+    const values: ReactNode[] = [
+      text,
+      ...lines.map((line) => (
+        <span key={line} className="whitespace-normal break-words font-normal text-default-secondary" data-testid="ctem-asset-criticality-origin">
+          {line}
+        </span>
+      )),
+    ];
+    facts.push(<Fact key={name} icon={icon} label={t_i18n(label)} values={values} hint={lines.length ? undefined : origin(name)} />);
   }
   facts.push(<AssetOwnerFact key="owner" assetId={asset.id} />);
   // The asset owner and the device user (#5583): who is accountable and who uses it, informational, never routed to.
@@ -315,6 +295,14 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
   }
   const group = fieldText(fields, "group");
   if (group) facts.push(<Fact key="group" icon="custom/asset-groups" label={t_i18n("Asset group")} values={[group]} hint={origin("group")} />);
+  // What a person wrote on it, and its tags (#7355): both are set on the update form.
+  for (const [name, icon, label] of [
+    ["description", "text", "Description"],
+    ["tags", "tag", "Tags"],
+  ] as const) {
+    const value = fieldText(fields, name);
+    if (value) facts.push(<Fact key={name} icon={icon} label={t_i18n(label)} values={[<span key={name} className="whitespace-normal break-words">{value}</span>]} />);
+  }
   for (const { kind, icon } of IDENTIFIER_FACTS) {
     const values = identifierValues(asset.records, kind);
     if (values.length) facts.push(<Fact key={kind} icon={icon} label={t_i18n(IDENTIFIER_LABELS[kind])} values={values} />);

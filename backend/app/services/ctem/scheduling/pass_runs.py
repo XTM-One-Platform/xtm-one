@@ -45,6 +45,7 @@ from app.services.ctem.cases import inventory_staleness, sweep_pace
 from app.services.ctem.cases import settled_recheck as recheck
 from app.services.ctem.core import pass_records, redis_connection
 from app.services.ctem.scheduling import case_sweep, pass_budget
+from app.services.ctem.scoping import changed_recheck
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals import evidence_pass
 from app.services.ctem.signals import signal_inbox as inbox
@@ -64,6 +65,8 @@ PASS_NAMES: tuple[str, ...] = (
     "new_signal_recheck",
     # #6628: the parked signals decided again after a profile change, out of the case sweep.
     "parked_recheck",
+    # #7355: the signals held on an asset whose level a person changed, decided again.
+    "changed_recheck",
     # #6320: the signals held for a score read nowhere, their scores read again.
     "score_recheck",
     # #6685, #6703: the signals held on a closed or accepted case before the devices were compared, read again once.
@@ -271,6 +274,7 @@ DECIDE_PASSES: tuple[str, ...] = (
     "lookup_retry",
     "score_recheck",
     "parked_recheck",
+    "changed_recheck",
     "settled_recheck",
 )
 #: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
@@ -384,6 +388,18 @@ def parked_recheck_settings() -> dict[str, Any]:
     }
 
 
+def changed_recheck_settings() -> dict[str, Any]:
+    """#7355: what the recheck of the changed assets runs with."""
+    return {
+        "batch": changed_recheck.READ_BATCH,
+        "records": changed_recheck.RECORD_BATCH,
+        "open_max": store.held_open_cap(),
+        "retry_seconds": int(changed_recheck.RETRY_SECONDS),
+        "rest_seconds": int(changed_recheck.REST_SECONDS),
+        "budget_seconds": pass_budget.PASS_BUDGET_SECONDS,
+    }
+
+
 def settled_recheck_settings() -> dict[str, Any]:
     """#6685: what the settled recheck runs with."""
     return {
@@ -457,6 +473,8 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return score_recheck_settings()
     if name == "parked_recheck":
         return parked_recheck_settings()
+    if name == "changed_recheck":
+        return changed_recheck_settings()
     if name == "settled_recheck":
         return settled_recheck_settings()
     if name == "signal_inbox":

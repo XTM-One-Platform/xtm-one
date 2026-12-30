@@ -334,7 +334,6 @@ async def get_asset(
     )
     if detail is None:
         return None
-    detail["groups"] = await _asset_groups(db, organization_id, asset_id)
     detail["primary_assets"] = await asset_primary_assets(db, organization_id, asset_id)
     # How the asked value named it (#2803): an id, or the identifier tier that answered, and how many
     # assets that tier holds, so a weak or shared reading is never read as an exact hit.
@@ -380,24 +379,6 @@ async def _resolve_asset(db: AsyncSession, organization_id: uuid.UUID, ref: str)
     found = await store.find_assets_by_identifier(db, organization_id, [text])
     hit = found.get(text)
     return (uuid.UUID(hit["id"]), str(hit["match_kind"]), int(hit["matches"])) if hit else None
-
-
-async def _asset_groups(db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID) -> list[dict[str, str]]:
-    grp, member, rec = OrganizationAssetGroup, OrganizationAssetGroupMember, OrganizationAssetRecord
-    rows = (
-        await db.execute(
-            select(grp.id, grp.name, grp.source, grp.external_id)
-            .join(member, member.group_id == grp.id)
-            .join(rec, rec.id == member.record_id)
-            .where(grp.organization_id == organization_id, rec.asset_id == asset_id)
-            .distinct()
-            .order_by(grp.name)
-        )
-    ).all()
-    return [
-        {"id": str(gid), "name": str(name), "source": str(source), "source_id": str(external_id)}
-        for gid, name, source, external_id in rows
-    ]
 
 
 async def group_source_id(
