@@ -15,6 +15,7 @@ import { Icon, Spinner } from "@filigran/design-system";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DashboardNotice, NoticeAction } from "@/components/ui/dashboard-notice";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -37,6 +38,7 @@ import {
 } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
+import { FILIGRAN_CONTACT_URL } from "@/lib/constants";
 import { pirDetailProblem, REFERENCE_BOUNDS, REVIEW_CADENCE_LABELS, REVIEW_CADENCES, type ReviewCadence } from "@/lib/organization-reference";
 
 const NO_CADENCE = "__none__";
@@ -134,6 +136,8 @@ export function OrganizationIntelligencePolicyCard({ id: anchorId, fold }: Props
   const rows = policy.data?.pirs ?? [];
   /** The OpenCTIs the last Refresh now could not read: said in the section, never left as an empty table (#2459). */
   const readErrors = refresh.data?.errors ?? [];
+  /** A Community Edition OpenCTI has no PIRs: an invitation to upgrade it, never a read error (#7347). */
+  const communityEditions = policy.data?.community_editions ?? [];
   const open = rows.find((pir) => pir.id === openId) ?? null;
   const sourceOf = (pir: IntelligencePolicyPir) =>
     pir.integration_id ? (integrations.find((integration) => integration.id === pir.integration_id)?.name ?? t_i18n("Integration not found")) : "";
@@ -299,12 +303,32 @@ export function OrganizationIntelligencePolicyCard({ id: anchorId, fold }: Props
               ))}
             </ul>
           )}
+          {communityEditions.length > 0 && (
+            <div data-testid="settings.organization.intelligence-policy.community-edition">
+              <DashboardNotice
+                variant="info"
+                title={t_i18n("PIRs need OpenCTI Enterprise Edition")}
+                actions={
+                  <NoticeAction variant="info" onClick={() => window.open(FILIGRAN_CONTACT_URL, "_blank", "noopener,noreferrer")}>
+                    <Icon name="external-link" size={16} aria-hidden />
+                    {t_i18n("Contact sales")}
+                  </NoticeAction>
+                }
+              >
+                {t_i18n(
+                  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}",
+                  { count: communityEditions.length, integrations: communityEditions.map((entry) => entry.integration).join(", ") },
+                )}
+              </DashboardNotice>
+            </div>
+          )}
           {rows.length > 0 && (
             <p className="content-compact text-default-secondary" data-testid="settings.organization.intelligence-policy.count">
               {t_i18n("{enabled, plural, one {# PIR enabled in signals} other {# PIRs enabled in signals}} of {total}", { enabled: enabledCount, total: rows.length })}
             </p>
           )}
-          <DataTable
+          {/* An empty table would promise PIRs at the next refresh: the invitation above says what is needed instead. */}
+          {(rows.length > 0 || communityEditions.length === 0) && <DataTable
             rows={rows}
             columns={columns}
             layout="fixed"
@@ -338,7 +362,7 @@ export function OrganizationIntelligencePolicyCard({ id: anchorId, fold }: Props
             emptyLabel={t_i18n("No PIR yet. The PIRs of every connected OpenCTI appear here after the next refresh.")}
             rowTestId="settings.organization.intelligence-policy.row"
             onRowClick={(pir) => setOpenId(pir.id)}
-          />
+          />}
         </div>
       )}
       <PirPolicyDialog pir={open} canEdit={isAdmin} onOpenChange={(next) => !next && setOpenId(null)} />

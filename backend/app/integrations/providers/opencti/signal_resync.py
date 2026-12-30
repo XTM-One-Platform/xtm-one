@@ -17,6 +17,7 @@ from app.services.ctem.scheduling import signal_resync as resync
 from app.services.ctem.signals import signal_listeners as listeners
 
 from .deliveries import OPENCTI_EXTENSION
+from .edition import is_community_edition
 from .pir import _build_pir_context_filters
 
 logger = logging.getLogger(__name__)
@@ -318,7 +319,11 @@ async def resync_pir(
     types = sorted({t for entity_types in PIR_PATHS.values() for t in entity_types})
     connections, errors = await _opencti_connections(sessions)
     out["errors"] += errors
+    community = 0
     for gql in connections:
+        if await is_community_edition(gql):
+            community += 1  # no PIRs in that edition: nothing to ask, nothing failed (#7347)
+            continue
         data, err = await gql(_PIRS, {})
         if err:
             out["errors"].append(AUTH_REFUSED if _is_auth_refusal(err) else f"OpenCTI PIRs: {err}"[:300])
@@ -342,6 +347,8 @@ async def resync_pir(
                     call = functools.partial(notify, "opencti", "update", payload, verified=True)
                     # The entity's own key: its type route never gates it at the same time (#3139).
                     await batch.add(f"opencti:{node['id']}", out, call)
+    if community and community == len(connections):
+        out["skipped"] = "OpenCTI Community Edition has no PIRs"
     return out
 
 

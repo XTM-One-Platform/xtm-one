@@ -121,6 +121,8 @@ Above the form, a box lists the fields not filled yet: the same list agents repo
 
 The **Priority intelligence requirements (PIRs)** are not on this page: pick them on **CTEM > Cases > Configuration > Exposure policy > Prioritization policy**, next to the two PIR score thresholds (`PIR score minimum: vulnerabilities` and `PIR score minimum: threat activity`). The list is picked from the PIRs of your connected OpenCTI: it filters the two PIR playbooks and raises the context score of a threat or a vulnerability flagged in one. Select `Edit` on the card, change the list, then `Save`.
 
+PIRs need **OpenCTI Enterprise Edition**. With an OpenCTI Community Edition, the Intelligence policy card says so and XTM One asks it for no PIR. After the upgrade of OpenCTI, its PIRs appear within an hour, or at once with **Refresh now**: there is nothing to restart.
+
 A value that is not valid (a region that is not a country code, an amount that is not a number) is refused, and the message names the field.
 
 ### Pause and resume CTEM case opening

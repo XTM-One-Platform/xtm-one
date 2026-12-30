@@ -102,8 +102,9 @@ class OrganizationPir(BaseModel):
 
 class OrganizationPirsResponse(BaseModel):
     pirs: list[OrganizationPir]
-    #: ``None`` when read; ``not_connected`` or ``unreadable`` otherwise (the page shows the saved names).
-    unavailable: Literal["not_connected", "unreadable"] | None = None
+    #: ``None`` when read; otherwise why there is none (the page shows the saved names). ``community_edition``:
+    #: that OpenCTI has no PIRs until it is upgraded, nothing failed.
+    unavailable: Literal["not_connected", "unreadable", "community_edition"] | None = None
     #: The connected OpenCTI's base URL, to link each PIR; empty when not connected.
     opencti_url: str = ""
 
@@ -2458,11 +2459,20 @@ class IntelligencePolicyReadError(BaseModel):
     reason: str
 
 
+class IntelligencePolicyCommunityEdition(BaseModel):
+    """One connected OpenCTI in Community Edition: it has no PIRs until it is upgraded."""
+
+    integration_id: str
+    integration: str
+
+
 class IntelligencePolicyResponse(BaseModel):
     pirs: list[IntelligencePolicyPir]
     total: int
     #: Set by a refresh: the OpenCTIs it could not read (their rows are kept as they were).
     errors: list[IntelligencePolicyReadError] = Field(default_factory=list)
+    #: The OpenCTIs the last refresh found in Community Edition: an invitation on the page, never an error (#7347).
+    community_editions: list[IntelligencePolicyCommunityEdition] = Field(default_factory=list)
 
 
 class IntelligencePolicyPatch(BaseModel):
@@ -2507,14 +2517,18 @@ async def get_intelligence_policy(
     _user: User = Depends(get_current_user),
 ) -> IntelligencePolicyResponse:
     """The stored OpenCTI PIRs with the policy on each (#2435), enabled first, searchable, paged."""
-    from app.services.organization.pirs import list_rows
+    from app.services.organization.pirs import community_editions, list_rows
 
     rows = await list_rows(db)
     needle = search.strip().casefold()
     if needle:
         rows = [r for r in rows if needle in f"{r.name} {r.pir_id} {r.owner} {r.question}".casefold()]
     offset, limit = max(offset, 0), min(max(limit, 1), 200)
-    return IntelligencePolicyResponse(pirs=[_policy_pir(r) for r in rows[offset : offset + limit]], total=len(rows))
+    return IntelligencePolicyResponse(
+        pirs=[_policy_pir(r) for r in rows[offset : offset + limit]],
+        total=len(rows),
+        community_editions=[IntelligencePolicyCommunityEdition(**row) for row in await community_editions(db)],
+    )
 
 
 @router.patch("/intelligence-policy/{row_id}", response_model=IntelligencePolicyPir)
@@ -2556,10 +2570,11 @@ async def refresh_intelligence_policy(
     The background refresh does it hourly. An OpenCTI that could not be read
     is answered in ``errors`` with the reason, never silently.
     """
-    from app.services.organization.pirs import list_rows, refresh_all
+    from app.services.organization.pirs import community_editions, list_rows, refresh_all, remember_community
 
     result = await refresh_all(db, acting_user_id=admin.id)
     await db.commit()
+    await remember_community(result["community"])
     rows = await list_rows(db)
     [pir_source] = sources_of("pirs")
     errors = [
@@ -2570,7 +2585,12 @@ async def refresh_intelligence_policy(
         )
         for integration_id, reason in result.get("errors", {}).items()
     ]
-    return IntelligencePolicyResponse(pirs=[_policy_pir(r) for r in rows[:25]], total=len(rows), errors=errors)
+    return IntelligencePolicyResponse(
+        pirs=[_policy_pir(r) for r in rows[:25]],
+        total=len(rows),
+        errors=errors,
+        community_editions=[IntelligencePolicyCommunityEdition(**row) for row in await community_editions(db)],
+    )
 
 
 class ImportSourceStatus(BaseModel):
