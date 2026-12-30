@@ -1,5 +1,4 @@
 services/ctem/assets/cve_software.py opencti.capabilities.attach_probe
-services/ctem/assets/cve_software.py opencti.capabilities.unsent_reason
 services/ctem/assets/cve_software.py opencti.cve_reads
 services/ctem/assets/threat_software.py opencti.capabilities.attach_probe
 services/ctem/assets/threat_software.py opencti.threat_reads
