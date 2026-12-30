@@ -25923,5 +25923,6 @@
   "Derived from the availability need of {names}": "{names}の可用性要件から派生",
   "Derived from the confidentiality need of {names}": "{names}の機密性要件から派生",
   "Derived from the integrity need of {names}": "{names}の完全性要件から派生",
-  "Derived from the traceability need of {names}": "{names}の追跡可能性要件から派生"
+  "Derived from the traceability need of {names}": "{names}の追跡可能性要件から派生",
+  "{count, plural, one {Another open case fixes the same CVE with a different update:} other {Other open cases fix the same CVEs with different updates:}}": "{count, plural, other {同じ CVE を別の更新プログラムで修正する未完了のケース:}}"
 }
