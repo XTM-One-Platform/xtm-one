@@ -5537,8 +5537,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": list(CASE_PRIORITIES)},
                     "owner_user_id": {"type": "string"},
-                    "owner_group_id": {"type": "string", "description": "Cases this team (group id) owns."},
-                    "asset": {"type": "string", "description": "Cases on this asset: its name or inventory id."},
+                    "owner_group_id": {"type": "string", "description": "Owning team (group id)."},
+                    "asset": {"type": "string", "description": "Asset name or inventory id."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
@@ -5839,7 +5839,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "properties": {
                     "case_id": {"type": "string"},
                     "integration": {"type": "string", "description": "Provider key or integration id."},
-                    "key": {"type": "string", "description": "The ticket key or number."},
+                    "key": {"type": "string", "description": "Ticket key or number."},
                     "url": {"type": "string"},
                     "status": {"type": "string", "enum": ["open", "in_progress", "done", "cancelled"]},
                 },
@@ -5978,7 +5978,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             input_schema={
                 "type": "object",
                 "properties": {
-                    "target_id": {"type": "string", "description": "The surviving case."},
+                    "target_id": {"type": "string", "description": "Surviving case."},
                     "case_ids": {"type": "array", "items": {"type": "string"}, "description": "Cases folded in."},
                     "reason": {"type": "string"},
                 },
