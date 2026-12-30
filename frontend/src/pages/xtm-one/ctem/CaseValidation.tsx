@@ -122,7 +122,7 @@ function ValidationNote({ note }: { note: string }) {
 
 /** What a pass the case was reopened after still says (#7343): of no device, or not of some. @i18n-keys */
 const BEFORE_REOPENING_HINT = {
-  whole: "The case was reopened after this check, so it no longer proves the fix. A new check is needed.",
+  whole: "The case was reopened after this check, so it no longer proves the fix.",
   some: "The case was reopened for some of its devices after this check, so it no longer proves the fix on them.",
 } as const;
 

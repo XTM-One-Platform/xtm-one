@@ -8881,7 +8881,7 @@
   "Passed": "Passed",
   "Passed, not conclusive": "Passed, not conclusive",
   "Before the reopening": "Before the reopening",
-  "The case was reopened after this check, so it no longer proves the fix. A new check is needed.": "The case was reopened after this check, so it no longer proves the fix. A new check is needed.",
+  "The case was reopened after this check, so it no longer proves the fix.": "The case was reopened after this check, so it no longer proves the fix.",
   "The case was reopened for some of its devices after this check, so it no longer proves the fix on them.": "The case was reopened for some of its devices after this check, so it no longer proves the fix on them.",
   "Needs immediate action": "Needs immediate action",
   "Should be reviewed": "Should be reviewed",
