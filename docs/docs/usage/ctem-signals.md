@@ -25,7 +25,7 @@ Select rows to triage them in bulk (for example move them to the watchlist or di
 XTM One opens cases by itself for the signals it confirms. You can also open one yourself, whatever the scope check decided. You need the CTEM decide right, and a reason, which is kept in the history of the case.
 
 - **From signals**: select one or more signals and choose `Open a case`, or open a signal and choose `Open a case` on its `Case opened` step. Before you confirm, the dialog says how many cases open, which open cases are joined, and which signals open none. Signals with the same fix share one case.
-- **From nothing**: on `CTEM` > `Cases`, choose `Open a case` and give a title, a severity, the affected assets if any, and an owner. Use it for an exposure no source reported.
+- **From nothing**: on `CTEM` > `Cases`, choose `Open a case` and give a title, a priority, the affected assets if any, and an owner. Use it for an exposure no source reported.
 
 A signal opens no case when its risk is already accepted, when it is already in a case, or when its assets do not run the product of the case. While an administrator has [turned case opening off](../administration/organization.md#pause-and-resume-ctem-case-opening), nobody can open one.
 

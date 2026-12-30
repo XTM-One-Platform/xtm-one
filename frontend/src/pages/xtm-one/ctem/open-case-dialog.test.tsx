@@ -122,6 +122,8 @@ describe("Open a case no source reported", () => {
     const confirm = within(dialog).getByTestId("ctem-report-case-confirm");
     expect(confirm).toBeDisabled();
 
+    // The words of the Priority column, never the stored P1 to P3.
+    expect(within(dialog).getByRole("combobox", { name: /Priority/ })).toHaveTextContent("Medium severity");
     fireEvent.change(within(dialog).getByLabelText(/Case title/), { target: { value: " Open share " } });
     const assets = within(dialog).getByRole("combobox", { name: /Affected assets/ });
     fireEvent.focus(assets);

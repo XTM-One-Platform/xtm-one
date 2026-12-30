@@ -33,6 +33,7 @@ import { useCanonicalAssets } from "@/hooks/api/useInventoryApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
 import { useFormatter } from "@/i18n";
 import { CASE_SEVERITIES } from "@/lib/organization-profile";
+import { CASE_PRIORITY_LABEL } from "./cases-shared";
 import { OwnerPicker, ownerFields, type CaseOwnerChoice } from "./CasesBulkActions";
 import { caseDetailPath } from "./cases-kanban";
 
@@ -42,6 +43,13 @@ const TITLE_MAX = 300;
 const ASSETS_MAX = 50;
 /** The rows a list of the dialog draws before it says how many more. */
 const LISTED = 5;
+
+/** The severity a case is stored with, in the words of the Priority column (backend cases_view.SEVERITY_PRIORITY). */
+const SEVERITY_LABEL: Record<CtemCaseSeverity, string> = {
+  P1: CASE_PRIORITY_LABEL.critical,
+  P2: CASE_PRIORITY_LABEL.high,
+  P3: CASE_PRIORITY_LABEL.medium,
+};
 
 /** Why a signal opens no case. @i18n-keys */
 const REFUSAL_LABEL = {
@@ -277,7 +285,7 @@ function ReportCaseDialog({ onClose }: { onClose: () => void }) {
       { title: title.trim(), severity, asset_ids: assets.map((a) => a.id), reason: reason.trim(), ...(owner ? ownerFields(owner) : {}) },
       {
         onSuccess: ({ cases: [found] }) => {
-          toast({ title: found?.created ? t_i18n("Case opened") : t_i18n("This case is already open"), variant: found?.created ? "success" : "info" });
+          toast({ title: found?.created ? t_i18n("{count, plural, one {# case opened} other {# cases opened}}", { count: 1 }) : t_i18n("This case is already open"), variant: found?.created ? "success" : "info" });
           onClose();
           if (found?.id) navigate(caseDetailPath(found.id));
         },
@@ -301,15 +309,15 @@ function ReportCaseDialog({ onClose }: { onClose: () => void }) {
               onChange={(e) => setTitle(e.target.value)}
             />
           </SettingsField>
-          <SettingsField id="open-case-severity" label={t_i18n("Severity")} helper={t_i18n("Sets the due date, from your response times.")} required>
+          <SettingsField id="open-case-severity" label={t_i18n("Priority")} helper={t_i18n("Sets the due date, from your response times.")} required>
             <Select value={severity} onValueChange={(next) => setSeverity(next as CtemCaseSeverity)}>
-              <SelectTrigger id="open-case-severity" aria-labelledby={settingsFieldLabelId("open-case-severity")}>
+              <SelectTrigger id="open-case-severity" className="w-full" aria-labelledby={settingsFieldLabelId("open-case-severity")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {CASE_SEVERITIES.map((level) => (
                   <SelectItem key={level} value={level}>
-                    {t_i18n(level)}
+                    {t_i18n(SEVERITY_LABEL[level])}
                   </SelectItem>
                 ))}
               </SelectContent>
