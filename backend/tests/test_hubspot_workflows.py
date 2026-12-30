@@ -271,7 +271,7 @@ async def test_a_workflow_is_described_whole_and_in_order():
         "[action 4] Webhook POST https://hooks.example.com/in",
         "Branch 'Others', for every other record:",
         "[action 5] Ring a bell (type 0-999)",
-        "mystery: \"kept\"",
+        'mystery: "kept"',
     ]
     positions = [text.find(line) for line in expected]
     assert -1 not in positions, [line for line, at in zip(expected, positions, strict=True) if at < 0] + [text]
@@ -555,7 +555,9 @@ async def test_a_hidden_value_is_never_written_back():
     operations = [{"op": "change_action", "action_id": "4", "set": {"webhookUrl": shown}}]
     result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=operations)
     assert result.is_error and "hide" in result.content and not portal.writes
-    changed = [{"op": "change_action", "action_id": "4", "set": {"webhookUrl": shown.split("?")[0] + "?token=n3wsecret99"}}]
+    changed = [
+        {"op": "change_action", "action_id": "4", "set": {"webhookUrl": shown.split("?")[0] + "?token=n3wsecret99"}}
+    ]
     result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=changed)
     assert not result.is_error, result.content
     assert "a hidden value changed" in result.content and "n3wsecret99" not in result.content
@@ -613,7 +615,7 @@ async def test_a_kept_definition_makes_a_workflow_again():
     portal = _Portal()
     _, executor = _tools()
     context, file_id = file_context_with(json.dumps(_flow()).encode(), "kept.json", "application/json")
-    executor.set_file_context(context)
+    executor.file_context = context
     with fake_api(portal):
         result = await call(executor, "create_hubspot_workflow", definition_file_id=file_id)
     assert not result.is_error, result.content
@@ -734,10 +736,12 @@ def test_branches_are_added_changed_and_reordered():
 
 
 def test_a_new_branching_action_says_where_the_rest_goes():
-    action = {"type": "LIST_BRANCH", "listBranches": [{"branchName": "A", "filterBranch": {}}], "defaultBranchName": "B"}
-    flow = apply_operations(
-        _flow(), [{"op": "add_action", "after": "1", "action": action, "rest_to": "A"}]
-    )
+    action = {
+        "type": "LIST_BRANCH",
+        "listBranches": [{"branchName": "A", "filterBranch": {}}],
+        "defaultBranchName": "B",
+    }
+    flow = apply_operations(_flow(), [{"op": "add_action", "after": "1", "action": action, "rest_to": "A"}])
     assert _by_id(flow)["6"]["listBranches"][0]["connection"] == _edge("2")
     moved = apply_operations(flow, [{"op": "move_action", "action_id": "6", "after": "start"}])
     assert moved["startActionId"] == "6" or flow_problems(moved)

@@ -504,7 +504,7 @@ def _op_add_branch(flow: Flow, op: Mapping[str, Any]) -> None:
 
 
 def _position(op: Mapping[str, Any], last: int) -> int:
-    raw = str(op.get("position") or "")
+    raw = "" if op.get("position") is None else str(op["position"])
     if not raw:
         return last - 1
     if not raw.isdigit() or not 1 <= int(raw) <= last:

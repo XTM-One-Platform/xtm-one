@@ -220,7 +220,8 @@ class HubSpotWorkflows:
                 f"(crm.objects.<object>.sensitive.read, and .write to change it). HubSpot: {words}"
             )
         if status == 403 and resp is not None and not required_scopes(resp):
-            return f"{err} The scope is automation, {_FINE_SCOPES}{scope}." + (f" HubSpot: {words}" if words else "")
+            fine = f"{scope.replace('workflows.', 'workflows.all.')} or {scope}"
+            return f"{err} The scope is automation, {_FINE_SCOPES}{fine}." + (f" HubSpot: {words}" if words else "")
         return err if not words or words in err else f"{err} HubSpot: {words}"
 
     async def _read(self, client: httpx.AsyncClient, flow_id: str) -> tuple[Flow, str]:
@@ -546,6 +547,8 @@ class HubSpotWorkflows:
             f"The definition before the change is kept as {name}, file_id {ref.file_id}{kept}. "
             "create_hubspot_workflow with definition_file_id makes a workflow from it."
         )
+        if hidden_values(flow):
+            line += " The file holds the credentials written in the workflow: do not share it."
         return ref, line, ""
 
     async def _put(self, client: httpx.AsyncClient, before: Flow, changed: Flow) -> tuple[Flow, str]:

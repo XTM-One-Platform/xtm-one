@@ -2578,7 +2578,7 @@ PROVIDER_CATALOG = {
                 },
                 {
                     "scope": "automation",
-                    "description": "Read, create, change, switch, delete and enrol contacts in workflows. An app with HubSpot's finer scopes takes workflows.read, .write, .publish, .delete and .trigger instead",
+                    "description": "Read, create, change, switch, delete and enrol contacts in workflows. An app with HubSpot's finer scopes takes workflows.all.read, .write, .publish, .delete and .trigger (or the same without .all) instead",
                 },
                 {
                     "scope": "crm.lists.read",
