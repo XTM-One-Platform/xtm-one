@@ -26014,5 +26014,12 @@
   "Tag exclusions": "タグの除外",
   "{count, plural, one {# policy rule applied} other {# policy rules applied}}: {rules}.": "{count, plural, other {#件のポリシールールを適用}}: {rules}。",
   "{stages}: no score until a simulation gives a result": "{stages}: シミュレーションの結果が出るまでスコアはありません",
-  "{stage}: {state}. {reason}": "{stage}: {state}。{reason}"
+  "{stage}: {state}. {reason}": "{stage}: {state}。{reason}",
+  "Attack surface": "攻撃対象領域",
+  "Corroborated channels": "裏付け済みチャンネル",
+  "Human response success": "人的対応の成功率",
+  "Monitoring depth": "監視の深さ",
+  "Non-critical share": "重大でないものの割合",
+  "Playbook automation": "プレイブックの自動化",
+  "Vulnerability success": "脆弱性の成功率"
 }
