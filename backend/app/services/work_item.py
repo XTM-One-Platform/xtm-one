@@ -1687,6 +1687,14 @@ def _refuse_scheduled(item: WorkItem, verb: str) -> None:
         )
 
 
+async def readable_workspaces_of(user_id: str | None) -> list[uuid.UUID]:
+    """The workspace ids *user_id* reads, for several :func:`list_work_items` of one read (#6303)."""
+    from app.core.database import async_session
+
+    async with async_session() as db:
+        return (await _workspace_tiers(db, user_id))[0]
+
+
 async def _workspace_tiers(db, user_id: str | None) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
     """``(readable, writable)`` workspace ids for this caller.
 
@@ -7916,8 +7924,12 @@ async def list_work_items(
     direction: str | None = None,
     correlation_keys: Iterable[str] | None = None,
     oversight: bool | None = None,
+    readable_workspaces: list[uuid.UUID] | None = None,
 ) -> list[dict]:
     """List visible work items with EXACT-match filters (plus free-text search).
+
+    ``readable_workspaces`` is what :func:`readable_workspaces_of` answered for the same *user_id*: a caller
+    listing several times in one read resolves it once (#6303). Omitted, it is resolved here.
 
     ``correlation_keys`` keeps the items whose key is one of them (one
     indexed read for a known set of keys, #3164).
@@ -7997,7 +8009,9 @@ async def list_work_items(
         # staleness path — `_filter_clauses` already resolved the stale
         # predicate, and a disabled staleness window yields no clause rather
         # than an early return.
-        readable, _ = await _workspace_tiers(db, user_id)
+        readable = readable_workspaces
+        if readable is None:
+            readable, _ = await _workspace_tiers(db, user_id)
         # An agent's listing reads what its get_work_item reads (#2902): the
         # items handed to it (#858), filed in its fleets' workspaces (#2381)
         # and the company-managed hand-offs it owns, claims or created (#12120).

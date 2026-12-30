@@ -24,10 +24,12 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import inspect
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,6 +55,7 @@ from app.services.ctem.cases import (
 )
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cases_store as store
+from app.services.ctem.cases import kept_devices as kept_devices_store
 from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core.shared_reads import SharedReads
 from app.services.ctem.core.verticals import normalize_vertical
@@ -1773,13 +1776,18 @@ async def get_ctem_case(
     response: Response,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    kept_devices: bool = False,
 ) -> dict[str, Any]:
     """One case as the caller sees it: its fix, their visible issues, Restricted rows, its history.
 
     The ``Server-Timing`` header names the time of each phase and whether the
     viewer's view came from the cache (#1986).
+
+    ``kept_devices`` (the case page, #6303) answers the device list last read, dated in ``device_list``, and
+    reads it again behind. Without it the devices are read live.
     """
     _require_xtm_one()
+    started = time.perf_counter()
     phases = view_of.start_timing()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
     async with view_of.timed("case"):
@@ -1794,20 +1802,48 @@ async def get_ctem_case(
         # statement costs a pod about 20 ms).
         trail, inventory, settings_of, scopes, decisions, (route, waits) = await asyncio.gather(
             _trail_of(db, case, rendered, user.id),
-            _inventory_of(case, rendered, events),
+            _kept_inventory_of(case, rendered, events, user.id, started)
+            if kept_devices
+            else _inventory_of(case, rendered, events),
             _settings_of(case),
             _scopes_of(case, rendered),
             _decisions_of(case, user.id),
             _route_and_waits_of(case, events),
         )
     body = {**rendered, **trail, **inventory, **settings_of, **route}
+    # #6303: what runs once every detail is in had no phase, up to 1.2 s of an open that no line named.
+    async with view_of.timed("assembly"):
+        await _assembled(db, case, body, scopes=scopes, decisions=decisions, waits=waits, events=events)
+    timing = view_of.server_timing(phases)
+    response.headers["Server-Timing"] = timing
+    # #6303: the same phases in the logs, as the list writes its own: a slow open names its phase, and what the
+    # phase sent to the database.
+    logger.info("CTEM cases: case page of %s: %s; database: %s", case.id, timing, view_of.database_text(phases))
+    return body
+
+
+async def _assembled(
+    db: AsyncSession,
+    case: Any,
+    body: dict[str, Any],
+    *,
+    scopes: dict[str, Any] | None,
+    decisions: list[dict[str, Any]],
+    waits: case_waits.WaitReads,
+    events: list[Any],
+) -> None:
+    """What the case page reads and derives once every detail of *body* is in (in place)."""
     # #6338: the head counts the devices a source still reports open from the table's rows, on every case,
     # so "open at source" says one number on the page; the member issues' own count stays served apart.
     from app.services.ctem.cases.case_asset_table import with_head_counts
 
     with_head_counts(body)
     # #4827, #6705: the inventory's and the findings' versions clear their devices, by the list's own function.
-    await version_match.reconcile_rows_unverified(db, [body], budget=version_match.CASE_READ_BUDGET_SECONDS)
+    # #6303: the kept device list carries its own outcome; a page whose list is pending never waits for this one.
+    async with view_of.timed("versions-unverified"):
+        await version_match.reconcile_rows_unverified(
+            db, [body], budget=0 if "device_list" in body else version_match.CASE_READ_BUDGET_SECONDS
+        )
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
     body["validation_scopes"] = scopes
     # The detection rules the detection desk drafted, from the whole history (#5194): the case page
@@ -1818,7 +1854,8 @@ async def get_ctem_case(
     body["detection_gaps_open"] = view_of.open_detection_gap_count(gaps)
     # The decisive PIR of the relevance panel, named, its empty policy fields flagged (#5355), and the PIR
     # match its signals were opened on (#6024): the header names it before any scoping verdict.
-    await view_of.with_case_pir(db, body, case)
+    async with view_of.timed("pir"):
+        await view_of.with_case_pir(db, body, case)
     # #5740: every open decision card of the case keyed outside ``ctem:<x>:<case id>`` (an execution fault, a PIR
     # desk card, a detection gap card, a rule's production change), the readers ``pending_decisions`` merges, with
     # the viewer's visibility; an answered card stays listed, being applied, until its item is done or cancelled.
@@ -1829,11 +1866,6 @@ async def get_ctem_case(
     body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
     # The list's own reading of what the case waits on (#7226): a card the viewer may not read is said, never named.
     body["waits_on"] = case_waits.reading(body, waits, datetime.now(UTC))
-    timing = view_of.server_timing(phases)
-    response.headers["Server-Timing"] = timing
-    # #6303: the same phases in the logs, as the list writes its own: a slow open names its phase.
-    logger.info("CTEM cases: case page of %s: %s", case.id, timing)
-    return body
 
 
 @router.get("/{case_id}/findings")
@@ -1986,6 +2018,79 @@ async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewe
 async def _running_versions_of(case: Any) -> dict[str, Any] | None:
     async with view_of.timed("inventory-versions"):
         return await version_match.shared_for_case(case)
+
+
+#: The asset count a device read rewrites on the case head (``case_version_history.with_live_asset_count``).
+_COUNT_KEYS = ("asset_count", "asset_count_source", "asset_count_as_of")
+
+
+async def _devices_live(case: Any, rendered: dict[str, Any], marks: dict[str, Any] | None) -> dict[str, Any]:
+    """Everything the device read of a case answers, for ``kept_devices`` (#6303).
+
+    It may outlive the request that started it: *case* is a snapshot, *rendered* its own copy, every session its own.
+    """
+    phases = view_of.start_timing()
+    row: dict[str, Any] = {"id": str(case.id), **({version_missing.MARKS: marks} if marks else {})}
+
+    async def unverified() -> None:
+        async with view_of.timed("versions-unverified"), detail_session() as db:
+            await version_match.reconcile_rows_unverified(db, [row], budget=version_match.CASE_READ_BUDGET_SECONDS)
+
+    inventory, _ = await asyncio.gather(_inventory_of(case, rendered, []), unverified())
+    logger.info(
+        "CTEM cases: device list of %s: %s; database: %s",
+        case.id,
+        view_of.server_timing(phases),
+        view_of.database_text(phases),
+    )
+    return {
+        "inventory": inventory,
+        # The assets given to the issues that name none (#2047), put on the issues as they are read now.
+        "running_names": next(
+            (
+                i["assets"]
+                for i in rendered.get("issues") or []
+                if i.get("assets_from") == case_versions.ASSETS_FROM_INVENTORY
+            ),
+            [],
+        ),
+        "count": {key: rendered.get(key) for key in _COUNT_KEYS},
+        "unverified": {key: value for key, value in row.items() if key != "id"},
+    }
+
+
+async def _kept_inventory_of(
+    case: Any, rendered: dict[str, Any], events: list[Any], viewer_id: uuid.UUID, started: float
+) -> dict[str, Any]:
+    """:func:`_inventory_of` from the device list kept for this viewer's view of the case (#6303), dated."""
+    want = kept_devices_store.wanted(case, rendered, events, viewer_id)
+    marks = copy.deepcopy(rendered.get(version_missing.MARKS))
+    snapshot = SimpleNamespace(**{c.key: getattr(case, c.key) for c in inspect(type(case)).column_attrs})
+    source = dict(rendered)
+    spent = time.perf_counter() - started
+    async with view_of.timed("details-inventory"):
+        answer, status = await kept_devices_store.read(
+            want,
+            lambda: _devices_live(snapshot, source, marks),
+            budget=max(
+                kept_devices_store.MIN_WAIT_SECONDS, kept_devices_store.FIRST_READ_BUDGET_SECONDS - spent
+            ),
+        )
+    if answer is None:
+        return {"device_list": status, "assets": [dict(a) for a in rendered.get("assets") or []]}
+    issues = [dict(i) for i in rendered.get("issues") or []]
+    case_versions.attribute_assets(issues, answer["running_names"])
+    rendered["issues"] = issues
+    if answer["count"]["asset_count_source"] == "inventory" and rendered.get("asset_count_source") != "issues":
+        rendered.update(answer["count"])
+        rendered.pop("asset_count_reason", None)
+    if answer["unverified"]:
+        rendered.pop(version_missing.MARKS, None)
+        rendered.update(answer["unverified"])
+    inventory = answer["inventory"]
+    # The versions' history is the case's own events, read now.
+    running = _with_history(inventory["running_versions"], events)
+    return {**inventory, "running_versions": running, "device_list": status}
 
 
 async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) -> dict[str, Any]:
