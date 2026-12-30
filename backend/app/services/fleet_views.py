@@ -1242,12 +1242,25 @@ def run_case_id(object_type: str | None, object_id: str | None) -> str | None:
 
 
 def case_run_clause(case_id: uuid.UUID):
-    """The ``AssignmentRun`` rows a CTEM case event started for *case_id* (#915):
-    the event's object, read key by key from ``trigger_context``."""
-    from app.models.assignment import AssignmentRun
+    """The ``AssignmentRun`` rows that worked on *case_id*, whatever started them (#915, #7328).
 
-    return (AssignmentRun.trigger_context["object_type"].as_string() == CASE_OBJECT_TYPE) & (
-        AssignmentRun.trigger_context["object_id"].as_string() == str(case_id)
+    Read key by key from ``trigger_context``: the event's object is the case; or the key the run is ordered by or
+    its work item is filed under names the case (a loop reminder, an answered or released decision, an inbox
+    item); or the run filed a work item under a key of the case."""
+    from app.models.assignment import AssignmentRun
+    from app.models.work_item import WorkItem
+    from app.services.assignment_dispatch import ORDERING_KEY_CONTEXT
+
+    context = AssignmentRun.trigger_context
+    named = str(case_id)
+    filed = select(WorkItem.origin_run_id).where(
+        WorkItem.origin_run_id.is_not(None), WorkItem.correlation_key.like(f"ctem:%{named}%")
+    )
+    return or_(
+        (context["object_type"].as_string() == CASE_OBJECT_TYPE) & (context["object_id"].as_string() == named),
+        context[ORDERING_KEY_CONTEXT].as_string().contains(named),
+        context["correlation_key"].as_string().contains(named),
+        AssignmentRun.id.in_(filed),
     )
 
 

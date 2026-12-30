@@ -238,6 +238,20 @@ def join_not_applied_note(signals: list[str]) -> str:
     return JOIN_NOT_APPLIED_NOTE.format(signals=", ".join(signals))
 
 
+async def _with_new_facts(db: Any, case: Any, late: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
+    """The signals of *late* that bring *case* a fact its earlier members did not carry (#7328); one unread is kept."""
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem.scoping import join_facts
+
+    beside = {signal for _, signal in late}
+    kept = []
+    for at, signal_id in late:
+        signal = await db.get(CtemSignal, uuid.UUID(signal_id))
+        if signal is None or await join_facts.brings_new_fact(db, signal, case, beside=beside):
+            kept.append((at, signal_id))
+    return kept
+
+
 async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[str]:
     """Flag a decision just filed when signals joined its case during the run that filed it (#6580); their ids.
 
@@ -276,6 +290,9 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
             late = [(at, signal) for at, signal in late if signal not in told]
             case = await db.get(CtemCase, case_id) if late else None
             if case is None:
+                return []
+            late = await _with_new_facts(db, case, late)
+            if not late:
                 return []
             now = datetime.now(UTC)
             flagged = [

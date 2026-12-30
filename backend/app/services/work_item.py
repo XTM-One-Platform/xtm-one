@@ -2731,6 +2731,19 @@ async def create_work_item(
         from app.services.ctem.ticketing.mobilize_premise import with_ticketing_premise
 
         payload = await with_ticketing_premise(db, key, payload)
+        if needs_human:
+            from app.services.ctem.cases import decision_due
+
+            # A decision of a case is due at the case deadline unless an earlier date is given (#7328).
+            due_at, structured_ask, payload = await decision_due.at_create(
+                db,
+                key,
+                due_at=_parse_due(due_at),
+                ask=structured_ask,
+                payload=payload,
+                by_person=bool(getattr(writer, "is_person", False)),
+                now=now,
+            )
         # The card the platform completed is held to the same readability rule as the agent's text (#3262);
         # an internal name in a platform line of a CTEM gate is cleaned with a warning, never refused (#4818).
         from app.services.ctem.decisions.card_quality import internal_name_check
@@ -3799,9 +3812,11 @@ async def update_work_item(
             # So is the partner-task scope: kept whoever writes, taken when a
             # partner's task writes the payload (``a2a.partner_scope``).
             # So is what accepting on its card covers (#7282).
+            # So is where the due date of a case decision comes from (#7328).
+            from app.services.ctem.cases.decision_due import carry_marks
             from app.services.ctem.risks.accepted_risks import carry_offer
 
-            payload = carry_offer(payload, item.payload)
+            payload = carry_marks(carry_offer(payload, item.payload), item.payload)
             item.payload = carry_partner_scope(
                 carry_requeued_at(
                     carry_past_due_mark(
@@ -3823,6 +3838,10 @@ async def update_work_item(
             if new_due != item.due_at:
                 # A new due date raises work_item.past_due once more when crossed (#1662).
                 clear_past_due_mark(item)
+                if getattr(writer, "is_person", False):
+                    from app.services.ctem.cases.decision_due import mark_person
+
+                    mark_person(item)  # kept when the case deadline moves (#7328)
             item.due_at = new_due
         if not_before is not None:
             item.not_before = _parse_due(not_before)
@@ -10440,7 +10459,9 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
         recovery is the orchestration reconciler's job. Items with a FUTURE
         ``not_before`` are skipped - they are intentionally deferred, not abandoned
         (they aren't even dispatchable yet), mirroring the dispatch eligibility
-        gate so scheduled future work is never silently cancelled.
+        gate so scheduled future work is never silently cancelled. An item a
+        person is asked on, or about an open CTEM case, is kept (#7328): it
+        waits, whatever its last activity.
       - Purge TERMINAL (done/cancelled) items older than
         ``work_item_resolved_retention_days`` (kept briefly for audit).
 
@@ -10455,6 +10476,7 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
     back to the environment setting.
     """
     from app.core.database import async_session
+    from app.services.ctem.cases.decision_due import waits_on_case_or_person
 
     now = datetime.now(UTC)
     cancelled = 0
@@ -10481,6 +10503,7 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
                 or_(WorkItem.not_before.is_(None), WorkItem.not_before <= now),
                 or_(WorkItem.due_at.is_(None), WorkItem.due_at <= now),
                 WorkItem.action_mode.is_(None),
+                not_(waits_on_case_or_person()),
             )
             note = (
                 "Auto-cancelled by the work-item retention sweep: open and "
