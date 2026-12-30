@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   cvssSource: null as string | null,
   noEpss: false,
   closed: false,
+  disconnected: [] as string[],
   closedState: "resolved",
   resolutionKind: "closed_by_decision" as string | null,
   // The work card draws nothing here (no automation read); a stub stands in where its place on the page is checked (#2956).
@@ -122,6 +123,7 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
               : { restricted_count: 1, asset_count: 2, primary_asset_count: 1, kev_count: 1, max_cvss: state.noCvss ? null : 9.8, max_cvss_version: state.cvssVersion, max_cvss_source: state.cvssSource, max_epss: state.noEpss ? null : 0.94, members_facts_unread: state.factsUnread }),
             first_seen_at: null,
             details_unavailable: [],
+            sources_disconnected: state.disconnected,
             keys: [],
             issues: [
               { source: "opencti", external_id: "v1", open: true, name: "CVE-2024-0001", cve: "CVE-2024-0001", cvss: state.issuesCvss ? 9.8 : null, epss: 0.94, kev: true, assets: ["a"] },
@@ -173,6 +175,27 @@ describe("CtemCaseDetail header actions by CTEM right (#5130)", () => {
     } finally {
       rights.decide = true;
     }
+  });
+});
+
+describe("CtemCaseDetail with a module no longer connected (#7338)", () => {
+  it("says the issues of the disconnected module stay as they were, and nothing did not answer", async () => {
+    state.disconnected = ["openaev"];
+    try {
+      page();
+      expect(await screen.findByTestId("ctem-case-sources-disconnected")).toHaveTextContent(
+        "OpenAEV is no longer connected: the issues it reported stay as they were, without details.",
+      );
+      expect(screen.queryByText(/did not answer: details/)).toBeNull();
+    } finally {
+      state.disconnected = [];
+    }
+  });
+
+  it("says nothing when every source is connected", async () => {
+    page();
+    await screen.findByTestId("ctem-case-chat");
+    expect(screen.queryByTestId("ctem-case-sources-disconnected")).toBeNull();
   });
 });
 

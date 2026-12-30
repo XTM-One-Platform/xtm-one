@@ -121,6 +121,12 @@ def empty_sections(
         reasons["issues"] = "these source products did not answer for you: " + ", ".join(
             rendered["details_unavailable"]
         )
+    elif rendered.get("sources_disconnected"):
+        # #7338: no outage: nothing to read again.
+        reasons["issues"] = (
+            "these source products are no longer connected; their issues stay as they were, without details: "
+            + ", ".join(rendered["sources_disconnected"])
+        )
     return reasons
 
 

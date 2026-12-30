@@ -130,6 +130,23 @@ def test_the_screens_cases_source_read_answers_the_fixture_only_when_asked(monke
     assert asyncio.run(ctem_cases_source.read_open_issues(None, "u", "fimi")).issues == []
 
 
+def test_a_module_deleted_from_the_lab_is_absent_and_its_issues_are_not_read(monkeypatch):
+    """#7338: the lab shows a case whose source is no longer connected."""
+    from app.services.ctem.cases import cases_source as ctem_cases_source
+    from app.services.ctem.core import module_account
+
+    async def module_connected(db, module):
+        return module != "openaev"
+
+    module = _lab_asgi(monkeypatch)
+    monkeypatch.setattr(ctem_cases_source, "read_open_issues", ctem_cases_source.read_open_issues)
+    monkeypatch.setattr(module_account, "module_connected", module_connected)
+    assert module.screens_ctem_cases({"LAB_CTEM_SCREENS": "on"}) is True
+    read = asyncio.run(ctem_cases_source.read_open_issues(object(), "u", "cyber"))
+    assert read.absent == ["openaev"] and read.missing == []
+    assert {i.source for i in read.issues} == {"opencti"}
+
+
 def test_the_screens_source_stub_takes_every_keyword_of_the_real_read(monkeypatch):
     """#2081: the recompute passes ``remap=True``; a stub without it answered 500 and seeded no case."""
     import inspect

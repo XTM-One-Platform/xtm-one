@@ -69,10 +69,16 @@ from app.models.ctem_signal import (
     CtemSignal,
 )
 from app.services.ctem.assets import cve_software as ctem_cve_software
-from app.services.ctem.assets import device_versions, finding_subject, object_references, opencti_reader
+from app.services.ctem.assets import (
+    device_versions,
+    finding_subject,
+    object_references,
+    opencti_reader,
+    public_scores,
+)
 from app.services.ctem.assets import primary_assets as ctem_primary_assets
 from app.services.ctem.assets import threat_software as ctem_threat_software
-from app.services.ctem.core import cpu_lanes
+from app.services.ctem.core import cpu_lanes, module_account
 from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE, EVALUATE_TIMINGS
 from app.services.ctem.risks import accepted_device, new_facts
 from app.services.ctem.risks import accepted_risks as ledger
@@ -118,7 +124,15 @@ _READ_CACHE_KEY = "ctem_scope_gate_reads"
 #: #4172: the OpenCTI and OpenCRQ reads of a signal's CVEs and threat a bulk caller shares too, only once
 #: they answered (``_read_ok``): a catch-up names the same CVE lists and threats again and again.
 _SHAREABLE_REMOTE_READS = frozenset(
-    {"cve_software", "threat_software", "cve_fixes", "cve_scores", "opencrq_scores", "vulnerability_record"}
+    {
+        "cve_software",
+        "threat_software",
+        "cve_fixes",
+        "cve_scores",
+        "opencrq_scores",
+        "public_scores",
+        "vulnerability_record",
+    }
 )
 #: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
 #: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
@@ -763,6 +777,15 @@ def scenario_reader(row: CtemSignal, evaluator_id: uuid.UUID | None) -> uuid.UUI
         return None
 
 
+#: #7338: the note of a decision taken with no OpenCRQ on the platform: nothing to read again.
+OPENCRQ_ABSENT = "OpenCRQ is not connected"
+
+
+async def _opencrq_absent(db: AsyncSession) -> bool:
+    """#7338: whether OpenCRQ is not connected on the platform (``module_account.module_connected``)."""
+    return not await module_account.module_connected(db, "opencrq")
+
+
 async def read_scenarios(
     db: AsyncSession, *, user_id: uuid.UUID | None, timeout: float | None = None, release: bool = False
 ) -> gate.ScenarioIndex:
@@ -775,15 +798,20 @@ async def read_scenarios(
     so no database read is ever cancelled); a read it cuts answers :data:`SCENARIOS_TIMED_OUT` as
     its note. ``None``: unbounded, as before. *release* (#6628) commits *db*, a session of the read's own, once the
     connection is resolved, so no database connection is held through the OpenCRQ calls. A read OpenCRQ did not
-    answer, whole or in part, is ``unanswered``; no connection is not.
+    answer, whole or in part, is ``unanswered``; no connection is not. #7338: with no OpenCRQ on the platform the
+    index is ``absent``.
     """
     if user_id is None:
+        if await _opencrq_absent(db):
+            return gate.ScenarioIndex(note=OPENCRQ_ABSENT, absent=True)
         return gate.ScenarioIndex(note="OpenCRQ not read: re-evaluate the signal to read its recorder's risk scenarios")
     try:
         from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
+            if await _opencrq_absent(db):
+                return gate.ScenarioIndex(note=OPENCRQ_ABSENT, absent=True)
             return gate.ScenarioIndex(note=f"OpenCRQ not read: {connection}")
         base_url, headers = connection
         if release:
@@ -1765,6 +1793,7 @@ _RESOLVE_IGNORED_FACTS: dict[str, Any] = {
     "cve_epss_source": "",
     "score_lookup": "",
     "opencrq_score_lookup": "",
+    "public_score_lookup": "",
     "fix_lookup": "",
     "vulnerability_lookup": "",
     "repositories_left_out": (),
@@ -1912,6 +1941,7 @@ async def _with_cve_scores(
     Read only when the policy sets a score minimum, or weighs a vulnerability's severity or
     dependency scope (#4125), and the evidence lacks a score,
     with the recorder's own OpenCTI access, once per session, reader and CVE list.
+    A score OpenCTI does not hold is read from OpenCRQ (#2966), then from the public data (#7338).
     Never raises. *remote*, *release* and *reuse_failure* as :func:`_with_cve_software`.
     """
     cves = _needs_scores(profile, facts)
@@ -1943,7 +1973,10 @@ async def _with_cve_scores(
             return out
         risk_reader = scenario_reader(row, _session_hit(db, ("fallback_reader",)))
         crq = _software_hit(db, ("opencrq_scores", risk_reader, tuple(cves)))
-        return out if crq is None else with_opencrq_scores(out, *crq)
+        if crq is not None:
+            out = with_opencrq_scores(out, *crq)
+        public = _software_hit(db, ("public_scores", tuple(cves))) if _asks_public(profile, out) else None
+        return out if public is None else with_public_scores(out, *public)
     try:
         reader = await _opencti_reader(db, row, release=release)
         found, how = await _software_read(
@@ -1964,7 +1997,7 @@ async def _with_cve_scores(
             fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
         # #7323: OpenCRQ is read with its own reader, whoever read OpenCTI.
         risk_reader = scenario_reader(row, fallback)
-        if risk_reader is None:
+        if risk_reader is None and not await _opencrq_absent(db):
             return out
         crq, crq_how = await _software_read(
             db,
@@ -1976,7 +2009,39 @@ async def _with_cve_scores(
         _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: OpenCRQ CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         crq, crq_how = (None, None), OPENCRQ_SCORES_FAILED
-    return with_opencrq_scores(out, crq, crq_how)
+    out = with_opencrq_scores(out, crq, crq_how)
+    if not _asks_public(profile, out):
+        return out
+    return with_public_scores(out, *await _public_scores(db, cves, release=release, reuse_failure=reuse_failure))
+
+
+def _asks_public(profile: Any, facts: gate.SignalFacts) -> bool:
+    """#7338: whether a score the policy needs is held by no connected module, so the public data is read (pure)."""
+    return gate.scores_settled(facts) and _scores_missing(profile, facts)
+
+
+async def _public_scores(
+    db: AsyncSession, cves: list[str], *, release: bool = False, reuse_failure: bool = False
+) -> tuple[Any, str]:
+    """#7338: the public KEV and EPSS of *cves* (``public_scores``), once per session and CVE list; never raises."""
+
+    async def read() -> tuple[tuple[float | None, bool], str]:
+        timeout = ctem_cve_software.read_timeout()
+        if timeout is None:
+            return (None, False), ctem_cve_software.LOOKUP_NOT_READ
+        if release:
+            from app.core.database import release_db_connection_before_loop
+
+            await release_db_connection_before_loop(db)
+        # Bounded whole: the client's own timeout is per call.
+        return await asyncio.wait_for(public_scores.public_scores(cves, timeout=timeout), timeout=timeout)
+
+    try:
+        return await _software_read(db, ("public_scores", tuple(cves)), read, reuse_failure=reuse_failure)
+    except Exception as exc:  # the gate never fails on a public feed
+        _raise_if_session_unusable(exc)
+        logger.warning("CTEM scope gate: public CVE scores not read: %s", type(exc).__name__)
+        return (None, False), public_scores.LOOKUP_FAILED
 
 
 #: #2966: why the OpenCRQ CVE score read did not answer when the read itself failed.
@@ -2002,6 +2067,15 @@ def with_opencrq_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.S
         changes.update(cve_cvss=cvss, cve_cvss_source="opencrq", cve_cvss_version="")
     if facts.cve_epss is None and epss is not None:
         changes.update(cve_epss=epss, cve_epss_source="opencrq")
+    return replace(facts, **changes)
+
+
+def with_public_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.SignalFacts:
+    """#7338: *facts* with the public EPSS where no module holds one, and the public KEV listing (pure)."""
+    epss, kev = found if isinstance(found, tuple) and len(found) == 2 else (None, False)
+    changes: dict[str, Any] = {"public_score_lookup": how, "cve_kev": facts.cve_kev or bool(kev)}
+    if facts.cve_epss is None and epss is not None:
+        changes.update(cve_epss=epss, cve_epss_source=public_scores.SOURCE)
     return replace(facts, **changes)
 
 
@@ -2036,7 +2110,8 @@ async def read_opencrq_scores(
     ``opencrq_connection``, ``opencrq_tenant`` and ``opencrq_cves`` (seconds, within ``cve_scores``).
     """
     if user_id is None:
-        return (None, None), "OpenCRQ not read: no reader"
+        absent = await _opencrq_absent(db)
+        return (None, None), gate.LOOKUP_NOT_CONNECTED if absent else "OpenCRQ not read: no reader"
     timings = _PREPARE_TIMINGS.get()
 
     def _spent(name: str, since: float) -> None:
@@ -2060,6 +2135,8 @@ async def read_opencrq_scores(
         )
         _spent("opencrq_connection", started)
         if isinstance(connection, str):
+            if await _opencrq_absent(db):
+                return (None, None), gate.LOOKUP_NOT_CONNECTED
             return (None, None), f"OpenCRQ not read: {connection}"
         base_url, headers = connection
         wanted = list(dict.fromkeys(cves[: ctem_cve_software.MAX_CVES]))
@@ -2125,7 +2202,7 @@ async def _with_remote_software(
 ) -> gate.SignalFacts:
     """*facts* with the OpenCTI reads the gate takes: the CVEs' software (#2171), the threat's
     software (#2523), the CVEs' fixed versions when a versionless match needs them (#2829),
-    then the CVEs' scores when the policy needs them (#2631)."""
+    then the CVEs' scores when the policy needs them (#2631), the public ones last (#7338)."""
     kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
     # #6221: the seconds of each step, added to the prepare loop's timings when it set them (:func:`_prepare_each`).
     timings = _PREPARE_TIMINGS.get()
@@ -2688,14 +2765,15 @@ def _reads_answered(
         if hit is None:
             return False
         values = hit[0] if isinstance(hit[0], tuple) and len(hit[0]) in (3, 4) else (None, None, False)
-        out = replace(facts, cve_cvss=values[0], cve_epss=values[1])
+        out = replace(facts, cve_cvss=values[0], cve_epss=values[1], score_lookup=str(hit[1]))
         risk_reader = scenario_reader(row, _session_hit(db, ("fallback_reader",)))
-        if (
-            _scores_missing(profile, out)
-            and risk_reader is not None
-            and _session_hit(db, ("opencrq_scores", risk_reader, tuple(scored))) is None
-        ):
-            return False
+        if _scores_missing(profile, out):
+            crq = _session_hit(db, ("opencrq_scores", risk_reader, tuple(scored)))
+            if crq is None:
+                return risk_reader is None
+            # #7338: what no module holds is read from the public data.
+            if _asks_public(profile, with_opencrq_scores(out, *crq)):
+                return _session_hit(db, ("public_scores", tuple(scored))) is not None
     return True
 
 
@@ -3359,14 +3437,17 @@ def re_decided_on_sighting(row: CtemSignal) -> bool:
 def _scores_unread(profile: Any, facts: gate.SignalFacts) -> bool:
     """#6539: whether a score the policy needs on *facts* was not asked for (pure).
 
-    A read that was taken, answered or not, is no unread score: only OpenCTI not asked, or OpenCRQ not asked for
-    what OpenCTI answered without.
+    A read that was taken, answered or not, is no unread score: only OpenCTI not asked, OpenCRQ not asked for
+    what OpenCTI answered without, or the public data not asked for what neither holds (#7338).
     """
     if not _needs_scores(profile, facts):
         return False
     if not facts.score_lookup:
         return True
-    return facts.score_lookup == gate.LOOKUP_READ and not facts.opencrq_score_lookup and _scores_missing(profile, facts)
+    if _asks_public(profile, facts):
+        return not facts.public_score_lookup
+    answered = facts.score_lookup in (gate.LOOKUP_READ, gate.LOOKUP_NOT_CONNECTED)
+    return answered and not facts.opencrq_score_lookup and _scores_missing(profile, facts)
 
 
 def _weighed_scores(record: Any) -> bool:
