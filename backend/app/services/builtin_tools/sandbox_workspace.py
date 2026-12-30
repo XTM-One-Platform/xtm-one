@@ -1753,9 +1753,14 @@ def build_sandbox_workspace_tools(
         extra_files: list[str] | None = None,
         exact_files: bool = False,
         history: bool = False,
+        recorded: checkouts.CheckoutRecord | None = None,
     ) -> tuple[Any, str] | ToolResult:
         """The tree at *ref* through the provider's archive tool, filtered to *subs* (and *extra_files*, kept as they
-        are; with *exact_files* a sub naming a file stays that file): ``(tree, tool name)``, or the error."""
+        are; with *exact_files* a sub naming a file stays that file): ``(tree, tool name)``, or the error.
+
+        *recorded* is the record of an existing checkout read again at *ref*: its scope is kept, never widened
+        again (``repository._recorded_scope``, #7414), and *subs* are its sub_paths.
+        """
         composite = executor.composite
         if composite is None:
             return _error("no integration is connected to this run.")
@@ -1819,6 +1824,7 @@ def build_sandbox_workspace_tools(
                     max_bytes=remaining or session.limits.quota_bytes,
                     extra_files=extra_files,
                     exact_files=exact_files,
+                    recorded=recorded,
                 )
                 structured = result.structured if isinstance(result.structured, dict) else {}
                 tree.commit = _tree_commit(structured.get("commit"), tree.root)
@@ -1915,6 +1921,7 @@ def build_sandbox_workspace_tools(
             path=destination,
             sub_paths=subs,
             files=tree.files,
+            requested={sub: bool(exact_files) for sub in requested},
         )
         files_out = [*tree.files, (RECORD_NAME, record.to_json())]
         if tree.history is not None:
@@ -2226,7 +2233,7 @@ def build_sandbox_workspace_tools(
                 writes.append((repo_path, data))
             else:
                 kept.append(repo_path)
-        moved = checkouts.grown(record, sub_paths=tree.sub_paths or new, files=tree.files)
+        moved = checkouts.grown(record, sub_paths=tree.sub_paths or new, files=tree.files, requested=new)
         if assignment_run_id:
             # The run growing it holds it now: never reclaimed as an ended run's tree.
             moved = dataclasses.replace(moved, run_id=str(assignment_run_id))
@@ -2404,7 +2411,12 @@ def build_sandbox_workspace_tools(
             return None
         if verify:
             fetched = await _archive_tree(
-                record.provider, record.repository, recovered.commit, list(record.sub_paths), operation=operation
+                record.provider,
+                record.repository,
+                recovered.commit,
+                list(record.sub_paths),
+                operation=operation,
+                recorded=record,
             )
             if isinstance(fetched, ToolResult) or not checkouts.holds_tree(record, fetched[0].files):
                 return None
@@ -2737,7 +2749,9 @@ def build_sandbox_workspace_tools(
         # later add_paths wrote the ref's versions over them. Each one is read at
         # the recorded commit, brought into the checkout and merged like any file
         # of it, or the rebase is refused with their names, nothing written.
+        # Every tree below is read with the scope the checkout has now (*held_scope*), never widened again (#7414).
         scope = list(record.sub_paths)
+        held_scope = record
         outside = (
             branch.outside(record)
             if branch is not None and merge_base and record.sub_paths and not _same_commit(merge_base, record.commit)
@@ -2799,7 +2813,13 @@ def build_sandbox_workspace_tools(
                 files=record.files, sub_paths=(*record.sub_paths, *(p for p in extra if not record.covers(p)))
             )
         fetched = await _archive_tree(
-            record.provider, record.repository, target, scope, operation="checkout_rebase", extra_files=extra
+            record.provider,
+            record.repository,
+            target,
+            scope,
+            operation="checkout_rebase",
+            extra_files=extra,
+            recorded=held_scope,
         )
         if isinstance(fetched, ToolResult):
             return fetched
@@ -2833,6 +2853,7 @@ def build_sandbox_workspace_tools(
                     scope,
                     operation="checkout_rebase",
                     extra_files=extra,
+                    recorded=held_scope,
                 )
                 if isinstance(at_base, ToolResult):
                     return at_base
@@ -2869,7 +2890,12 @@ def build_sandbox_workspace_tools(
         refreshed: list[str] = []
         if record.base_commit and record.commit and not _same_commit(record.base_commit, record.commit):
             at_branch = await _archive_tree(
-                record.provider, record.repository, record.commit, scope, operation="checkout_rebase"
+                record.provider,
+                record.repository,
+                record.commit,
+                scope,
+                operation="checkout_rebase",
+                recorded=held_scope,
             )
             if isinstance(at_branch, ToolResult):
                 return at_branch
