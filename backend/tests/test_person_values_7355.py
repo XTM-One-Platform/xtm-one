@@ -52,6 +52,28 @@ def test_opencrq_wins_over_a_person_by_default_and_the_person_wins_when_the_orde
     assert _synced(row, HAND_FIRST, criticality="low")["criticality"] == "high"
 
 
+DERIVED = {"declared": "low", "criterion": "availability", "primary_assets": ["Payments"], "primary_assets_total": 1}
+
+
+def test_a_level_opencrq_derives_still_applies_over_the_one_a_person_types() -> None:
+    """OpenCRQ declares low and derives high: typing very high never turns the asset to low."""
+    sent = {"criticality": "high", "criticality_derived": DERIVED}
+    row = _typed(_row("opencrq", **sent), criticality="very_high")
+    assert (row["criticality"], row["set_by_person"]["criticality"]) == ("high", "very_high")
+    assert row["criticality_derived"]["primary_assets"] == ["Payments"]
+    assert _synced(row, **sent) == row
+    # The declared level alone, once nothing is derived any more; then the source's own back.
+    assert _synced(row, criticality="low")["criticality"] == "low"
+    back = _typed(row, criticality="unknown")
+    assert back["criticality"] == "high" and back["criticality_derived"] and "set_by_person" not in back
+
+
+def test_a_level_a_person_types_stands_over_a_derived_one_when_opencrq_declares_none() -> None:
+    sent = {"criticality": "high", "criticality_derived": {**DERIVED, "declared": "unknown"}}
+    row = _typed(_row("opencrq", **sent), criticality="very_high")
+    assert row["criticality"] == "very_high" and "criticality_derived" not in row
+
+
 def test_unknown_gives_the_level_of_the_source_back() -> None:
     row = _typed(_typed(_row(criticality="low"), criticality="high"), criticality="unknown")
     assert row["criticality"] == "low"

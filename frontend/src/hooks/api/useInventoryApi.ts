@@ -746,6 +746,8 @@ export interface RowsOutcome {
   refused: { id: string; reason: string }[];
   /** The signals held on the changed assets that will be checked again (#7355): null when they were not counted. */
   signalsToCheck?: number | null;
+  /** The assets as written: their criticality is the one that applies, which a source may keep over the one picked (#7355). */
+  records?: Pick<AssetRecord, "source" | "criticality">[];
 }
 
 /** The fields a person may set on a synced asset or asset group (`GET /editable-fields`, #7355): the backend's one list. */
@@ -791,11 +793,12 @@ export function useUpdateAssetRecords() {
   return useMutation<RowsOutcome, Error, { ids: string[]; patch: RowPatch }, { details: [readonly unknown[], CanonicalAssetDetail | undefined][] }>({
     mutationFn: async ({ ids, patch }) => {
       if (ids.length === 1) {
-        const settled = await Promise.allSettled([api.patch<{ signals_to_check?: number | null }>(`/inventory/assets/records/${ids[0]}`, patch)]);
-        return { ...outcome(ids, settled), signalsToCheck: settled[0].status === "fulfilled" ? settled[0].value.signals_to_check : 0 };
+        const settled = await Promise.allSettled([api.patch<AssetRecord & { signals_to_check?: number | null }>(`/inventory/assets/records/${ids[0]}`, patch)]);
+        const written = settled[0].status === "fulfilled" ? settled[0].value : undefined;
+        return { ...outcome(ids, settled), signalsToCheck: written ? written.signals_to_check : 0, records: written ? [written] : [] };
       }
-      const answer = await api.post<{ written: number; refused: { id: string; reason: string }[]; signals_to_check?: number | null }>("/inventory/assets/bulk-update", { ids, patch });
-      return { written: answer.written, refused: answer.refused, signalsToCheck: answer.signals_to_check };
+      const answer = await api.post<{ written: number; refused: { id: string; reason: string }[]; records?: AssetRecord[]; signals_to_check?: number | null }>("/inventory/assets/bulk-update", { ids, patch });
+      return { written: answer.written, refused: answer.refused, signalsToCheck: answer.signals_to_check, records: answer.records };
     },
     onMutate: async ({ ids, patch }) => {
       const detailKey = [...KEY, "detail"];

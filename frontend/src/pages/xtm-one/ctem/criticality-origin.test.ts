@@ -34,6 +34,16 @@ describe("the origin of a criticality", () => {
     expect(kept[1]).toContain("set by a person, does not apply");
   });
 
+  it("names a derived level that applies over a person's, on the record and on the asset", () => {
+    const lines = ["Derived from the availability need of Payments", "Very high, set by a person, does not apply"];
+    expect(ofRecord({ source: "opencrq", criticality: "high", criticality_derived: DERIVED, set_by_person: typed("very_high", "high") })).toEqual(lines);
+    const candidates = [
+      { source: "manual", external_id: "x-1", value: "very_high" },
+      { source: "opencrq", external_id: "x-1", value: "high" },
+    ];
+    expect(ofAsset({ value: "high", source: "opencrq", derived: DERIVED, candidates })).toEqual(lines);
+  });
+
   it("keeps the reason of a derived level", () => {
     expect(ofRecord({ source: "opencrq", criticality: "high", criticality_derived: DERIVED })).toEqual(["Derived from the availability need of Payments"]);
   });

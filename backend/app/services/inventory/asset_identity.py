@@ -946,12 +946,13 @@ def _raising_record(
 ) -> SourceRecord | None:
     """The record of *records* whose derived criticality is shown over the *settled* one (#7321), else ``None``.
 
-    *settled* is the record and level the precedence picks among what sources state. Once a person typed a level
-    no derived one is shown; else a strictly higher derived one is, so a derived level never lowers another.
+    *settled* is the record and level the precedence picks among what sources state. A person's level that settled it
+    stands; else a strictly higher derived one is shown, so a derived level never lowers another, and a person's
+    level a source outranks never hides the one that source derives (#7355).
     """
-    level = settled[1]
+    best, level = settled
     known = level not in _EMPTY
-    if any(source_class(r.source, classes) == HAND_CLASS and r.fields["criticality"] not in _EMPTY for r in records):
+    if known and source_class(best.source, classes) == HAND_CLASS:
         return None
     offers = [
         r
@@ -1023,8 +1024,8 @@ def resolve_fields(
     only gives a value no current record knows, and never its state (:data:`STATE_FIELDS`).
 
     A derived criticality (#7321) is no statement of its source: the stated levels are settled first, then the
-    derived one is shown over them when it is higher and no person typed one (:func:`_raising_record`). An order
-    *precedence* gives for the criticality is followed as it is, derived or not.
+    derived one is shown over them when it is higher and a person's level did not settle it
+    (:func:`_raising_record`). An order *precedence* gives for the criticality is followed as it is, derived or not.
     """
     replaced = replaced_refs(records)
     records = _person_apart(records)

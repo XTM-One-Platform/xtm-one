@@ -37,7 +37,7 @@ beforeEach(() => {
     if (path.includes("/assets/records/")) return RECORD;
     return { items: [] };
   });
-  patch.mockResolvedValue({ ...RECORD, signals_to_check: 1 });
+  patch.mockResolvedValue({ ...RECORD, criticality: "high", signals_to_check: 1 });
   post.mockResolvedValue({ written: 2, refused: [], signals_to_check: 168666 });
 });
 
@@ -75,7 +75,33 @@ describe("the criticality of a synced asset", () => {
     await pick(/^High/);
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/inventory/assets/bulk-update", { ids: ["r-1", "r-2"], patch: { criticality: "high" } }));
-    expect(await screen.findByText("More than 10,000 signals on the watchlist will be checked again. Cases open a few at a time.")).toBeInTheDocument();
+    const note = await screen.findByText("More than 10K signals on the watchlist will be checked again. Cases open a few at a time.");
+    // The exact count, on keyboard focus.
+    fireEvent.focus(note);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("More than 10,000 signals on the watchlist");
+  });
+
+  it("a bulk save says how many assets keep the level their source sends", async () => {
+    const written = [
+      { ...RECORD, criticality: "very_high" },
+      { ...RECORD, id: "r-2", source: "opencrq", criticality: "low" },
+      { ...RECORD, id: "r-3", source: "opencrq", criticality: "high" },
+    ];
+    post.mockResolvedValue({ written: 3, refused: [], records: written, signals_to_check: 1240 });
+    render({ kind: "bulk", rows: [...ROWS, { id: "r-3", source: "opencrq", external_id: "q-1" }] });
+    await waitFor(() => expect(screen.getByTestId("ctem-entry-save")).toBeEnabled());
+    await pick(/^Very high/);
+    fireEvent.click(screen.getByTestId("ctem-entry-save"));
+    const note = await screen.findByText(/^2 assets keep the criticality OpenCRQ sends\./);
+    expect(note).toHaveTextContent("1.2K signals on the watchlist will be checked again.");
+  });
+
+  it("the form of one asset says its source keeps its own level", async () => {
+    patch.mockResolvedValue({ ...RECORD, source: "opencrq", criticality: "low", signals_to_check: 0 });
+    render({ kind: "update", id: "r-1" });
+    await pick(/^Very high/);
+    fireEvent.click(screen.getByTestId("ctem-entry-save"));
+    expect(await screen.findByText("1 asset keeps the criticality OpenCRQ sends.")).toBeInTheDocument();
   });
 
   it("a signal count that did not answer is said without a figure", async () => {

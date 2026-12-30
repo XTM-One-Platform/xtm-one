@@ -469,7 +469,8 @@ records several sources hold on one thing into one canonical thing; the store of
   first, `SUBCATEGORY_PRECEDENCE`, #2703), customisable (an organization precedence wins over both); `unknown`
   never wins over a known value; local fields come from hand sources only. A criticality OpenCRQ derives (#7321,
   section 10) is not a statement: the declared and typed levels are settled first, then the derived one is shown
-  only when it is strictly higher and nobody typed a level, so it never lowers another source's; the field then
+  only when it is strictly higher and a person's level did not settle it (`_raising_record`), so it never lowers
+  another source's, and a person's level that OpenCRQ's declared one outranks never hides it (#7355); the field then
   carries `derived` (`declared`, `criterion`, `primary_assets`, `primary_assets_total`). An organization precedence
   for `criticality` is followed as written, derived or not. The defaults are built from the places
   of the classes (`CLASS_RANKS`) and the rank a source declares per field in `inventory/source_catalog.py`
@@ -935,7 +936,9 @@ repository): an inventory asset, never a primary asset.
       read `stated_criticality`. A System that already carries a level keeps it.
     - Case routing ranks assets on the declared level, so a derived one never moves a case to another owner. The
       device versions and the supporters of a primary asset read the level the merge settled.
-    - A level a person sets on the record replaces the derived one until the next sync of the source.
+    - A level a person sets on the record is kept at each sync (#7355). It replaces the derived one when OpenCRQ
+      declares none; when OpenCRQ declares a level, which outranks the person's by default, the derived one keeps
+      applying and the person's is shown as the one that does not.
 - Multi-source entity (#5263): a primary asset is an inventory entity (`inventory_primary_assets`, one per name
   within an organization, its `sources`) with one record per source (`inventory_primary_asset_records`: `source`,
   `external_id`, `sync_id`, `fields`), read and written through `services/inventory/primary_asset_store.py`.

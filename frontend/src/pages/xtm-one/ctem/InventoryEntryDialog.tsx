@@ -37,6 +37,7 @@ import {
   type RowsOutcome,
 } from "@/hooks/api/useInventoryApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { ASSET_CATEGORY_LABELS, ASSET_CRITICALITY_LABELS, parseTypeValue, typeOptions, typeValue } from "@/lib/asset-taxonomy";
 import { ENVIRONMENT_LABELS, EXPOSURE_LABELS } from "@/lib/organization-import-filters";
@@ -139,12 +140,26 @@ function patchOf(section: InventorySection, draft: Draft, bulk: boolean): RowPat
 /** Past it the count of the signals to check again is not exact (the backend stops there, `COUNT_MAX`). */
 const COUNTED_SIGNALS_MAX = 10_000;
 
+type Translate = ReturnType<typeof useFormatter>["t_i18n"];
+/** How a count is written: compact in the toast, exact in its tip. */
+type Figure = (count: number) => string;
+
 /** What a write says of the signals held on the changed assets (#7355); empty when none is to be checked again. */
-function recheckNote(count: number | null | undefined, t: ReturnType<typeof useFormatter>["t_i18n"]): string {
+function recheckNote(count: number | null | undefined, t: Translate, figure: Figure): string {
   if (count === null) return t("The signals on the watchlist for these assets will be checked again.");
   if (!count) return "";
-  if (count > COUNTED_SIGNALS_MAX) return t("More than {count, number} signals on the watchlist will be checked again. Cases open a few at a time.", { count: COUNTED_SIGNALS_MAX });
-  return t("{count, plural, one {# signal on the watchlist will be checked again.} other {# signals on the watchlist will be checked again. Cases open a few at a time.}}", { count });
+  if (count > COUNTED_SIGNALS_MAX) return t("More than {shown} signals on the watchlist will be checked again. Cases open a few at a time.", { shown: figure(COUNTED_SIGNALS_MAX) });
+  return t("{count, plural, one {{shown} signal on the watchlist will be checked again.} other {{shown} signals on the watchlist will be checked again. Cases open a few at a time.}}", { count, shown: figure(count) });
+}
+
+/** The written assets whose source keeps its own level over the one *picked* (#7355), one sentence per source. */
+function keptLevelNotes(records: RowsOutcome["records"], picked: unknown, t: Translate, figure: Figure): string[] {
+  if (typeof picked !== "string") return [];
+  const kept = new Map<string, number>();
+  for (const { source, criticality } of records ?? []) if (criticality !== picked) kept.set(source, (kept.get(source) ?? 0) + 1);
+  return [...kept].map(([source, count]) =>
+    t("{count, plural, one {{shown} asset keeps the criticality {source} sends.} other {{shown} assets keep the criticality {source} sends.}}", { count, shown: figure(count), source: sourceLabel(t, source) }),
+  );
 }
 
 interface InventoryEntryDialogProps {
@@ -312,6 +327,7 @@ function EntryForm({
 }) {
   const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
+  const numbers = useNumberFormat();
   const isGroup = section === "asset_groups";
   const createAsset = useCreateAssetRecord();
   const updateAssets = useUpdateAssetRecords();
@@ -364,19 +380,26 @@ function EntryForm({
 
   const title = t_i18n(dialogTitle(section, mode));
 
-  const done = (locks: number, outcome?: RowsOutcome, owners?: OwnersOutcome) => {
+  const done = (locks: number, outcome?: RowsOutcome, owners?: OwnersOutcome, picked?: unknown) => {
     const problems = [...(outcome?.refused.map((r) => r.reason) ?? []), ...(owners?.failed ? [ownersNotSaved(owners.failed)] : [])];
     if (problems.length > 0) {
       setError(problems.join("\n"));
       if ((outcome?.written ?? 0) === 0 && (owners?.written ?? 0) === 0) return;
     }
-    const notes = [
-      locks ? t_i18n("{count, plural, one {# synced row kept the values its source sends} other {# synced rows kept the values their source sends}}", { count: locks }) : "",
-      recheckNote(outcome?.signalsToCheck, t_i18n),
-    ].filter(Boolean);
+    const notes = (figure: Figure) =>
+      [
+        locks ? t_i18n("{count, plural, one {{shown} synced row kept the values its source sends} other {{shown} synced rows kept the values their source sends}}", { count: locks, shown: figure(locks) }) : "",
+        ...keptLevelNotes(outcome?.records, picked, t_i18n, figure),
+        recheckNote(outcome?.signalsToCheck, t_i18n, figure),
+      ]
+        .filter(Boolean)
+        .join("\n");
+    const shown = notes(numbers.count);
+    const exact = notes(numbers.exactCount);
     toast({
       title: mode.kind === "add" ? t_i18n("Entry added") : t_i18n("Changes saved"),
-      description: notes.length ? notes.join("\n") : undefined,
+      description: shown || undefined,
+      descriptionTip: exact === shown ? undefined : exact,
       variant: "success",
     });
     onSaved?.();
@@ -436,10 +459,11 @@ function EntryForm({
             written: outcomes.reduce((n, o) => n + o.written, 0),
             refused: outcomes.flatMap((o) => o.refused),
             signalsToCheck: outcomes.some((o) => o.signalsToCheck === null) ? null : outcomes.reduce((n, o) => n + (o.signalsToCheck ?? 0), 0),
+            records: outcomes.flatMap((o) => o.records ?? []),
           }));
     // The rows first, then the owner of each asset or group they are (#5205).
     void rowsWrite
-      .then(async (outcome) => done(locks, outcome, ownerIds.length > 0 ? await writeOwners(ownerIds, owner) : undefined))
+      .then(async (outcome) => done(locks, outcome, ownerIds.length > 0 ? await writeOwners(ownerIds, owner) : undefined, patch.criticality))
       .catch(onError);
   };
 
