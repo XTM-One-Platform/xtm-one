@@ -216,7 +216,7 @@ async def test_an_unreadable_connection_is_not_an_absence(monkeypatch: pytest.Mo
     monkeypatch.setattr(
         "app.services.integration_state.connected_modules", AsyncMock(side_effect=RuntimeError("no database"))
     )
-    assert await missing_scenario.openaev_absent(SimpleNamespace()) is False
+    assert await missing_scenario.validation_module_absent(SimpleNamespace()) is False
 
 
 async def test_the_coverage_watchdog_stands_down_without_openaev(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,7 +230,7 @@ async def test_the_coverage_watchdog_stands_down_without_openaev(monkeypatch: py
             return None
 
     monkeypatch.setattr("app.core.database.async_session", _Context)
-    monkeypatch.setattr(missing_scenario, "openaev_absent", AsyncMock(return_value=True))
+    monkeypatch.setattr(missing_scenario, "validation_module_absent", AsyncMock(return_value=True))
     assert not any((await coverage_watchdog.check(float("inf"))).values())
     session.execute.assert_not_awaited()
 

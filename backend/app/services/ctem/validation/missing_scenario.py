@@ -59,12 +59,13 @@ MANUAL_OPTIONS: tuple[dict[str, str], ...] = (
 )
 
 
-async def openaev_absent(db: Any) -> bool:
-    """Whether OpenAEV is known not to be connected; a read that failed is not an absence."""
+async def validation_module_absent(db: Any) -> bool:
+    """Whether the exposure validation module is known not to be connected; a read that failed is not an absence."""
+    from app.core.suite_products import Role, product_for
     from app.services.integration_state import connected_modules
 
     try:
-        return "openaev" not in await connected_modules(db)
+        return product_for(Role.EXPOSURE_VALIDATION).id not in await connected_modules(db)
     except Exception:
         logger.warning("CTEM validation: the connected modules could not be read", exc_info=True)
         return False

@@ -65,7 +65,7 @@ async def complete_gate_ask(
     scoped = not atomic and ctem_validation_scenario.keeps_agent_card(ask, payload)
     if found is None and not atomic and not scoped and package and package.get("coverage_id"):
         # #7339: without OpenAEV nothing builds one: the case is validated by a person, or closed on evidence.
-        if await missing_scenario.openaev_absent(db):
+        if await missing_scenario.validation_module_absent(db):
             return ctem_validation_scenario.complete_ask(
                 missing_scenario.manual_validation_ask(ask), None, package, package.get("name")
             )

@@ -198,7 +198,7 @@ async def check(deadline: float, *, now: datetime | None = None) -> dict[str, in
         return counts
     async with async_session() as db:
         # #7339: without OpenAEV no scenario is expected: nothing to report, nothing to file again.
-        if await missing_scenario_ask.openaev_absent(db):
+        if await missing_scenario_ask.validation_module_absent(db):
             return counts
         cases = list(
             (
