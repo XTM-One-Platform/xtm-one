@@ -23,6 +23,7 @@ from app.services.inventory.connectors.microsoft import (
     _seen,
     _text,
     os_family,
+    server_from_os,
     taxonomy,
 )
 from app.services.inventory.connectors.source_access import (
@@ -111,6 +112,7 @@ def ci_row(ci: dict[str, Any], *, ci_class: str = "cmdb_ci_computer") -> dict[st
         "name": name,
         "category": category,
         "subcategory": subcategory,
+        "server_from_os": server_from_os(subcategory, os_name, stated=cls.endswith("_server")),
         "tags": [f"ci_class:{cls}"] if cls else [],
         "source": SERVICENOW,
         "external_id": _sys_id(ci.get("sys_id")),

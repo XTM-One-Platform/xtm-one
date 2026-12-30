@@ -504,6 +504,13 @@ no network call); the snapshot gives `total` and `offline`.
 - Kind: the inventory's resolved subcategory. `server`, `hypervisor` and `mainframe` warn (a
   `virtual_machine` too when OpenAEV reads it as a server); user endpoints and mobile devices are
   counted; anything else, and a Windows machine only OpenAEV knows, is counted as unknown.
+- A server needs a fact beyond its system (`server_stated`): one record of the asset, not missing, that
+  says server, hypervisor, mainframe or virtual machine without `subcategory_guessed` or
+  `server_from_os`. The endpoint connectors read Linux as `server` and set `server_from_os`
+  (`connectors/microsoft.server_from_os`) unless the source's own record shows more: CrowdStrike's
+  product type, SentinelOne's machine type, a ServiceNow server class, a cloud resource id, Defender's
+  `vmMetadata.cloudProvider`. Without such a fact a Linux machine is unknown. A record stored before
+  the mark reads as stated until its source syncs again.
 - Left out: `lifecycle_ended`, and past `attack_surface.stale_after_days` (path 6 covers it).
 - One finding, 10 servers named, `servers_offline` counts them all and is the check's `Measure`.
   A sole tenant keeps its subject; with several the subject is the registration alone and

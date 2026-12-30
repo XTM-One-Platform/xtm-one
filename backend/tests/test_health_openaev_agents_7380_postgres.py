@@ -24,11 +24,14 @@ from app.models.platform_registration import PlatformRegistration
 from app.services.health import engine, openaev_checks
 from app.services.health.openaev_agents import read_offline_agents
 from app.services.inventory import asset_records
+from app.services.inventory.connectors.microsoft import defender_machine_row
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
 
 NOW = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
+#: The machines a fact beyond their system shows to be servers, the longest offline first.
+SERVERS = ["win-server", "typed-server", "linux-server", "cloud-server"]
 CHECKS = [
     c
     for c in engine.registered_checks()
@@ -64,6 +67,10 @@ def _defender(name: str, subcategory: str) -> dict[str, Any]:
         "source": "defender",
         "external_id": f"mde-{name}",
     }
+
+
+def _linux(name: str, **kw: Any) -> dict[str, Any]:
+    return defender_machine_row({"id": f"mde-{name}", "computerDnsName": name, "osPlatform": "Ubuntu", **kw})
 
 
 async def _store(db: AsyncSession, org: Organization, *rows: dict[str, Any]) -> None:
@@ -123,6 +130,21 @@ async def test_the_servers_the_inventory_knows_to_be_offline_open_one_warning(mo
             _defender("win-laptop", "laptop"),
             _asset(sync, "win-alone", 4),
             _asset(sync, "linux-server", 2, "Linux"),
+            _linux("linux-server", vmMetadata={"cloudProvider": "Azure"}),
+            # Typed by its system alone, in OpenAEV and in Defender: maybe somebody's laptop.
+            _asset(sync, "linux-laptop", 5, "Linux"),
+            _linux("linux-laptop"),
+            _asset(sync, "linux-alone", 5, "Linux"),
+            # OpenAEV knows no platform for it: only Defender's cloud says it is a server.
+            _asset(sync, "cloud-server", 1.5, "Unknown"),
+            _linux("cloud-server", vmMetadata={"cloudProvider": "Azure"}),
+            # A person typed these two.
+            _asset(sync, "typed-server", 3, "Linux"),
+            _linux("typed-server"),
+            {**_defender("typed-server", "server"), "source": "manual", "external_id": "hand-1"},
+            _asset(sync, "typed-laptop", 3, "Linux"),
+            _linux("typed-laptop", vmMetadata={"cloudProvider": "Azure"}),
+            {**_defender("typed-laptop", "laptop"), "source": "manual", "external_id": "hand-2"},
             _asset(sync, "linux-up", 0.01, "Linux", asset_status="ACTIVE"),
             _asset(sync, "linux-no-agent", 4, "Linux", asset_status="AGENTLESS"),
             _asset(sync, "linux-retired", 4, "Linux", asset_metadata={"cmdb_state": "retired"}),
@@ -136,14 +158,14 @@ async def test_the_servers_the_inventory_knows_to_be_offline_open_one_warning(mo
         await db.flush()
 
         offline = await read_offline_agents(db, NOW)
-        assert [name for name, _seen in offline.servers] == ["win-server", "linux-server"]
-        assert (offline.personal, offline.unknown, offline.unread) == (1, 1, False)
+        assert [name for name, _seen in offline.servers] == SERVERS
+        assert (offline.personal, offline.unknown, offline.unread) == (2, 3, False)
 
         await _pass(db, NOW)
         await _pass(db, NOW + timedelta(minutes=5))
         (finding,) = (await db.execute(select(HealthCheckFinding))).scalars().all()
         assert finding.status == STATUS_OPEN and finding.severity == "warning"
-        assert [s["name"] for s in finding.evidence["values"]["servers"]] == ["win-server", "linux-server"]
+        assert [s["name"] for s in finding.evidence["values"]["servers"]] == SERVERS
 
         # The sync fails: the warning stays, nothing says the servers are back.
         sync.last_result = {"error": "refused"}
@@ -152,13 +174,15 @@ async def test_the_servers_the_inventory_knows_to_be_offline_open_one_warning(mo
             await _pass(db, NOW + timedelta(minutes=minutes))
         assert finding.status == STATUS_OPEN
 
-        # Both answer again at the next sync: the warning resolves.
+        # They answer again at the next sync: the warning resolves.
         sync.last_result = {}
         await _store(
             db,
             org,
             _asset(sync, "win-server", 0.01, asset_status="ACTIVE"),
             _asset(sync, "linux-server", 0.01, "Linux", asset_status="ACTIVE"),
+            _asset(sync, "typed-server", 0.01, "Linux", asset_status="ACTIVE"),
+            _asset(sync, "cloud-server", 0.01, "Unknown", asset_status="ACTIVE"),
         )
         for minutes in (12, 14):
             await _pass(db, NOW + timedelta(minutes=minutes))

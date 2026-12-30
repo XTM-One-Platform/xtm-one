@@ -112,6 +112,11 @@ value. A subcategory read this way is a guess (OpenAEV says Windows for a Window
 (`subcategory_guessed`, #7380) and it gives way to a subcategory of the same category another source states, whatever
 the ranks. One OpenAEV states keeps its rank, and an organization precedence for `subcategory` is followed as written.
 
+The endpoint connectors (Intune, Defender, CrowdStrike, SentinelOne, Tanium, ServiceNow, Tenable, Qualys, Rapid7) read
+a Linux system as `server` too. Their record says so with `server_from_os` (#7380) when nothing else in it shows a
+server. That mark changes neither the subcategory shown nor its source, so reachability and scoping are as before: only
+`openaev.agents_offline` reads it ([platform-health.md](platform-health.md) section 4.4).
+
 The same endpoint carries its identity and OS for the asset store: `endpoint_platform` becomes `os_family`
 through the Microsoft sources' `os_family` helper (Windows, macOS, Linux: the names Intune and Defender give, so
 one machine reads one family whatever its source; `Unknown` and `Generic` give none), `asset_mac_addresses`

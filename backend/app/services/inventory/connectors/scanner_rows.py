@@ -25,7 +25,14 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.services.inventory.connectors.microsoft import EndpointRead, _hostname_and_fqdn, _text, os_family, taxonomy
+from app.services.inventory.connectors.microsoft import (
+    EndpointRead,
+    _hostname_and_fqdn,
+    _text,
+    os_family,
+    server_from_os,
+    taxonomy,
+)
 from app.services.inventory.connectors.source_access import GroupRead, group_row, matches_search
 from app.services.inventory.systems import without_publisher
 
@@ -93,6 +100,7 @@ def scanner_row(
         "name": (fqdn or hostname or (ips[0] if ips else "") or external_id)[:200],
         "category": category,
         "subcategory": subcategory,
+        "server_from_os": server_from_os(subcategory, product, stated=bool(cloud_id)),
         "tags": coverage_tags(source, seen_by, groups),
         "source": source,
         "external_id": external_id,

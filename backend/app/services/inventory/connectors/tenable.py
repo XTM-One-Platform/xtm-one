@@ -26,6 +26,7 @@ from app.services.inventory.connectors.microsoft import (
     _seen,
     _text,
     os_family,
+    server_from_os,
     taxonomy,
 )
 from app.services.inventory.connectors.scanner_rows import (
@@ -117,10 +118,12 @@ def asset_row(asset: Mapping[str, Any]) -> dict[str, Any]:
     hostname, fqdn = _hostname_and_fqdn(fqdns[0] if fqdns else (hostnames[0] if hostnames else ""))
     if not hostname and hostnames:
         hostname = hostnames[0][:255]
+    cloud_id = cloud_resource_id(asset)
     return {
         "name": (fqdn or hostname or (ips[0] if ips else "") or asset_id)[:200],
         "category": category,
         "subcategory": subcategory,
+        "server_from_os": server_from_os(subcategory, product, stated=bool(cloud_id)),
         "tags": coverage_tags(TENABLE, coverage(asset), tag_groups(asset)),
         "source": TENABLE,
         "external_id": asset_id,
@@ -131,7 +134,7 @@ def asset_row(asset: Mapping[str, Any]) -> dict[str, Any]:
         "ip": ips,
         "os_family": os_family(product),
         "os_version": os_name[:80],
-        "cloud_resource_id": cloud_resource_id(asset),
+        "cloud_resource_id": cloud_id,
         "last_seen": _seen(asset.get("last_seen")),
     }
 

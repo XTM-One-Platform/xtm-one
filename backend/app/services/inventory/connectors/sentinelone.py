@@ -37,6 +37,7 @@ from app.services.inventory.connectors.microsoft import (
     _text,
     has_credential,
     os_family,
+    server_from_os,
     taxonomy,
 )
 from app.services.inventory.connectors.reading import ModuleReader
@@ -109,6 +110,7 @@ def agent_row(agent: Mapping[str, Any]) -> dict[str, Any]:
         "name": name,
         "category": category,
         "subcategory": subcategory,
+        "server_from_os": server_from_os(subcategory, os_name, stated=machine == "server"),
         "tags": list(dict.fromkeys(tags))[:50],
         "source": SENTINELONE,
         "external_id": _text(agent.get("id")),

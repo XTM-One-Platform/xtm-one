@@ -23,6 +23,7 @@ from app.services.inventory.connectors.microsoft import (
     _seen,
     _text,
     os_family,
+    server_from_os,
     taxonomy,
 )
 from app.services.inventory.connectors.source_access import (
@@ -83,6 +84,7 @@ def endpoint_row(node: dict[str, Any]) -> dict[str, Any]:
         "name": name,
         "category": category,
         "subcategory": subcategory,
+        "server_from_os": server_from_os(subcategory, os_name),
         "tags": [f"os:{platform}"] if platform else [],
         "source": TANIUM,
         "external_id": _text(node.get("id")),
