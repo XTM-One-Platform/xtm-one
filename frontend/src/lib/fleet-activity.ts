@@ -88,20 +88,23 @@ interface ActivityAutomations {
   paused: number;
   /** The names of the automations that are not on, sorted (#11996); absent on an older backend. */
   off_names?: string[];
+  /** Of the ones off, those that start when a module is connected (#7339); absent on an older backend. */
+  waiting?: number;
 }
 
 /** Whether a fleet is set up, from its automations, never from its runs. */
 export type FleetOptIn = "not_set_up" | "partial" | "on" | "paused";
 
 /**
- * The opt-in state of a fleet: every automation on is "on", some is
+ * The opt-in state of a fleet: every automation that can start on is "on" (one
+ * waiting for a module nobody connected does not count, #7339), some is
  * "partial", none on but one switched off after being on is "paused",
  * otherwise "not_set_up" (as seeded). `null` while the health is not read.
  */
 export function fleetOptIn(automations: ActivityAutomations | null | undefined): FleetOptIn | null {
   if (!automations) return null;
-  const { total, enabled, paused } = automations;
-  if (total > 0 && enabled >= total) return "on";
+  const { total, enabled, paused, waiting = 0 } = automations;
+  if (enabled > 0 && enabled >= total - waiting) return "on";
   if (enabled > 0) return "partial";
   if (paused > 0) return "paused";
   return "not_set_up";

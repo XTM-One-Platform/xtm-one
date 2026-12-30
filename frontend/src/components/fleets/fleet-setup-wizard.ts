@@ -44,7 +44,7 @@ export const WIZARD_STEP_INTROS = {
   about: "What the fleet does, what starts it and how many runs a month to expect. Nothing runs before the last step.",
   integrations: "Bind the tools the fleet's agents act through. A slot left empty only limits what they can do; you can complete the slots on the Members screen at any time.",
   autonomy: "Choose how much the fleet does without asking a person. You can change it, and each gate, later on the fleet page.",
-  automations: "Who the automations run as, and which ones to switch on. An automation that needs a module this user has not connected stays off.",
+  automations: "Who the automations run as, and which ones to switch on. Every module is optional: an automation about a module that is not connected stays off and starts once you connect it.",
   review: "What switches on when you confirm. Nothing is enabled before this step.",
 } as const satisfies Record<WizardStepKey, string>;
 
@@ -183,13 +183,19 @@ export function pickedLoad(picked: readonly FleetEnableItem[], estimate: FleetEn
   return { runs, perMonth, perYear, eventDriven, cost: avg === null ? null : avg * rawRuns, costDays: estimate?.cost_days ?? 30 };
 }
 
+/** Whether a row waits for a module nobody connected (#7339): it cannot be picked, and starts once it is connected. */
+export function isWaiting(item: FleetEnableItem): boolean {
+  return (item.waiting ?? []).length > 0;
+}
+
 /**
- * The rows left out when the plan is read: every automation that misses a
- * module. The backend refuses a pick that misses one, so such a row starts
- * unpicked with "Needs <module>" and never blocks the others.
+ * The rows left out when the plan is read: the ones waiting for a module, and
+ * every automation whose module the run-as user has no access to. The backend
+ * refuses a pick with one of those, so such a row starts unpicked with
+ * "Needs <module>" and never blocks the others.
  */
 export function initiallyLeftOut(items: readonly FleetEnableItem[]): Set<string> {
-  return new Set(items.filter((item) => item.missing.length > 0).map((item) => item.id));
+  return new Set(items.filter((item) => isWaiting(item) || item.missing.length > 0).map((item) => item.id));
 }
 
 /** The slots of a fleet bound and still to bind, from `GET /fleets/{id}/capability-slots`. */

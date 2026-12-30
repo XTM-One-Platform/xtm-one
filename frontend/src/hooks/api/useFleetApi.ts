@@ -360,6 +360,8 @@ export interface FleetAutomations {
   paused: number;
   /** Of `paused`, the ones the fleet's Pause all switched off: what Resume switches back on. */
   fleet_paused?: number;
+  /** Of the ones off, those that start when a module is connected (#7339): the fleet is "on" without them. */
+  waiting?: number;
 }
 
 export interface FleetHealth {
@@ -1582,10 +1584,12 @@ export function useFleetReset(fleetId: string) {
 export interface FleetEnableItem {
   id: string;
   name: string;
-  /** Module providers it acts through (`opencti`, `openaev`, `opencrq`). */
+  /** Module providers it acts through (`opencti`, `openaev`, `opencrq`): required, or read when connected. */
   providers: string[];
-  /** Of `providers`, the ones the run-as user has not connected. */
+  /** Of the modules it requires, the connected ones the run-as user has no access to. */
   missing: string[];
+  /** The modules it requires that nobody connected (#7339): it stays off and starts once they are. */
+  waiting?: string[];
   /** Part of the call (every automation when the request picked none). */
   selected: boolean;
   /** Runs a day its schedule starts (0 for a trigger that is not a schedule, #1538). */

@@ -763,7 +763,7 @@ async def modules_for_counts(
     """The connected modules :func:`automation_counts` needs; ``None``, and no query, when no row off requires one."""
     if not any(not on and waiting_modules(slug, builtin, name, ()) for slug, builtin, name, on, _reason in rows):
         return None
-    from app.services.fleet_run_as import connected_modules
+    from app.services.integration_state import connected_modules
 
     return await connected_modules(db)
 

@@ -49,6 +49,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.suite_products import PRODUCT_IDS, product_name
+from app.services.integration_state import connected_modules
 
 #: Providers whose per-user connection a fleet automation's run-as must hold.
 MODULE_PROVIDERS: tuple[str, ...] = PRODUCT_IDS
@@ -87,38 +88,6 @@ def optional_providers(agent: Any, assignment: Any) -> list[str]:
     bound = {str(p) for p in (getattr(agent, "integration_template_bindings", None) or [])}
     required = set(required_providers(agent, assignment))
     return [p for p in MODULE_PROVIDERS if p in bound and p not in required]
-
-
-async def connected_modules(db: AsyncSession) -> frozenset[str]:
-    """The modules connected on the platform, whoever connected them (#7339).
-
-    An integration connected for everyone who sees it, or one where at least
-    one person connected their own account: both are a module in use.
-    """
-    from sqlalchemy import and_, exists, or_
-
-    from app.models.integration import Integration
-    from app.models.integration_user_credential import IntegrationUserCredential
-    from app.services.integration_credentials import CREDENTIAL_MODE_PER_USER
-    from app.services.integration_user_credentials import usable_credential_clause
-
-    rows = await db.execute(
-        select(Integration.provider)
-        .where(
-            Integration.provider.in_(MODULE_PROVIDERS),
-            or_(
-                Integration.status == "connected",
-                and_(
-                    Integration.credential_mode == CREDENTIAL_MODE_PER_USER,
-                    exists().where(
-                        IntegrationUserCredential.integration_id == Integration.id, usable_credential_clause()
-                    ),
-                ),
-            ),
-        )
-        .distinct()
-    )
-    return frozenset(str(p) for p in rows.scalars().all())
 
 
 async def missing_providers(db: AsyncSession, user_id: uuid.UUID, providers: list[str]) -> list[str]:

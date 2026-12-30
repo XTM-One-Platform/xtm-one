@@ -4,10 +4,13 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
 from app.services.ctem.core.card_leads import MISSING_LEAD, has_lead
+
+logger = logging.getLogger(__name__)
 
 #: The question of a card whose case has no scenario yet: none of its options launches anything.
 MISSING_QUESTION = "No OpenAEV scenario was built for this threat: how should the case go on?"
@@ -37,6 +40,44 @@ MISSING_OPTIONS: tuple[dict[str, str], ...] = (
 
 
 _MAX_CONTEXT_CHARS = 800
+
+
+#: The question and options of the same card when OpenAEV is not connected (#7339): the case is validated
+#: with what is there, and the card names no module it does not have.
+MANUAL_QUESTION = "How should this threat be validated?"
+MANUAL_OPTIONS: tuple[dict[str, str], ...] = (
+    {
+        "key": "A",
+        "label": "Validate manually",
+        "effect": "A person tests the threat and records the result on the case.",
+    },
+    {
+        "key": "B",
+        "label": "Close on evidence",
+        "effect": "No test: the case closes once the evidence on it proves the fix or the mitigation.",
+    },
+)
+
+
+async def openaev_absent(db: Any) -> bool:
+    """Whether OpenAEV is known not to be connected; a read that failed is not an absence."""
+    from app.services.integration_state import connected_modules
+
+    try:
+        return "openaev" not in await connected_modules(db)
+    except Exception:
+        logger.warning("CTEM validation: the connected modules could not be read", exc_info=True)
+        return False
+
+
+def manual_validation_ask(ask: Mapping[str, Any]) -> dict[str, Any]:
+    """*ask* rewritten to a validation without OpenAEV (pure, idempotent): the agent's context is kept."""
+    return {
+        **ask,
+        "question": MANUAL_QUESTION,
+        "options": [dict(option) for option in MANUAL_OPTIONS],
+        "recommendation": "A",
+    }
 
 
 def missing_line(package: Mapping[str, Any]) -> str:

@@ -183,7 +183,8 @@ const FLAG_TEXT: ReadonlyArray<[keyof typeof OPTION_FLAG_LABEL, string]> = [
  * not-priced reason the agent wrote with its own "; " stays one fact (#4126).
  */
 function parseFacts(text: string): OptionFact[] | null {
-  if (text === "no figures given") return [];
+  // "no figures given" on the notes written before #7339.
+  if (text === "no details given" || text === "no figures given") return [];
   const facts: OptionFact[] = [];
   for (const part of text.split("; ")) {
     const flag = FLAG_TEXT.find(([, words]) => part.trim().toLowerCase() === words);

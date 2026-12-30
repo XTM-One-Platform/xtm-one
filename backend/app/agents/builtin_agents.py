@@ -3838,7 +3838,7 @@ CTEM_EXPOSURE_PROOF_RULE = (
 
 
 #: #5564: the options are priced when a figure is at hand, never gated on the Risk step. A
-#: decision filed without pricing is accepted, and the card says the Risk step was skipped.
+#: decision filed without pricing is accepted; with OpenCRQ connected, the card says the Risk step was skipped.
 CTEM_PRICE_OPTIONS_RULE = (
     "Before decide_ctem_case_remediation, price the options when a figure is at hand; the Risk "
     "step may be skipped. When an OpenCRQ figure is already read for the case (a risk record on "
@@ -3846,7 +3846,8 @@ CTEM_PRICE_OPTIONS_RULE = (
     "option its expected loss before and after with its source; the Risk Quantifier delegation is "
     "optional, never a precondition to filing the decision. Without a figure, file the decision "
     "unpriced: the tool prices the recommended option from the case's own risk record when one "
-    "exists, and the card says the Risk step was skipped. Never estimate a cost or an expected loss."
+    "exists, and the card says the Risk step was skipped. Never estimate a cost or an expected loss. "
+    "Without OpenCRQ connected, file the options with no price and no mention of one."
 )
 
 
@@ -4847,6 +4848,14 @@ FLEET_REQUIRED_MODULES: dict[tuple[str, str], tuple[str, ...]] = {
     for a in BUILTIN_ASSIGNMENTS
     if (a["agent_slug"], a["name"]) in FLEET_OPT_IN_ASSIGNMENTS
 }
+
+# The desks of the loop and every agent a fleet automation runs, tagged ``ctem`` or not, carry the same
+# rule for an absent module as the CTEM agents (``CTEM_SEED_GUARDRAILS``).
+for _fleet_agent in BUILTIN_AGENTS:
+    if _fleet_agent["slug"] in {*CTEM_LOOP_DESK_AGENT_SLUGS, *(slug for slug, _name in FLEET_OPT_IN_ASSIGNMENTS)}:
+        _own = _fleet_agent.get("guardrails") or ""
+        if OPTIONAL_MODULES_RULE not in _own:
+            _fleet_agent["guardrails"] = f"{_own}\n- {OPTIONAL_MODULES_RULE}".lstrip()
 
 
 def is_fleet_opt_in_assignment(agent, assignment) -> bool:

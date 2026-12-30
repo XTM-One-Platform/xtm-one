@@ -37,6 +37,7 @@ from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import case_history, loop_requests, pending_events
 from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.validation import control_measurement
+from app.services.ctem.validation import missing_scenario as missing_scenario_ask
 from app.services.ctem.validation import validation_scenario as case_scenario
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,9 @@ async def check(deadline: float, *, now: datetime | None = None) -> dict[str, in
     if minutes <= 0:
         return counts
     async with async_session() as db:
+        # #7339: without OpenAEV no scenario is expected: nothing to report, nothing to file again.
+        if await missing_scenario_ask.openaev_absent(db):
+            return counts
         cases = list(
             (
                 await db.execute(
