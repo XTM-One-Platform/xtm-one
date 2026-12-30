@@ -69,6 +69,12 @@ class OrganizationAssetRecord(Base):
         Index("ix_organization_asset_records_asset", "asset_id"),
         Index("ix_organization_asset_records_org_group", "organization_id", "group_key"),
         Index("ix_organization_asset_records_org_category", "organization_id", "category", "criticality"),
+        # #7355: the records a person just changed, read every cycle by the held recheck (migration h7355heldlvl1).
+        Index(
+            "ix_organization_asset_records_signals_due",
+            "signals_due_at",
+            postgresql_where=text("signals_due_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -101,6 +107,9 @@ class OrganizationAssetRecord(Base):
     #: #6723: when a complete read of the sync that wrote the record first came back without it (``None``: returned).
     #: Kept on the record, so it outlives a rebuild or a merge of its asset; it never settles anything by itself.
     missing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: #7355: when a person last changed what the scope gate reads the record's level from (its criticality, group or
+    #: tags) and the signals held on it were not all decided again yet (``None``: nothing owed).
+    signals_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Raised by every write: ``If-Match`` on a row write answers 409 when it moved.
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     created_by: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")

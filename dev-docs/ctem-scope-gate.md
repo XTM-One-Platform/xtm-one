@@ -75,6 +75,19 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   The other watched signals are never decided again in bulk, so an asset sync no longer goes
   through the whole pile. The selection reads the reason and source indexes that
   exist: no index of its own.
+- After a person changes the criticality, the group or the tags of an asset
+  (#7355): the signals held for their scope (`HELD_BY_SCOPE`) on that asset are
+  decided again. The write marks the record (`signals_due_at`) and answers how many
+  signals that is (`signals_to_check`, counted up to 10,000, `null` when the count
+  took over 3 s). The pass `changed_recheck` (`scoping/changed_recheck.py`) takes
+  the marked records, oldest change first, 50 records and 200 signals a run, and
+  clears the mark once every signal was decided on an inventory read after the
+  change. A signal names its assets in `decision.reconcile.assets`; the partial GIN
+  index `ix_ctem_signals_held_assets` holds those names, so neither the count nor the
+  selection reads the other held signals. A bulk change never opens a wave of
+  cases: a run confirms at most `CTEM_RECHECK_HELD_OPEN_CAP` signals (50 by default)
+  then rests 10 minutes, and the case sweep opens at `CTEM_CASE_OPEN_PER_MINUTE`.
+  A sync marks nothing: its own held recheck follows it.
 - After an inbound asset sync (#3509): an asset sync writes records, never a
   profile version, so the pass above never sees it. A run of an inbound
   `assets` sync that wrote asset rows, and the run after it, decides again the `to_validate` / `subject_unresolved` signals
@@ -779,7 +792,7 @@ Then, in order, each check stops at the first that fails, with its reason:
 | Check | Outcome when it fails |
 |---|---|
 | The accepted risks in force cover everything the signal names, on every device, and weighed its facts ([ctem-accepted-risks.md](ctem-accepted-risks.md)) | watchlist, owner and end date named |
-| CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min`, each score read from the evidence, then the vulnerability in OpenCTI, then the recorder's OpenCRQ CVE knowledge base for a score OpenCTI lacks (#2966: the check records its `source`, `reconcile.score_lookup_opencrq` how that read went); a score read nowhere follows `missing_score` | watchlist, the score and minimum named |
+| CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min`, each score read from the evidence, then the vulnerability in OpenCTI, then the recorder's OpenCRQ CVE knowledge base for a score OpenCTI lacks (#2966: the check records its `source`, `reconcile.score_lookup_opencrq` how that read went); once OpenCTI and OpenCRQ have each answered or are not connected (`scores_settled`), an EPSS or a KEV listing neither holds is read from the public FIRST and CISA data (#7338, `assets/public_scores.py`: source `public`, `reconcile.score_lookup_public`; no internet access gives no score and no error), and a missing CVSS is weighed on the source's severity against the CVSS band of the minimum (source `severity`); a score read nowhere follows `missing_score` | watchlist, the score and minimum named |
 | #4125, `code_flaw` and `new_vulnerability` only, skipped when a test proved the exposure: `dev_dependency` (a `development`, `dev` or `test` dependency scope, read from `evidence.scope`) passes only when KEV (`kev_always_in`) or critical | watchlist, reason `dev_dependency` |
 | #4125, same paths: `vulnerability_severity_min`, the flaw's severity (the source's word, `moderate` read as `medium`, else the CVSS v3 band) at or above the floor; KEV or an EPSS at or above `epss_min` lifts it; a severity read nowhere is not held (the check notes "no severity read") | watchlist, reason `below_severity_floor`, the severity and floor named |
 | `internet_exposure_required`: an internet-facing asset, or the outside lens | watchlist |

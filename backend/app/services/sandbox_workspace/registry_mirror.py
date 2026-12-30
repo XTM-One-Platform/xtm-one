@@ -14,10 +14,10 @@
 """The package registries of the command and service containers, through one read-only mirror.
 
 ``SANDBOX_REGISTRY_MIRROR_URL`` names a read-only mirror proxy of npm, PyPI and
-Maven Central (``backend/sandbox/registry-mirror/nginx.conf`` is the shipped one:
+Maven (``backend/sandbox/registry-mirror/nginx.conf`` is the shipped one:
 GET and HEAD only, ``/npm/``, ``/pypi/`` and ``/maven/`` routes, no credential
-forwarded). Set, the
-containers ``sandbox_run_command`` and ``sandbox_start_service`` create
+forwarded; that file alone lists the Maven repositories, Maven Central first).
+Set, the containers ``sandbox_run_command`` and ``sandbox_start_service`` create
 (never the code interpreter or a custom tool) get:
 
 - the mirror host in their egress allow-list, on top of
