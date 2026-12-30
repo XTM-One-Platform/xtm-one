@@ -247,8 +247,14 @@ def test_policy_scope_applies_exclusions_criticality_and_scores():
     assert policy["configured"] is True and policy["basis"] == "business_impact"
     # Laptops excluded, the Wiki (low) under the floor: only OpenSSL on db-1 stays.
     assert policy["labels"] == ["OpenSSL"]
-    assert policy["rules"] == ["cvss_min", "asset_group_exclusions", "min_primary_asset_criticality", "accepted_risks"]
-    cvss, accepted = policy["filter_groups"]
+    assert policy["rules"] == [
+        "cvss_min",
+        "vulnerability_severity_min",
+        "asset_group_exclusions",
+        "min_primary_asset_criticality",
+        "accepted_risks",
+    ]
+    cvss, _severity, accepted = policy["filter_groups"]
     assert cvss["mode"] == "or" and {"key": ["x_opencti_cisa_kev"], "values": ["true"]} in cvss["filters"]
     # missing_score defaults to hold: the gate holds an unscored vulnerability, so the funnel drops it too.
     assert {"key": ["x_opencti_cvss_base_score"], "values": [], "operator": "nil"} not in cvss["filters"]
@@ -278,7 +284,63 @@ def test_policy_without_primary_assets_narrows_the_exploitable_layer():
     profile = _profile(exclusions=[{"kind": "product", "value": "nginx"}])
     policy = funnel_scope(profile=profile, index=_index(), stack=_STACK)["policy"]
     assert policy["basis"] == "exploitable" and policy["labels"] == ["Google Chrome", "OpenSSL"]
-    assert policy["filter_groups"] == []
+    # The severity minimum of the saved policy, at its default.
+    assert len(policy["filter_groups"]) == 1 and policy["rules"][0] == "vulnerability_severity_min"
+
+
+@pytest.mark.parametrize(
+    ("saved", "rules"),
+    [
+        ({"scope_min_criticality": "medium", "vulnerability_severity_min": ""}, []),
+        ({"scope_min_criticality": "low"}, ["vulnerability_severity_min"]),
+        ({"vulnerability_severity_min": "critical"}, ["vulnerability_severity_min"]),
+    ],
+)
+def test_a_policy_with_only_a_scope_or_a_severity_minimum_is_set(saved, rules):
+    from app.services.ctem.reporting.funnel import funnel_scope
+
+    policy = funnel_scope(profile=_profile(**saved), index=_index(), stack=_STACK)["policy"]
+    assert policy["configured"] is True
+    assert policy["rules"] == rules and policy["gate_rules"] == ["scope_min_criticality"]
+    layer = _layer(build_funnel(known=100, exploitable_known=9, policy=4, policy_scope=policy), "policy")
+    assert layer["state"] == LIVE and layer["count"] == 4 and layer["category"] is None
+    assert layer["rules"] == rules and layer["gate_rules"] == ["scope_min_criticality"]
+
+
+def test_the_severity_minimum_passes_what_the_gate_passes():
+    from app.services.ctem.reporting.funnel import funnel_scope
+
+    profile = _profile(vulnerability_severity_min="critical", epss_min=0.2)
+    severity = funnel_scope(profile=profile, index=_index(), stack=_STACK)["policy"]["filter_groups"][-1]
+    assert severity["mode"] == "or"
+    assert severity["filters"] == [
+        {"key": ["x_opencti_cvss_base_score"], "values": ["9.0"], "operator": "gte"},
+        {"key": ["x_opencti_cvss_base_score"], "values": [], "operator": "nil"},
+        {"key": ["x_opencti_cisa_kev"], "values": ["true"]},
+        {"key": ["x_opencti_epss_score"], "values": ["0.2"], "operator": "gte"},
+    ]
+
+
+def test_the_severity_floors_are_the_scope_gates():
+    from app.services.ctem.reporting.funnel import _SEVERITY_CVSS
+    from app.services.ctem.scoping.scope_gate import cvss_severity
+
+    for severity, minimum in _SEVERITY_CVSS.items():
+        assert cvss_severity(minimum) == severity and cvss_severity(minimum - 0.1) != severity
+
+
+def test_the_rules_only_the_gate_can_apply_are_named_apart():
+    from app.services.ctem.reporting.funnel import funnel_scope
+
+    profile = _profile(
+        internet_exposure_required=True, require_risk_scenario=True, exclusions=[{"kind": "tag", "value": "lab"}]
+    )
+    assert funnel_scope(profile=profile, index=_index(), stack=_STACK)["policy"]["gate_rules"] == [
+        "scope_min_criticality",
+        "internet_exposure_required",
+        "require_risk_scenario",
+        "tag_exclusions",
+    ]
 
 
 def test_live_scope_layers_count_and_never_contradict_the_layer_above():
@@ -358,7 +420,7 @@ async def test_scope_counts_send_one_call_with_the_policy_filters(monkeypatch):
     assert counts == {"business": 14, "policy": 6}
     business_filter, policy_filter = sent[0][2], sent[1][2]
     assert business_filter["filters"][0]["values"][1] == {"key": "id", "values": ["sw-1"]}
-    assert len(business_filter["filterGroups"]) == 1 and len(policy_filter["filterGroups"]) == 2
+    assert len(business_filter["filterGroups"]) == 1 and len(policy_filter["filterGroups"]) == 3
 
 
 async def test_scope_counts_skip_layers_without_software(monkeypatch):

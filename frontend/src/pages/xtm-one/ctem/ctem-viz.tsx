@@ -177,16 +177,12 @@ export function PostureGauge({
   );
 }
 
-// A gently rising placeholder curve shown (greyed) until real history accrues, so
-// every card always carries a trend line instead of an empty gap.
-const FAKE_TREND = [34, 38, 36, 44, 47, 53, 51, 60];
-
 /**
  * Responsive area-trend that FILLS its container (use inside a flex-1 wrapper to
  * absorb a card's empty space). Plots a metric's history (oldest -> newest) on a
- * fixed 0..yMax domain. With fewer than two real points it renders the greyed
- * `FAKE_TREND` placeholder so the line is always present. The line uses a
- * non-scaling stroke, so the stretch never distorts it.
+ * fixed 0..yMax domain. With fewer than two real points it draws nothing: an
+ * invented curve reads as a result (#7354), so the caller says why instead. The
+ * line uses a non-scaling stroke, so the stretch never distorts it.
  */
 export function MiniTrend({
   values,
@@ -197,24 +193,22 @@ export function MiniTrend({
   color?: string;
   yMax?: number;
 }) {
-  const real = values.filter((v): v is number => v != null);
-  const hasReal = real.length >= 2;
-  const data = hasReal ? real : FAKE_TREND;
-  const stroke = hasReal ? color : "#64748b";
+  const data = values.filter((v): v is number => v != null);
   const n = data.length;
+  if (n < 2) return null;
   const W = 100;
   const H = 40;
-  const xAt = (i: number) => (n <= 1 ? W / 2 : (i / (n - 1)) * W);
+  const xAt = (i: number) => (i / (n - 1)) * W;
   const yAt = (v: number) => H - 2 - (Math.max(0, Math.min(yMax, v)) / yMax) * (H - 4);
   const linePts = data.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(" ");
   return (
-    <div className="w-full h-full" style={{ opacity: hasReal ? 1 : 0.45 }} aria-hidden="true">
+    <div className="w-full h-full" aria-hidden="true" data-testid="ctem-mini-trend">
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="w-full h-full overflow-visible">
-        <polygon points={`0,${H} ${linePts} ${W},${H}`} fill={stroke} fillOpacity={0.12} />
+        <polygon points={`0,${H} ${linePts} ${W},${H}`} fill={color} fillOpacity={0.12} />
         <polyline
           points={linePts}
           fill="none"
-          stroke={stroke}
+          stroke={color}
           strokeWidth={1.5}
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -274,10 +268,9 @@ export function ValidationDonut({
   const hole = size * 0.62;
   // Scale the centre % down on small donuts so "100%" never overflows the hole.
   const centerText = size < 72 ? "content-compact" : "content-base";
-  // No results yet for this expectation type: render a greyed placeholder ring
-  // (with a 0% center) instead of nothing, so a connected-but-empty OpenAEV
-  // still shows the full donut set - mirroring OpenAEV's own home dashboard. The
-  // ring thickness matches a real donut's so the placeholder lines up with it.
+  // No result for this expectation type: an empty ring that keeps its place in
+  // the set, with "--" and never "0%", which is a real result (#7354). The ring
+  // thickness matches a real donut's so the two line up.
   if (!total) {
     return (
       <div
@@ -285,7 +278,7 @@ export function ValidationDonut({
         style={{ width: size, height: size, borderStyle: "solid", borderWidth: Math.round((size - hole) / 2) }}
       >
         <div className="absolute inset-0 flex items-center justify-center">
-          <span className={cn(centerText, "font-bold tabular-nums text-default-secondary")}>0%</span>
+          <span className={cn(centerText, "font-bold tabular-nums text-default-secondary")}>--</span>
         </div>
       </div>
     );
@@ -597,11 +590,14 @@ export function TrendChart({
   series,
   height = 132,
   yMax = 100,
+  mark = null,
 }: {
   labels: string[];
   series: TrendSeries[];
   height?: number;
   yMax?: number;
+  /** A day the values before and after it are not comparable (a new scoring rule, #7354): a dashed line, and no line drawn across it. */
+  mark?: { index: number; label: string } | null;
 }) {
   const n = labels.length;
   const W = 600;
@@ -628,9 +624,26 @@ export function TrendChart({
             strokeWidth={1}
           />
         ))}
-        {enriched.map((s) => {
+        {mark && (
+          <line
+            x1={xAt(mark.index)}
+            x2={xAt(mark.index)}
+            y1={padY}
+            y2={height - padY}
+            stroke="currentColor"
+            className="text-default-secondary"
+            strokeWidth={1}
+            strokeDasharray="4 3"
+            vectorEffect="non-scaling-stroke"
+            data-testid="ctem-trend-mark"
+          />
+        )}
+        {enriched.flatMap((s) => {
+          const parts = mark ? [[0, mark.index], [mark.index, n]] : [[0, n]];
+          return parts.map(([from, to]) => ({ s, from, to }));
+        }).map(({ s, from, to }) => {
           const pts = s.values
-            .map((val, i) => (val == null ? null : ([xAt(i), yAt(val)] as [number, number])))
+            .map((val, i) => (val == null || i < from || i >= to ? null : ([xAt(i), yAt(val)] as [number, number])))
             .filter((p): p is [number, number] => p !== null);
           if (pts.length === 0) return null;
           if (pts.length === 1) {
@@ -639,7 +652,7 @@ export function TrendChart({
             const [px, py] = pts[0];
             return (
               <line
-                key={s.key}
+                key={`${s.key}-${from}`}
                 x1={px - 14}
                 x2={px + 14}
                 y1={py}
@@ -653,7 +666,7 @@ export function TrendChart({
           }
           return (
             <polyline
-              key={s.key}
+              key={`${s.key}-${from}`}
               points={pts.map(([px, py]) => `${px},${py}`).join(" ")}
               fill="none"
               stroke={s.color}
@@ -673,6 +686,12 @@ export function TrendChart({
               {s.label}
             </span>
           ))}
+          {mark && (
+            <span className="inline-flex items-center gap-1 content-caption text-default-secondary" data-testid="ctem-trend-mark-label">
+              <span className="h-3 border-l border-dashed border-current" aria-hidden="true" />
+              {mark.label}
+            </span>
+          )}
         </div>
         {n >= 2 && (
           <span className="text-[9px] text-default-secondary">
