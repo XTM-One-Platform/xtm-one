@@ -457,7 +457,7 @@ export function decisionSentence(
   formatDay: (iso: string) => string = (iso) => iso,
   figures: SentenceFigures = DEFAULT_FIGURES,
 ): string {
-  if (decision && lacksOpenctiAccount(decision)) return t_i18n("No account can read OpenCTI");
+  if (decision && lacksOpenctiAccount(decision)) return t_i18n("No OpenCTI account");
   if (!decision || (!decision.reason_code && !decision.outcome)) return t_i18n("Waiting for reconcile");
   // #2542: an unmatched decision taken while OpenCTI did not answer is not final, and says so.
   const lookup = lookupRetry(decision);

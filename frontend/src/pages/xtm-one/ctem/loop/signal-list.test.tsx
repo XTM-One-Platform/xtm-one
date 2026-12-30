@@ -211,7 +211,7 @@ describe("Signals page", () => {
     expect(notice.textContent).toContain("1,021 signals wait");
     expect(screen.queryByTestId("ctem-signals-opencti-wait")).toBeNull();
     const [row] = await screen.findAllByTestId("ctem-signal-row");
-    expect(row.textContent).toContain("No account can read OpenCTI");
+    expect(row.textContent).toContain("No OpenCTI account");
     expect(row.textContent).not.toContain("not answering");
   });
 
