@@ -98,7 +98,8 @@ def test_a_completed_run_a_limit_stopped_is_incomplete_unless_its_result_was_del
 
 
 def test_the_incomplete_stop_reasons_are_the_loops_limits() -> None:
-    assert INCOMPLETE_STOP_REASONS == UNFINISHED_STOP_REASONS - {"schema_violation", "output_invalid"}
+    limits = UNFINISHED_STOP_REASONS - {"schema_violation", "output_invalid"}
+    assert limits == INCOMPLETE_STOP_REASONS
 
 
 def test_an_incomplete_run_is_neither_a_failure_nor_a_success_of_the_member() -> None:

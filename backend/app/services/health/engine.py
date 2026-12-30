@@ -485,7 +485,7 @@ async def rollup_day(db: AsyncSession, day: date) -> None:
     await db.flush()
 
 
-def _enrolled_fleet_members() -> Select[tuple[uuid.UUID]]:
+def _enrolled_fleet_members() -> Select[uuid.UUID | None]:
     return (
         select(FleetMember.agent_id)
         .join(Fleet, Fleet.id == FleetMember.fleet_id)
@@ -495,7 +495,8 @@ def _enrolled_fleet_members() -> Select[tuple[uuid.UUID]]:
 
 async def enrolled_fleet_member_ids(db: AsyncSession) -> frozenset[uuid.UUID]:
     """The home members of the enrolled fleets."""
-    return frozenset((await db.execute(_enrolled_fleet_members())).scalars())
+    rows = (await db.execute(_enrolled_fleet_members())).scalars()
+    return frozenset(agent_id for agent_id in rows if agent_id is not None)
 
 
 async def enrolled_agent_ids(db: AsyncSession) -> frozenset[uuid.UUID]:

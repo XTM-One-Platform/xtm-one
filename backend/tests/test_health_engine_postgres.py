@@ -115,7 +115,7 @@ async def test_a_dismissed_finding_stays_silent_until_its_expiry():
 
 
 @pytest.mark.asyncio
-async def test_the_pass_writes_one_score_row_per_checked_module_and_day():
+async def test_the_pass_writes_one_score_row_per_checked_module_and_day() -> None:
     async def check(db, now):
         return [_fail(severity="critical"), _fail(agent="a2", severity="warning")]
 
@@ -161,7 +161,7 @@ def _report(registration: PlatformRegistration, *, at: datetime, passed: int, no
 
 
 @pytest.mark.asyncio
-async def test_a_product_score_says_the_checks_of_its_last_round():
+async def test_a_product_score_says_the_checks_of_its_last_round() -> None:
     """#7330: OpenCRQ read 100 with 1 of its 8 checks run, and a round with none run is not a 100 either."""
     async with _temp_database("he_round") as sessions, sessions() as db:
         crq, cti = _registration("opencrq"), _registration("opencti")
@@ -184,7 +184,7 @@ async def test_a_product_score_says_the_checks_of_its_last_round():
 
 
 @pytest.mark.asyncio
-async def test_a_product_disconnected_keeps_no_finding_and_no_score():
+async def test_a_product_disconnected_keeps_no_finding_and_no_score() -> None:
     """#7330: a module that is not connected has no score, no finding and no warning."""
     finding = CheckResult(
         check_id="opencti.agentic.connector_backlog",
@@ -213,7 +213,7 @@ async def test_a_product_disconnected_keeps_no_finding_and_no_score():
 
 
 @pytest.mark.asyncio
-async def test_the_pass_records_what_each_check_did():
+async def test_the_pass_records_what_each_check_did() -> None:
     async def reads(db, now):
         return [_fail(False)]
 

@@ -33,12 +33,13 @@ a finding of theirs answers 404.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_agentic_ai
@@ -286,7 +287,7 @@ async def _enrolled_in_scope(db: AsyncSession, user: User) -> frozenset[uuid.UUI
     return frozenset(managed)
 
 
-def _visible_query(user: User, managed: dict[str, str] | None, modules: tuple[str, ...]):
+def _visible_query(user: User, managed: dict[str, str] | None, modules: tuple[str, ...]) -> Select[Any]:
     query = select(HealthCheckFinding).where(HealthCheckFinding.module.in_(modules))
     if not user.is_admin:
         query = query.where(
@@ -406,7 +407,7 @@ async def health_overview(user: User = Depends(get_current_user), db: AsyncSessi
     modules = await shown_modules(db) if user.is_admin else GENERIC_MODULES
     coverage = await engine.check_coverage(db, agents=None if user.is_admin else await _enrolled_in_scope(db, user))
     counts = {module: dict.fromkeys(SEVERITIES, 0) for module in modules}
-    rows = (
+    rows: Iterable[HealthCheckFinding] = (
         await db.execute(_visible_query(user, managed, modules).where(HealthCheckFinding.status == STATUS_OPEN))
     ).scalars()
     for row in rows:

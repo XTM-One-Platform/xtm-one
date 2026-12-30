@@ -41,7 +41,7 @@ def test_counts_success_failure_and_skips_interruptions():
     assert stats.last_summary is None
 
 
-def test_a_run_a_limit_stopped_is_counted_in_the_runs_alone():
+def test_a_run_a_limit_stopped_is_counted_in_the_runs_alone() -> None:
     rows = [
         (NOW - timedelta(hours=1), "completed", False, "budget_exhausted", False),
         (NOW - timedelta(hours=2), "completed", False, "budget_exhausted", True),

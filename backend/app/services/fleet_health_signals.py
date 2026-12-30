@@ -711,7 +711,7 @@ async def _assignment_findings(
         .subquery()
     )
     # A window wide enough to find FAILING_RUNS judged runs among interruptions.
-    run_rows = (
+    run_rows: Sequence[Any] = (
         await db.execute(
             select(
                 ranked.c.assignment_id,

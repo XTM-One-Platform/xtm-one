@@ -36,7 +36,7 @@ _MODULES = "('agents', 'fleets', 'xtm_one', 'opencti', 'openaev', 'opencrq')"
 _STATES = "('read', 'not_read', 'failed', 'no_subject')"
 
 
-def _column_exists(conn) -> bool:
+def _column_exists(conn: sa.Connection) -> bool:
     # Scoped to the active schema: information_schema.columns spans every
     # schema, and a same-named table elsewhere must not skip the ADD COLUMN.
     return bool(

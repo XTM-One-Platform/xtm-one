@@ -164,8 +164,7 @@ async def assignment_failing(db: AsyncSession, now: datetime, agents: list[uuid.
         .where(AssignmentRun.assignment_id.in_([aid for aid, _ in assignments]))
         .subquery()
     )
-    runs: dict[uuid.UUID, list[Sequence[Any]]] = {}
-    for aid, *ending in (
+    run_rows: Sequence[Any] = (
         await db.execute(
             select(
                 ranked.c.assignment_id,
@@ -177,7 +176,9 @@ async def assignment_failing(db: AsyncSession, now: datetime, agents: list[uuid.
             .where(ranked.c.rank <= FAILING_RUNS * 3)
             .order_by(ranked.c.assignment_id, ranked.c.rank)
         )
-    ).all():
+    ).all()
+    runs: dict[uuid.UUID, list[Sequence[Any]]] = {}
+    for aid, *ending in run_rows:
         runs.setdefault(aid, []).append(ending)
     return [
         _result(

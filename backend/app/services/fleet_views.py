@@ -46,6 +46,7 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1281,8 +1282,8 @@ async def case_runs(db: AsyncSession, case_id: uuid.UUID, *, run_scope, limit: i
         )
     ).all()
     return [
-        (run_id, agent_id, name, status, created_at, completed_at, run_outcome(status, *ending))
-        for (run_id, agent_id, name, status, created_at, completed_at, *ending) in reversed(rows)
+        (run_id, agent_id, name, status, created_at, completed_at, run_outcome(status, cut, stop_reason, delivered))
+        for (run_id, agent_id, name, status, created_at, completed_at, cut, stop_reason, delivered) in reversed(rows)
     ]
 
 
@@ -1299,7 +1300,7 @@ async def recent_runs(db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, run_s
 
     if not agent_ids:
         return []
-    rows = (
+    rows: Sequence[Any] = (
         await db.execute(
             select(
                 AssignmentRun.id,
@@ -1392,7 +1393,7 @@ async def run_facts(
         .where(AssignmentRun.agent_id.in_(list(agent_ids)), run_scope)
         .subquery()
     )
-    recent_rows = (
+    recent_rows: Sequence[Any] = (
         await db.execute(
             select(
                 ranked.c.agent_id,
