@@ -138,6 +138,8 @@ const UNAPPLIED_ANSWER_REASONS = {
     "{agent} is not allowed to use the work item tools. Your answer is applied once it is or the work item goes to another agent.",
   owner_read_only:
     "{agent} may only read this work item. Your answer is applied once the work item goes to a company-managed agent.",
+  // The choice is on the case already; only the agent's next steps wait (#7346).
+  ai_off: "Once AI is available on this platform, {agent} goes on with your answer.",
 } as const;
 
 /**
@@ -159,9 +161,9 @@ export function unappliedAnswerToast(
   if (!warning || !(warning in UNAPPLIED_ANSWER_REASONS)) return null;
   const agent = item?.answer_warning_agent || t_i18n("the owner agent");
   return {
-    title: t_i18n("Answer recorded, not applied yet"),
+    title: warning === "ai_off" ? t_i18n("Answer recorded") : t_i18n("Answer recorded, not applied yet"),
     description: t_i18n(UNAPPLIED_ANSWER_REASONS[warning as keyof typeof UNAPPLIED_ANSWER_REASONS], { agent }),
-    variant: "warning",
+    variant: warning === "ai_off" ? "success" : "warning",
   };
 }
 
@@ -394,9 +396,13 @@ export function WorkItemAskAgent({
               </div>
             </div>
           )}
+          {/* With AI off every action above is disabled: the line says why and points at none. A read-only card has said it (#7346). */}
+          {!(aiReason && item.answer_blocked) && (
           <p className="content-compact text-default-secondary" data-testid="work-item-ask-effect">
             {pending
               ? t_i18n("Already sent, waiting for {agent}.", { agent: agentName })
+              : aiReason
+                ? aiReason
               : held
                 ? t_i18n("Your answer is recorded, not applied yet: nothing more to send. Re-check is sent to {agent}.", { agent: agentName })
                 : deciding
@@ -412,6 +418,7 @@ export function WorkItemAskAgent({
                   agent: agentName,
                 })}
           </p>
+          )}
           {!chatAgent && (
             <p className="content-compact text-default-secondary">
               {t_i18n("You cannot open the agent behind this work item, so Explain is not offered.")}

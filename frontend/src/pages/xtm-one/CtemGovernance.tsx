@@ -36,7 +36,7 @@ import { CasesInPhaseCard } from "./ctem/CasesInPhaseCard";
 import { CtemPageHeader } from "./ctem/CtemPageHeader";
 import { PqcComplianceCard } from "./ctem/PqcComplianceCard";
 import { HeroCard, HiddenChartValues, NotConfiguredFrame, useRovingMarks } from "./ctem/stage-heroes";
-import { formatTrendDay, historyWindow } from "./ctem/trend-window";
+import { formatTrendDay, historyWindow, scoringChangeIndex } from "./ctem/trend-window";
 import {
   BAND_ZONES, GOVERNANCE_DAYS, RISK_HORIZON_DAYS, postureGap, risksByExpiry, stripPosition, type RiskOnStrip,
 } from "./ctem/governance";
@@ -51,9 +51,12 @@ const PAD = { top: 12, right: 72, bottom: 24, left: 32 };
 function PostureVsTarget({
   days,
   target,
+  mark,
 }: {
   days: { label: string; score: number | null }[];
   target: number | null;
+  /** The first day under a new scoring rule (#7354): the line stops and starts again there. */
+  mark: number | null;
 }) {
   const { t_i18n } = useFormatter();
   const { ref, width } = useElementWidth<HTMLDivElement>();
@@ -64,7 +67,8 @@ function PostureVsTarget({
   const x = (i: number) => PAD.left + (days.length <= 1 ? innerW / 2 : (i * innerW) / (days.length - 1));
   const y = (v: number) => PAD.top + innerH * (1 - Math.max(0, Math.min(100, v)) / 100);
   const recorded = days.map((d, i) => ({ ...d, i })).filter((d): d is { label: string; score: number; i: number } => d.score != null);
-  const line = recorded.map((d, k) => `${k === 0 ? "M" : "L"}${x(d.i)},${y(d.score)}`).join(" ");
+  const startsAt = mark == null ? -1 : recorded.findIndex((d) => d.i >= mark);
+  const line = recorded.map((d, k) => `${k === 0 || k === startsAt ? "M" : "L"}${x(d.i)},${y(d.score)}`).join(" ");
   // The gap: between the target and the posture where the posture is under it.
   const gapArea =
     target != null && recorded.length > 1
@@ -115,6 +119,13 @@ function PostureVsTarget({
               {t_i18n("Target {value}", { value: target })}
             </text>
           </g>
+        )}
+        {mark != null && (
+          <line
+            x1={x(mark)} x2={x(mark)} y1={PAD.top} y2={PAD.top + innerH}
+            stroke="currentColor" strokeWidth={1} strokeDasharray="4 3" className="text-default-secondary"
+            data-testid="ctem-governance-scoring-mark"
+          />
         )}
         {line && <path d={line} fill="none" stroke={ACCENT} strokeWidth={2} data-testid="ctem-governance-posture-line" />}
         {recorded.map((d) => (
@@ -351,6 +362,7 @@ export default function CtemGovernance() {
   const gap = postureGap(score, target);
   const history = historyWindow(histResp?.history ?? [], GOVERNANCE_DAYS, today);
   const days = history.map((h) => ({ label: formatTrendDay(intl, h.date), score: h.posture_score }));
+  const changeIndex = scoringChangeIndex(history, histResp?.scoring_changed_on);
   const recordedDays = days.filter((d) => d.score != null).length;
   const risks = risksByExpiry(
     (acceptedRisks.data?.items ?? []).map((risk) => ({ id: risk.id, subject: risk.title, owner: risk.owner?.name ?? "", expires_on: risk.expires_at ?? "" })),
@@ -444,7 +456,12 @@ export default function CtemGovernance() {
             {recordedDays < 2 && (
               <p className="content-caption text-default-secondary">{t_i18n("Trend after 2 days of history")}</p>
             )}
-            <PostureVsTarget days={days} target={editing ? null : target} />
+            <PostureVsTarget days={days} target={editing ? null : target} mark={changeIndex} />
+            {changeIndex !== null && (
+              <p className="content-caption text-default-secondary" data-testid="ctem-governance-scoring-changed">
+                {t_i18n("Scoring changed on {date} (dashed line): a stage nobody tested no longer counts as 0. The posture before and after that day is not comparable.", { date: days[changeIndex].label })}
+              </p>
+            )}
           </>
         )}
         <HiddenChartValues

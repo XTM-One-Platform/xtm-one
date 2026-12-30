@@ -36,6 +36,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   loop_requested: "Asked the loop to run again",
   // An accepted case's reason edited in a person's words, the previous one kept in evidence (#6126, `acceptedReasonFacts`).
   accepted_reason: "Edited the accepted reason",
+  // A fixed version a person read where no connected source did (#7345).
+  fixed_version: "Recorded the fixed version",
   // A post-quantum compliance deadline the case covers is at risk or passed (#3975).
   deadline_risk: "Compliance deadline at risk",
   // How the CVE would be exploited, read from OpenCRQ by triage (CTEM-24-UI, #936).
@@ -183,10 +185,41 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 export function caseEventSubject(event: CtemCaseEvent, t: Translate): string | null {
   if (MEMBER_EVENT_KINDS.has(event.kind)) return eventIssueLabel(event, t);
   if (isRetestFinished(event)) return retestPlatform(event);
+  // The product and the version a person recorded (#7345): the first one has no from -> to to say it.
+  if (event.kind === "fixed_version") return [event.evidence, event.to].filter(Boolean).join(" ") || null;
   const step = evidenceRequestStep(event);
   if (step === "closed") return t("Case closed by the platform");
   if (step) return (event.reason ?? "").trim() || null;
   return null;
+}
+
+/** The reference of a validation a person recorded, from the evidence of its events: `manual:REF`, or `validation manual REF: RESULT` on the move it caused. */
+export function personReference(event: Pick<CtemCaseEvent, "kind" | "evidence">): string | null {
+  const evidence = (event.evidence ?? "").trim();
+  if (event.kind === "validation") return (evidence.startsWith("manual:") && evidence.slice("manual:".length).trim()) || null;
+  return event.kind === "state" ? (/^validation manual ([\s\S]+?)(?:: [a-z_]+)?$/.exec(evidence)?.[1] ?? null) : null;
+}
+
+/** The words of a validation's stored reason. @i18n-keys */
+const VALIDATION_REASON = {
+  noFix: "A passing test does not show that the fix is installed.",
+} as const;
+
+/**
+ * What the platform's own reason says of a validation a person recorded, translated (#7345): the case it sent back,
+ * with the reference given, or why a passing test closed nothing. Null for any other event.
+ */
+export function validationReasonText(event: Pick<CtemCaseEvent, "kind" | "reason">, t: Translate): string | null {
+  const reason = (event.reason ?? "").trim();
+  if (event.kind === "validation") return reason.includes("a passing test does not show that the fix is installed") ? t(VALIDATION_REASON.noFix) : null;
+  const ref = event.kind === "state" ? /^re-test failed: validation manual ([\s\S]+?)(?:: failed)?$/.exec(reason)?.[1] : null;
+  return ref ? t("Still exposed, reference {ref}", { ref }) : null;
+}
+
+/** Where the version of a `fixed_version` event was read, labelled (#7345): the store keeps it as the event's reason. Null for any other event. */
+export function fixedVersionSource(event: Pick<CtemCaseEvent, "kind" | "reason">, t: Translate): string | null {
+  const source = event.kind === "fixed_version" ? (event.reason ?? "").trim() : "";
+  return source ? t("Read in: {source}", { source }) : null;
 }
 
 /** The stored reason of a set-apart note (`product_fix_repair.SET_APART_REASON`), its `to` the device names or `none` (#4331, #7056). */

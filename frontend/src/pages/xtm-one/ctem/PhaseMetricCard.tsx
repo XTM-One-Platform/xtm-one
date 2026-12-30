@@ -93,6 +93,7 @@ export function PhaseMetricCard({
   facts,
   connected,
   gaps = [],
+  waitingForResult = false,
   onConnect,
 }: {
   spec: PhaseMetricSpec;
@@ -100,6 +101,8 @@ export function PhaseMetricCard({
   connected: Record<PhaseProduct, boolean>;
   /** The organization context gaps of the stage (`contextGaps`): one link each, for administrators. */
   gaps?: readonly ContextGap[];
+  /** The stage waits for a simulation result (#7354): the missing OpenAEV figures are not measured, not unread. */
+  waitingForResult?: boolean;
   onConnect: (product: PhaseProduct) => void;
 }) {
   const { t_i18n, intl } = useFormatter();
@@ -128,7 +131,7 @@ export function PhaseMetricCard({
             {/* The figures the stage did not compute yet: one muted line, never a column of dashes. */}
             {rows.some((row) => row.value == null) && (
               <p className="content-caption text-default-secondary" data-testid="ctem-phase-metric-unread">
-                {t_i18n("Not read yet: {labels}", {
+                {t_i18n(waitingForResult && spec.product === "openaev" ? "Not measured yet: {labels}" : "Not read yet: {labels}", {
                   labels: rows
                     .filter((row) => row.value == null)
                     .map((row) => t_i18n(row.label))

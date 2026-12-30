@@ -18,7 +18,15 @@ from app.services.ctem.cases import case_open, device_patch_folds, opening_budge
 from app.services.ctem.risks import accepted_device as accepted
 from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.risks.decision_subject import Member
-from app.services.ctem.scoping import admission, case_join, case_relevance, fix_resolution, open_cases, opening_pause
+from app.services.ctem.scoping import (
+    admission,
+    case_join,
+    case_relevance,
+    fix_resolution,
+    named_updates,
+    open_cases,
+    opening_pause,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -146,8 +154,8 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def not_declared(*_a: object, **_k: object) -> bool:
         return False
 
-    async def open_for_key(*_a: object, **_k: object) -> CtemCase:
-        return cast("CtemCase", state["open"])
+    async def open_case_of(*_a: object, **_k: object) -> tuple[CtemCase, tuple[str, ...]]:
+        return cast("CtemCase", state["open"]), ()
 
     async def reads(_db: object, cases: list[CtemCase]) -> tuple[dict[Any, list[str]], dict[Any, Any]]:
         fix = fix_resolution.device_fix_of(_signal(CVE_A))
@@ -184,7 +192,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(opening_budget, "take_opening_token", take)
     monkeypatch.setattr(open_cases, "hold_key_lock", no_lock)
     monkeypatch.setattr(open_cases, "locked_case", locked)
-    monkeypatch.setattr(open_cases, "open_case_for_key", open_for_key)
+    monkeypatch.setattr(named_updates, "open_case", open_case_of)
     monkeypatch.setattr(device_patch_folds, "device_patch_case_reads", reads)
     monkeypatch.setattr(case_join, "flag_decisions_on_join", no_flag)
     monkeypatch.setattr(drift, "drop_if_declared", not_declared)

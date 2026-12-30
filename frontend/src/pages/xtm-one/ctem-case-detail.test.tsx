@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   resolutionKind: "closed_by_decision" as string | null,
   // The work card draws nothing here (no automation read); a stub stands in where its place on the page is checked (#2956).
   stubWorkCard: false,
+  dismissed: false,
 }));
 
 vi.mock("./ctem/CaseWorkCard", async (importOriginal) => {
@@ -129,7 +130,12 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
               { source: "openaev", external_id: "f2", open: true, name: "CVE-2024-0002", cve: "CVE-2024-0002", cvss: state.issuesCvss ? 7.5 : null, epss: 0.1, kev: false, assets: ["b"] },
               { restricted: true },
             ],
-            history: [{ at: "2026-11-13T10:00:00Z", actor: "system", kind: "issue_added", issue: "Restricted", from: null, to: null, reason: null, evidence: null }],
+            history: [
+              { at: "2026-11-13T10:00:00Z", actor: "system", kind: "issue_added", issue: "Restricted", from: null, to: null, reason: null, evidence: null },
+              ...(state.dismissed
+                ? [{ at: "2026-11-14T10:00:00Z", actor: "u1", actor_type: "person", kind: "state", issue: null, from: "new", to: "resolved", reason: "Test server, removed today.", evidence: null }]
+                : []),
+            ],
           },
         },
 }));
@@ -275,6 +281,14 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     expect(screen.queryByTestId("ctem-case-work")).not.toBeInTheDocument();
     state.closed = false;
     state.stubWorkCard = false;
+  });
+
+  it("shows in the History table the reason a person gave for a move (#7345)", () => {
+    state.notFound = false;
+    state.dismissed = true;
+    page();
+    expect(screen.getByText("Changed the state to Resolved: Test server, removed today.")).toBeInTheDocument();
+    state.dismissed = false;
   });
 
   // #5128: the four-tile row (Open issues, KEV, Max CVSS, Assets) is gone; the why panel draws the case's facts with a value only.

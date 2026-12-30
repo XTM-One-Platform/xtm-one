@@ -6102,7 +6102,7 @@ def ctem_sample_unregistered() -> tuple[str, ...]:
     """
     if lab_switch("LAB_CTEM_SAMPLE_STATE", LAB_CTEM_SAMPLE_STATES) == "on":
         return ("opencrq",)
-    if os.environ.get("LAB_CTEM_MODULES", "").strip().lower() in ("cti", "cti-aev", "cti-unscored", "none"):
+    if os.environ.get("LAB_CTEM_MODULES", "").strip().lower() in ("cti", "cti-aev", "cti-unscored", "cti-aev-untested", "none"):
         # ``LAB_CTEM_MODULES`` (#11998, #12220): OpenCRQ's ``present`` is registration-driven, absent in these states.
         return ("opencrq",)
     return ("openaev",) if os.environ.get("LAB_CTEM_SAMPLE") == "1" else ()

@@ -5,6 +5,7 @@
  * list's cell, its sort and its CSV, and the line of the Kanban card and of the case page. Nothing
  * here decides what a case waits on, so the four never disagree. An open case with no known next
  * step says so in warning tone, never "-", which reads as a case nobody lost.
+ * Where no fleet can run, it says what a person does next instead (#7345).
  */
 import { Icon } from "@filigran/design-system";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -16,6 +17,8 @@ import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCat
 import { CaseEvidenceReadCell } from "./case-evidence-read";
 import { CaseNextCheckCell } from "./case-next-check";
 import { caseWaitWho, caseWaitWhoLabel } from "./case-wait";
+import { useCtemRights } from "@/hooks/useCtemRights";
+import { useLoopOff } from "./use-loop-off";
 
 type WaitingCase = Pick<
   CtemCaseSummary,
@@ -29,6 +32,30 @@ const DATE_TIME = { day: "numeric", month: "short", hour: "2-digit", minute: "2-
 
 /** The kinds that say nobody will move the case: warning tone. */
 const LOST: ReadonlySet<CtemCaseWaitsOn["kind"]> = new Set(["stalled", "spent", "none"]);
+
+/** What a person does next on a case no fleet works (#7345). @i18n-keys */
+const NEXT_BY_HAND = {
+  new: "Next: start the case",
+  analyzing: "Next: start the case",
+  waiting_decision: "Next: take the decision",
+  remediating: "Next: apply the fix",
+  validating: "Next: record a validation",
+  mitigated_watching: "Next: record a validation",
+} as const;
+
+/**
+ * That next step where no fleet runs and nobody holds the case; null when the case waits on something else.
+ * A reader who may not act on the case is told that it waits on a person (`onPerson`), never what to do.
+ */
+function useNextByHand(c: WaitingCase, onPerson: string): string | null {
+  const { t_i18n } = useFormatter();
+  const loopOff = useLoopOff();
+  const { decide } = useCtemRights();
+  if (!loopOff || !c.waits_on || !LOST.has(c.waits_on.kind)) return null;
+  const next = NEXT_BY_HAND[c.state as keyof typeof NEXT_BY_HAND];
+  if (!next) return null;
+  return decide ? t_i18n(next) : onPerson;
+}
 
 /** The explanation behind a loop, ticket, none or unknown reading; a follow-up window never reads as a check. */
 function waitsOnTip(wait: CtemCaseWaitsOn, date: string | null, t_i18n: Translate): string | null {
@@ -47,9 +74,16 @@ function waitsOnTip(wait: CtemCaseWaitsOn, date: string | null, t_i18n: Translat
 /** The list's "Waits on" cell. */
 export function CaseWaitsOnCell({ c, ownerName }: { c: WaitingCase; ownerName: OwnerName }) {
   const { t_i18n, intl } = useFormatter();
+  const next = useNextByHand(c, caseWaitWhoLabel({ kind: "person" }, t_i18n));
   const wait = c.waits_on;
   // A closed case waits on nothing.
   if (!wait) return <span className="text-default-secondary">-</span>;
+  if (next)
+    return (
+      <span className="block max-w-[9rem]" data-testid="ctem-case-waits-on" data-kind="by_hand" data-warning="false">
+        <TruncatedText text={next} />
+      </span>
+    );
   if (wait.kind === "read") return <CaseEvidenceReadCell c={c} />;
   if (wait.kind === "check") return <CaseNextCheckCell c={c} />;
   if (wait.kind === "queued" || wait.kind === "spent") {
@@ -105,11 +139,13 @@ function decisionSentence(wait: CtemCaseWaitsOn, date: string | null, ownerName:
  */
 export function CaseWaitsOnLine({ c, ownerName, className }: { c: WaitingCase; ownerName: OwnerName; className?: string }) {
   const { t_i18n, intl } = useFormatter();
+  const next = useNextByHand(c, t_i18n("Waits on a person"));
   const wait = c.waits_on;
   if (!wait || wait.kind === "read" || wait.kind === "check") return null;
   const date = wait.at ? intl.formatDate(wait.at, wait.kind === "ticket" ? DAY_MONTH : DATE_TIME) : null;
-  const text =
-    wait.kind === "decision"
+  const text = next
+    ? next
+    : wait.kind === "decision"
       ? decisionSentence(wait, date, ownerName, t_i18n)
       : wait.kind === "loop"
         ? t_i18n("Loop at work")
@@ -126,14 +162,14 @@ export function CaseWaitsOnLine({ c, ownerName, className }: { c: WaitingCase; o
     <span
       className={cn(
         "flex min-w-0 items-center gap-1 content-caption",
-        wait.kind === "decision" || LOST.has(wait.kind) ? "text-feedback-warning-primary" : "text-default-secondary",
+        !next && (wait.kind === "decision" || LOST.has(wait.kind)) ? "text-feedback-warning-primary" : "text-default-secondary",
         className,
       )}
       data-testid="ctem-case-waits-on-line"
       data-kind={wait.kind}
     >
       <Icon name="clock" size={16} className="shrink-0" aria-hidden />
-      <TruncatedText text={text} tip={waitsOnTip(wait, date, t_i18n) ?? undefined} />
+      <TruncatedText text={text} tip={(next ? null : waitsOnTip(wait, date, t_i18n)) ?? undefined} />
     </span>
   );
 }

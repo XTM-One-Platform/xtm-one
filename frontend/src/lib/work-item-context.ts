@@ -49,6 +49,7 @@ export const PICKUP_LABELS = {
   blocked_on_items: "Blocked on other items",
   waiting_for_refs: "Waiting for a change",
   waiting_for_person: "Waiting for a decision",
+  waiting_for_ai: "Waiting for AI",
   waiting_for_ci: "Waiting for CI",
   unassigned: "Unassigned: nothing picks it up",
   automatic: "Picked up automatically",
@@ -80,6 +81,7 @@ export const PICKUP_TONE: Record<WorkItemPickupState, string> = {
   blocked_on_items: "text-accent bg-accent/10",
   waiting_for_refs: "text-accent bg-accent/10",
   waiting_for_person: "text-accent bg-accent/10",
+  waiting_for_ai: "text-accent bg-accent/10",
   waiting_for_ci: "text-accent bg-accent/10",
   unassigned: "text-feedback-warning-tertiary bg-feedback-alert-primary/10",
   automatic: "text-feedback-success-primary bg-feedback-success-primary/10",
@@ -103,6 +105,7 @@ const PICKUP_EXPLANATIONS = {
   blocked_on_items: "It waits for the items below and goes back to the queue by itself once every one of them is done or one is cancelled.",
   waiting_for_refs: "It waits for the changes below and goes back to {agent} by itself once every one of them is released: nothing to do.",
   waiting_for_person: "It waits for a person's decision and goes back to {agent} by itself once the decision card is answered.",
+  waiting_for_ai: "The answer is recorded. Once AI is available on this platform, {agent} goes on with it: nothing to do.",
   waiting_for_ci:
     "{count, plural, one {The CI of its pull request is running: when it completes, the platform hands the item to {agent} at once.} other {The CI of its # pull requests is running: when they complete, the platform hands the item to {agent} at once.}}",
   unassigned: "No owner agent is set, so nothing routes it to anyone. Complete it yourself, or ask an agent to take it over.",

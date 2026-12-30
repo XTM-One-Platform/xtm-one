@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
+from app.services.ctem.cases import acceptance_leave
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cases_store as store
 from app.services.ctem.risks import accepted_risk_edit as ctem_accepted_risk_edit
@@ -52,6 +53,7 @@ async def apply(
         covers = [ledger.stored_item(item) for item in change.items]
         confirmed: dict[str, Any] = {"to_confirm": []} if accepted.by else {}
         ledger.amend(db, row, actor=actor, at=now, why=why, trace=trace, covers=covers, **confirmed)
+        await acceptance_leave.leave_open_cases(db, row, now=now, events=events)
     owner = change.owner or (row.owner_user_id, row.owner_group_id, row.owner_name)
     reason = change.reason.strip()[:2000] if change.reason is not None else row.reason
     until = change.expires_at if change.dated else row.expires_at
