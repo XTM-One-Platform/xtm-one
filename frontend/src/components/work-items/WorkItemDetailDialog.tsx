@@ -85,7 +85,7 @@ import { formatShortDateTimeIntl, formatTimeAgo } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import {
   FLEET_IMPACT_KIND_LABELS,
-  answeredKeepsWaiting,
+  answerRecorded,
   pickupExplanation,
   PRIORITY_LABELS,
   STATUS_LABELS,
@@ -188,7 +188,7 @@ function WhoActs({ item, context }: { item: WorkItem; context: WorkItemContext }
   // The badge counts what the "Waits for" list shows.
   const listedBlockers = item.status === "blocked" ? listedBlockersOf(item) : [];
   // A keeps_waiting answer is recorded (#2500): the item no longer waits for a decision.
-  const answered = answeredKeepsWaiting(item);
+  const answered = answerRecorded(item);
   const waitsForPerson = !!item.needs_human && !answered;
   return (
     <Section icon={Zap} title={t_i18n("Who acts on it")}>

@@ -52,6 +52,9 @@ from app.models.decision import SOURCE_TYPES, Decision, DecisionEvent
 from app.models.decision_hooks import answer_surface
 from app.services.decision_answer_links import LINK_SURFACES
 
+#: What an answered work item says of an answer recorded but not applied, handed to every surface.
+WARNING_KEYS = ("answer_warning", "answer_warning_count", "answer_warning_agent", "answer_warning_ai_off")
+
 #: The surfaces an answer may name; anything else is recorded as ``router``.
 SURFACES: frozenset[str] = frozenset(
     {"router", "web", "inbox", "bell", "push", "mail"}
@@ -241,9 +244,8 @@ async def _dispatch(
     if item is None:
         raise HTTPException(status_code=404, detail="Decision not found")
     # An answer recorded but held (#6580) or waiting for its agent (#7346) says so on every channel: the reason,
-    # how many signals joined, and the agent's name.
-    warned = ("answer_warning", "answer_warning_count", "answer_warning_agent")
-    held = {k: item[k] for k in warned if item.get(k)}
+    # how many signals joined, the agent's name, and whether no agent may run to settle a held one (#7417).
+    held = {k: item[k] for k in WARNING_KEYS if item.get(k)}
     return {"source_type": "work_item", "source_id": str(ref.source_id), "status": item.get("status"), **held}
 
 

@@ -78,7 +78,7 @@ import { formatList } from "@/lib/format-list";
 import {
   BADGE_TIP_FOCUS, PRIORITY_LABELS, STATUS_LABELS, blockedKind, blockedReason, canClose, canRequeue, cancelledBlockers,
   listedBlockers, offersMarkDone, pullRequestsOf, unfinishedBlockers, waitingPullRequestCount, waitsForSomeone,
-  blockedWithoutReason, pendingBlockedRefs, waitsForReader, answeredKeepsWaiting,
+  blockedWithoutReason, pendingBlockedRefs, waitsForReader, answerRecorded,
 } from "@/lib/work-item-context";
 import { BlockedStatusBadge } from "@/components/work-items/BlockedStatusBadge";
 import { WaitingForYouBadge } from "@/components/work-items/WaitingForYouBadge";
@@ -746,7 +746,7 @@ export default function WorkItemsTab({
       facts.push({ label: t_i18n("Waits for"), tone: "warning", value: <WorkItemBlockers blockers={blockers} /> });
     }
     // A keeps_waiting answer is recorded: the item no longer waits for the person (#2500).
-    const waitsForPerson = !!item.needs_human && !answeredKeepsWaiting(item);
+    const waitsForPerson = !!item.needs_human && !answerRecorded(item);
     if (item.status === "blocked" && (pendingBlockedRefs(item).length || item.blocked_reason?.trim() || waitsForPerson)) {
       facts.push({
         label: blockers.length ? t_i18n("Also waits for") : t_i18n("Waits for"),
@@ -784,7 +784,7 @@ export default function WorkItemsTab({
         waiting: blockedKind(item) === "waiting",
         pullRequest: context?.pickup.pull_request,
         pullRequests: context?.pickup.pull_requests,
-        answered: answeredKeepsWaiting(item),
+        answered: answerRecorded(item),
       });
       facts.push({ label: t_i18n("Who acts on it"), value: tip, testId: "work-item-fact-pickup" });
     }
@@ -820,7 +820,7 @@ export default function WorkItemsTab({
     const pullRequests = pullRequestsOf(item.payload);
     const facts = factsOf(item);
     const blockers = item.status === "blocked" ? listedBlockers(item) : [];
-    const waitsForPerson = !!item.needs_human && !answeredKeepsWaiting(item);
+    const waitsForPerson = !!item.needs_human && !answerRecorded(item);
     const waitsOnRefs =
       item.status === "blocked" && (pendingBlockedRefs(item).length > 0 || !!item.blocked_reason?.trim() || waitsForPerson);
     // The meta column shows the owner, then the key, the references or the due date;
@@ -947,7 +947,7 @@ export default function WorkItemsTab({
                 </span>
                 <OpsChipStrip testId="work-item-chips">
                 {/* A decision or an item owed by the reader: the Waiting for me population (#1001). */}
-                {waitsForReader(item, user?.id) && (
+                {waitsForReader(item) && (
                   <WaitingForYouBadge testId="work-item-waiting-for-you" />
                 )}
                 {/* A blocked item that says nothing of what it waits for. */}
@@ -966,7 +966,7 @@ export default function WorkItemsTab({
                     waiting={blockedKind(item) === "waiting"}
                     pullRequest={context?.pickup.pull_request}
                     pullRequests={context?.pickup.pull_requests}
-                    answered={answeredKeepsWaiting(item)}
+                    answered={answerRecorded(item)}
                     compact
                   />
                 )}
@@ -1134,7 +1134,7 @@ export default function WorkItemsTab({
       cell: (item) => (
         <span className="flex min-w-0 items-center gap-1.5">
           <TruncatedText text={item.title} className="min-w-0" />
-          {waitsForReader(item, user?.id) && <WaitingForYouBadge testId="work-item-list-waiting-for-you" />}
+          {waitsForReader(item) && <WaitingForYouBadge testId="work-item-list-waiting-for-you" />}
         </span>
       ),
       csv: (item) => item.title,
@@ -1420,7 +1420,6 @@ export default function WorkItemsTab({
                     graph={graph}
                     isLoading={graphLoading}
                     onOpenItem={(id) => openDetails({ id } as WorkItem)}
-                    readerId={user?.id}
                   />
                 )
               : undefined

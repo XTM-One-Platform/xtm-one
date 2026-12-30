@@ -106,6 +106,7 @@ async def _source_names(db: AsyncSession, rows: list[Decision]) -> dict[tuple[st
     from app.models.work_item import WorkItem
     from app.services.ctem.decisions.decision_retarget import held_answer
     from app.services.decision_artifacts import decision_artifacts
+    from app.services.work_item_held_answer import held_answers_wait
 
     by_type: dict[str, list[uuid.UUID]] = {}
     for row in rows:
@@ -132,12 +133,13 @@ async def _source_names(db: AsyncSession, rows: list[Decision]) -> dict[tuple[st
             .outerjoin(Agent, Agent.id == WorkItem.owner_agent_id)
             .where(WorkItem.id.in_(ids))
         )
+        ai_off = await held_answers_wait(db)
         for item_id, title, agent_name, payload, description in result.all():
             names[("work_item", item_id)] = SourceNames(
                 origin=title,
                 agent=agent_name,
                 artifacts=tuple(decision_artifacts(payload, title=title or "", description=description)),
-                held_answer=held_answer(payload),
+                held_answer=held_answer(payload, ai_off=ai_off),
             )
     return names
 
@@ -170,19 +172,19 @@ def fleet_decisions_clause(fleet_id: uuid.UUID):
     )
 
 
-def answered_keeps_waiting_clause() -> ColumnElement[bool]:
-    """SQL: a work item decision whose item a person answered with a ``keeps_waiting`` option (#2500).
+def answer_recorded_clause(*, held_waits: bool) -> ColumnElement[bool]:
+    """SQL: a work item decision whose item a person answered and that owes them nothing more.
 
-    The item keeps its ``needs_human`` flag and its decision row stays open
-    (#1719), but the person owes nothing more until the agent asks again: the
-    inbox leaves it out with the very clause the "Waiting for me" filter and
-    its count use (:func:`app.services.work_item.answered_keeps_waiting_clause`),
-    so the view and the chip read one source of truth.
+    The item keeps its ``needs_human`` flag and its decision row stays open after a
+    ``keeps_waiting`` answer (#1719, #2500) or a held one (#7417). The inbox leaves
+    both out with the very clause the "Waiting for me" filter and its count use
+    (:func:`app.services.work_item_held_answer.answer_recorded_clause`), so the view
+    and the chip read one source of truth.
     """
     from app.models.work_item import WorkItem
-    from app.services.work_item import answered_keeps_waiting_clause as item_clause
+    from app.services.work_item_held_answer import answer_recorded_clause as item_clause
 
-    answered = select(WorkItem.id).where(item_clause())
+    answered = select(WorkItem.id).where(item_clause(held_waits=held_waits))
     return and_(Decision.source_type == "work_item", Decision.source_id.in_(answered))
 
 
@@ -284,13 +286,18 @@ async def waiting_for(
     checked by the route) also lists the fleet's decisions addressed to someone else,
     each marked ``can_answer: false``: shown read only, never hidden silently.
     """
+    from app.services.work_item_held_answer import held_answers_wait
+
     switch = await inbox_switch(db)
     if not switch["on"]:
         return {"enabled": False, "reason": switch["reason"], "items": []}
     keys = await recipients_of(db, user)
-    # A keep-waiting answer leaves the row open but owes the person nothing (#2500).
+    # A keep-waiting answer (#2500) or a held one (#7417) leaves the row open but owes the person nothing.
+    held_waits = await held_answers_wait(db)
     query = select(Decision).where(
-        Decision.status == "open", not_(answered_keeps_waiting_clause()), not_(demo_card_decisions_clause())
+        Decision.status == "open",
+        not_(answer_recorded_clause(held_waits=held_waits)),
+        not_(demo_card_decisions_clause()),
     )
     if fleet_id is not None:
         query = query.where(fleet_decisions_clause(fleet_id))

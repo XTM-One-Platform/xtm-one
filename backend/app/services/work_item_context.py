@@ -44,16 +44,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, false, select
 
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
-from app.services.work_item import WorkItemInbox
+from app.services.work_item import WorkItemInbox, _waits_for_person_clause
 from app.services.work_item_answer_consumers import held_for_ai
 from app.services.work_item_blocked_refs import open_refs
 from app.services.work_item_fleet_impact import effective_fleet_impact, impacted_agent_ids
+from app.services.work_item_held_answer import answer_recorded_clause, held_answers_wait
 from app.services.work_item_pull_requests import pull_requests_waiting_for_ci, waiting_for_ci
 
 logger = logging.getLogger(__name__)
@@ -326,6 +327,11 @@ class _Lookup:
         self.retention: dict[str, int] | None = None
         # The items the retention sweep never cancels: a person is asked, or the case is open (#7328).
         self.kept: set[uuid.UUID] = set()
+        # What the "Waiting for me" filter answers for the viewer, and the items already answered (#7417).
+        self.waits_for_viewer: set[uuid.UUID] = set()
+        self.answer_recorded: set[uuid.UUID] = set()
+        # No agent may run on this platform now: a held answer stays the person's.
+        self.held_waits = False
 
     async def load(self, db, items: Sequence[dict], *, extra_agent_ids: Iterable = ()) -> _Lookup:
         from app.api.v1.helpers import (
@@ -423,6 +429,7 @@ class _Lookup:
 
         await self._load_blockers(db, items)
         await self._load_kept(db, items)
+        await self._load_waits(db, items)
         self.pickup = await pickup_inboxes(db, items)
         inboxes = {inbox for entries in self.pickup.values() for inbox, _ in entries}
         assignment_ids = {i.id for i in inboxes if i.kind == "assignment"}
@@ -455,6 +462,28 @@ class _Lookup:
         if wanted:
             rows = await db.execute(select(WorkItem.id).where(WorkItem.id.in_(wanted), waits_on_case_or_person()))
             self.kept = set(rows.scalars().all())
+
+    async def _load_waits(self, db: Any, items: Sequence[dict[str, Any]]) -> None:
+        """Which open items wait for the viewer, and which are answered and wait for their agent.
+
+        The lists' own clauses, so a row, a graph node and the "Waiting for me" filter never disagree (#7417).
+        """
+        wanted = {_uuid(i.get("id")) for i in items if i.get("status") not in WORK_ITEM_TERMINAL_STATUSES} - {None}
+        if not wanted:
+            return
+        self.held_waits = await held_answers_wait(db)
+        recorded = and_(WorkItem.needs_human.is_(True), answer_recorded_clause(held_waits=self.held_waits))
+        waits: Any = false()
+        if self.viewer.id is not None:
+            waits = _waits_for_person_clause(self.viewer.id, datetime.now(UTC), held_waits=self.held_waits)
+        rows = await db.execute(
+            select(WorkItem.id, waits.label("waits"), recorded.label("recorded")).where(WorkItem.id.in_(wanted))
+        )
+        for item_id, waits_for_viewer, is_recorded in rows.all():
+            if waits_for_viewer:
+                self.waits_for_viewer.add(item_id)
+            if is_recorded:
+                self.answer_recorded.add(item_id)
 
     async def _load_blockers(self, db, items: Sequence[dict]) -> None:
         """Title and status of every item a page's items wait for, when visible."""
@@ -540,6 +569,9 @@ class _Lookup:
             "pickup": self._pickup(item, now),
             "blocked_on": self.blocked_on(item),
             "fleet_impact": self._fleet_impact(item),
+            "waits_for_you": _uuid(item.get("id")) in self.waits_for_viewer,
+            "answer_recorded": _uuid(item.get("id")) in self.answer_recorded,
+            "ai_off": self.held_waits,
         }
 
     def _fleet_impact(self, item: dict) -> dict | None:

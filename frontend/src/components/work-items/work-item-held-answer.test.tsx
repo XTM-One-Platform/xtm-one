@@ -129,6 +129,19 @@ describe("a held close (#6580)", () => {
     expect(heldAnswerToast(t, { answer_warning: "owner_disabled" })).toBeNull();
   });
 
+  it("says what the person can do while no agent may run, never that the case is being checked (#7417)", () => {
+    card({ ...HELD, context: { ...ITEM.context, ai_off: true } });
+    const line = screen.getByTestId("work-item-decision-still-waiting");
+    expect(line).toHaveTextContent("No agent can check the case again while AI is not available on this platform.");
+    expect(line).toHaveTextContent("choose Dismiss as not relevant or another action");
+    expect(line).not.toHaveTextContent("is being checked again");
+    for (const reason of ["stale_evidence", "stale_target"]) {
+      const off = heldAnswerToast(t, { answer_warning: reason, answer_warning_ai_off: true });
+      expect(off?.description).toContain("No agent can check the case again");
+      expect(heldAnswerToast(t, { answer_warning: reason })?.description).not.toContain("No agent");
+    }
+  });
+
   it("shows a held answer in the inbox, and keeps the options of a close that waits for its scope", () => {
     const held = { label: "Close as not relevant", answered_by: "Ada", answered_at: AT, joined: 1 };
     const row = { question: "Close?", kind: "work_item", ask: {}, held_answer: { ...held, reason: "stale_target" } };

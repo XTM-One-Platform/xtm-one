@@ -148,29 +148,6 @@ const ANSWERED_PICKUP_EXPLANATIONS = {
   waiting_for_person: "Your answer is recorded; it keeps waiting until {agent} asks again.",
 } as const satisfies Partial<Record<WorkItemPickupState, string>>;
 
-/** What `answeredKeepsWaiting` reads: a list row has them all, a graph node no payload. */
-type KeptAnswerFields = Pick<WorkItem, "needs_human" | "status"> & {
-  ask?: Pick<NonNullable<WorkItem["ask"]>, "options"> | null;
-  payload?: WorkItem["payload"] | null;
-};
-
-/**
- * Whether the person already answered the current ask with an option that
- * keeps the item waiting (#1719, #2500): `payload.answer.option` names a
- * `keeps_waiting` option of the ask on an item that still needs a person.
- * The pickup badge, its explanation and "Waits for" then stop asking for a
- * decision. Pure.
- */
-export function answeredKeepsWaiting(item: KeptAnswerFields): boolean {
-  // A graph node carries no payload: it never reads as answered.
-  if (!waitsForAnswer(item)) return false;
-  const answer = (item.payload as { answer?: unknown } | null | undefined)?.answer;
-  if (!answer || typeof answer !== "object") return false;
-  const { option, answered_at: at } = answer as Record<string, unknown>;
-  if (typeof option !== "string" || !option || typeof at !== "string" || !at) return false;
-  const folded = option.toLowerCase();
-  return !!item.ask?.options?.some((o) => o.keeps_waiting === true && o.key.toLowerCase() === folded);
-}
 
 /**
  * Whether the item waits for a person: nothing will act on it otherwise. The
@@ -273,31 +250,18 @@ export const PRIORITY_LABELS = {
 
 const TERMINAL_STATUSES: ReadonlySet<WorkItemStatus> = new Set(["done", "cancelled"]);
 
+/** Whether the Waiting for me filter lists the item for the reader: the server's answer, never derived here (#7417). */
+export function waitsForReader(item: Pick<WorkItem, "context">): boolean {
+  return !!item.context?.waits_for_you;
+}
+
 /**
- * Whether the item waits for *readerId* as the Waiting for me filter reads it
- * (services/work_item.py `_waits_for_person_clause`): a decision owed by the reader
- * (`needs_human`, its recipient the reader, else its user), or the reader's own item
- * no agent owns, open past its due date. A scheduled item never waits for anyone,
- * nor does a decision the person answered with a `keeps_waiting` option (#2500):
- * it waits for its agent (`answeredKeepsWaiting`, read on a list row, whose payload
- * the row carries).
+ * Whether a person answered the current ask and owes nothing more while the item stays open: a keeps_waiting
+ * answer (#2500), or one the platform holds until its agent settles it (#7417). The pickup badge, its explanation
+ * and "Waits for" then stop asking for a decision. The server's answer, never derived here.
  */
-export function waitsForReader(
-  // A list row (`scheduled` its view, `ask` and `payload` read) or a graph item node (`scheduled` a flag).
-  item: Pick<WorkItem, "needs_human" | "waits_for_user_id" | "status" | "user_id" | "owner_agent_id" | "due_at"> & {
-    scheduled: WorkItem["scheduled"] | boolean;
-  } & Partial<Pick<KeptAnswerFields, "ask" | "payload">>,
-  readerId: string | undefined,
-  now: number = Date.now(),
-): boolean {
-  if (!readerId || item.scheduled || TERMINAL_STATUSES.has(item.status)) return false;
-  if (item.needs_human) {
-    if (answeredKeepsWaiting(item)) return false;
-    return (item.waits_for_user_id ?? item.user_id) === readerId;
-  }
-  return (
-    item.user_id === readerId && !item.owner_agent_id && item.status === "open" && !!item.due_at && Date.parse(item.due_at) < now
-  );
+export function answerRecorded(item: Pick<WorkItem, "context">): boolean {
+  return !!item.context?.answer_recorded;
 }
 
 /** Whether the item waits for a person's answer (#9437): its decision card shows. */

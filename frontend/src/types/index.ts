@@ -7051,6 +7051,12 @@ export interface WorkItemInboxRef {
 type WorkItemVisibilityReason = "own" | "company_managed" | "workspace";
 
 export interface WorkItemContext {
+  /** The Waiting for me filter lists it for the reader: one rule, the server's (#7417). */
+  waits_for_you?: boolean;
+  /** A person answered its decision and owes nothing more, though it stays open (#2500, #7417). */
+  answer_recorded?: boolean;
+  /** No agent may run on this platform now (AI off, no Enterprise Edition). */
+  ai_off?: boolean;
   owner_agent: WorkItemAgentRef | null;
   created_by_agent: WorkItemAgentRef | null;
   claimed_by_agent: WorkItemAgentRef | null;
@@ -7150,12 +7156,10 @@ export interface WorkItemGraphItemNode {
   is_program_root: boolean;
   /** A blocker the filter left out, drawn so the chain does not end on nothing. */
   outside_filter: boolean;
-  /** What the Waiting for me filter reads (`waitsForReader`): the node's Waiting for you marker. */
-  user_id: string | null;
-  waits_for_user_id: string | null;
-  owner_agent_id: string | null;
-  due_at: string | null;
-  scheduled: boolean;
+  /** What the Waiting for me filter answers for the reader: the node's Waiting for you marker. */
+  waits_for_you: boolean;
+  /** The person already answered: it waits for its agent (`WorkItemContext.answer_recorded`). */
+  answer_recorded: boolean;
 }
 
 /** A pull request, issue, deployment or workflow run an item waits for. */

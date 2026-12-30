@@ -1215,10 +1215,24 @@ describe("Work Items quick filters", () => {
     expect(lastListRead()?.vis).toBeUndefined();
   });
 
+  // What the server says of a row (`work_item_context`): one rule for the row, the graph and the filter (#7417).
+  const said = (waits_for_you: boolean, answer_recorded = false) =>
+    ({
+      owner_agent: null,
+      created_by_agent: null,
+      claimed_by_agent: null,
+      person: null,
+      visibility: { reason: "own", workspace: null },
+      origin: { kind: "manual", source: "agent", conversation: null, conversation_hidden: false, run: null, flow_run: null },
+      pickup: { state: "waiting_for_person", inboxes: [], available_at: null, auto_cancel_at: null, purge_at: null, dispatch_attempts: 0, max_dispatch_attempts: 3 },
+      waits_for_you,
+      answer_recorded,
+    }) as WorkItem["context"];
+
   it("marks the rows that wait for the reader", () => {
     ITEMS = [
-      base({ id: "ask", title: "Approve the plan", status: "blocked", needs_human: true, user_id: "u1" }),
-      base({ id: "other", title: "Someone else's", status: "blocked", needs_human: true, user_id: "u1", waits_for_user_id: "u2" }),
+      base({ id: "ask", title: "Approve the plan", status: "blocked", needs_human: true, user_id: "u1", context: said(true) }),
+      base({ id: "other", title: "Someone else's", status: "blocked", needs_human: true, user_id: "u1", waits_for_user_id: "u2", context: said(false) }),
     ];
     try {
       renderTab();
@@ -1229,26 +1243,11 @@ describe("Work Items quick filters", () => {
     }
   });
 
-  it("no longer flags or names the person on a row answered with a keeps_waiting option (#2500)", () => {
-    const ask = {
-      question: "Ship the patch now?",
-      options: [
-        { key: "ship", label: "Ship it" },
-        { key: "wait", label: "Keep waiting", keeps_waiting: true },
-      ],
-    };
+  it("no longer flags or names the person on an answered row: keeps_waiting (#2500) or held (#7417)", () => {
+    const row = { description: "Patch summary", status: "blocked", needs_human: true, user_id: "u1" } as const;
     ITEMS = [
-      base({
-        id: "kept",
-        title: "Answered, keeps waiting",
-        description: "Patch summary",
-        status: "blocked",
-        needs_human: true,
-        user_id: "u1",
-        ask,
-        payload: { answer: { option: "wait", label: "Keep waiting", answered_at: "2026-11-26T09:00:00Z" } },
-      }),
-      base({ id: "open-ask", title: "Still asking", status: "blocked", needs_human: true, user_id: "u1", ask }),
+      base({ ...row, id: "kept", title: "Answered, keeps waiting", context: said(false, true) }),
+      base({ ...row, id: "open-ask", title: "Still asking", context: said(true) }),
     ];
     try {
       renderTab();

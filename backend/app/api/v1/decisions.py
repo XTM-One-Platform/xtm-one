@@ -47,7 +47,7 @@ from app.models.user import User
 from app.services import decision_answer_links as answer_links
 from app.services.decision_ask import card_revision
 from app.services.decision_links import decision_link
-from app.services.decision_router import answer_decision
+from app.services.decision_router import WARNING_KEYS, answer_decision
 
 router = APIRouter()
 
@@ -237,13 +237,14 @@ async def _link_item_facts(db: AsyncSession, row: Decision) -> dict[str, Any]:
     from app.models.work_item import WorkItem
     from app.services.ctem.decisions.decision_retarget import held_answer
     from app.services.decision_artifacts import decision_artifacts
+    from app.services.work_item_held_answer import held_answers_wait
 
     item = await db.get(WorkItem, row.source_id)
     if item is None:
         return {"artifacts": [], "held_answer": None}
     return {
         "artifacts": decision_artifacts(item.payload, title=item.title or "", description=item.description),
-        "held_answer": held_answer(item.payload),
+        "held_answer": held_answer(item.payload, ai_off=await held_answers_wait(db)),
     }
 
 
@@ -361,8 +362,7 @@ async def answer_by_link(
             # option (#5653): the page says it is recorded either way, never shows the card again.
             if fresh is not None:
                 # Recorded but held (#6580): the page says why instead of "sent".
-                warned = ("answer_warning", "answer_warning_count", "answer_warning_agent")
-                held = {k: result[k] for k in warned if result.get(k)}
+                held = {k: result[k] for k in WARNING_KEYS if result.get(k)}
                 return {**await _link_view(db, link, fresh), "answered_now": True, **held}
     # Single use: the second click (or a click after another surface answered) shows the decided state.
     await db.commit()
