@@ -4,7 +4,8 @@
  * The other open cases that fix a CVE of this case with another update (#7356): one CVE patched by a different
  * update on each product line is one case per update, and each one names the others.
  */
-import { Link } from "react-router-dom";
+import { Link as RouterLink } from "react-router-dom";
+import { Link } from "@filigran/design-system";
 import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import type { CtemCaseSameFlaw } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
@@ -26,8 +27,8 @@ export function CaseSameFlawCases({ cases }: { cases: readonly CtemCaseSameFlaw[
           const more = other.cves.length - NAMED_CVES;
           return (
             <li key={other.id} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <Link to={`/ctem/cases/${other.id}`} className={cn("min-w-0 break-words hover:underline", IN_APP_LINK_CLASS)}>
-                {other.title}
+              <Link asChild size="compact" className={cn("min-w-0 break-words", IN_APP_LINK_CLASS)}>
+                <RouterLink to={`/ctem/cases/${other.id}`}>{other.title}</RouterLink>
               </Link>
               <span className="text-default-secondary">
                 {other.cves.slice(0, NAMED_CVES).join(", ")}
