@@ -191,7 +191,7 @@ def service_script(resolved: ResolvedService, name: str) -> str:
     where = _join(resolved.checkout, spec.cwd)
     cwd = f"{LAB_WORKSPACE}/{where}" if where else LAB_WORKSPACE
     steps = [f"until [ -f {READY_MARKER} ]; do sleep 1; done"]
-    if not _own_image(resolved, spec):
+    if not _product_image(resolved, spec):
         # A product image (AGENTIC_LABS_IMAGES) may hold no Python for the probe: it waits for its own
         # dependencies, as such products do when they start next to their search engine or broker.
         steps += [f"until {_probe(specs[dep].port)}; do sleep 1; done" for dep in spec.depends_on if dep in specs]
@@ -243,13 +243,37 @@ def restart_script() -> str:
     )
 
 
-def _own_image(resolved: ResolvedService, spec: Any) -> str:
-    """The image of *spec*'s own container when it is a dependency naming an ``AGENTIC_LABS_IMAGES`` key, else ``""``."""
+def dependency_images() -> frozenset[str]:
+    """The image keys a dependency of a lab may name: each service of a lab runs in a container of its own.
+
+    A product image the operator allows (``AGENTIC_LABS_IMAGES``) or a sandbox image of the platform
+    (``OPENSANDBOX_IMAGES``): a checkout's service then runs beside one built on another toolchain.
+    """
+    from app.core.config import settings
+
+    return frozenset(settings.agentic_labs_images) | frozenset(settings.opensandbox_images)
+
+
+def _product_image(resolved: ResolvedService, spec: Any) -> str:
+    """The ``AGENTIC_LABS_IMAGES`` image of *spec* when it is a dependency naming one of its keys, else ``""``."""
     from app.core.config import settings
 
     if spec is resolved.spec or not spec.image:
         return ""
     return str(settings.agentic_labs_images.get(spec.image, "") or "")
+
+
+def _own_image(resolved: ResolvedService, spec: Any) -> str:
+    """The image of *spec*'s own container when it is a dependency naming a key of :func:`dependency_images`.
+
+    ``""`` for the started service and for a dependency that names no image: both run on the chain's image. A key
+    both settings hold is the product image.
+    """
+    from app.core.config import settings
+
+    if spec is resolved.spec or not spec.image:
+        return ""
+    return _product_image(resolved, spec) or str(settings.opensandbox_images.get(spec.image, "") or "")
 
 
 def _probe_spec(port: int, ready_path: str) -> dict[str, Any]:

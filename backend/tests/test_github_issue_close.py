@@ -28,7 +28,7 @@ class _GitHub:
     """Kind reads from _PULLS / _ISSUES, the PR read with *pr*, GraphQL with *issues*, writes recorded."""
 
     def __init__(self, pr: dict[str, Any] | None = None, issues: dict[int, dict[str, Any]] | None = None) -> None:
-        self.pr = pr or {"title": "fix: a thing (#7)", "body": ""}
+        self.pr = {"base": {"ref": "main"}, **(pr or {"title": "fix: a thing (#7)", "body": ""})}
         self.issues = issues or {}
         self.calls: list[tuple[str, str]] = []
         self.queries: list[str] = []
@@ -64,9 +64,10 @@ class _GitHub:
             return httpx.Response(200, json={"merged": True, "message": "Pull Request successfully merged"}), None
         if method == "post" and url.endswith("/graphql"):
             query = str((kwargs.get("json") or {}).get("query") or "")
-            if "issueOrPullRequest" not in query:  # the review-loop verdict read
+            if "issueOrPullRequest" not in query:  # no review-loop marker, no merge queue on the base
+                pull = {"id": "PR_x", "comments": {"nodes": []}}
                 return httpx.Response(
-                    200, json={"data": {"repository": {"pullRequest": {"comments": {"nodes": []}}}}}
+                    200, json={"data": {"repository": {"mergeQueue": None, "pullRequest": pull}}}
                 ), None
             self.queries.append(query)
             block: dict[str, Any] = {"nameWithOwner": "acme/app"}

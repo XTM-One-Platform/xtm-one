@@ -463,6 +463,21 @@ def _opencti_accepts_every_reader(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_public_score_feed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the real CISA and FIRST feeds for a score (#7338): the live EPSS of a CVE would decide it.
+
+    They answer as on a platform with no internet access; the tests of that read put their own client back.
+    """
+    from app.services.ctem.assets import public_scores
+
+    def unreachable(**_kwargs: object) -> None:
+        raise OSError("the unit suite reads no public feed")
+
+    public_scores.forget()
+    monkeypatch.setattr(public_scores, "egress_client", unreachable)
+
+
+@pytest.fixture(autouse=True)
 def _gateway_rejections_forgotten() -> None:
     """A gateway 401 in one test never holds off another test's listing (#3555)."""
     from app.llm.gateway_provider import forget_listing_rejections

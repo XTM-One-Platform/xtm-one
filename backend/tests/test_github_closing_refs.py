@@ -28,7 +28,7 @@ class _GitHub:
     """Answer kind reads from _PULLS / _ISSUES (else 404), the PR read with *pr*, and record writes."""
 
     def __init__(self, pr: dict | None = None, commits: list | None = None) -> None:
-        self.pr = pr or {"title": "fix: a thing (#7)", "body": ""}
+        self.pr = {"base": {"ref": "main"}, **(pr or {"title": "fix: a thing (#7)", "body": ""})}
         self.commits = commits if commits is not None else []
         self.calls: list[tuple[str, str]] = []
 
@@ -57,10 +57,9 @@ class _GitHub:
             return httpx.Response(200, json={"state": "open"}), None
         if method == "put" and url.endswith("/merge"):
             return httpx.Response(200, json={"merged": True, "message": "Pull Request successfully merged"}), None
-        if method == "post" and url.endswith("/graphql"):  # the review-loop verdict read: no marker
-            return httpx.Response(
-                200, json={"data": {"repository": {"pullRequest": {"comments": {"nodes": []}}}}}
-            ), None
+        if method == "post" and url.endswith("/graphql"):  # no review-loop marker, no merge queue on the base
+            pull = {"id": "PR_x", "comments": {"nodes": []}}
+            return httpx.Response(200, json={"data": {"repository": {"mergeQueue": None, "pullRequest": pull}}}), None
         raise AssertionError(f"unexpected {method} {url}")
 
     def writes(self) -> list[tuple[str, str]]:
