@@ -2687,7 +2687,7 @@ async def export_fleet_datasheet_endpoint(
         sections=view.sections,
         structured=structured,
         version=view.version,
-        status=datasheet_status(counts.total, counts.enabled, counts.paused),
+        status=datasheet_status(counts.total - counts.waiting, counts.enabled, counts.paused),
         automations_on=counts.enabled,
         automations_total=counts.total,
         nodes=nodes,
@@ -4060,6 +4060,7 @@ async def get_ctem_loop_setup_status(
             opt_in=opt_in_state(counts),
             automations_total=counts.total,
             automations_enabled=counts.enabled,
+            automations_waiting=counts.waiting,
             waiting_gates=tuple(str(g.get("key") or "") for g in gates if gate_waits(level, g)),
         )
     result = status_mod.setup_status(

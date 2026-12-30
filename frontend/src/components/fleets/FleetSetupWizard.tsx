@@ -146,7 +146,11 @@ export function FleetSetupWizard({
     setCurrent(openingWizardStep(steps, saved, startAt));
   }, [open, current, fleetId, steps, startAt]);
 
-  const items = useMemo(() => plan.data?.items ?? [], [plan.data]);
+  // The rows that can start first, then the ones waiting for a module (#7339).
+  const items = useMemo(() => {
+    const all = plan.data?.items ?? [];
+    return [...all.filter((item) => !isWaiting(item)), ...all.filter(isWaiting)];
+  }, [plan.data]);
   // A new plan (run-as changed) resets the pick to "every row that can run".
   useEffect(() => setLeft(null), [runAsByModule]);
   const modules = useMemo(() => (plan.data?.modules ?? []).filter(isRunAsModule), [plan.data]);

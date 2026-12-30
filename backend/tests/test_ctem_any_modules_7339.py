@@ -16,7 +16,7 @@ from app.agents import builtin_agents as ba
 from app.agents.builtin_fleets import BUILTIN_FLEETS
 from app.agents.fleet_opt_in import REQUIRES_MODULES_KEY, seeded_required_modules
 from app.agents.optional_modules import OPTIONAL_MODULES_RULE, absent_modules_note
-from app.services import fleet_control, fleet_run_as, fleet_views
+from app.services import fleet_control, fleet_run_as, fleet_setup_status, fleet_views
 from app.services.assignment_pause import CREATED_DISABLED_REASON
 from app.services.ctem.decisions import remediation_decision as rd
 from app.services.ctem.validation import coverage_watchdog, missing_scenario, scenario_ask
@@ -168,6 +168,26 @@ async def test_connected_later_the_waiting_automations_are_offered() -> None:
     assert later.waiting == 11 and fleet_views.opt_in_state(later) == "partial"
     # Only what the module brings is left to switch on.
     assert (await _enable(rows, frozenset({"opencti"}))).changed == 11
+
+
+def test_the_guided_setup_never_promises_what_waits_for_a_module() -> None:
+    fleet = fleet_setup_status.LoopFleetFacts(
+        fleet_id="f1",
+        autonomy_level="low",
+        opt_in="on",
+        automations_total=33,
+        automations_enabled=11,
+        automations_waiting=22,
+    )
+    facts = fleet_setup_status.setup_status(
+        recorded={},
+        profile=fleet_setup_status.ProfileFacts(),
+        modules=[],
+        slots=fleet_setup_status.slot_summary(()),
+        fleet=fleet,
+    )
+    steps = {step.key: step for step in facts.steps}
+    assert steps["preview"].facts["automations_waiting"] == steps["enable"].facts["automations_waiting"] == 22
 
 
 def test_every_fleet_agent_carries_the_shared_rule() -> None:
