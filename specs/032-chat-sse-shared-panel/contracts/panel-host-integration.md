@@ -12,7 +12,7 @@ All five ship in `@filigran/chatbot` 3.15.0 (FiligranHQ/filigran-ui#455); `front
 | G2 | Inline layout without the conversation list, usable at rail and task-pane widths | `hideConversationList` | Studio rails, Office add-in, read-only view |
 | G3 | Voice-call mode: listen → send → speak loop with barge-in and cancel, speaking only the final answer of the panel's own turn (or the turn a fold named) by the addressed agent; others shown by name, not spoken, "Did not answer" on `mention_failed` | `ChatPanelHandle.startVoiceCall()`, `voiceCallSupported()`; `ChatVoiceCall.tsx`, `useVoiceCall.ts`, `voiceCallController.ts`, `voiceTurn.ts` | voice-call overlay |
 | G4 | A sent text distinct from the shown text | `onBeforeSend` returning `{ text, displayText }`; `handle.send(text, { displayText })` | Office add-in (document context) |
-| G5 | The event stream closes once the page has been hidden for 60 s and reopens, resynced, when visible (research R8) | `useChat.ts` `EVENTS_HIDDEN_CLOSE_MS` | every surface on HTTP/1.1 |
+| G5 | On HTTP/1.x only, the event stream closes once the page has been hidden for 60 s and reopens, resynced, when visible (research R8) | `useChat.ts` `EVENTS_HIDDEN_CLOSE_MS` | every surface on HTTP/1.x |
 
 ## Shared host module
 

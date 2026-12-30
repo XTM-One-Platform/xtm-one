@@ -60,7 +60,7 @@ Each entry: decision, why it beat the strongest alternative, alternatives named.
 
 **Decision**: Production requires HTTP/2 between browser and reverse proxy (`installation.md`'s requirements table). A panel holds at most two streams: the event stream and, during a turn, the message stream.
 
-**Rationale**: Under HTTP/1.1 a browser allows six connections per origin, and the activity stream already takes one per tab; two tabs mid-turn reach the limit. HTTP/2 multiplexes streams on one connection. For HTTP/1.1, the panel closes its event stream once its page has been hidden for 60 s (`EVENTS_HIDDEN_CLOSE_MS`, package gap G5) and reopens it, resynced, when visible. Development through the Vite proxy stays on HTTP/1.1.
+**Rationale**: Under HTTP/1.1 a browser allows six connections per origin, and the activity stream already takes one per tab; two tabs mid-turn reach the limit. HTTP/2 multiplexes streams on one connection. When the browser reports HTTP/1.x for the platform's origin, and only then, the panel closes its event stream once its page has been hidden for 60 s (`EVENTS_HIDDEN_CLOSE_MS`, package gap G5) and reopens it, resynced and without a notice, when visible. On HTTP/2, on HTTP/3 or when the protocol is unknown the stream stays open (since `@filigran/chatbot` 17.0.1). On every protocol a stream is given up only when it has gone silent, never because the page was away. Development through the Vite proxy stays on HTTP/1.1.
 
 **Alternatives**: One shared event stream per browser through a `SharedWorker` (a package-level rewrite for a limit HTTP/2 removes).
 

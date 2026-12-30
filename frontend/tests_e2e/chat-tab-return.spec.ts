@@ -4,38 +4,44 @@ import { marker, ScriptedModel, SCRIPTED_MODEL, SCRIPTED_PROVIDER } from './scri
 import { ChatPage } from './model/chat.page';
 
 /**
- * A tab return always reconciles the panel with the server (#5534).
+ * A tab return shows the turn as the server has it (#5534), and never drops a
+ * connection that still works (#7340).
  *
- * While the tab is hidden, the panel's own send stream (`POST
- * /web/chat/messages`, SSE) goes half-open: no more bytes, no end, no error,
- * what a dropped connection, a proxy cut or a frozen tab leaves. Before
- * @filigran/chatbot 15.0.0 the turn then showed "running" forever on return
- * and only a full reload showed the answer. On return the panel now hands the
- * stream over to the conversation's event stream:
+ * @filigran/chatbot judges a stream by when it was last heard, never by how
+ * long the tab was away:
  *
- * - A: the turn ended while hidden: its answer is shown, no reload;
+ * - F: the streams are healthy: they are kept, no new event stream is opened,
+ *   "Reconnecting…" never shows, and the answer streams in.
+ *
+ * In the other scenarios, the panel's own send stream (`POST
+ * /web/chat/messages`, SSE) goes half-open while the tab is hidden: no more
+ * bytes, no end, no error, what a dropped connection, a proxy cut or a frozen
+ * tab leaves. On return the panel finds it silent and the conversation's event
+ * stream takes the turn over, with no reload:
+ *
+ * - A: the turn ended while hidden: its answer is shown;
  * - B: the turn still runs on return: it is followed live to its answer.
  *
  * E covers both on later turns of one conversation whose send sends no frame
- * before the hide, so the turn is never named by its own stream: 15.0.0 kept
- * that stream and stayed on "Thinking..."; 15.0.1 hands it over unnamed.
+ * before the hide, so the turn is never named by its own stream.
  *
  * The tab is hidden by emulation (`document.visibilityState` and a
- * `visibilitychange` event) for longer than the package's 15 s threshold; the
+ * `visibilitychange` event) for longer than the server's 15 s keep-alive; the
  * half-open stream is the page's own `fetch` withholding every byte of the
  * send's body from the moment the tab hides. The twin unit tests live in the
- * package (ChatPanelTabReturn.test.tsx, "half-open").
+ * package (ChatPanelTabReturn.test.tsx).
  */
 
 const WEB_SESSIONS = '/api/v1/web/chat/sessions';
 const MESSAGES_PATH = '/api/v1/web/chat/messages';
-/** Past the package's EVENTS_HIDDEN_STALE_MS (15 s). */
+const EVENTS = /\/api\/v1\/web\/chat\/conversations\/[^/]+\/events$/;
+/** Past the server's 15 s keep-alive, and under the 60 s after which the panel closes its event stream on HTTP/1.x. */
 const HIDDEN_MS = 20_000;
 
 const conversations: string[] = [];
 const agents: string[] = [];
 
-/** Emulated visibility, and a send stream that goes half-open once the tab hides. */
+/** Emulated visibility, and a send stream that goes half-open once the tab hides (see `setHidden`). */
 async function halfOpenWhileHidden(page: Page): Promise<void> {
   await page.addInitScript((messagesPath) => {
     const w = window as unknown as { __tabHidden: boolean; __sendCut: boolean; __withholdNext: boolean };
@@ -76,13 +82,17 @@ async function halfOpenWhileHidden(page: Page): Promise<void> {
   }, MESSAGES_PATH);
 }
 
-async function setHidden(page: Page, hidden: boolean): Promise<void> {
-  await page.evaluate((h) => {
-    const w = window as unknown as { __tabHidden: boolean; __sendCut: boolean };
-    w.__tabHidden = h;
-    w.__sendCut = h;
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, hidden);
+/** Hides or shows the tab; hiding it cuts the send stream too, unless *cut* is false. */
+async function setHidden(page: Page, hidden: boolean, cut = hidden): Promise<void> {
+  await page.evaluate(
+    ([h, c]) => {
+      const w = window as unknown as { __tabHidden: boolean; __sendCut: boolean };
+      w.__tabHidden = h;
+      w.__sendCut = c;
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+    [hidden, cut],
+  );
 }
 
 /** The next send's stream withholds every byte from the start: no frame names the turn before the hide. */
@@ -317,5 +327,44 @@ test.describe.serial('Chat - a tab return shows the turn as the server has it', 
       timeout: 90_000,
     });
     await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+  });
+
+  test('F: healthy streams are kept on return, with no new connection and no notice', async ({ page }) => {
+    test.skip(!!skipWhy, skipWhy);
+    const first = marker('tab-healthy-first');
+    const mark = marker('tab-healthy');
+    await scripted.arm(first, [{ text: `First answer ${first}` }]);
+    await scripted.arm(mark, [
+      { tool: 'wait', arguments: { duration: 40, reason: 'e2e long turn' } },
+      { text: `Never interrupted ${mark}` },
+    ]);
+    await halfOpenWhileHidden(page);
+    let opened = 0;
+    page.on('request', (r) => {
+      if (EVENTS.test(new URL(r.url()).pathname)) opened += 1;
+    });
+    const chat = new ChatPage(page);
+    await startConversation(page, agentId, agentName, `${first} go`);
+    await expect(chat.assistantMessages().filter({ hasText: `First answer ${first}` })).toHaveCount(1, { timeout: 30_000 });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+    await expect.poll(() => opened, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+
+    await chat.send(`${mark} go`);
+    await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => scripted.turnsServed(mark), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+    const before = opened;
+    await setHidden(page, true, false);
+    await page.waitForTimeout(HIDDEN_MS);
+    await setHidden(page, false);
+
+    // Past the grace a silent stream is given and the delay of the notice: neither may come into play.
+    await page.waitForTimeout(5_000);
+    await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+    await expect(stopButton(page)).toBeVisible();
+    await expect(chat.assistantMessages().filter({ hasText: `Never interrupted ${mark}` })).toHaveCount(1, {
+      timeout: 90_000,
+    });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
+    expect(opened).toBe(before);
   });
 });

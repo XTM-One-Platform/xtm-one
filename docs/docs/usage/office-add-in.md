@@ -124,9 +124,7 @@ The add-in cannot show a tool approval. When an agent needs your approval before
 
 | What you see | What to do |
 | --- | --- |
-| `Reconnecting...` under the messages | The add-in lost its connection and tries again on its own, up to three times. |
-| `Connection lost — please refresh` | Close the panel and open it again. |
-| `Not connected — please wait or refresh` | Wait a moment for the connection, then send your message again. |
+| `Reconnecting…` under the messages | The add-in lost its connection and keeps trying again on its own. The answer goes on in the meantime, and what you missed appears once it is back. |
 | `Session expired` | Close the panel, open it again, and sign in. |
 | `No agents available` | No agent you can see is enabled for chat, and the list, `General Assistant` included, stays empty. Ask an administrator to share an agent with you. |
 
