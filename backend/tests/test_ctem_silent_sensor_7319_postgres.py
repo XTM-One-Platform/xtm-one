@@ -378,6 +378,43 @@ async def test_the_reminders_of_the_folded_case_are_kept_on_the_survivor(suffixe
         assert said.format(*dates) in await _notes(estate, control)
 
 
+@pytest.mark.parametrize("merged_first", [True, False], ids=["the-merged-is-sooner", "the-merged-is-later"])
+async def test_a_reminder_both_cases_hold_is_named_in_the_history(merged_first: bool) -> None:
+    async with _estate([_mac()], "sensor_silent") as estate:
+        await _raise_on(estate, "d-1", "sensor_silent")
+        control = await _control_case(
+            estate, _reading(estate.org, "mac-1", "d-1"), state="remediating", created_at=NOW - DAY
+        )
+        merged_due, kept_due = NOW + (3 if merged_first else 15) * DAY, NOW + 9 * DAY
+        async with estate.sessions() as session:
+            agent = Agent(id=uuid.uuid4(), name="Loop", user_id=estate.admin)
+            session.add(agent)
+            await session.flush()
+            session.add_all(
+                PlatformTimer(
+                    user_id=estate.admin,
+                    agent_id=agent.id,
+                    correlation_key=f"ctem-loop-reminder:{case_id}",
+                    due_at=at,
+                    payload={"case_id": str(case_id)},
+                )
+                for case_id, at in ((estate.case, merged_due), (control, kept_due))
+            )
+            await session.commit()
+        assert await _sweep(estate) == 1
+        async with estate.sessions() as session:
+            timers = (await session.execute(select(PlatformTimer))).scalars().all()
+            assert {(t.state, t.due_at) for t in timers} == {("armed", kept_due), ("cancelled", merged_due)}
+            armed = next(t for t in timers if t.state == "armed")
+            assert armed.correlation_key == f"ctem-loop-reminder:{control}"
+        merged_on, kept_on = (f"{at.day} {at:%b %Y} at {at:%H:%M} UTC" for at in (merged_due, kept_due))
+        said = [note for note in await _notes(estate, control) if "reminder" in note]
+        assert said == [
+            f"A reminder set on a merged case was due on {merged_on}. It was cancelled because this case "
+            f"already has a reminder, due on {kept_on}."
+        ]
+
+
 async def test_a_lone_control_case_takes_the_key_and_ends_by_the_daily_evaluation(answers: Any) -> None:
     async with _estate([_mac()], "no_sensor") as estate:
         control = await _control_case(estate, _reading(estate.org, "mac-1", "d-1"), state="remediating")

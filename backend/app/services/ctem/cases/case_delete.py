@@ -462,10 +462,13 @@ async def _armed_timers(db: AsyncSession, case: Any) -> list[Any]:
     )
 
 
-async def hand_timers(db: AsyncSession, case: Any, survivor_id: uuid.UUID) -> list[Any]:
-    """Re-point the armed timers of a merged-away *case* to the survivor (#7319); the timers moved.
+async def hand_timers(
+    db: AsyncSession, case: Any, survivor_id: uuid.UUID
+) -> tuple[list[Any], list[tuple[datetime, datetime]]]:
+    """Re-point the armed timers of a merged-away *case* to the survivor (#7319); the timers moved, then the dates left.
 
-    One the survivor already has under the same key stays with *case*, whose merge cancels it.
+    One the survivor already has under the same key stays with *case*, whose merge cancels it: its due date is
+    answered with the due date of the survivor's own, soonest first, so the merge can say it.
     """
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
 
@@ -473,19 +476,20 @@ async def hand_timers(db: AsyncSession, case: Any, survivor_id: uuid.UUID) -> li
     timers = await _armed_timers(db, case)
     keys = {t.id: t.correlation_key.replace(old, new) for t in timers}
     rows = await db.execute(
-        select(PlatformTimer.agent_id, PlatformTimer.correlation_key).where(
+        select(PlatformTimer.agent_id, PlatformTimer.correlation_key, PlatformTimer.due_at).where(
             PlatformTimer.state == TIMER_ARMED,
             PlatformTimer.correlation_key.in_(sorted(set(keys.values()))),
             PlatformTimer.id.not_in(list(keys)),
         )
     )
-    taken = {(agent, key) for agent, key in rows.all()}
+    taken = {(agent, key): due_at for agent, key, due_at in rows.all()}
     moved = [t for t in timers if (t.agent_id, keys[t.id]) not in taken]
+    left = sorted((t.due_at, taken[t.agent_id, keys[t.id]]) for t in timers if (t.agent_id, keys[t.id]) in taken)
     for timer in moved:
         timer.correlation_key = keys[timer.id]
         timer.payload = json.loads(json.dumps(timer.payload or {}).replace(old, new))
     await db.flush()
-    return moved
+    return moved, left
 
 
 async def _record_decisions(db: AsyncSession, items: list[Any]) -> None:
