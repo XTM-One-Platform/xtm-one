@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failures import failure
 from app.core.utils import format_exception_message
+from app.services import sensor_activity
 from app.services.inventory.connectors.reading import FilterOptions as FilterOptions
 from app.services.inventory.connectors.reading import ReadResult as ReadResult
 from app.services.inventory.connectors.reading import SourceStatus as SourceStatus
@@ -241,7 +242,7 @@ def refused_section_message(source: str, section: str) -> str:
 #: section -> (profile field, the row's name attribute, most rows the field holds, the fields a person may
 #: set on a synced row that the source does not send: kept across runs as local enrichment, #1134).
 SOURCED_FIELDS: dict[str, tuple[str, str, int, tuple[str, ...]]] = {
-    # sensor_active_at: a silent sensor's last known activity is kept until the source reports activity (#5617).
+    # sensor_active_at: a silent sensor's last known activity is kept until its activity is proven (#5617, #7319).
     "assets": (
         "assets_exposure",
         "name",
@@ -341,6 +342,13 @@ def _drop_superseded(
     setattr(draft, attr, [r for r in current if id(r) not in gone])
 
 
+def _kept_silence(section: str, source: str, before: Any, row: Any) -> dict[str, str]:
+    """The sensor state a profile row keeps from its stored one (#7319), as :func:`plan_record_import` does."""
+    if section != "assets" or before.sensor_status != sensor_activity.SILENT:
+        return {}
+    return sensor_activity.kept_silence(source, before.model_dump(mode="json"), row.model_dump(mode="json"))
+
+
 def _merge_sourced(
     draft: OrganizationProfile,
     section: str,
@@ -378,6 +386,7 @@ def _merge_sourced(
         kept = {
             f: getattr(before, f) for f in local if f in _ALWAYS_LOCAL or (not getattr(row, f) and getattr(before, f))
         }
+        kept |= _kept_silence(section, source, before, row)
         merged = row.model_copy(update={**kept, "sync_id": plan.sync_id or before.sync_id})
         if merged == before:
             plan.unchanged.append(getattr(row, name_key))
@@ -398,6 +407,7 @@ def _merge_sourced(
                 for f in local
                 if f in _ALWAYS_LOCAL or (not getattr(row, f) and getattr(before, f))
             }
+            kept |= _kept_silence(section, source, before, row)
             merged = row.model_copy(update={**kept, "sync_id": plan.sync_id or before.sync_id})
             if merged == before:
                 plan.unchanged.append(name)
@@ -534,6 +544,8 @@ def plan_record_import(
             continue  # #4186: an archived repository the filters leave out is never added, only updated
         if before is not None:
             kept = {f: before.get(f) for f in local if f in _ALWAYS_LOCAL or (not value.get(f) and before.get(f))}
+            if section == "assets":
+                kept |= sensor_activity.kept_silence(source, before, value)
             merged = validate({**value, **kept, "sync_id": plan.sync_id or before.get("sync_id") or ""})
             if merged == before:
                 plan.unchanged.append(name)

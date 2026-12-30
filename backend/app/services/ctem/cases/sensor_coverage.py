@@ -43,6 +43,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import sensor_activity as edr_activity
 from app.services import source_types
 from app.services.ctem.cases import device_lifecycle
 
@@ -86,20 +87,21 @@ SILENT: Any = object()
 
 
 def sensor_activity(fields: Any, check_in: datetime | None) -> tuple[datetime | None, bool]:
-    """``(last sensor activity, silent)`` of an EDR record (#5617).
+    """``(last sensor activity, silent)`` of an EDR record (#5617), by the one rule of ``services/sensor_activity``.
 
     An EDR's ``last_seen`` is a check-in (a heartbeat). A record whose ``sensor_status`` is ``silent``
     (Defender ``NoSensorData``) checks in but sends no activity: its activity is ``sensor_active_at``
     when known, else unknown (``None``), never the check-in. Any other record: the check-in.
     """
-    data = fields if isinstance(fields, dict) else {}
-    if str(data.get("sensor_status") or "").lower() != "silent":
-        return _aware(check_in), False
-    raw = str(data.get("sensor_active_at") or "").strip()
-    try:
-        return (_aware(datetime.fromisoformat(raw)) if raw else None), True
-    except ValueError:
-        return None, True
+    return edr_activity.activity(fields, check_in)
+
+
+def proven_silent(rows: Any) -> set[Any]:
+    """From ``(key, fields, last_seen_at)`` rows: the keys whose every record is a silent sensor (#7319, pure)."""
+    out: dict[Any, bool] = {}
+    for key, fields, check_in in rows:
+        out[key] = out.get(key, True) and sensor_activity(fields, check_in)[1]
+    return {key for key, silent in out.items() if silent}
 
 
 def latest_activity(rows: Any) -> tuple[dict[Any, datetime | None], set[Any]]:
@@ -647,6 +649,29 @@ async def match_sensors(
             item = {"asset_id": str(other[0]), "kind": kind, "value": str(hint.get("value") or ""), "sensor": sensor}
             out.setdefault(f"asset:{asset_id}", []).append(item)
     return out
+
+
+async def replaced_devices(
+    db: AsyncSession, organization_id: uuid.UUID, external_ids: list[str], limit: datetime
+) -> set[str]:
+    """#7319: the EDR record ids of *external_ids* another record replaced (:func:`replacing_match`), lower case."""
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+
+    if not external_ids:
+        return set()
+    rows = (
+        await db.execute(
+            select(Rec.external_id, Rec.asset_id).where(
+                Rec.organization_id == organization_id,
+                Rec.asset_id.is_not(None),
+                func.lower(Rec.source).in_(edr_sources()),
+                func.lower(Rec.external_id).in_([i.lower() for i in external_ids]),
+            )
+        )
+    ).all()
+    matches = await replacing_sensors(db, organization_id, list({asset_id for _x, asset_id in rows}))
+    gone = {key for key, found in matches.items() if replacing_match(found, limit) is not None}
+    return {str(external_id).lower() for external_id, asset_id in rows if f"asset:{asset_id}" in gone}
 
 
 def _unsensored(records: list[Any], sensor_seen: dict[str, datetime | None]) -> list[uuid.UUID]:

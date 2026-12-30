@@ -18,6 +18,7 @@ from typing import Any
 from app.integrations.providers.defender.findings import exchange_token
 from app.services.ctem.cases import source_control_reads
 from app.services.ctem.cases.source_control_reads import HEALTH_STATUS, SCID, SOURCE_LABEL, ControlReading, SourceRead
+from app.services.sensor_activity import ActivityRead, ActivityReading, stamp
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ ACTIVITY_TABLES = (
 )
 #: #6852: kept from the read's budget, so a slow activity query ends before the read does and the devices are kept.
 ACTIVITY_MARGIN_SECONDS = 2.0
+#: #7319: the time one batch of the activity read may take, inside a background pass.
+ACTIVITY_READ_SECONDS = 20.0
 #: #5987: a Defender machine id, checked before it is written into a query.
 _MACHINE_ID = re.compile(r"^[0-9a-f]{16,64}$")
 
@@ -216,30 +219,63 @@ async def _last_events(
 
     A read that fails or outlasts *timeout* keeps every device (``({}, why)``): a device is never dropped on a guess.
     """
+    events, error, _status = await _activity_rows(http, headers, machine_ids, timeout=timeout)
+    return events, error
+
+
+async def _activity_rows(
+    http: Any, headers: dict[str, str], machine_ids: list[str], *, timeout: float
+) -> tuple[dict[str, str], str, int]:
+    """``(last event per machine id, why it was not read, the HTTP status or 0)`` of one activity query."""
     from app.services.inventory.connectors import microsoft as mde
 
     ids = [i for i in machine_ids if _MACHINE_ID.match(i)]
     if not ids:
-        return {}, ""
+        return {}, "", 0
     try:
         resp = await asyncio.wait_for(
             http.post(f"{mde.MDE_BASE}{ADVANCED_QUERY_PATH}", headers=headers, json={"Query": telemetry_query(ids)}),
             timeout,
         )
         if resp.status_code in (401, 403):
-            return {}, refused_message(resp.status_code, ADVANCED_QUERY_PERMISSION)
+            return {}, refused_message(resp.status_code, ADVANCED_QUERY_PERMISSION), resp.status_code
         if resp.status_code >= 400:
-            return {}, f"{SOURCE_LABEL}: the activity query answered HTTP {resp.status_code}"
+            return {}, f"{SOURCE_LABEL}: the activity query answered HTTP {resp.status_code}", resp.status_code
         rows = resp.json()["Results"]
         return {
             str(row["DeviceId"]).lower(): str(row["LastEvent"])
             for row in rows
             if row.get("DeviceId") and row.get("LastEvent")
-        }, ""
+        }, "", resp.status_code
     except TimeoutError:
-        return {}, f"{SOURCE_LABEL}: the activity query took too long"
+        return {}, f"{SOURCE_LABEL}: the activity query took too long", 0
     except Exception as exc:
-        return {}, f"{SOURCE_LABEL}: the activity query failed ({type(exc).__name__})"
+        return {}, f"{SOURCE_LABEL}: the activity query failed ({type(exc).__name__})", 0
+
+
+async def read_activity(bearer: str, machine_ids: list[str], *, client: Any = None) -> ActivityRead:
+    """The last sensor activity of *machine_ids* (#7319). Never raises.
+
+    HTTP 403 is the missing permission; any other failure, an expired token (401) included, may pass.
+    """
+    from app.core.egress import egress_client
+
+    headers = {"Authorization": f"Bearer {bearer}", "Accept": "application/json"}
+    ids = [i.lower() for i in machine_ids]
+    try:
+        if client is not None:
+            rows, error, status = await _activity_rows(client, headers, ids, timeout=ACTIVITY_READ_SECONDS)
+        else:
+            async with egress_client(timeout=ACTIVITY_READ_SECONDS) as http:
+                rows, error, status = await _activity_rows(http, headers, ids, timeout=ACTIVITY_READ_SECONDS)
+    except Exception as exc:
+        return ActivityRead(error=f"{SOURCE_LABEL}: the activity query failed ({type(exc).__name__})")
+    if error:
+        return ActivityRead(error=error, refused=status == 403)
+    events = {device: at for device, value in rows.items() if (at := stamp(value)) is not None}
+    if len(events) < len(rows):
+        return ActivityRead(events=events, error=f"{SOURCE_LABEL}: the activity query answered an unreadable time")
+    return ActivityRead(events=events, lookback_days=ACTIVITY_LOOKBACK_DAYS)
 
 
 async def _advanced_query(http: Any, headers: dict[str, str], scid: str) -> SourceRead | str:
@@ -282,3 +318,4 @@ async def _configuration_export(http: Any, headers: dict[str, str], scid: str) -
 
 
 CONTROL = ControlReading(read=read_defender, exchange=exchange_token)
+ACTIVITY = ActivityReading(read=read_activity, exchange=exchange_token)

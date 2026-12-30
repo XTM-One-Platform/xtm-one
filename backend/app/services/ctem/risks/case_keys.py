@@ -37,12 +37,29 @@ def signal_cves(signal: Any) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+#: #7319: the case of the devices whose EDR sensor checks in but sends no data, whichever path reports them.
+SILENT_SENSOR_KEY = "restore_coverage:cause/xtm_one/sensor_silent"
+#: #7319: the control keys that name the same fault (the health states of a sensor that sends nothing).
+SILENT_SENSOR_CONTROLS: tuple[str, ...] = (
+    "restore_control:control/sensor-health-nosensordata",
+    "restore_control:control/sensor-health-nosensordataimpairedcommunication",
+)
+
+
+def holds_silent_sensors(case: Any) -> bool:
+    """Whether *case* is the case of the silent sensors, under either key (#7319, pure)."""
+    return any(canonical_key(str(k)) == SILENT_SENSOR_KEY for k in getattr(case, "keys", None) or [])
+
+
 #: The prefix of a case key on one device alone (#5409).
 DEVICE_KEY_PREFIX = "patch:asset/"
 
 
 def canonical_key(key: str) -> str:
-    """The spelling of a case key two open cases of one fix share (#2558): a vulnerability patch on its CVE."""
+    """The spelling of a case key two open cases of one fix share (#2558): a vulnerability patch on its CVE, a silent
+    sensor on its coverage cause (#7319)."""
+    if key in SILENT_SENSOR_CONTROLS:
+        return SILENT_SENSOR_KEY
     if key.startswith("patch:vulnerability/"):
         found = CVE_ID.search(key)
         if found:

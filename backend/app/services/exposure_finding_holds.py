@@ -13,7 +13,8 @@ sensor data after the finding was last listed. No newer data, or no date at all,
 - when a device that had held findings sends data again but its whole list is empty, the source may not have assessed
   it yet: the first such read is noted (``returned_at``) and a later one with newer data settles it;
 - a finding already marked fixed whose device was not in contact since it was last listed is held again: that is how
-  the rows an older build closed on silence are repaired, at the next read of their source.
+  the rows an older build closed on silence are repaired, at the next read of their source. So is one of a device the
+  source proves sent no data since (#7319), marked fixed on a status alone.
 
 A source whose read gives no device dates (``activity`` not given to ``exposure_findings.record``) keeps the plain
 rule: no longer listed by a whole read is fixed. ``record`` applies this rule and stores its answer on the finding;
@@ -26,11 +27,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.sensor_activity import stamp
 
 #: Finding keys one statement of :func:`held_ids` binds at most.
 KEYS_PER_STATEMENT = 1000
@@ -46,6 +49,8 @@ class DeviceActivity:
     contact_at: datetime | None = None
     #: The device checks in but its sensor sends no data: its last contact is not the start of its silence.
     sensor_silent: bool = False
+    #: #7319: the source holds no sensor data of the device after this time, when it was asked.
+    quiet_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -72,22 +77,11 @@ class Settled:
     held: dict[Hold, list[uuid.UUID]] = field(default_factory=dict)
 
 
-def _stamp(value: Any) -> datetime | None:
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    if not isinstance(value, datetime):
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
-
-
 def activity_of(row: Mapping[str, Any]) -> DeviceActivity:
     """The activity an inventory row states (``last_seen``, ``sensor_status``, ``sensor_active_at``) (pure)."""
     return DeviceActivity(
-        active_at=_stamp(row.get("sensor_active_at")),
-        contact_at=_stamp(row.get("last_seen")),
+        active_at=stamp(row.get("sensor_active_at")),
+        contact_at=stamp(row.get("last_seen")),
         sensor_silent=row.get("sensor_status") == "silent",
     )
 
@@ -108,6 +102,7 @@ def settle(rows: Iterable[Unlisted], activity: DeviceActivity | None, *, list_em
     out = Settled()
     active_at = activity.active_at if activity else None
     contact_at = activity.contact_at if activity else None
+    quiet_since = activity.quiet_since if activity else None
     silence = Hold(silent_since=None if activity is None or activity.sensor_silent else contact_at)
     holds = [r.hold for r in rows if r.state == "open" and r.hold is not None]
     back = max((h.returned_at for h in holds if h.returned_at), default=None)
@@ -115,7 +110,7 @@ def settle(rows: Iterable[Unlisted], activity: DeviceActivity | None, *, list_em
     unassessed = list_empty and bool(holds) and (back is None or active_at is None or active_at <= back)
     for row in rows:
         if row.state != "open":
-            if contact_at is not None and contact_at <= row.last_seen_at:
+            if any(at is not None and at <= row.last_seen_at for at in (contact_at, quiet_since)):
                 out.held.setdefault(silence, []).append(row.id)
             continue
         if not proven_gone(row.last_seen_at, activity):
@@ -144,10 +139,10 @@ async def settle_device(
     """
     from app.models.exposure_finding import ExposureFinding as F
 
-    contact_at = activity.contact_at if activity else None
+    ends = (activity.contact_at, activity.quiet_since) if activity else ()
     wanted = F.state == "open"
-    if contact_at is not None:
-        wanted = or_(wanted, and_(F.state == "fixed", F.last_seen_at >= contact_at))
+    if since := [at for at in ends if at is not None]:
+        wanted = or_(wanted, and_(F.state == "fixed", F.last_seen_at >= min(since)))
     found = await db.execute(
         select(F.id, F.state, F.last_seen_at, F.held_at, F.silent_since, F.returned_at).where(*unlisted, wanted)
     )
