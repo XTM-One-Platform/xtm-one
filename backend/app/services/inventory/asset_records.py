@@ -617,7 +617,8 @@ async def sync_group_members(
     of its member assets in *member_source* (a dynamic group: its resolved
     members), read whole; a group missing from it is left untouched. A member
     binds to the record of *member_source* with that id, so it lands on the
-    merged asset whatever source created it; one no record holds is counted on
+    merged asset whatever source created it, or, named by its directory device id (#7442), to the
+    record of *member_source* of the asset holding that id; one no record holds is counted on
     the group (``unresolved_members``), never dropped silently. Only the rows
     *source* wrote change: a hand membership or a record's own ``group`` stays.
     """
@@ -651,6 +652,9 @@ async def sync_group_members(
                 ).all()
             )
         )
+    records |= await _members_by_device_id(
+        db, organization_id, member_source, [m for m in wanted_ids if m not in records]
+    )
     member = OrganizationAssetGroupMember
     now = datetime.now(UTC)
     for external_id, group_id in groups.items():
@@ -686,6 +690,50 @@ async def sync_group_members(
         result.groups += 1
     await db.flush()
     return result
+
+
+async def _members_by_device_id(
+    db: AsyncSession, organization_id: uuid.UUID, member_source: str, named: Sequence[str]
+) -> dict[str, uuid.UUID]:
+    """Per directory device id of *named*, the record of *member_source* on the one asset that holds it (#7442).
+
+    Another source knows the device id of a machine *member_source* lists without it. An id two assets hold, or an
+    asset with no record of *member_source*, answers nothing.
+    """
+    ident, rec = OrganizationAssetIdentifier, OrganizationAssetRecord
+    asset_of: dict[str, set[uuid.UUID]] = {}
+    for start in range(0, len(named), IN_CHUNK):
+        rows = await db.execute(
+            select(ident.value, rec.asset_id)
+            .join(rec, rec.id == ident.record_id)
+            .where(
+                ident.organization_id == organization_id,
+                ident.kind == "device_id",
+                ident.value.in_(named[start : start + IN_CHUNK]),
+                rec.asset_id.is_not(None),
+            )
+            .distinct()
+        )
+        for value, asset_id in rows.all():
+            asset_of.setdefault(value, set()).add(asset_id)
+    assets = sorted({asset_id for held in asset_of.values() if len(held) == 1 for asset_id in held})
+    record_of: dict[uuid.UUID, uuid.UUID] = {}
+    for start in range(0, len(assets), IN_CHUNK):
+        found = await db.execute(
+            select(rec.asset_id, rec.id)
+            .where(
+                rec.organization_id == organization_id,
+                rec.source == member_source,
+                rec.asset_id.in_(assets[start : start + IN_CHUNK]),
+            )
+            .order_by(rec.last_seen_at.asc().nulls_first(), rec.external_id)
+        )
+        record_of.update({asset_id: record_id for asset_id, record_id in found.all() if asset_id is not None})
+    return {
+        value: record_of[asset_id]
+        for value, held in asset_of.items()
+        if len(held) == 1 and (asset_id := next(iter(held))) in record_of
+    }
 
 
 GROUP_MEMBERS_PAGE_MAX = 1000
@@ -1767,9 +1815,12 @@ async def identity_closure(db: AsyncSession, organization_id: uuid.UUID, record_
             }
         # Every record sharing a strong key with the frontier.
         mine = select(OrganizationAssetIdentifier.kind, OrganizationAssetIdentifier.value).where(
-            OrganizationAssetIdentifier.record_id.in_(frontier), OrganizationAssetIdentifier.kind.in_(strong)
+            OrganizationAssetIdentifier.record_id.in_(frontier),
+            OrganizationAssetIdentifier.kind.in_((*strong, "device_id", identity.OWN_RECORD_ID)),
         )
-        keys = (await db.execute(mine)).all()
+        keys = [(kind, value) for kind, value in (await db.execute(mine)).all()]
+        linked, keys = await _own_id_linked(db, organization_id, frontier, keys)
+        new |= linked
         if keys:
             for start in range(0, len(keys), 1000):
                 chunk = [tuple(k) for k in keys[start : start + 1000]]
@@ -1816,6 +1867,79 @@ async def identity_closure(db: AsyncSession, organization_id: uuid.UUID, record_
         frontier = new - ids
         ids |= frontier
     return Closure(sorted(ids), assets)
+
+
+async def _own_id_linked(
+    db: AsyncSession, organization_id: uuid.UUID, frontier: set[uuid.UUID], keys: list[tuple[str, str]]
+) -> tuple[set[uuid.UUID], list[tuple[str, str]]]:
+    """The records whose own id a device id of *frontier* repeats, and *keys* read under both kinds (#7442).
+
+    A copy written before the record it copies is stored as a device id and the record's own id is not: each is looked
+    up as the other, both ways, so the two are matched together whichever a sync writes first.
+    """
+    rec = OrganizationAssetRecord
+    pair = ("device_id", identity.OWN_RECORD_ID)
+    values = {value for kind, value in keys if kind in pair}
+    found: set[uuid.UUID] = set()
+    # A source writes its ids in one case; the key is kept lower-case.
+    spelled = sorted({spelling for value in values for spelling in (value, value.upper())})
+    for start in range(0, len(spelled), IN_CHUNK):
+        found |= set(
+            (
+                await db.execute(
+                    select(rec.id).where(
+                        rec.organization_id == organization_id,
+                        rec.external_id.in_(spelled[start : start + IN_CHUNK]),
+                        rec.source.not_in(identity.HAND_SOURCES),
+                    )
+                )
+            ).scalars()
+        )
+    listed = (
+        await db.execute(select(rec.external_id).where(rec.id.in_(frontier), rec.source.not_in(identity.HAND_SOURCES)))
+    ).scalars()
+    values |= {key for e in listed if (key := identity.normalize_identifier("device_id", e))}
+    return found, [*(k for k in keys if k[0] not in pair), *((kind, v) for v in sorted(values) for kind in pair)]
+
+
+async def _settle_own_ids(
+    db: AsyncSession, organization_id: uuid.UUID, records: Sequence[OrganizationAssetRecord]
+) -> None:
+    """Store the device ids of *records* that are only a record's own id under their own kind, and back (#7442).
+
+    The keys of a record are written from the record alone; whether a value is another record's own id is known once
+    they are matched together. Every reader of the ``device_id`` keys then reads real device ids only.
+    """
+    ident = OrganizationAssetIdentifier
+    sources = [_source_record(r) for r in records]
+    own = await asyncio.to_thread(identity.own_record_ids, sources)
+    ordered = sorted(own)
+    for start in range(0, len(ordered), IN_CHUNK):
+        await db.execute(
+            update(ident)
+            .where(
+                ident.organization_id == organization_id,
+                ident.kind == "device_id",
+                ident.value.in_(ordered[start : start + IN_CHUNK]),
+            )
+            .values(kind=identity.OWN_RECORD_ID)
+            .execution_options(synchronize_session=False)
+        )
+    ids = {r.id for r in records}
+    stored = await db.execute(
+        select(ident.id, ident.record_id, ident.value).where(
+            ident.organization_id == organization_id, ident.kind == identity.OWN_RECORD_ID
+        )
+    )
+    # A copy whose record left the inventory names nothing the inventory knows: a device id like any other.
+    back = [key_id for key_id, record_id, value in stored.all() if record_id in ids and value not in own]
+    for start in range(0, len(back), IN_CHUNK):
+        await db.execute(
+            update(ident)
+            .where(ident.id.in_(back[start : start + IN_CHUNK]))
+            .values(kind="device_id")
+            .execution_options(synchronize_session=False)
+        )
 
 
 async def _edr_linked(db: AsyncSession, organization_id: uuid.UUID, frontier: set[uuid.UUID]) -> set[uuid.UUID]:
@@ -2002,6 +2126,7 @@ async def _write_things(
     if not records:
         return set()
     key_order, precedence = await _settings(db, organization_id)
+    await _settle_own_ids(db, organization_id, records)
     sources = [_source_record(r) for r in records]
     refs = {s.ref for s in sources}
     sboms = {ref: docs for ref, docs in (await store.load_sboms(db, organization_id)).items() if ref in refs}

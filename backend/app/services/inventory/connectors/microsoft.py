@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failures import FailureKind, failure, kind_of
 from app.core.utils import format_exception_message
-from app.services.inventory.asset_identity import split_host_name
+from app.services.inventory.asset_identity import OWN_RECORD_ID, repeats_own_id, split_host_name
 from app.services.inventory.connectors.reading import READ_ALL, CredentialReader, DevicesRead
 
 logger = logging.getLogger(__name__)
@@ -220,6 +220,9 @@ def intune_device_row(device: dict[str, Any], *, include_owner: bool = False) ->
     }
     if row["device_id"] == "00000000-0000-0000-0000-000000000000":
         row["device_id"] = ""
+    if repeats_own_id(INTUNE, row["external_id"], row["device_id"]):
+        # #7442: Intune's own record id, not the Entra device id: that one is unknown.
+        row[OWN_RECORD_ID], row["device_id"] = row["device_id"], ""
     owner = _text(device.get("userDisplayName"))
     if include_owner and owner:
         # The primary user is the device user (#5583), never an owner.

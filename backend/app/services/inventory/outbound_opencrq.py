@@ -119,10 +119,15 @@ def identity_keys(row: Mapping[str, Any]) -> set[tuple[str, str]]:
 
 def asset_rows_by_asset(records: Iterable[tuple[str, Mapping[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
     """``{XTM One asset id: its records' rows}`` from ``(asset id, row)`` pairs, in the order read."""
+    from app.services.inventory.asset_identity import repeats_own_id
+
     out: dict[str, list[dict[str, Any]]] = {}
     for asset_id, row in records:
         if asset_id:
-            out.setdefault(str(asset_id), []).append(dict(row))
+            held = dict(row)
+            if repeats_own_id(held.get("source"), held.get("external_id"), held.get("device_id")):
+                held["device_id"] = ""  # #7442: the source's own id, never pushed as the directory device id
+            out.setdefault(str(asset_id), []).append(held)
     return out
 
 

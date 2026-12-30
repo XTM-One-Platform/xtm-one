@@ -125,6 +125,18 @@ async def test_null_or_empty_identity_fields_read_not_reported(monkeypatch: pyte
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["intune_get_device", "intune_list_devices"])
+async def test_intunes_own_id_is_not_shown_as_the_entra_device_id(monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    """#7442: Intune answers its own record id in ``azureADDeviceId`` for some devices."""
+    _install(monkeypatch, [{**REPORTED, "azureADDeviceId": "D-MAC-01"}])
+    arguments = {"device_id": "d-mac-01"} if tool == "intune_get_device" else {}
+
+    result = await _call(tool, **arguments)
+
+    assert "Entra device id: unknown (Intune returned its own device ID) | Wi-Fi MAC: a1b2c3d4e5f6" in result.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["intune_get_device", "intune_list_devices"])
 async def test_select_names_every_property_the_formatter_prints(monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
     graph = _install(monkeypatch, [REPORTED])
     arguments = {"device_id": "d-mac-01"} if tool == "intune_get_device" else {}

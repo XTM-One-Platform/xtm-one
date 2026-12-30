@@ -5,8 +5,10 @@
 The groups Intune assigns its policies and apps to. Device categories were not taken: one category per
 device, set by hand at enrolment, is a coarser grouping than the groups the tenant already targets. A
 group's ``device`` members name their Entra ``deviceId``, mapped to the Intune managed device id through
-``azureADDeviceId``; a group with no device member (a user group) is left out. The devices themselves are
-read by ``connectors.microsoft``.
+``azureADDeviceId``; a group with no device member (a user group) is left out. A member no managed device names
+(Intune answers its own id for some devices, #7442, or never enrolled it) is answered by its Entra id: the inventory
+binds it to the Intune record of the asset that holds that id, else counts it as not resolved. The devices themselves
+are read by ``connectors.microsoft``.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
+from app.services.inventory.asset_identity import normalize_identifier, repeats_own_id
 from app.services.inventory.connectors import microsoft
 from app.services.inventory.connectors.source_access import (
     MAX_MEMBERS_PER_GROUP,
@@ -48,12 +51,11 @@ def device_group_row(group: dict[str, Any]) -> dict[str, Any]:
 
 
 def managed_members(devices: list[dict[str, Any]], managed: dict[str, str]) -> list[str]:
-    """The Intune managed device ids of a group's Entra device members (by ``deviceId``)."""
+    """The Intune managed device ids of a group's Entra device members (by ``deviceId``), else their Entra id (#7442)."""
     out: list[str] = []
     for device in devices:
-        entra = str(device.get("deviceId") or "").strip().lower()
-        if entra and entra in managed:
-            out.append(managed[entra])
+        if entra := normalize_identifier("device_id", device.get("deviceId")):
+            out.append(managed.get(entra, entra))
     return list(dict.fromkeys(out))
 
 
@@ -91,7 +93,7 @@ async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client
         managed = {
             str(d.get("azureADDeviceId") or "").lower(): str(d.get("id") or "")
             for d in managed_rows
-            if d.get("azureADDeviceId") and d.get("id")
+            if d.get("azureADDeviceId") and d.get("id") and not repeats_own_id(INTUNE, d["id"], d["azureADDeviceId"])
         }
         groups, cut, err = await _paged(
             http,

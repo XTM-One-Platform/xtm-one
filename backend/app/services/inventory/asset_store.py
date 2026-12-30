@@ -952,7 +952,8 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
     installations and merges the twins of one product. Assets sharing a serial, a device id or a MAC
     address that no possible match names (#6616) are named by it too, and a website merged with a device on a
     short host name leaves it (#7272). The all-zero device id stops being a key,
-    and the records an EDR listed in turn become one asset (#6627). A few bounded probes.
+    the records an EDR listed in turn become one asset (#6627), and a device id that is only a record's own id
+    stops being one (#7442). A few bounded probes.
     """
     from app.services.inventory import software_store
 
@@ -965,6 +966,7 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         or await has_conflicting_hostname_merge(db, organization_id)
         or await has_legacy_owner_field(db, organization_id)
         or await has_null_device_id(db, organization_id)
+        or await has_own_id_as_device_id(db, organization_id)
         or await has_unnamed_same_machine(db, organization_id)
         or await has_unjoined_chain(db, organization_id)
     )
@@ -985,6 +987,30 @@ async def has_null_device_id(db: AsyncSession, organization_id: uuid.UUID) -> bo
             .limit(1)
         )
     ) is not None
+
+
+async def has_own_id_as_device_id(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether a record is still keyed on a device id that is only the own id of a record (#7442).
+
+    The rebuild stores each of those keys under its own kind (``asset_records._settle_own_ids``), whatever it then
+    joins or keeps apart, so it is asked for once. Two reads compared in memory: a join on the lower-cased id has no
+    index to serve it.
+    """
+    from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+
+    keys = await db.execute(
+        select(Ident.value).where(Ident.organization_id == organization_id, Ident.kind == "device_id").distinct()
+    )
+    device_ids = set(keys.scalars())
+    if not device_ids:
+        return False
+    ids = await db.execute(
+        select(Rec.external_id).where(
+            Rec.organization_id == organization_id, Rec.source.not_in(identity.HAND_SOURCES)
+        )
+    )
+    return any(identity.normalize_identifier("device_id", external_id) in device_ids for external_id in ids.scalars())
 
 
 def _stored_source(

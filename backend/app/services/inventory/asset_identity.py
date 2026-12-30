@@ -28,6 +28,9 @@ call; the store of later slices persists what it answers.
    One exception to "one source, two ids, two things" (#6627, :func:`replacement_chain`): the records an
    EDR lists in turn under one device id, each one's last report at or before the next one's first, are
    one computer it recorded again.
+   A device id that is only the id a source gave its own record (#7442, :data:`OWN_RECORD_ID`) is no device id: the
+   record and the copies other sources hold of it are one thing, it refuses nothing, and a match on a name or a MAC
+   address it no longer refuses needs a proof of its own.
    A website and a device are never one thing on a short host name alone (#7272): a record of category
    ``web_application`` joins one of another category on a shared FQDN or a stronger key only, and the pair
    is a possible match. A shared name is matched among the other records first, then its websites, so a
@@ -101,6 +104,10 @@ NO_DEVICE_IDS: frozenset[str] = frozenset({"00000000-0000-0000-0000-000000000000
 #: The link an OpenAEV asset holds to the EDR record it was read from (#6627): the EDR's machine id. Never a merge
 #: key: it only brings the asset along when that EDR record is part of a :func:`replacement_chain`.
 EDR_REFERENCE = "edr_reference"
+#: A record's own id its source repeated where the device id belongs (#7442: Intune answers it as ``azureADDeviceId``
+#: for some devices), and the copies of it other sources hold. It names that record, so those are one thing; it says
+#: nothing of the directory's device id, which stays unknown, so it never tells two things apart.
+OWN_RECORD_ID = "own_record_id"
 #: Kinds two records of one replacement chain may not differ on (#6627): different values are two machines.
 CHAIN_VETO_KINDS: tuple[str, ...] = ("serial", "cloud_resource_id")
 #: Most possible matches one thing names per shared value (#5458, #6616): a VPN adapter's fixed MAC address or a
@@ -127,6 +134,7 @@ KIND_LABELS: dict[str, str] = {
     "ip": "IP address",
     "external_reference": "external reference",
     EDR_REFERENCE: "EDR record",
+    OWN_RECORD_ID: "source record id",
     "name": "name",
     "cpe": "CPE",
     "product": "vendor and product",
@@ -535,10 +543,65 @@ def replaced_refs(records: Sequence[SourceRecord]) -> set[RecordRef]:
     return out | {r.ref for r in records if _references_edr_records(r.source) and r.keys(EDR_REFERENCE) & gone}
 
 
+def repeats_own_id(source: Any, external_id: Any, device_id: Any) -> bool:
+    """Whether *device_id* is only the id *source* gave its own record (#7442, pure).
+
+    A person or a file picks the ids of its rows, so a row typed or imported with a real device id as its id keeps it.
+    """
+    key = normalize_identifier("device_id", device_id)
+    given = str(source or "manual").strip().lower() or "manual"
+    return bool(key) and given not in HAND_SOURCES and key == normalize_identifier("device_id", external_id)
+
+
+def own_record_ids(records: Iterable[SourceRecord]) -> set[str]:
+    """The device ids of *records* that are in fact the id of one of them (#7442, pure): see :data:`OWN_RECORD_ID`.
+
+    Read on the ids alone, so a copy is recognised whether or not the record it copies still repeats its id.
+    """
+    known: set[str] = set()
+    ids: set[str] = set()
+    asked: set[str] = set()
+    for record in records:
+        known |= record.keys(OWN_RECORD_ID)
+        asked |= record.keys("device_id")
+        if record.source not in HAND_SOURCES:
+            ids.add(normalize_identifier("device_id", record.external_id))
+    return known | (asked & ids)
+
+
+def own_ids_apart(records: Sequence[SourceRecord]) -> list[SourceRecord]:
+    """*records* with each device id of :func:`own_record_ids` held as :data:`OWN_RECORD_ID` instead (#7442, pure)."""
+    own = own_record_ids(records)
+    if not own:
+        return list(records)
+    out: list[SourceRecord] = []
+    for record in records:
+        held = record.keys("device_id") & own
+        if not held:
+            out.append(record)
+            continue
+        ids = {kind: _as_list(values) for kind, values in record.identifiers.items()}
+        ids["device_id"] = [v for v in ids["device_id"] if normalize_identifier("device_id", v) not in held]
+        ids[OWN_RECORD_ID] = sorted(held | record.keys(OWN_RECORD_ID))
+        fields = dict(record.fields)
+        if normalize_identifier("device_id", fields.get("device_id")) in held:
+            fields["device_id"] = ""
+        out.append(replace(record, identifiers=ids, fields=fields))
+    return out
+
+
 def canonical_id(refs: Iterable[RecordRef]) -> str:
     """A stable id for a set of records: the same records give the same id, whatever their order."""
     first = min(refs, key=lambda r: (r.source, r.external_id))
     return hashlib.sha256(first.label().encode()).hexdigest()[:32]
+
+
+def _copy_refs(record: SourceRecord) -> set[tuple[str, str]]:
+    """*record*'s source and id when it repeats the own id of another record (:data:`OWN_RECORD_ID`), else empty."""
+    own = record.keys(OWN_RECORD_ID)
+    if not own or normalize_identifier("device_id", record.external_id) in own:
+        return set()
+    return {(record.source, record.external_id)}
 
 
 class _Groups:
@@ -551,6 +614,8 @@ class _Groups:
             i: {kind: r.keys(kind) for kind in kinds} for i, r in enumerate(records)
         }
         self.ids: dict[int, dict[str, set[str]]] = {i: {r.source: {r.external_id}} for i, r in enumerate(records)}
+        #: Of those ids, the records that repeat another record's own id (#7442): copies of what that source says.
+        self.copies: dict[int, set[tuple[str, str]]] = {i: _copy_refs(r) for i, r in enumerate(records)}
         #: The categories the records themselves state, never the one the merged thing shows (#7272).
         self.categories: dict[int, set[str]] = {i: {r.category} - {""} for i, r in enumerate(records)}
 
@@ -570,6 +635,7 @@ class _Groups:
             self.keys[ra][kind] |= values
         for source, ids in self.ids.pop(rb).items():
             self.ids[ra].setdefault(source, set()).update(ids)
+        self.copies[ra] |= self.copies.pop(rb)
         self.categories[ra] |= self.categories.pop(rb)
         return ra
 
@@ -632,9 +698,11 @@ def match_records(
     *key_order* is the configured list of strong kinds, most reliable first;
     a kind in *weak_kinds* only produces possible matches.
     """
+    records = own_ids_apart(records)
     weak = [k for k in weak_kinds if k not in key_order]
     ordered = sorted(range(len(records)), key=lambda i: (records[i].source, records[i].external_id))
-    groups = _Groups(records, [*dict.fromkeys([*key_order, *weak, *CHAIN_VETO_KINDS, "fqdn"])])
+    compared = [*key_order, *weak, *CHAIN_VETO_KINDS, "device_id", OWN_RECORD_ID, "fqdn", SHORT_NAME]
+    groups = _Groups(records, [*dict.fromkeys(compared)])
     index_of = {records[i].ref: i for i in ordered}
     position = {i: n for n, i in enumerate(ordered)}
     decisions = decisions or Decisions()
@@ -662,10 +730,17 @@ def match_records(
         return any(mine[k] and theirs[k] and not (mine[k] & theirs[k]) for k in CHAIN_VETO_KINDS)
 
     def same_source(ra: int, rb: int) -> bool:
-        """Whether one source lists the groups *ra* and *rb* under two different ids."""
+        """Whether one source lists the groups *ra* and *rb* under two different ids.
+
+        A copy of another record (#7442) next to a record of its own is no second machine: a platform fed with the
+        two assets of one computer lists both.
+        """
         for source, ids in groups.ids[ra].items():
             other = groups.ids[rb].get(source)
-            if other and source not in HAND_SOURCES and not (ids & other):
+            if not other or source in HAND_SOURCES or ids & other:
+                continue
+            mine = {(source, i) in groups.copies[ra] for i in ids}
+            if mine & {(source, i) in groups.copies[rb] for i in other}:
                 return True
         return False
 
@@ -698,6 +773,59 @@ def match_records(
                     return "key"
         return "split" if split(a, b) else ""
 
+    def id_unknown(root: int) -> bool:
+        """Whether the only device id the group *root* was given is a record's own id (#7442)."""
+        return bool(groups.keys[root][OWN_RECORD_ID]) and not groups.keys[root]["device_id"]
+
+    def id_refused(rank: int) -> bool:
+        """Whether two different device ids refuse a match on the kind of *rank*: a lower key, or a MAC address."""
+        kind = key_order[rank]
+        return "device_id" in key_order and (kind in MERGE_ONLY_KINDS or "device_id" in key_order[:rank])
+
+    def single_device(rank: int) -> set[str]:
+        """The values of *rank* a group with no known device id holds and that name one device only (#7442).
+
+        No source lists two things under the value, and nothing tells any two of its holders apart. Read before the
+        value joins anything, so the answer never depends on the order of the records.
+        """
+        kind = key_order[rank]
+        if not id_refused(rank):
+            return set()
+        asked = {v for i in ordered if id_unknown(groups.find(i)) for v in records[i].keys(kind)}
+        holders: dict[str, dict[int, int]] = {}
+        for i in ordered if asked else ():
+            if records[i].category != WEB_APPLICATION:
+                for v in records[i].keys(kind) & asked:
+                    holders.setdefault(v, {}).setdefault(groups.find(i), i)
+        out: set[str] = set()
+        for v, held in holders.items():
+            # Two rows a person typed under one name are two things here, though a key may join them.
+            listed = [source for root in held for source in groups.ids[root] if source in HAND_SOURCES]
+            things = list(held.values())
+            if len(listed) == len(set(listed)) and not any(
+                conflict(a, b, rank) for n, a in enumerate(things) for b in things[n + 1 :]
+            ):
+                out.add(v)
+        return out
+
+    def unproven(i: int, j: int, rank: int, value: str) -> bool:
+        """Whether only a record's own id kept *i* and *j* apart and *value* does not prove them one (#7442).
+
+        A name or a MAC address then has to name one device (*single*); a MAC address, which a dock or an adapter
+        lends to the machines it serves (#5617), also has to come with a common host name.
+        """
+        ra, rb = groups.find(i), groups.find(j)
+        if not id_refused(rank) or not (id_unknown(ra) or id_unknown(rb)):
+            return False
+        mine, theirs = groups.keys[ra], groups.keys[rb]
+        if not (mine["device_id"] or mine[OWN_RECORD_ID]) or not (theirs["device_id"] or theirs[OWN_RECORD_ID]):
+            return False  # one of them was given no id at all: matched as any other record
+        if key_order[rank] in MERGE_ONLY_KINDS and not mine[SHORT_NAME] & theirs[SHORT_NAME]:
+            return True
+        return value not in single
+
+    #: The values of the kind being compared that name one device only (:func:`single_device`).
+    single: set[str] = set()
     #: Per strong kind, the matches a more reliable key refused (#4229): answered as possible matches.
     refused: dict[str, list[tuple[int, int, str]]] = {}
     #: Per machine kind and value, every record holding it (#6616): the possible matches are chosen among all of
@@ -709,7 +837,7 @@ def match_records(
         if j == i or groups.find(i) == groups.find(j):
             return
         kind = key_order[rank]
-        why = conflict(i, j, rank)
+        why = conflict(i, j, rank) or ("key" if unproven(i, j, rank, value) else "")
         if why == "key" and kind not in MACHINE_KINDS:
             refused.setdefault(kind, []).append((i, j, value))
         if not why:
@@ -737,8 +865,11 @@ def match_records(
     shared = _names_of_websites(records, ordered) if SHORT_NAME in key_order else {}
     for rank, kind in enumerate(key_order):
         owner: dict[str, int] = {}
+        single = single_device(rank)
         for i in ordered:
-            for value in sorted(records[i].keys(kind)):
+            # #7442: a record's own id and the copies of it are compared where a device id is, and join them alone.
+            own = records[i].keys(OWN_RECORD_ID) if kind == "device_id" else set()
+            for value in sorted(records[i].keys(kind) | own):
                 if kind == SHORT_NAME and value in shared and records[i].category == WEB_APPLICATION:
                     continue  # compared below, once the other records of the name are matched
                 if kind in MACHINE_KINDS and value not in NO_DEVICE_IDS:
@@ -1332,6 +1463,10 @@ def _asset_ids(row: Mapping[str, Any]) -> dict[str, list[str]]:
     ids = {kind: [v for v in _as_list(row.get(kind)) if v.strip()] for kind in IDENTIFIER_KINDS}
     ids["repository"] = _repository_ids(row)
     ids[EDR_REFERENCE] = [v for v in _as_list(row.get(EDR_REFERENCE)) if v.strip()]
+    # #7442: the id its source repeated as a device id, in a row written before the connectors told it apart too.
+    own = [v for v in ids["device_id"] if repeats_own_id(row.get("source"), row.get("external_id"), v)]
+    ids["device_id"] = [v for v in ids["device_id"] if v not in own]
+    ids[OWN_RECORD_ID] = [v for v in _as_list(row.get(OWN_RECORD_ID)) if v.strip()] or own
     if not ids["hostname"] and row.get("name"):
         ids["hostname"] = [str(row["name"])]
     return with_hostname_fqdns(ids)
@@ -1404,7 +1539,9 @@ def section_record(section: str, row: Mapping[str, Any], *, index: int = 0) -> S
     source = str(row.get("source") or "manual")
     external_id = str(row.get("external_id") or "") or f"row-{index}"
     software = [dict(s) for s in row.get("software") or [] if isinstance(s, Mapping)]
-    fields = {k: v for k, v in row.items() if k not in ("source", "external_id", "sync_id", "software")}
+    fields = {k: v for k, v in row.items() if k not in ("source", "external_id", "sync_id", "software", OWN_RECORD_ID)}
+    if section == "assets" and repeats_own_id(source, external_id, fields.get("device_id")):
+        fields["device_id"] = ""  # #7442
     return SourceRecord(
         source=source,
         external_id=external_id,
