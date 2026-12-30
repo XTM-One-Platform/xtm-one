@@ -23,6 +23,7 @@ import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useAuth } from "@/hooks/useAuth";
 import type { AssetFieldOrigin, AssetPerson, AssetSourceRecord, CanonicalAssetDetail, DerivedCriticality } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { INVENTORY_PATH, assetCategoryLabel, assetFieldLabel, sourceLabel } from "./inventory";
@@ -199,14 +200,19 @@ const DERIVED_FROM_LABELS = {
 const DERIVED_NAMES_SHOWN = 2;
 
 /** The line under a criticality its source derived: the security need and the primary assets behind it; empty when it is declared. */
-export function derivedCriticalityLine(derived: DerivedCriticality | null | undefined, t: (text: string, values?: Record<string, string | number>) => string): string {
+export function derivedCriticalityLine(
+  derived: DerivedCriticality | null | undefined,
+  t: (text: string, values?: Record<string, string | number>) => string,
+  locale: string,
+): string {
   if (!derived) return "";
   const sentence = (DERIVED_FROM_LABELS as Readonly<Record<string, string>>)[derived.criterion];
   const shown = derived.primary_assets.slice(0, DERIVED_NAMES_SHOWN);
   if (!sentence || !shown.length) return t("Derived");
-  const names = shown.join(", ");
   const count = derived.primary_assets_total - shown.length;
-  return t(sentence, { names: count > 0 ? t("{names} and {count, plural, one {# more} other {# more}}", { names, count }) : names });
+  // One list, the count its last item (UX round 1 B1): the viewer's language joins it, never a fixed comma.
+  const more = count > 0 ? [t("{count, plural, one {# more} other {# more}}", { count })] : [];
+  return t(sentence, { names: formatList([...shown, ...more], locale) });
 }
 
 /**
@@ -287,7 +293,7 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
   ] as const) {
     const text = assetFieldLabel(t_i18n, name, fieldText(fields, name));
     if (!text) continue;
-    const derived = name === "criticality" ? derivedCriticalityLine(fields?.[name]?.derived, t_i18n) : "";
+    const derived = name === "criticality" ? derivedCriticalityLine(fields?.[name]?.derived, t_i18n, intl.locale) : "";
     const values: ReactNode[] = [text];
     if (derived)
       values.push(
