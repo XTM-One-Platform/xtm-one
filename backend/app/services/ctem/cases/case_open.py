@@ -637,7 +637,7 @@ async def open_waiting(
         .scalars()
         .all()
     )
-    ended = await silence_ended.ended(db, waiting, now=now)
+    ended: silence_ended.Ended | None = None
     for signal in waiting:
         if deadline is not None and time.monotonic() >= deadline:
             logger.info("CTEM case opening of %s: the pass reached its deadline; the rest of the batch waits", vertical)
@@ -648,6 +648,8 @@ async def open_waiting(
         if await opening_budget.budget_left(vertical) == 0:
             logger.info("CTEM case opening of %s: the per-minute budget is spent; the rest waits", vertical)
             return True
+        if ended is None:
+            ended = await silence_ended.ended(db, waiting, now=now)
         before = len(events.items) if events is not None else 0
         frames_before = len(events.frames) if events is not None else 0
         # Read before the savepoint: its rollback expires the signal, and a lazy refresh on an
