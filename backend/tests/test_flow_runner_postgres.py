@@ -5566,6 +5566,74 @@ async def test_runner_command_vanished_row_takes_the_fail_pin(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_runner_command_on_a_named_tab_fails_on_a_runner_too_old_for_it(monkeypatch):
+    """A runner that does not report `browser_tabs` would ignore the `tab_id`
+    and act on another tab: the node fails and dispatches nothing."""
+    from app.models.runner import Runner, RunnerCommand
+    from app.services import runner_transport
+
+    async with _temp_database() as sessions, sessions() as session:
+        conn = await session.connection()
+        await conn.execute(text("CREATE TABLE IF NOT EXISTS file_attachments (id UUID PRIMARY KEY)"))
+        await conn.run_sync(lambda sync: Runner.__table__.create(sync, checkfirst=True))
+        await conn.run_sync(lambda sync: RunnerCommand.__table__.create(sync, checkfirst=True))
+        await session.commit()
+
+        user, flow = await _seed(
+            session,
+            graph={"nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
+        )
+        runner = Runner(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            name="Old box",
+            platform="linux",
+            key_prefix="rnr_test",
+            key_hash="x",
+            permission_mode="full_control",
+            status="online",
+            last_seen_at=datetime.now(UTC),
+        )
+        session.add(runner)
+        await session.commit()
+
+        flow.graph = {
+            "nodes": [
+                _node("t1", "trigger.manual"),
+                _node(
+                    "rc",
+                    "action.runner_command",
+                    runner_id=str(runner.id),
+                    command_kind="browser_control",
+                    payload={"action": "get_content", "tab_id": "TAB-2"},
+                    mode="wait",
+                ),
+                _node("sos", "util.cast", value="{{rc.error}}", to="text"),
+            ],
+            "edges": [
+                _edge("t1", "rc"),
+                _edge("rc", "sos", sh="fail", kind="condition_branch"),
+            ],
+            "viewport": {"x": 0, "y": 0, "zoom": 1},
+        }
+        await session.commit()
+
+        dispatched: list[dict] = []
+
+        async def _fake_dispatch(**kwargs):
+            dispatched.append(kwargs)
+            return str(uuid.uuid4()), "pending"
+
+        monkeypatch.setattr(runner_transport, "dispatch_command", _fake_dispatch)
+
+        run, outcome = await _run_to_outcome(session, user, flow)
+        assert outcome.kind == "completed"
+        assert dispatched == []
+        steps = {s_.node_id: s_ for s_ in await _steps(session, run)}
+        assert "is too old for browser_control get_content" in steps["sos"].output["value"]
+
+
+@pytest.mark.asyncio
 async def test_wait_event_hears_ownerless_platform_emissions():
     """A global event with no owning user (company runner lifecycle) must
     resume any parked waiter — the platform arm of find_matching_event."""

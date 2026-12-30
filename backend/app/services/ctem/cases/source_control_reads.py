@@ -169,7 +169,7 @@ def member_evidence(key: str) -> dict[str, Any] | None:
 
 #: #6852: the health states that say the sensor is silent, which its activity can deny. A device in impaired
 #: communication may still send activity, so its activity says nothing about the state it is listed for.
-SILENT_STATES = frozenset({"nosensordata", "inactive"})
+SILENT_STATES = frozenset({"nosensordata", "nosensordataimpairedcommunication", "inactive"})
 
 
 #: #5987: the line a sensor health member says, so it is never read as a stale-device case.
@@ -207,30 +207,38 @@ def within_threshold(answer: SourceRead, key: str, stale_days: int, *, now: date
     return replace(answer, devices=silent, left_out=left_out, threshold_days=stale_days)
 
 
-async def _bearers(db: AsyncSession) -> list[str]:
-    """A Defender for Endpoint bearer per connected Defender integration of the platform."""
+async def stored_tokens(db: AsyncSession, provider: str) -> list[tuple[str, str]]:
+    """``(integration id, its owner's token)`` per connected integration of *provider*, for a read only.
+
+    The token is ``""`` when none is stored or when the integration's intake is off (#4642: it is never read).
+    """
     import uuid
 
     from app.models.integration import Integration
     from app.services import exposure_findings
     from app.services.integration_tools import _get_token
 
+    out: list[tuple[str, str]] = []
+    connected = await signal_sources.platform_connected_ids(db, (provider,))
+    intake = await exposure_findings.intake_states(db)
+    for integration_id in sorted(connected.get(provider) or set()):
+        integration = await db.get(Integration, uuid.UUID(integration_id))
+        token = ""
+        if integration is not None and intake.get(str(integration_id).lower(), True):
+            owner = str(integration.user_id) if integration.user_id else None
+            token = str(await _get_token(db, integration_id, provider, user_id=owner, integ=integration) or "").strip()
+        out.append((integration_id, token))
+    return out
+
+
+async def _bearers(db: AsyncSession) -> list[str]:
+    """A Defender for Endpoint bearer per connected Defender integration of the platform."""
     exchange = _reading().exchange
     out: list[str] = []
-    connected = await signal_sources.platform_connected_ids(db, (PROVIDER,))
-    # #4642: an integration whose intake is off is never read.
-    intake = await exposure_findings.intake_states(db)
-    for integration_id in sorted(connected.get(PROVIDER) or set()):
-        if not intake.get(str(integration_id).lower(), True):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
+    for integration_id, token in await stored_tokens(db, PROVIDER):
         if not token:
             continue
-        bearer, _reason = await exchange(str(token).strip(), integration_id)
+        bearer, _reason = await exchange(token, integration_id)
         if bearer:
             out.append(bearer)
     return out

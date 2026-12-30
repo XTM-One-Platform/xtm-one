@@ -1797,5 +1797,6 @@ async def test_more_ids_than_one_query_holds_are_resolved_in_several(monkeypatch
     seen, record = _recording(handler)
     _use_transport(monkeypatch, record)
     mapping = await live_opencti.resolve_standard_ids(_client(), [native])
-    assert [len(json.loads(r.content)["variables"]) for r in seen] == [100, 50]
+    # OpenCTI refuses a request with more than two calls of one query (#7332).
+    assert [len(json.loads(r.content)["variables"]) for r in seen] == [2] * 75
     assert len(mapping) == 150 and mapping[ids[149]] == "in-00000095"

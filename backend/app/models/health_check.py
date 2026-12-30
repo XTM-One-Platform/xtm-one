@@ -10,7 +10,8 @@ so the same failure seen on every pass updates one row instead of adding one.
 A finding auto-resolves once its check passed twice in a row; a dismissed one
 stays silent until its dismissal expires.
 
-:class:`HealthScoreDay` keeps one row per day and module (score and open
+:class:`HealthCheckRun` keeps what the last run of each deterministic check did.
+:class:`HealthScoreDay` keeps one row per day and checked module (score and open
 counts by severity), 90 days, for the 7, 30 and 90 day views.
 
 Not the analysis layer's ``health_findings`` (``models/health_finding.py``):
@@ -54,6 +55,15 @@ STATUS_PENDING = "pending"
 STATUSES = (STATUS_OPEN, STATUS_RESOLVED, STATUS_DISMISSED)
 #: Every status a row may hold (the check constraint).
 ROW_STATUSES = (*STATUSES, STATUS_PENDING)
+
+
+#: What the last run of a deterministic check did (``health_check_runs.state``, #7330): it read at least
+#: one subject; every read said nothing (no fresh snapshot); it raised; it had no subject to read.
+RUN_READ = "read"
+RUN_NOT_READ = "not_read"
+RUN_FAILED = "failed"
+RUN_NO_SUBJECT = "no_subject"
+RUN_STATES = (RUN_READ, RUN_NOT_READ, RUN_FAILED, RUN_NO_SUBJECT)
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -109,6 +119,23 @@ class HealthCheckFinding(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: ``{"reason", "by", "by_name", "at", "until"}`` while dismissed, else ``None``.
     dismissal: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+
+class HealthCheckRun(Base):
+    """What the last run of each deterministic check did: a score is shown with the checks behind it (#7330)."""
+
+    __tablename__ = "health_check_runs"
+    __table_args__ = (
+        CheckConstraint(_in("module", MODULES), name="ck_health_check_runs_module_valid"),
+        CheckConstraint(_in("state", RUN_STATES), name="ck_health_check_runs_state_valid"),
+    )
+
+    check_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    module: Mapped[str] = mapped_column(String(16), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    ran_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, server_default=sa.text("now()")
+    )
 
 
 class HealthScoreDay(Base):

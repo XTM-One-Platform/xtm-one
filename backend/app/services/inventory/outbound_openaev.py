@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failures import FailureKind, failure
 from app.services.inventory.outbound_plan import OutboundPlan, outbound_row_matches, row_key
-from app.services.organization.profile import OrganizationProfile, is_platform_source
+from app.services.organization.profile import OrganizationProfile, is_platform_source, stated_criticality
 
 OPENAEV = "openaev"
 #: The OpenAEV fields of an asset group a PUT copies whole: an update sends OpenAEV's own values back.
@@ -54,7 +54,7 @@ def _ai_target_body(row: Any, target: dict[str, Any] | None) -> dict[str, Any]:
     body.update(
         {
             "asset_name": row.name,
-            "asset_criticality": row.criticality.upper(),
+            "asset_criticality": stated_criticality(row).upper(),
             "ai_target_provider": (row.ai_target_provider or DEFAULT_AI_TARGET_PROVIDER).upper(),
             "ai_target_endpoint": row.ai_target_endpoint or None,
             "ai_target_model": row.ai_target_model or None,

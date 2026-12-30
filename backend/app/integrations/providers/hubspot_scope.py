@@ -25,6 +25,8 @@ guard (``providers/github/scope.py``):
   are not a CRM object type and are withdrawn; a file is downloaded through
   the record of an allowed type it is attached to (``download_hubspot_file``
   checks the attachment itself);
+* workflows are withdrawn: one can read and write records of any type,
+  whatever type it enrols;
 * engagements (emails, notes, calls, meetings, tasks, communications) are the
   activity of a record: they are read through a record of an allowed type -
   its timeline, an engagement search filtered on it, or its associations of an
@@ -100,7 +102,21 @@ TOOL_OBJECT_TYPE = {
 
 #: Tools outside any object-type selection.
 DROPPED_WHEN_SCOPED = frozenset(
-    {"list_hubspot_campaigns", "get_hubspot_campaign", "search_hubspot_files", "upload_hubspot_file"}
+    {
+        "list_hubspot_campaigns",
+        "get_hubspot_campaign",
+        "search_hubspot_files",
+        "upload_hubspot_file",
+        "list_hubspot_workflows",
+        "get_hubspot_workflow",
+        "list_hubspot_workflow_action_types",
+        "get_hubspot_workflow_performance",
+        "create_hubspot_workflow",
+        "update_hubspot_workflow",
+        "set_hubspot_workflow_status",
+        "delete_hubspot_workflow",
+        "set_hubspot_workflow_enrollment",
+    }
 )
 
 #: Arguments naming object types, per generic tool.
@@ -146,6 +162,12 @@ def api_object_type(value: Any) -> str:
     """The name a CRM API path takes for *value* (``contact`` / ``0-1`` -> ``contacts``)."""
     aliases = _STANDARD_TYPES.get(canonical_object_type(value))
     return aliases[0] if aliases else str(value or "").strip()
+
+
+def object_type_id(value: Any) -> str:
+    """The ``objectTypeId`` of *value* (``contacts`` -> ``0-1``; any other name or id as given)."""
+    aliases = _STANDARD_TYPES.get(canonical_object_type(value))
+    return aliases[1] if aliases else str(value or "").strip()
 
 
 def object_type_scope_from_bindings(element_scope: Mapping[str, Any] | None) -> frozenset[str] | None:

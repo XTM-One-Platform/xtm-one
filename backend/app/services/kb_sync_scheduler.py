@@ -20,8 +20,9 @@ Sync intervals:
   - daily: once a day (every 24 hours)
   - weekly: once a week (every 168 hours)
 
-The scheduler is called from the autonomous tick (every 60s) and checks
-which sync sources are due based on their interval and last_synced_at.
+The scheduler is called from the autonomous tick (every 60s), checks
+which sync sources are due based on their interval and last_synced_at, and
+starts them in the worker, :data:`MAX_SCHEDULED_SYNCS` at a time.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ import random
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -72,6 +73,14 @@ INTERVAL_DELTAS: dict[str, timedelta] = {
 # global setting, the per-source ``config.timeout_secs`` override, and the
 # stale-detection window. A single constant so the bounds can never drift.
 _MAX_SYNC_TIMEOUT_SECS = 86_400
+
+#: The most scheduled syncs that run at once on the whole platform: a sync reads
+#: whole files in memory, so the due ones never all run in the worker together.
+MAX_SCHEDULED_SYNCS = 2
+#: What the worker's job is given past the sync's own timeout, to record it.
+_JOB_TIMEOUT_MARGIN_SECS = 300
+#: The scheduled syncs this process runs itself, by source id (no live worker).
+_LOCAL_SYNCS: dict[str, asyncio.Task[None]] = {}
 
 
 def _kb_sync_timeout_secs() -> int:
@@ -1622,7 +1631,7 @@ async def reset_stale_syncs(db: AsyncSession) -> int:
     return len(stale_sources)
 
 
-def _claim_source_stmt(source_id: uuid.UUID) -> Select[tuple[KBSyncSource]]:
+def _claim_source_stmt(source_id: uuid.UUID) -> Select[KBSyncSource]:
     """Build the atomic claim query for one due sync source.
 
     ``FOR UPDATE SKIP LOCKED`` makes a concurrent worker replica that already
@@ -1649,233 +1658,287 @@ def _claim_source_stmt(source_id: uuid.UUID) -> Select[tuple[KBSyncSource]]:
     )
 
 
-async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
-    """Check all enabled sync sources and trigger overdue ones.
+def _due_at(source: KBSyncSource) -> datetime | None:
+    """When *source* is (or was) due for its next scheduled sync; ``None`` when nothing schedules it.
 
-    Called from the autonomous tick (every 60s).
-    Returns the number of syncs triggered.
+    A source being synced is never due, whichever process syncs it.
     """
-    count = 0
+    delta = INTERVAL_DELTAS.get(source.sync_interval)
+    if not delta or source.last_sync_status == "syncing":
+        return None
+    if source.last_sync_status == "error":
+        # Failed / timed-out sources retry on the exponential-backoff
+        # schedule (``sync_next_retry_at``) rather than waiting the
+        # full interval: a daily/weekly source must not stay stale
+        # for a day after a transient failure. A
+        # persistently-failing source backs off because
+        # ``sync_next_retry_at`` grows with each consecutive failure.
+        if source.sync_next_retry_at is not None:
+            return source.sync_next_retry_at
+        # Legacy rows with no scheduled retry fall
+        # back to the flat cooldown so they retry promptly without
+        # hammering the source every 60s tick.
+        delta = _ERROR_COOLDOWN
+    last = source.last_synced_at
+    return last + delta if last else datetime.min.replace(tzinfo=UTC)
 
-    # Find all enabled, non-manual sync sources
+
+async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
+    """Start the due syncs, at most :data:`MAX_SCHEDULED_SYNCS` at once; how many were started.
+
+    Called from the autonomous tick (every 60s), and by a sync that ends so
+    the next due source does not wait for the tick. It reads the schedule
+    only: a sync takes minutes and runs in the worker (:func:`_start_sync`),
+    never in the tick (#7325). The longest due go first, so a source queued by
+    one tick and not started yet is picked again by the next one, where its
+    job key makes it a no-op, and never adds to the queue.
+    """
+    # Read without an integration, so nobody's credentials are needed.
+    auth_free = [source_type for source_type, reader in SOURCES.items() if reader.provider is None]
+    owned_kbs = select(KnowledgeBase.id).where(KnowledgeBase.user_id.is_not(None))
     result = await db.execute(
         select(KBSyncSource).where(
             KBSyncSource.enabled.is_(True),
             KBSyncSource.sync_interval != "manual",
+            # A source with no user to read it as never starts: it must not hold a slot.
+            or_(
+                KBSyncSource.user_id.is_not(None),
+                KBSyncSource.source_type.in_(auth_free),
+                KBSyncSource.knowledge_base_id.in_(owned_kbs),
+            ),
         )
     )
-    sources = result.scalars().all()
-
     now = datetime.now(UTC)
+    running = 0
+    due: list[tuple[datetime, str, int]] = []
+    for source in result.scalars().all():
+        if source.last_sync_status == "syncing":
+            running += 1
+        elif (at := _due_at(source)) is not None and at <= now:
+            timeout_secs = _source_timeout_secs(source, default_timeout_secs=_kb_sync_timeout_secs())
+            due.append((at, str(source.id), timeout_secs))
 
-    # Read without an integration, so nothing is resolved before the sync.
-    auth_free_source_types = {source_type for source_type, reader in SOURCES.items() if reader.provider is None}
-    timeout_secs = _kb_sync_timeout_secs()
+    started = 0
+    for at, source_id, timeout_secs in sorted(due)[: max(0, MAX_SCHEDULED_SYNCS - running)]:
+        started += await _start_sync(source_id, at, timeout_secs)
+    return started
 
-    # Pre-extract scheduling attributes into plain Python values.
-    # Inside the loop, db.commit() / db.rollback() expire all ORM objects
-    # in the session.  Accessing an expired attribute (e.g. sync_interval)
-    # triggers a lazy load through SQLAlchemy's synchronous attribute
-    # machinery, which fails with MissingGreenlet when the underlying
-    # connection was left in a bad state by asyncio.wait_for cancellation.
-    source_infos = [
-        (
-            s.id,
-            s.sync_interval,
-            s.last_synced_at,
-            s.last_sync_status,
-            s.knowledge_base_id,
-            s.user_id,
-            s.source_type,
-            s.sync_next_retry_at,
+
+async def _start_sync(source_id: str, due_at: datetime, timeout_secs: int) -> bool:
+    """Hand one due sync to the worker, else to a task of this process; ``False`` when it already waits or runs.
+
+    A job the queue refuses is not run here: the source stays due and the next tick queues it.
+    """
+    from app.services.background_role import web_runs_background_work
+
+    if await web_runs_background_work():
+        if source_id in _LOCAL_SYNCS:
+            return False
+        task = asyncio.create_task(run_scheduled_sync(source_id), name=f"kb-sync-{source_id}")
+        _LOCAL_SYNCS[source_id] = task
+        task.add_done_callback(lambda _task: _LOCAL_SYNCS.pop(source_id, None))
+        return True
+
+    from saq import Job
+
+    from app.services.kb_helpers import _ENQUEUE_TIMEOUT_SECONDS
+    from app.worker import queue
+
+    job = Job(
+        function="kb_sync_source_job",
+        kwargs={"source_id": source_id},
+        # One job per source and due time: SAQ drops a second one while the first waits or runs.
+        # A killed worker's job keeps its key until its timeout: the retry, due later, has its own.
+        key=f"kb-sync-{source_id}-{int(due_at.timestamp())}",
+        # The sync applies its own timeout and records it; this one is the backstop.
+        timeout=timeout_secs + _JOB_TIMEOUT_MARGIN_SECS,
+    )
+    return await asyncio.wait_for(queue.enqueue(job), timeout=_ENQUEUE_TIMEOUT_SECONDS) is not None
+
+
+async def run_scheduled_sync(source_id: str) -> None:
+    """Run one scheduled sync in a session of its own, then start the next due one. Never raises.
+
+    The next one is started only after a sync that ran to its end or its
+    timeout: any other source may still be due and waits for the tick, so a
+    source that cannot be taken never loops.
+    """
+    from app.core.database import async_session
+    from app.services.agentic_gate import agentic_refusal
+
+    try:
+        async with async_session() as db:
+            if not await _run_due_sync(db, uuid.UUID(source_id)):
+                return
+        async with async_session() as db:
+            if await agentic_refusal(db) is None:
+                await process_scheduled_kb_syncs(db)
+    except Exception as exc:
+        logger.error(
+            "Scheduled KB sync of source %s failed: %s", source_id, format_exception_message(exc), exc_info=True
         )
-        for s in sources
-    ]
 
-    for (
-        src_id,
-        sync_interval,
-        last_synced_at,
-        last_status,
-        kb_id,
-        src_user_id,
-        src_source_type,
-        sync_next_retry_at,
-    ) in source_infos:
-        delta = INTERVAL_DELTAS.get(sync_interval)
-        if not delta:
-            continue
 
-        # Skip sources that are already being synced (prevents concurrent
-        # execution of the same source from overlapping scheduler ticks).
-        if last_status == "syncing":
-            continue
+async def _sync_slot_free(db: AsyncSession) -> bool:
+    """Whether one more scheduled sync may start on this platform now.
 
-        if last_status == "error":
-            # Failed / timed-out sources retry on the exponential-backoff
-            # schedule (``sync_next_retry_at``) rather than waiting the
-            # full interval — a daily/weekly source must not stay stale
-            # for a day after a transient failure. A
-            # persistently-failing source backs off because
-            # ``sync_next_retry_at`` grows with each consecutive failure.
-            if sync_next_retry_at is not None:
-                if now < sync_next_retry_at:
-                    continue
-            elif last_synced_at and (now - last_synced_at) < _ERROR_COOLDOWN:
-                # Legacy rows with no scheduled retry fall
-                # back to the flat cooldown so they retry promptly without
-                # hammering the source every 60s tick.
-                continue
-        else:
-            # Healthy sources use the configured interval.
-            if last_synced_at and (now - last_synced_at) < delta:
-                continue  # Not due yet
+    Asked under a lock held until the sync is committed as ``"syncing"``, so
+    two processes never take the same free slot.
+    """
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('kb_scheduled_sync_start'))"))
+    running = await db.scalar(
+        select(func.count()).select_from(KBSyncSource).where(KBSyncSource.last_sync_status == "syncing")
+    )
+    return int(running or 0) < MAX_SCHEDULED_SYNCS
 
-        source_id_str = str(src_id)
 
-        # Re-fetch source and KB fresh each iteration to avoid using
-        # expired ORM objects from a prior commit/rollback cycle.
-        # The claim query (see _claim_source_stmt) atomically claims the row
-        # with FOR UPDATE SKIP LOCKED + an IS DISTINCT FROM 'syncing' filter,
-        # so a concurrent worker replica either sees no row (lock held) or is
-        # filtered out (status already committed) instead of launching a
-        # duplicate 1800 s sync. The lock is released
-        # milliseconds later by execute_sync_source's early "syncing" commit.
+async def _run_due_sync(db: AsyncSession, src_id: uuid.UUID) -> bool:
+    """Take one due source and sync it: ``True`` when the sync ran to its end or its timeout."""
+    source_id_str = str(src_id)
+
+    # The claim query (see _claim_source_stmt) atomically claims the row
+    # with FOR UPDATE SKIP LOCKED + an IS DISTINCT FROM 'syncing' filter,
+    # so a concurrent worker replica either sees no row (lock held) or is
+    # filtered out (status already committed) instead of launching a
+    # duplicate 1800 s sync. The lock is released
+    # milliseconds later by execute_sync_source's early "syncing" commit.
+    try:
+        if not await _sync_slot_free(db):
+            logger.debug("KB sync source %s waits: %d syncs already run", source_id_str, MAX_SCHEDULED_SYNCS)
+            return False
+        source = (await db.execute(_claim_source_stmt(src_id))).scalar_one_or_none()
+        # Read again here: the source may have been synced by hand, edited or
+        # disabled since the tick that queued it.
+        due_at = _due_at(source) if source is not None and source.enabled else None
+        if source is None or due_at is None or due_at > datetime.now(UTC):
+            logger.debug("KB sync source %s is locked, already claimed or no longer due, skipping", source_id_str)
+            return False
+
+        # Plain values: a commit or a rollback of the sync may leave the ORM
+        # object unreadable (MissingGreenlet on an expired attribute).
+        kb_id = source.knowledge_base_id
+        src_user_id = source.user_id
+        src_source_type = source.source_type
+        last_synced_at = source.last_synced_at
+        kb = (await db.execute(select(KnowledgeBase).where(KnowledgeBase.id == kb_id))).scalar_one_or_none()
+        if not kb:
+            return False
+    except Exception:
+        logger.warning(
+            "Failed to load source/KB %s, skipping (session may need recovery)", source_id_str, exc_info=True
+        )
+        with contextlib.suppress(Exception):
+            await db.rollback()
+        return False
+
+    # Captured as a plain string BEFORE the sync runs: the TimeoutError
+    # handler below must never touch the ORM object after an
+    # asyncio.wait_for cancellation possibly degraded the session
+    # (expired-attribute access would lazy-load → MissingGreenlet).
+    kb_name = kb.name
+
+    # Bind KB / source identifiers for every record emitted while this
+    # source is being scheduled (timeouts, failures, skips) so operators
+    # can act on a log line without a DB lookup.
+    with kb_sync_log_context(
+        kb_id=kb_id,
+        kb_name=kb_name,
+        sync_source_id=src_id,
+        source_type=src_source_type,
+    ):
+        logger.info(
+            "Scheduled KB sync: %s (%s) for KB '%s' — last synced %s",
+            source_id_str,
+            src_source_type,
+            kb_name,
+            last_synced_at.isoformat() if last_synced_at else "never",
+        )
+
         try:
-            source_result = await db.execute(_claim_source_stmt(src_id))
-            source = source_result.scalar_one_or_none()
-            if not source:
-                # Row is either locked by a concurrent worker (SKIP LOCKED
-                # returned nothing) or another replica already committed
-                # "syncing" between our snapshot and this re-fetch.
-                logger.debug(
-                    "KB sync source %s is locked or already claimed — skipping",
-                    source_id_str,
-                )
-                continue
-
-            kb_result = await db.execute(select(KnowledgeBase).where(KnowledgeBase.id == kb_id))
-            kb = kb_result.scalar_one_or_none()
-            if not kb:
-                continue
-        except Exception:
-            logger.warning(
-                "Failed to load source/KB %s — skipping (session may need recovery)",
-                source_id_str,
-            )
-            with contextlib.suppress(Exception):
-                await db.rollback()
-            continue
-
-        # Captured as a plain string BEFORE the sync runs: the TimeoutError
-        # handler below must never touch the ORM object after an
-        # asyncio.wait_for cancellation possibly degraded the session
-        # (expired-attribute access would lazy-load → MissingGreenlet).
-        kb_name = kb.name
-
-        # Bind KB / source identifiers for every record emitted while this
-        # source is being scheduled (timeouts, failures, skips) so operators
-        # can act on a log line without a DB lookup.
-        with kb_sync_log_context(
-            kb_id=kb_id,
-            kb_name=kb_name,
-            sync_source_id=src_id,
-            source_type=src_source_type,
-        ):
-            logger.info(
-                "Scheduled KB sync: %s (%s) for KB '%s' — last synced %s",
-                source_id_str,
-                src_source_type,
-                kb_name,
-                last_synced_at.isoformat() if last_synced_at else "never",
-            )
+            user_id_str = str(src_user_id) if src_user_id else str(kb.user_id) if kb.user_id else None
+            if not user_id_str:
+                if (reader := SOURCES.get(src_source_type)) is not None and reader.provider is None:
+                    user_id_str = "system"
+                else:
+                    logger.warning(
+                        "Skipping sync source %s: no user_id on source or KB",
+                        source_id_str,
+                    )
+                    return False
+            source_timeout_secs = _source_timeout_secs(source, default_timeout_secs=_kb_sync_timeout_secs())
 
             try:
-                user_id_str = str(src_user_id) if src_user_id else str(kb.user_id) if kb.user_id else None
-                if not user_id_str:
-                    if src_source_type in auth_free_source_types:
-                        user_id_str = "system"
-                    else:
-                        logger.warning(
-                            "Skipping sync source %s: no user_id on source or KB",
-                            source_id_str,
-                        )
-                        continue
-                source_timeout_secs = _source_timeout_secs(source, default_timeout_secs=timeout_secs)
-
-                try:
-                    await asyncio.wait_for(
-                        execute_sync_source(
-                            db,
-                            source,
-                            kb,
-                            user_id_str,
-                            timeout_secs=source_timeout_secs,
-                        ),
-                        timeout=source_timeout_secs,
-                    )
-                except TimeoutError:
-                    logger.error(
-                        "KB sync for source %s (%s) on KB '%s' (%s) timed out after %ss",
-                        source_id_str,
-                        src_source_type,
-                        kb_name,
-                        kb_id,
-                        source_timeout_secs,
-                    )
-                    with contextlib.suppress(Exception):
-                        await db.rollback()
-                    timeout_error = f"{SYNC_TIMEOUT_PREFIX}{source_timeout_secs}s"
-                    # Re-fetch on a clean session: the asyncio.wait_for
-                    # cancellation can leave the prior ORM object / session in
-                    # a bad state, so load a fresh instance to record against.
-                    try:
-                        src_result = await db.execute(select(KBSyncSource).where(KBSyncSource.id == src_id))
-                        timed_out_src = src_result.scalar_one_or_none()
-                    except Exception:
-                        timed_out_src = None
-                        with contextlib.suppress(Exception):
-                            await db.rollback()
-                        logger.warning(
-                            "Failed to load source %s to record timeout",
-                            source_id_str,
-                            exc_info=True,
-                        )
-                    if timed_out_src is not None:
-                        # Same handling as any other failure: schedule the
-                        # next backoff retry AND write the
-                        # user-visible ``sync_failed`` activity event that the
-                        # timeout path previously omitted.
-                        # timed_out_src is freshly loaded so its attributes
-                        # are available; pass prior_perm_fail_count and
-                        # source_user_id explicitly to match the same
-                        # contract as the exception path.
-                        _timeout_src_user = getattr(timed_out_src, "user_id", None)
-                        await _handle_sync_failure(
-                            db,
-                            timed_out_src,
-                            kb_id=kb_id,
-                            prior_failure_count=timed_out_src.sync_failure_count or 0,
-                            prior_perm_fail_count=getattr(timed_out_src, "sync_perm_fail_count", 0) or 0,
-                            error_message=timeout_error,
-                            activity_detail=timeout_error,
-                            source_id=source_id_str,
-                            source_type=src_source_type,
-                            source_user_id=(str(_timeout_src_user) if _timeout_src_user else None),
-                        )
-                await db.commit()
-                count += 1
-            except Exception as e:
-                logger.error(
-                    "Scheduled KB sync failed for %s: %s",
-                    source_id_str,
-                    format_exception_message(e),
-                    exc_info=True,
+                await asyncio.wait_for(
+                    execute_sync_source(
+                        db,
+                        source,
+                        kb,
+                        user_id_str,
+                        timeout_secs=source_timeout_secs,
+                    ),
+                    timeout=source_timeout_secs,
                 )
+            except TimeoutError:
+                logger.error(
+                    "KB sync for source %s (%s) on KB '%s' (%s) timed out after %ss",
+                    source_id_str,
+                    src_source_type,
+                    kb_name,
+                    kb_id,
+                    source_timeout_secs,
+                )
+                with contextlib.suppress(Exception):
+                    await db.rollback()
+                timeout_error = f"{SYNC_TIMEOUT_PREFIX}{source_timeout_secs}s"
+                # Re-fetch on a clean session: the asyncio.wait_for
+                # cancellation can leave the prior ORM object / session in
+                # a bad state, so load a fresh instance to record against.
                 try:
-                    await db.commit()
+                    src_result = await db.execute(select(KBSyncSource).where(KBSyncSource.id == src_id))
+                    timed_out_src = src_result.scalar_one_or_none()
                 except Exception:
+                    timed_out_src = None
                     with contextlib.suppress(Exception):
                         await db.rollback()
-
-    return count
+                    logger.warning(
+                        "Failed to load source %s to record timeout",
+                        source_id_str,
+                        exc_info=True,
+                    )
+                if timed_out_src is not None:
+                    # Same handling as any other failure: schedule the
+                    # next backoff retry AND write the
+                    # user-visible ``sync_failed`` activity event that the
+                    # timeout path previously omitted.
+                    # timed_out_src is freshly loaded so its attributes
+                    # are available; pass prior_perm_fail_count and
+                    # source_user_id explicitly to match the same
+                    # contract as the exception path.
+                    _timeout_src_user = getattr(timed_out_src, "user_id", None)
+                    await _handle_sync_failure(
+                        db,
+                        timed_out_src,
+                        kb_id=kb_id,
+                        prior_failure_count=timed_out_src.sync_failure_count or 0,
+                        prior_perm_fail_count=getattr(timed_out_src, "sync_perm_fail_count", 0) or 0,
+                        error_message=timeout_error,
+                        activity_detail=timeout_error,
+                        source_id=source_id_str,
+                        source_type=src_source_type,
+                        source_user_id=(str(_timeout_src_user) if _timeout_src_user else None),
+                    )
+            await db.commit()
+            return True
+        except Exception as e:
+            logger.error(
+                "Scheduled KB sync failed for %s: %s",
+                source_id_str,
+                format_exception_message(e),
+                exc_info=True,
+            )
+            try:
+                await db.commit()
+            except Exception:
+                with contextlib.suppress(Exception):
+                    await db.rollback()
+    return False

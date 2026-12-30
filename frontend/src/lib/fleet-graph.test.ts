@@ -193,6 +193,16 @@ test("healthReasons names an interruption and leaves it out of the count", () =>
   assert.deepEqual(reasons[2].values, { count: 4 });
 });
 
+test("a member whose last run a limit stopped never reads OK (#7330)", () => {
+  const member = { ...BASE, last_run_outcome: "incomplete", recent_incomplete: 9 };
+  assert.deepEqual(healthBadge(member), { key: HEALTH_BADGE_KEYS.incomplete });
+  assert.deepEqual(healthReasons(member), [
+    { key: HEALTH_REASON_KEYS.lastIncomplete },
+    { key: HEALTH_REASON_KEYS.incomplete, values: { count: 9 } },
+  ]);
+  assert.deepEqual(healthBadge({ ...member, status: "failing" }), { key: HEALTH_BADGE_KEYS.failing });
+});
+
 test("healthReasons says a failure was followed by a success, and the other states", () => {
   assert.equal(healthReasons({ ...BASE, failures_24h: 1, recent_runs: 3 })[0].key, HEALTH_REASON_KEYS.recovered);
   assert.deepEqual(healthReasons({ ...BASE, status: "idle", last_run_outcome: null }).map((r) => r.key), [HEALTH_REASON_KEYS.idle]);

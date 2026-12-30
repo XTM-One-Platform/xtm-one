@@ -22,7 +22,7 @@ from app.services.ctem.cases.case_scoping_origin import mark_merged_scoping, not
 from app.services.ctem.core import clock
 from app.services.ctem.core.case_tickets import split_listed, unlisted_text, with_unanswered
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-from app.services.ctem.risks import accepted_risks
+from app.services.ctem.risks import accepted_risks, case_keys
 from app.services.ctem.scoping import acceptance_cover
 from app.services.ctem.scoping import scope_gate_store as gate_store
 
@@ -386,6 +386,16 @@ def _merged_view(source: Any, target: Any) -> Any:
     return SimpleNamespace(id=source.id, demo=getattr(source, "demo", False), validations=own, attack_path=None)
 
 
+def reminders_note(due: Sequence[datetime]) -> str:
+    """The History note of the reminders a merge keeps, one date per reminder (pure); a person reads it: no id, no key."""
+    moments = sorted({at.astimezone(UTC).replace(second=0, microsecond=0) for at in due})
+    *first, last = [f"{at.day} {at:%b %Y} at {at:%H:%M} UTC" for at in moments]
+    dates = f"{', '.join(first)} and {last}" if first else last
+    if len(due) == 1:
+        return f"A reminder set on a merged case now belongs to this case. It is due on {dates}."
+    return f"{len(due)} reminders set on a merged case now belong to this case. They are due on {dates}."
+
+
 async def cancel_merged_work(
     db: AsyncSession, source: Any, target: Any, *, now: datetime, keep_held: bool
 ) -> tuple[list[Any], list[Any]]:
@@ -398,6 +408,13 @@ async def cancel_merged_work(
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY, UPGRADE_REPAIR_VERSION
 
     names = {"case_id": source.id, "survivor_id": target.id}
+    reminders: list[Any] = []
+    if case_keys.follows_sensors(source) and case_keys.follows_sensors(target):
+        # #7319: a reminder about a device of the merged case is kept: the survivor follows the device now.
+        reminders = await case_delete.hand_timers(db, source, target.id)
+        if reminders:
+            said = reminders_note([t.due_at for t in reminders])
+            db.add(case_event_rows.stamped_event(target.id, SYSTEM_ACTOR, "note", reason=said[:2000], at=now))
     items, timers = await case_delete.cancel_case_work(
         db,
         _merged_view(source, target),
@@ -407,6 +424,10 @@ async def cancel_merged_work(
         keep_held=keep_held,
         survivor_id=target.id,
     )
+    ended = {item.id for item in items}
+    for timer in reminders:
+        if timer.unless_work_item_id in ended:
+            timer.unless_work_item_id = None  # the merge ended that item, not the work it stood for
     # #5572: a merge is the platform's cancel, never a person's (#4312): the card is not read as a hold.
     for item in items:
         payload = dict(getattr(item, "payload", None) or {})

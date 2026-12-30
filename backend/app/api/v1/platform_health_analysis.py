@@ -35,7 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_admin, require_ai_enabled
-from app.api.v1.platform_health_findings import present_modules
+from app.api.v1.platform_health_findings import present_modules, shown_modules
 from app.core.database import get_db
 from app.models.health_analysis import HealthModuleAnalysis
 from app.models.user import User
@@ -147,7 +147,7 @@ async def _module_analyst_row(db: AsyncSession, now: datetime) -> ModuleAnalystS
 
 async def _overview(db: AsyncSession) -> AnalysisOverview:
     settings = (await load_health_settings(db)).analysis
-    modules = present_modules()
+    modules = await shown_modules(db)
     rows = {
         row.module: row
         for row in (

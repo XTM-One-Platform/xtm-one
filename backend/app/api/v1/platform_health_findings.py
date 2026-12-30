@@ -33,12 +33,13 @@ a finding of theirs answers 404.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_agentic_ai
@@ -104,7 +105,11 @@ class LastInvestigation(BaseModel):
 
 class ModuleCard(BaseModel):
     module: str
-    score: int
+    #: ``None``: not checked (no check ran and no finding is open).
+    score: int | None
+    #: The checks behind the score, of those that had something to read (``engine.check_coverage``).
+    checks_run: int = 0
+    checks_total: int = 0
     critical: int
     warning: int
     info: int
@@ -116,8 +121,8 @@ class ModuleCard(BaseModel):
 
 class OverviewResponse(BaseModel):
     modules: list[ModuleCard]
-    #: The lowest module score (100 when nothing is present).
-    overall: int
+    #: The lowest module score, the modules not checked left out; ``None`` when none is checked.
+    overall: int | None
     #: Whether the reader sees every module (administrator) or only their agents.
     scope: Literal["all", "managed"]
 
@@ -263,8 +268,27 @@ async def _agent_names(db: AsyncSession, ids: set[str]) -> dict[str, str]:
     return {str(agent_id): name for agent_id, name in rows.all()}
 
 
-def _visible_query(user: User, managed: dict[str, str] | None):
-    query = select(HealthCheckFinding).where(HealthCheckFinding.module.in_(present_modules()))
+async def shown_modules(db: AsyncSession) -> tuple[str, ...]:
+    """:func:`present_modules` without the products not connected: no score, no finding (#7330)."""
+    connected = await engine.connected_modules(db)
+    return tuple(module for module in present_modules() if module in connected)
+
+
+async def _enrolled_in_scope(db: AsyncSession, user: User) -> frozenset[uuid.UUID]:
+    """The enrolled agents a non-administrator manages: whose checks their two cards show."""
+    from app.services.health.cycle_access import resolve_target
+
+    group_ids = await get_user_group_ids(db, user.id)
+    managed: set[uuid.UUID] = set()
+    for agent_id in sorted(await engine.enrolled_agent_ids(db)):
+        target = await resolve_target(db, user, group_ids, "agent", agent_id)
+        if target is not None and target.can_manage:
+            managed.add(agent_id)
+    return frozenset(managed)
+
+
+def _visible_query(user: User, managed: dict[str, str] | None, modules: tuple[str, ...]) -> Select[Any]:
+    query = select(HealthCheckFinding).where(HealthCheckFinding.module.in_(modules))
     if not user.is_admin:
         query = query.where(
             HealthCheckFinding.module.in_(GENERIC_MODULES),
@@ -378,11 +402,14 @@ async def _scope(db: AsyncSession, user: User) -> dict[str, str] | None:
 
 @router.get("/overview", response_model=OverviewResponse)
 async def health_overview(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """One card per module present: score, open counts by severity, the score a week ago."""
+    """One card per module connected: score and the checks behind it, open counts, the score a week ago."""
     managed = await _scope(db, user)
-    modules = present_modules() if user.is_admin else GENERIC_MODULES
+    modules = await shown_modules(db) if user.is_admin else GENERIC_MODULES
+    coverage = await engine.check_coverage(db, agents=None if user.is_admin else await _enrolled_in_scope(db, user))
     counts = {module: dict.fromkeys(SEVERITIES, 0) for module in modules}
-    rows = (await db.execute(_visible_query(user, managed).where(HealthCheckFinding.status == STATUS_OPEN))).scalars()
+    rows: Iterable[HealthCheckFinding] = (
+        await db.execute(_visible_query(user, managed, modules).where(HealthCheckFinding.status == STATUS_OPEN))
+    ).scalars()
     for row in rows:
         if row.module in counts:
             counts[row.module][row.severity] += 1
@@ -393,19 +420,22 @@ async def health_overview(user: User = Depends(get_current_user), db: AsyncSessi
         history = await db.execute(select(HealthScoreDay).where(HealthScoreDay.day == week_ago))
         previous = {day.module: day.score for day in history.scalars()}
         investigations = await _last_investigations(db)
+    states = {module: engine.ModuleState(c, *coverage.get(module, (0, 0))) for module, c in counts.items()}
     cards = [
         ModuleCard(
             module=module,
-            score=engine.score_from_counts(c["critical"], c["warning"], c["info"]),
+            score=state.score,
+            checks_run=state.checks_run,
+            checks_total=state.checks_total,
             previous_score=previous.get(module),
             last_investigation=investigations.get(module),
-            **c,
+            **state.counts,
         )
-        for module, c in counts.items()
+        for module, state in states.items()
     ]
     return OverviewResponse(
         modules=cards,
-        overall=min((card.score for card in cards), default=100),
+        overall=engine.overall_score(card.score for card in cards),
         scope="all" if user.is_admin else "managed",
     )
 
@@ -425,7 +455,7 @@ async def list_health_findings(
 ):
     """The findings the reader may see, most severe and most recent first; open ones by default."""
     managed = await _scope(db, user)
-    query = _visible_query(user, managed)
+    query = _visible_query(user, managed, await shown_modules(db))
     if module:
         query = query.where(HealthCheckFinding.module.in_(module))
     if severity:
@@ -633,7 +663,7 @@ async def health_history(
     since = datetime.now(UTC).date() - timedelta(days=days)
     rows = await db.execute(
         select(HealthScoreDay)
-        .where(HealthScoreDay.day >= since, HealthScoreDay.module.in_(present_modules()))
+        .where(HealthScoreDay.day >= since, HealthScoreDay.module.in_(await shown_modules(db)))
         .order_by(HealthScoreDay.day, HealthScoreDay.module)
     )
     return [

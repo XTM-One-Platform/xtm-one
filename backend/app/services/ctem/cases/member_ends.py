@@ -7,7 +7,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.ctem.cases import source_control_reads
-from app.services.ctem.scoping import control_signals, fix_resolution
+from app.services.ctem.risks import case_keys
+from app.services.ctem.scoping import control_signals, coverage_causes, fix_resolution
 from app.services.ctem.signals import signal_sources
 
 #: The trigger paths a rule decides again today.
@@ -57,6 +58,9 @@ def agent_refs(key: str, evidence: dict[str, Any]) -> tuple[list[str], str]:
 def has_rule(signal: Any) -> bool:
     """Whether a rule decides *signal* again (pure): ``case_rescope.decide_member`` answers ``NO_RULE`` for any other."""
     key, path = str(signal.dedupe_key or ""), signal.trigger_path
+    if path == "control_decay":
+        # #7319: a silent sensor ends by the coverage rule, whichever path reported it.
+        return coverage_causes.is_silent_sensor(signal)
     if path not in RESCOPED_PATHS:
         return False
     if path == "blind_spot":
@@ -92,7 +96,7 @@ def control_read_measures(signal: Any, case: Any, key: str) -> bool:
 
 def control_read_ends(signal: Any, case: Any) -> bool:
     """Whether the read of a control of *case* closes its member *signal* once healthy (pure, #7240)."""
-    keys = getattr(case, "keys", None) or []
+    keys = [k for k in getattr(case, "keys", None) or [] if k not in case_keys.SILENT_SENSOR_CONTROLS]
     return any(
         source_control_reads.member_evidence(k) is not None and control_read_measures(signal, case, k) for k in keys
     )
@@ -110,12 +114,13 @@ def member_end(case: Any, signal: Any) -> str | None:
 
     A validation plan leaves the whole case to its validation (``case_rescope.case_outcome``). The read of its control
     closes a ``control_decay`` member (:func:`control_read_ends`), never the last open one. The daily inventory
-    evaluation closes a coverage gap a rule decides, on the cases it reads (``case_rescope_run.daily_blind_spot_pass``).
+    evaluation closes a coverage gap or a silent sensor (#7319) a rule decides, on the cases it reads
+    (``case_rescope_run.daily_blind_spot_pass``).
     """
     if getattr(case, "validation_plan", False):
         return ENDS_BY_VALIDATION
     if control_read_ends(signal, case):
         return ENDS_BY_CONTROL_READ
-    if case.trigger_path == signal.trigger_path == DAILY_PATH and has_rule(signal):
+    if case.trigger_path == DAILY_PATH and has_rule(signal) and signal.trigger_path in (DAILY_PATH, "control_decay"):
         return ENDS_BY_EVALUATION
     return None

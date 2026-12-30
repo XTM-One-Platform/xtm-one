@@ -114,4 +114,5 @@ async def test_no_filter_keeps_every_row_in_name_order() -> None:
     await pa.primary_asset_supporters(db, uuid.uuid4(), "Payments")  # type: ignore[arg-type]
     page_sql = str(db.statements[2])
     assert "through_kind IN" not in page_sql
-    assert "CASE" not in page_sql and "DESC" not in page_sql
+    order = page_sql.rpartition("ORDER BY")[2]
+    assert order.split(",")[0].strip().endswith("name_key") and "CASE" not in order and "DESC" not in order

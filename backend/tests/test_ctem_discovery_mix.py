@@ -7,11 +7,16 @@ No DB / network: ``_graphql`` is monkeypatched.
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from typing import Any
+
+import pytest
 
 from app.api.v1 import ctem_metrics
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti import posture_reads as octi_posture
+from app.services.ctem.reporting import metrics_collector
 
 #: Every request is replaced: no client is opened.
 NO_CLIENT: Any = None
@@ -92,34 +97,78 @@ async def test_tcode_walk_without_tactics_is_unchanged(monkeypatch):
     assert await octi_posture._octi_threat_tcodes(NO_CLIENT, "http://x", {}) == ["T9"]
 
 
-async def test_discovery_tops_names_rows_and_drops_unnamed(monkeypatch):
-    async def fake_graphql(client, base_url, headers, query, variables=None):
-        assert query is octi_posture._OCTI_DISCOVERY_TOPS
+ROWS: dict[str, list[dict[str, Any]]] = {
+    "top_threats": [
+        {"label": "a", "value": 142, "entity": {"name": "APT29"}},
+        {"label": "b", "value": 3, "entity": None},
+    ],
+    "target_sectors": [{"label": "s", "value": 12, "entity": {"name": "Technology"}}],
+    "target_countries": [{"label": "c", "value": 0, "entity": {"name": "France"}}],
+}
+
+
+def _opencti_with_default_limits(monkeypatch: pytest.MonkeyPatch, unread: tuple[str, ...] = ()) -> list[str]:
+    """An OpenCTI that refuses a request with more than two calls of one query, aliases included (#7332)."""
+    asked: list[str] = []
+
+    async def fake_graphql(_client: Any, _url: str, _headers: Any, query: str, variables: Any = None) -> Any:
         assert variables == {"threats": octi_posture._THREAT_TYPES}
-        return {
-            "topThreats": [
-                {"label": "a", "value": 142, "entity": {"name": "APT29"}},
-                {"label": "b", "value": 3, "entity": None},
-            ],
-            "sectors": [{"label": "s", "value": 12, "entity": {"name": "Technology"}}],
-            "countries": [{"label": "c", "value": 0, "entity": {"name": "France"}}],
-        }, None
+        if query.count("stixRelationshipsDistribution(") > 2:
+            return None, "Allowed number of calls to stixRelationshipsDistribution has been exceeded (max: 2)"
+        fact = next(name for name, text in octi_posture.OCTI_DISCOVERY_TOPS.items() if text is query)
+        asked.append(fact)
+        return (None, "boom") if fact in unread else ({"top": ROWS[fact]}, None)
 
     monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
-    out = await octi_posture._octi_discovery_tops(NO_CLIENT, "http://x", {})
+    return asked
 
+
+async def _tops() -> dict[str, Any]:
+    return {
+        fact: await octi_posture._octi_discovery_top(NO_CLIENT, "http://x", {}, fact)
+        for fact in octi_posture.OCTI_DISCOVERY_TOPS
+    }
+
+
+async def test_the_three_lists_are_filled_within_opencti_default_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = _opencti_with_default_limits(monkeypatch)
+    out = await _tops()
+
+    assert asked == ["top_threats", "target_sectors", "target_countries"]
     assert out["top_threats"] == [{"name": "APT29", "value": 142}]
     assert out["target_sectors"] == [{"name": "Technology", "value": 12}]
-    # A zero is not a measure of targeting: dropped, the card then shows its empty state.
+    # A zero is not a measure of targeting: dropped, an answered list that is empty.
     assert out["target_countries"] == []
 
 
-async def test_discovery_tops_error_is_empty(monkeypatch):
-    async def fake_graphql(client, base_url, headers, query, variables=None):
-        return None, "boom"
+async def test_an_unanswered_list_is_unread_and_leaves_the_two_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    _opencti_with_default_limits(monkeypatch, unread=("target_sectors",))
+    out = await _tops()
+
+    assert out["target_sectors"] is None
+    assert out["top_threats"] and out["target_countries"] == []
+
+
+async def test_the_collector_names_the_unanswered_list_and_no_request_passes_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    async def fake_graphql(_client: Any, _url: str, _headers: Any, query: str, variables: Any = None) -> Any:
+        calls.append(query)
+        fact = next((name for name, text in octi_posture.OCTI_DISCOVERY_TOPS.items() if text is query), None)
+        return ({"top": ROWS[fact]}, None) if fact and fact != "target_sectors" else (None, "boom")
 
     monkeypatch.setattr(opencti_common, "_graphql", fake_graphql)
-    assert await octi_posture._octi_discovery_tops(NO_CLIENT, "http://x", {}) == {}
+    stages = await metrics_collector._collect_opencti_cyber("http://x", {}, "user", NO_CLIENT)
+
+    assert stages["discovery"]["top_threats"] == [{"name": "APT29", "value": 142}]
+    assert stages["discovery"]["target_countries"] == []
+    assert "target_sectors" not in stages["discovery"]
+    assert stages["discovery"]["discovery_unread"] == ["target_sectors"]
+    # Every posture request keeps to OpenCTI's default: two calls of one query at most.
+    fields = [re.findall(r"^\s*(?:\w+\s*:\s*)?(\w+)\s*\(", query, re.M) for query in calls]
+    assert calls and all(count <= 2 for names in fields for count in Counter(names).values())
 
 
 def test_discovery_viz_carries_only_answered_lists():
@@ -134,6 +183,9 @@ def test_discovery_viz_carries_only_answered_lists():
         "techniques_by_tactic": [{"tactic": "execution", "count": 3}],
         "top_threats": [{"name": "APT29", "value": 142}],
     }
+    # #7332: a list OpenCTI did not answer is named, so it never reads as an empty one.
+    unread = ctem_metrics._stage_viz("discovery", {**facts, "discovery_unread": ["target_countries"]}, "cyber")
+    assert unread["discovery_unread"] == ["target_countries"]
     # OpenAEV only (no OpenCTI facts): nothing, the page draws its gap filler.
     assert ctem_metrics._stage_viz("discovery", {"threat_informed_coverage_pct": 40}, "cyber") == {}
     # Another vertical keeps its empty payload.

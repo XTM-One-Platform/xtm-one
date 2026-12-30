@@ -404,8 +404,9 @@ itself (`capabilities/managed_browser.rs`):
   `end_all_now`). Every end first closes the browser's command pipe, so it
   shuts down cleanly and saves its cookies (a sign-in made a moment before is
   kept), and is killed only if it is still running 3 s later. The next command
-  other than `navigate` / `list_tabs` says it was closed; the next page
-  launches it again, signed in as before.
+  that needs one of its pages says it was closed; the next page (`navigate`
+  without `tab_id`, `open_tab`) or `list_tabs` launches it again, signed in as
+  before.
 - **Root**: on Linux the browser starts as root only without its sandbox
   (`--no-sandbox`). The desktop flavor refuses to launch it as root; the
   headless flavor launches it, with a warning in the log, for containers whose
@@ -444,6 +445,19 @@ browser, which starts signed out: give `--cdp-url` for one you keep signed in.
   then never completes).
 - `list_tabs` / `select_tab` (by `tab_id`, or the active tab) choose it; a
   screenshot brings it to the front first.
+- `open_tab` opens a tab (blank, or on `url`) and drives it; with `background`
+  the driven tab stays driven and in front. `close_tab` closes `tab_id` and
+  answers the tab driven afterwards: the same, or the active one when the
+  driven tab was closed. The last tab leaves a blank one, so the window stays.
+- Any other action takes a `tab_id`: it acts on that tab and the driven one
+  stays driven. Only `type` and `screenshot` bring it to the front, and their
+  answer says so (`brought_to_front`); a hidden tab the others act on stays
+  hidden (`document.visibilityState`). `click` and `hover` take about 5 s in a
+  hidden tab (measured on Chrome 159). An id no open tab has is refused, and
+  no other tab is acted on. Commands still run one at a time.
+- The runner reports `browser_tabs` in its host facts. The platform sends
+  `open_tab`, `close_tab` and a `tab_id` only to a runner that does: an older
+  build ignores the `tab_id` and would act on the driven tab.
 - The CDP handler skips a message chromiumoxide cannot parse (a newer
   browser's event, which a sign-in or a new tab sends) instead of ending, which
   used to fail every later command with `send failed because receiver is gone`.
@@ -452,7 +466,7 @@ browser, which starts signed out: give `--cdp-url` for one you keep signed in.
   again when it never reached the browser, or when running it twice changes
   nothing (navigate, screenshot, get_content, select_tab). A launched browser
   that is gone is never replaced silently: the command it cut fails, and the
-  next one other than `navigate` / `list_tabs` says the browser was closed
+  next one that needs one of its pages says the browser was closed
   (window closed, stopped, or idle), its pages gone and its sign-ins kept.
 - When the endpoint cannot be reached, the error names a browser whose
   `RemoteDebuggingAllowed` policy is off (Windows registry, Linux managed
@@ -480,6 +494,9 @@ Against a browser you started:
 `XTM_RUNNER_E2E_CDP_URL=http://127.0.0.1:9222 cargo test --bins a_tab_opened_by_hand -- --ignored`;
 the iframe and `evaluate` path:
 `XTM_RUNNER_E2E_CDP_URL=http://127.0.0.1:9222 cargo test --bins a_button_inside_a_same_origin_iframe -- --ignored`.
+Several tabs, in both browsers (runner-ci.yml runs it, under a virtual
+display: a headless shell reports every tab as visible):
+`XTM_RUNNER_E2E_CDP_URL=http://127.0.0.1:9222 cargo test --bins tabs_are_opened_named_and_closed -- --ignored`.
 
 ## Credentials & storage
 
@@ -498,9 +515,9 @@ the iframe and `evaluate` path:
 ## How it talks to the platform
 
 1. **WebSocket (fast path):** an outbound, authenticated WebSocket. The platform
-   pushes commands the instant an agent issues them; the runner ACKs, executes,
-   and uploads results. Heartbeats keep the connection warm and drive the
-   online/offline signal.
+   pushes commands the instant an agent issues them; the runner confirms each as
+   it arrives, executes it, and uploads its result. Heartbeats keep the
+   connection warm and drive the online/offline signal.
 2. **HTTP long-poll (fallback):** if the WebSocket cannot be established, the
    runner long-polls a blocking endpoint that returns as soon as a command is
    queued - still effectively real-time.
@@ -510,6 +527,20 @@ the iframe and `evaluate` path:
    `RUNNER_MAX_RESULT_META_BYTES`), which every capability's own output caps
    fit; a larger one is not sent, and the command is reported as failed with
    its size.
+
+**A command is delivered once.** A connection can die without closing, and a
+command written to it is then lost without an error. So the runner names its
+process when it connects or polls (`process`, a new random id at each start) and
+confirms every command as it arrives, before running it: a `received` frame on
+the socket, `POST /api/v1/runners/commands/<id>/received` when polling. A
+command never confirmed is sent again as soon as the same process is back, over
+a socket or a poll, while its agent still waits; the runner remembers what it
+accepted and only confirms a repeat. A confirmed command is never sent again,
+since it may have run. After a restart, what the previous process never
+confirmed is not sent again either: the new one could not tell whether it ran.
+The agent is told which of these happened. Either side may be older:
+a platform that does not know receipts ignores them, and a runner that sends
+none is served as before.
 
 Reconnects use exponential backoff; a fatal auth error (revoked / again-invalid
 credential) stops the runner instead of hammering the server.

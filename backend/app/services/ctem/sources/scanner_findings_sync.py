@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ctem.signals import signal_sources
 from app.services.ctem.signals.signal_sources import SCANNER_READERS
 from app.services.ctem.sources import code_findings as ctem_code_findings
-from app.services.ctem.sources import schedule
+from app.services.ctem.sources import proven_activity, schedule
 from app.services.ctem.sources.code_findings import FindingSpec
 from app.services.ctem.sources.scanner_findings import CVE_ID, ON_PAGE, OPEN_STATES, ScannerReading, strings
 from app.services.ctem.surface import connected as ctem_connected
@@ -232,6 +232,8 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
                 ),
             )
 
+        # #7319: a device known silent is dated by the data its sensor sent, never by an active status.
+        activity = await proven_activity.of_read(db, organization_id, provider, integration_id, bearer, read.activity)
         done = await ctem_code_findings.record_findings(
             db,
             findings,
@@ -247,7 +249,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             resume_after=resume,
             # #5403: written to the layer and routed chunk by chunk, each chunk's findings released once routed.
             consume=True,
-            activity=read.activity,
+            activity=activity,
         )
         del findings
         if done.get("error"):

@@ -288,8 +288,9 @@ impl RunnerConfig {
     /// access logs, and this credential grants OS control. The runner `version`
     /// DOES ride the query string (it is not sensitive) so the server can gate
     /// an out-of-date runner on the WS fast path, exactly as the long-poll
-    /// `?version=` parameter does.
-    pub fn ws_connect_url(&self, version: &str) -> String {
+    /// `?version=` parameter does. `process` says this runner confirms its
+    /// commands, and under which name ([`crate::executor::Executor::process_id`]).
+    pub fn ws_connect_url(&self, version: &str, process_id: &str) -> String {
         let base = self.base_url();
         let ws = if let Some(rest) = base.strip_prefix("https://") {
             format!("wss://{rest}")
@@ -298,8 +299,9 @@ impl RunnerConfig {
         } else {
             base
         };
-        let encoded = urlencode(version);
-        format!("{ws}/api/v1/runners/connect?version={encoded}")
+        let version = urlencode(version);
+        let process = urlencode(process_id);
+        format!("{ws}/api/v1/runners/connect?version={version}&process={process}")
     }
 }
 

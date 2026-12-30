@@ -17,15 +17,19 @@ from app.services.orchestration_adapters.assignment import WORKER_GONE_DEAD_LETT
 from app.services.run_outcome import (
     HEALTH_RECENT_RUNS,
     HEALTH_WINDOW,
+    INCOMPLETE_STOP_REASONS,
     OUTCOME_ACTIVE,
     OUTCOME_FAILED,
+    OUTCOME_INCOMPLETE,
     OUTCOME_INTERRUPTED,
     OUTCOME_OK,
     OUTCOME_OTHER,
     RunFact,
     member_verdict,
+    outcome_of,
     run_outcome,
 )
+from app.tools.agent_loop import UNFINISHED_STOP_REASONS
 
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
 _CUT = ConsultCutError("child run 1", "its server process is stopping (stop, SIGTERM)")
@@ -77,6 +81,36 @@ def test_a_run_outcome_reads_its_status_then_its_mark() -> None:
     assert run_outcome("awaiting_human", False) == OUTCOME_ACTIVE
     assert run_outcome("cancelled", True) == OUTCOME_OTHER
     assert run_outcome("skipped", False) == OUTCOME_OTHER
+
+
+def test_a_completed_run_a_limit_stopped_is_incomplete_unless_its_result_was_delivered() -> None:
+    """#7330: nine check rounds stopped at the budget with no report read as nine successes."""
+    for reason in INCOMPLETE_STOP_REASONS:
+        assert run_outcome("completed", False, reason) == OUTCOME_INCOMPLETE, reason
+        assert run_outcome("completed", False, reason, True) == OUTCOME_OK, reason
+    # A failed run its deadline stopped stays a failure; an answer off its schema finished its work.
+    assert run_outcome("failed", False, "deadline") == OUTCOME_FAILED
+    assert run_outcome("completed", False, "schema_violation") == OUTCOME_OK
+    run = AssignmentRun(status="completed", stop_reason="budget_exhausted")
+    assert outcome_of(run) == OUTCOME_INCOMPLETE
+    run.result_delivered = True
+    assert outcome_of(run) == OUTCOME_OK
+
+
+def test_the_incomplete_stop_reasons_are_the_loops_limits() -> None:
+    limits = UNFINISHED_STOP_REASONS - {"schema_violation", "output_invalid"}
+    assert limits == INCOMPLETE_STOP_REASONS
+
+
+def test_an_incomplete_run_is_neither_a_failure_nor_a_success_of_the_member() -> None:
+    stopped = RunFact(created_at=NOW, status="completed", stop_reason="budget_exhausted")
+    alone = member_verdict([stopped], now=NOW)
+    assert not alone.failing
+    assert (alone.recent_runs, alone.recent_failures, alone.recent_incomplete) == (0, 0, 1)
+    assert alone.last_run_outcome == OUTCOME_INCOMPLETE
+    # It clears no earlier failure.
+    failed = RunFact(created_at=NOW - timedelta(minutes=5), status="failed")
+    assert member_verdict([stopped, failed], now=NOW).failing
 
 
 def test_a_real_failure_makes_the_member_fail() -> None:

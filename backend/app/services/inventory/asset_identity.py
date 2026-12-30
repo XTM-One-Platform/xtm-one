@@ -51,7 +51,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from heapq import merge
@@ -59,7 +59,13 @@ from itertools import islice, pairwise
 from typing import Any
 
 from app.services.inventory.source_catalog import BARE_REPOSITORY_HOST, BY_KEY, INVENTORY_SOURCES
-from app.services.organization.profile import HAND_SOURCES, PLATFORM_SOURCES
+from app.services.organization.profile import (
+    ASSET_CRITICALITIES,
+    CRITICALITY_DERIVED,
+    HAND_SOURCES,
+    PLATFORM_SOURCES,
+    stated_criticality,
+)
 
 # ── Identifiers ───────────────────────────────────────────────────────
 
@@ -871,7 +877,9 @@ DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset(
     {"environment", "group", "description", "business_service", "asset_owner"}
 )
 #: What a record says of its own state (#6627): a replaced record's is never the thing's.
-STATE_FIELDS: frozenset[str] = frozenset({"status", "sensor_status", "sensor_active_at", "first_seen", "last_seen"})
+STATE_FIELDS: frozenset[str] = frozenset(
+    {"status", "sensor_status", "sensor_active_at", "sensor_returned_at", "first_seen", "last_seen"}
+)
 #: Values that say nothing: never shown over a value another source knows.
 _EMPTY: tuple[Any, ...] = (None, "", "unknown", [], {})
 
@@ -912,6 +920,8 @@ class FieldValue:
     source: str
     external_id: str
     candidates: list[dict[str, Any]]
+    #: Where a derived criticality comes from (#7321); ``None`` for a value its source states.
+    derived: Mapping[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -919,7 +929,47 @@ class FieldValue:
             "source": self.source,
             "external_id": self.external_id,
             "candidates": self.candidates,
+            **({"derived": dict(self.derived)} if self.derived else {}),
         }
+
+
+def _level_rank(value: Any) -> int:
+    return ASSET_CRITICALITIES.index(value) if value in ASSET_CRITICALITIES else -1
+
+
+def _raising_record(
+    records: Sequence[SourceRecord],
+    settled: tuple[SourceRecord, Any],
+    replaced: Collection[RecordRef],
+    classes: Mapping[str, str] | None,
+) -> SourceRecord | None:
+    """The record of *records* whose derived criticality is shown over the *settled* one (#7321), else ``None``.
+
+    *settled* is the record and level the precedence picks among what sources state. Once a person typed a level
+    no derived one is shown; else a strictly higher derived one is, so a derived level never lowers another.
+    """
+    level = settled[1]
+    known = level not in _EMPTY
+    if any(source_class(r.source, classes) == HAND_CLASS and r.fields["criticality"] not in _EMPTY for r in records):
+        return None
+    offers = [
+        r
+        for r in records
+        if r.fields.get(CRITICALITY_DERIVED)
+        and not (known and r.ref in replaced)
+        and _level_rank(r.fields.get("criticality")) > _level_rank(level if known else "unknown")
+    ]
+    return min(
+        offers,
+        key=lambda r: (
+            r.ref in replaced,
+            -_level_rank(r.fields["criticality"]),
+            -(r.last_seen.timestamp() if r.last_seen else 0.0),
+            r.source,
+            r.external_id,
+        ),
+        default=None,
+    )
 
 
 def resolve_fields(
@@ -940,6 +990,10 @@ def resolve_fields(
     most recently seen record, then to the source name, so the answer never
     depends on the records' order. A record another one replaced (:func:`replaced_refs`, #6627)
     only gives a value no current record knows, and never its state (:data:`STATE_FIELDS`).
+
+    A derived criticality (#7321) is no statement of its source: the stated levels are settled first, then the
+    derived one is shown over them when it is higher and no person typed one (:func:`_raising_record`). An order
+    *precedence* gives for the criticality is followed as it is, derived or not.
     """
     replaced = replaced_refs(records)
     table = {**DEFAULT_PRECEDENCE, **(precedence or {})}
@@ -948,6 +1002,8 @@ def resolve_fields(
     names = sorted({name for r in records for name in r.fields}, key=lambda n: (n != "subcategory", n))
     resolved: dict[str, FieldValue] = {}
     for name in names:
+        if name == CRITICALITY_DERIVED:
+            continue  # said on the criticality it explains
         if name != "subcategory" and "subcategory" in resolved:
             kind = str(resolved["subcategory"].value or "").strip().lower()
             table = {**DEFAULT_PRECEDENCE, **SUBCATEGORY_PRECEDENCE.get(kind, {}), **(precedence or {})}
@@ -961,9 +1017,11 @@ def resolve_fields(
             {"source": r.source, "external_id": r.external_id, "value": r.fields[name]}
             for r in sorted(offers, key=lambda r: (r.source, r.external_id))
         ]
+        weighed = name == "criticality" and name not in (precedence or {})
+        said = {r.ref: stated_criticality(r.fields) if weighed else r.fields[name] for r in offers}
         if name in STATE_FIELDS:
             offers = [r for r in offers if r.ref not in replaced]
-        known = [r for r in offers if r.fields[name] not in _EMPTY]
+        known = [r for r in offers if said[r.ref] not in _EMPTY]
         pool = known or offers
         if not pool:
             continue
@@ -977,7 +1035,13 @@ def resolve_fields(
                 r.external_id,
             ),
         )
-        resolved[name] = FieldValue(best.fields[name], best.source, best.external_id, candidates)
+        value = said[best.ref]
+        if weighed and (raising := _raising_record(offers, (best, value), replaced, source_classes)) is not None:
+            best, value = raising, raising.fields[name]
+        origin = best.fields.get(CRITICALITY_DERIVED) if name == "criticality" else None
+        # A derived record can win on the level it declares: that one is not derived.
+        derived = origin if origin and value == best.fields[name] else None
+        resolved[name] = FieldValue(value, best.source, best.external_id, candidates, derived)
     return resolved
 
 

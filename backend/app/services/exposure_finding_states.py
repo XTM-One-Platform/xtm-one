@@ -29,7 +29,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.finding_states import (
@@ -48,6 +48,8 @@ logger = logging.getLogger(__name__)
 #: Findings one run reads by their id on one integration, so the most it ends.
 MAX_READS = 200
 MAX_REOPENED = 200
+#: #7331: stored findings that are no exposure deleted per transaction.
+DROP_BATCH = 500
 CADENCE_SECONDS = 3600
 #: The key of the last run on ``exposure_intake.state``.
 RUN_KEY = "state_check"
@@ -115,15 +117,15 @@ async def _drop(
 ) -> int | None:
     """Delete the stored finding of an object the platform pushed itself (#6867); ``None`` when it failed."""
     from app.core.database import async_session
-    from app.services.exposure_finding_issues import drop_issue
+    from app.services.exposure_finding_issues import drop_issues
 
     try:
         async with (session_factory or async_session)() as db:
-            dropped = await drop_issue(
+            dropped = await drop_issues(
                 db,
                 organization_id=organization_id,
                 provider=provider,
-                issue_id=issue_id,
+                ids=[issue_id],
                 integration_id=integration_id,
                 now=datetime.now(UTC),
             )
@@ -167,11 +169,22 @@ async def apply(
     return done
 
 
-async def _rows(provider: str, listed: Iterable[ListedFinding]) -> list[Any]:
-    """The findings the *listed* ones are, as their webhook delivery would write them, with their source's dates."""
+def _no_exposure(provider: str, evidence: Any) -> bool:
+    """#7331: whether the finding was read and is no exposure; one whose class was not read says nothing (pure)."""
+    from app.services.ctem.scoping import scope_gate
+
+    return scope_gate.stored_class(provider, evidence) not in ("", "unread", scope_gate.EXPOSURE_CLASS)
+
+
+async def _rows(provider: str, listed: Iterable[ListedFinding]) -> tuple[list[Any], set[str]]:
+    """The findings the *listed* ones are, as their webhook delivery would write them, with their source's dates.
+
+    #7331: and the ids of those read to be no exposure. One whose class was not read is in neither.
+    """
     from app.services.ctem.signals import signal_listeners as listeners
 
-    out = []
+    out: list[Any] = []
+    no_exposure: set[str] = set()
     for n, finding in enumerate(listed, start=1):
         if n % 200 == 0:
             await asyncio.sleep(0)  # a list may hold thousands: the loop serves the others
@@ -179,12 +192,78 @@ async def _rows(provider: str, listed: Iterable[ListedFinding]) -> list[Any]:
         if found is None:
             continue
         listener, fields = found
+        if _no_exposure(provider, fields["evidence"]):
+            no_exposure.add(finding.id)
+            continue
         row = listeners.delivered_finding(
-            fields, trigger_path=listener.trigger_path, subject_kind=listener.subject_kind
+            fields, provider=provider, trigger_path=listener.trigger_path, subject_kind=listener.subject_kind
         )
         if row is not None:
             out.append(replace(row, first_seen_at=finding.first_seen_at, last_seen_at=finding.last_seen_at))
+    return out, no_exposure
+
+
+async def _of_a_case(db: AsyncSession, organization_id: uuid.UUID, provider: str, ids: Sequence[str]) -> set[str]:
+    """Those of the source issues *ids* a case holds a signal of, or an accepted risk holds one off a case."""
+    from app.models.ctem_signal import CtemSignal as S
+
+    found = await db.execute(
+        select(S.source_external_id).where(
+            S.organization_id == organization_id,
+            S.source_provider == provider,
+            or_(S.case_id.is_not(None), S.decision["reason_params"]["entry_id"].astext.is_not(None)),
+            S.source_external_id.in_(ids),
+        )
+    )
+    return {str(issue_id) for issue_id in found.scalars()}
+
+
+async def _recorded_no_exposures(
+    db: AsyncSession, organization_id: uuid.UUID, provider: str, ids: Iterable[str]
+) -> set[str]:
+    """#7331: those of the stored issues *ids*, not listed open any more, whose signal says they are no exposure."""
+    from app.models.ctem_signal import CtemSignal as S
+    from app.services.ctem.scoping import scope_gate
+
+    wanted = sorted(ids) if provider == scope_gate.FINDING_SOURCE else []
+    out: set[str] = set()
+    for start in range(0, len(wanted), DROP_BATCH):
+        found = await db.execute(
+            select(S.source_external_id, S.evidence).where(
+                S.organization_id == organization_id,
+                S.source_provider == provider,
+                S.source_external_id.in_(wanted[start : start + DROP_BATCH]),
+            )
+        )
+        out |= {str(issue_id) for issue_id, evidence in found.all() if _no_exposure(provider, evidence)}
     return out
+
+
+async def _drop_no_exposures(
+    organization_id: uuid.UUID, provider: str, integration_id: str, ids: Iterable[str], *, open_session: Any
+) -> None:
+    """#7331: delete the stored findings of the issues *ids*, which are no exposure, by batches.
+
+    One a case or an accepted risk holds stays: open, it keeps its case member or the entry open, so taking it away
+    could close them.
+    """
+    from app.services.exposure_finding_issues import drop_issues
+
+    wanted = sorted(ids)
+    for start in range(0, len(wanted), DROP_BATCH):
+        batch = wanted[start : start + DROP_BATCH]
+        async with open_session() as db:
+            held = await _of_a_case(db, organization_id, provider, batch)
+            if gone := [issue_id for issue_id in batch if issue_id not in held]:
+                await drop_issues(
+                    db,
+                    organization_id=organization_id,
+                    provider=provider,
+                    ids=gone,
+                    integration_id=integration_id,
+                    now=datetime.now(UTC),
+                )
+                await db.commit()
 
 
 def _unchanged(row: Any, stored: Sequence[Any]) -> bool:
@@ -209,6 +288,9 @@ async def keep_listed(
 ) -> tuple[int, str]:
     """Write the findings *listed* open that are missing or changed, stamp the others (#6867): how many, the first error.
 
+    #7331: a listed one that is no exposure is not written, and one an older build stored is deleted
+    (:func:`_drop_no_exposures`); one stored under another key takes the key it has now, its CVE.
+
     Nothing while the integration's intake is off. One stored as ended is left to :func:`apply`, which reopens it with
     its case. Each asset is written in a transaction of its own, so a pass never holds the findings of two.
     """
@@ -218,8 +300,8 @@ async def keep_listed(
     from app.services.exposure_finding_issues import issue_ids
 
     open_session = session_factory or async_session
-    rows = await _rows(provider, listed)
-    if not rows:
+    rows, no_exposure = await _rows(provider, listed)
+    if not rows and not no_exposure:
         return 0, ""
     stored: dict[str, list[Any]] = {}
     ended: set[str] = set()
@@ -237,10 +319,15 @@ async def keep_listed(
             for issue_id in issue_ids(one):
                 stored.setdefault(issue_id, []).append(one)
             ended |= {*(issue_ids(one) if one.state != "open" else ()), *(one.ended_issues or ())}
+        unlisted = stored.keys() - {finding.id for finding in listed}
+        no_exposure |= await _recorded_no_exposures(db, organization_id, provider, unlisted)
         rows = [row for row in rows if row.external_id not in ended]
         same = {id(row) for row in rows if _unchanged(row, stored.get(row.external_id, []))}
         await exposure_findings.mark_listed(db, {stored[row.external_id][0].id for row in rows if id(row) in same})
         await db.commit()
+    await _drop_no_exposures(
+        organization_id, provider, integration_id, no_exposure & stored.keys(), open_session=open_session
+    )
     by_asset: dict[str, list[Any]] = {}
     for row in rows:
         if id(row) not in same:

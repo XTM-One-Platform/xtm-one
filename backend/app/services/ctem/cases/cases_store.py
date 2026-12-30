@@ -53,6 +53,7 @@ from app.services.ctem.cases import (
     close_answers,
     close_cancel,
     coverage_cases,
+    decision_due,
     decision_recheck,
     decision_route,
     exposure_read_record,
@@ -73,6 +74,7 @@ from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.scoping import (
     acceptance_cover,
     acceptance_restore,
+    active_pirs,
     case_history,
     case_relevance,
     fix_resolution,
@@ -494,6 +496,11 @@ async def apply_recompute(
             elif plan.new_state in OPEN_STATES:
                 case.resolution_kind = None
             closing = plan.new_state == "resolved" and case.state in (*OPEN_STATES, "accepted_risk")
+            back = [seen[m] for m in (*plan.add, *plan.reopen) if m in seen]
+            named = [n for i in back for n in (*i.assets, *(a for _name, others in i.asset_aliases for a in others))]
+            # #7343: an issue that names no asset may be on any of them.
+            about = named if all(i.assets for i in back) else None
+            case_history.overrule_passes(case, plan.new_state, now, about)
             case.state = plan.new_state
             case.state_since = now
             if planned_from == "accepted_risk":
@@ -926,6 +933,11 @@ async def update_case(
     if relevance is not None:
         if scoping_verdicts.scoping_verdict(note) is None:
             raise rules.CaseRuleError(scoping_verdicts.scoping_verdict_required("relevance"))
+        # #7328: a PIR disabled in the Intelligence policy never makes a threat relevant.
+        active = await active_pirs.read_active(db, case.organization_id)
+        relevance, refused = active_pirs.counted(relevance, active)
+        if refused:
+            raise rules.CaseRuleError(refused)
         new_relevance = relevance_record.relevance_record(relevance)
         relevance_evidence = json.dumps(new_relevance, sort_keys=True)
     exposure_evidence: str | None = None
@@ -1054,6 +1066,7 @@ async def update_case(
         )
         case.due_at = due_at
         case.due_set_by = actor[:64]
+        await decision_due.follow_case(db, case, now=now)
     if note and note.strip():
         text_ = note.strip()
         if actor_kind == "agent":
@@ -1119,6 +1132,7 @@ async def update_case(
             case.validation_plan = False
             ended = f"{rules.VALIDATION_PLAN_ENDED}: {evidence_text}" if evidence_text else rules.VALIDATION_PLAN_ENDED
             db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=ended[:2000], at=now))
+        case_history.overrule_passes(case, state, now)
         if case.state != state:
             # #6001: an edit of an accepted case's reason or date keeps the time it was accepted.
             case.state_since = now
@@ -1211,6 +1225,7 @@ async def set_priority(
     db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=line[:2000], at=now))
     if (moved := case_due.moved_event(case, before, now)) is not None:
         db.add(moved)
+    await decision_due.follow_case(db, case, now=now)
     return True
 
 

@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.pool_share import PoolShare
 from app.models.ctem_case import CASE_PRIORITIES, CASE_STATES, CLOSED_STATES, RESOLUTION_KINDS
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services.ctem.assets.fixed_version import fixes_of_product
@@ -53,6 +54,7 @@ from .ctem_retest import RETEST_TOOL, build_retest_tools
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from app.core.pool_share import Turn
     from app.services.ctem.reporting.case_history import HistoryRead
 
 
@@ -83,6 +85,8 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     RETEST_TOOL,
 )
 _SOURCE = "builtin:ctem_cases"
+#: #7325: the detection gap calls' share of the connection pool (a call holds one and files its item on another).
+_GAP_CALLS = PoolShare()
 #: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
 #: each case commits on its own, so the ids not reached are answered ``pending`` instead of the
 #: whole answer being lost with the cut. A close costs about a second (its items, timers, plan).
@@ -2592,9 +2596,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.core.database import async_session
         from app.services.ctem.cases import case_publish, validation_record
         from app.services.ctem.cases import cases as rules
-        from app.services.ctem.cases.pass_coverage import LEFT_OPEN
+        from app.services.ctem.cases.pass_coverage import LEFT_OPEN, reopened_line
         from app.services.ctem.cases.pass_coverage import answer as pass_answer
-        from app.services.ctem.core.check_results import PASSING_RESULTS
+        from app.services.ctem.core.check_results import BEFORE_REOPENING, PASSING_RESULTS
         from app.services.ctem.scoping import exposure_rescan as rescan
         from app.services.ctem.scoping import pending_events
         from app.services.ctem.signals.signals import canonical_provider
@@ -2808,6 +2812,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if left := newest.get(LEFT_OPEN):
                     # #7279: the devices still exposed that this pass does not name.
                     answer[LEFT_OPEN] = pass_answer(left)
+                if marked := newest.get(BEFORE_REOPENING):
+                    # #7343: the evidence is older than the reopening of the case.
+                    answer[BEFORE_REOPENING] = reopened_line(marked)
                 if untested:
                     answer["not_tested"] = untested
                 if dropped:
@@ -3857,7 +3864,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         wanted: uuid.UUID | None = None
         filed: dict[str, Any] | None = None
         try:
-            async with async_session() as db:
+            # #7325: the decision item is filed on a second connection, and OpenAEV is read with none.
+            async with _GAP_CALLS.turn() as turn, async_session() as db:
                 org_id, vertical = await _context(db)
                 if org_id is None or scope is None:
                     return "No case: file today's desk item (no CTEM case is readable for this run)."
@@ -3885,7 +3893,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 copy_of: str | None = None
                 if wanted is None and str(simulation_id or "").strip():
                     # #4377: a copy of a case's validation scenario belongs to that case.
-                    copy_of, owners = await copy_sim.case_ids_for_copy(db, org_id, str(simulation_id).strip())
+                    async with turn.away(db):
+                        copy_of, owners = await copy_sim.case_ids_for_copy(db, org_id, str(simulation_id).strip())
                     if len(owners) > 1:
                         return (
                             f"Simulation {simulation_id} copies scenario {copy_of}, which several cases ran: "
@@ -3908,7 +3917,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     return refused
                 case = shown[0]
                 if copy_of is None and str(case_id or "").strip() and str(simulation_id or "").strip():
-                    copy_of = await _copied_scenario(db, case, str(simulation_id).strip())
+                    copy_of = await _copied_scenario(db, case, str(simulation_id).strip(), turn)
                 mismatch = "" if copy_of else _simulation_mismatch(case, case_id, simulation_id, validation_provider)
                 if mismatch:
                     return mismatch
@@ -5116,13 +5125,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case accepted control failed", exc_info=True)
             return await _write_failed(exc, wanted, "the accepted control could not be recorded")
 
-    async def _copied_scenario(db: AsyncSession, case: Any, simulation_id: str) -> str | None:
+    async def _copied_scenario(db: AsyncSession, case: Any, simulation_id: str, turn: Turn) -> str | None:
         """The scenario *simulation_id* copies when *case* ran it in its validation (#4377), else ``None``."""
         from app.services.ctem.cases.case_delete import case_simulations
 
         if simulation_id in case_simulations(case):
             return None
-        scenario = await copy_sim.read_scenario(db, simulation_id)
+        async with turn.away(db):
+            scenario = await copy_sim.read_scenario(db, simulation_id)
         if not scenario:
             return None
         owners = await copy_sim.scenario_owners(db, scenario, organization_id=getattr(case, "organization_id", None))

@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import logging
 
+from app.integrations.providers.opencrq._common import retained_criticality
 from app.services.dashboard_platform.opencrq import METRICS, procedure_input
 
 from . import LiveError, LiveRequest, distribution_data, link, number, number_data, rows_data, series_data
@@ -118,7 +119,7 @@ def normalize(metric: str, answer: object) -> dict:
         rows = [
             {
                 "name": a.get("name") or a.get("derivedName"),
-                "criticality": a.get("criticality"),
+                "criticality": retained_criticality(a.get("criticality"), a.get("derivedCriticality"))[0],
                 "score": _round(a.get("score")),
             }
             for a in _list(overview.get("topAssets"))

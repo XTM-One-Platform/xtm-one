@@ -301,7 +301,15 @@ reports are deleted (a decommissioned host, an output no longer emitted, an
 integration taken off the source), so a gone component never stays in the
 readiness roll-up. A failed or cut read never reaches the store: a pass with
 one integration unread only replaces the refs it read and keeps the rest, so it
-never erases an inventory. An asset ref
+never erases an inventory. The OpenAEV read is made as the first identity OpenAEV
+accepts (`openaev_events.reader_ids`, the resolution of the finding reads, #4292):
+`crypto.read_integration`, which the sync uses instead of `read_crypto(token)` when a
+reader exposes it. Each read is kept on its integration (`exposure_findings.record_run`,
+key `crypto_read`), and the source's page says when it was made or why it was not. When
+no identity has an account (reason `no_account`), the pass is no failure: the next daily
+read tries again, not the one-hour backoff (#7332). The page has its own words for that
+reason, for a source to update first (`outdated`) and for an exception (`unexpected`, its
+class name in the logs only); any other `error` is shown as is. An asset ref
 read for the first time is a baseline. On a ref read before, a new
 quantum-vulnerable component on a business-critical declared asset records one
 `new_exposure` signal (dedupe `new_exposure:<source>:<asset>:cbom_drift`,
@@ -527,7 +535,17 @@ triggers, not through the pass (`services/ctem/signals/signal_listeners.py`):
 |---|---|---|
 | `asset_stale` (Asset update filtered on `asset_status` = `STALE`) | 6 `stale_asset`, outside | OpenAEV's freshness job raises one update when an asset stays unseen past the tenant's `asset_stale_after_days`. |
 | `scenario_score_degraded` on a reachability assertion (`scenario_reachability_assertion`) | 5 `new_exposure`, outside | A target that should not answer answers. The delivery does not carry the flag: the receiver reads the scenario once with the integration owner's credential (`openaev_events.stamp_reachability_assertion`) and writes `reachability_assertion` on the event and the evidence. |
-| `scenario_score_degraded` on any other scenario, or the scenario could not be read | 8 `mitigation_regression`, inside | Unchanged. |
+| `scenario_score_degraded` on any other scenario, or the scenario could not be read | 8 `mitigation_regression`, inside | The receiver reads the assets and asset groups the scenario's injects target (`openaev_events.stamp_scenario_targets`, at most 20 and 10, four at a time), so the scope gate resolves the signal on them. |
+
+The signal inbox and the assignment delivery path both make these reads through
+`openaev_events.stamp_delivery_facts`. The OpenAEV account (the identities to try
+and their connection) is looked up once per delivery and is never stored. A
+recording that fails or passes its 5 s limit stores the facts it had read whole on
+the inbox row's payload, so the next attempt, or the replay of a dead letter,
+reads only the rest. Targets are written together once they are all read, and a
+read that failed is never kept: the next attempt makes it again.
+`signal_inbox.dead_letters` names the OpenAEV object of each row
+(`resource_type`, `resource_id`), never the payload.
 
 The evidence keys of the pass (section 2) are not written by these feeds: the
 loop trace shows their evidence as raw lines.

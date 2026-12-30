@@ -10,7 +10,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from ._common import TrpcError, _trpc
+from ._common import TrpcError, _trpc, accessible_tenants
+
+
+async def tenants(base_url: str, headers: Any) -> tuple[list[dict[str, str]], str | None]:
+    """Every tenant the account can read, by id and name."""
+    return await accessible_tenants(base_url, headers)
 
 
 async def overview(base_url: str, headers: Any, tenant_id: str) -> tuple[Any, str | None]:

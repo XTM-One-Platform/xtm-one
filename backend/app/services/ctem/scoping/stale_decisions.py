@@ -35,6 +35,10 @@ JOINED_SIGNALS_KEY = "joined_signals"
 JOINED_AT_KEY = "joined_at"
 
 
+#: The case states whose open decisions a joining signal is read against.
+FLAGGED_STATES: tuple[str, ...] = ("waiting_decision", "analyzing")
+
+
 JOIN_NOTE = (
     "Signal {signal} joined this case after this decision was filed: its question and options do not count it. "
     "A close answered on it is recorded, not applied; the case runs again to file it anew naming the joined signal."
@@ -105,7 +109,7 @@ async def flag_on_join(db: Any, case: Any, *, signal_id: str, now: datetime) -> 
     open (``analyzing``, #6580: a held close moved it there), is read; a decision already
     naming the signal is left as it is. Never fails the join: an unreadable list flags none.
     """
-    if getattr(case, "state", None) not in ("waiting_decision", "analyzing") or not str(signal_id or "").strip():
+    if getattr(case, "state", None) not in FLAGGED_STATES or not str(signal_id or "").strip():
         return []
     from app.services.work_item import stamped_note
 

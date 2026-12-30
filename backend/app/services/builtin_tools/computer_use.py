@@ -61,7 +61,7 @@ import asyncio
 import functools
 import time
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.core.config import settings
 from app.core.database import async_session
@@ -91,6 +91,7 @@ from app.services.runners import (
     RUNNER_INLINE_TEXT_BYTES,
     SHELL_JOBS_MIN_RUNNER_VERSION,
     authorize_command,
+    browser_tabs_refusal,
     command_requires_approval,
     delivery_payload,
     effective_runner_capabilities,
@@ -160,7 +161,8 @@ def approval_summary(kind: str, payload: dict | None) -> str:
         return str(payload.get("path") or "")
     if kind == "browser_control":
         action = str(payload.get("action") or "")
-        target = str(payload.get("url") or payload.get("tab_id") or "")
+        url, tab = str(payload.get("url") or ""), str(payload.get("tab_id") or "")
+        target = f"{url} (in tab {tab})" if url and tab else url or tab
         return f"{action} {target}".strip()
     if kind == "computer_action":
         return str(payload.get("action") or "")
@@ -333,22 +335,38 @@ def _undelivered_reason(runner_name: str, *, cut_short: bool) -> str:
     )
 
 
-def _unfinished_result(runner_name: str, *, cut_short: bool) -> str:
-    """What the agent reads when its wait ended while a machine held the command."""
+def _unfinished_result(runner_name: str, result: dict[str, Any], *, cut_short: bool) -> str:
+    """What the agent reads when its wait ended on a command sent to a machine.
+
+    Only what is known: that the machine has it when it confirmed so, that it
+    never did when it should have, and neither for a runner that sends no
+    receipts.
+    """
     fixed = settings.runner_result_wait_timeout_seconds
+    if result.get("receipt_expected") and not result.get("received_at"):
+        ended = _CALL_LIMIT_REACHED if cut_short else "no result came back in the time this platform waits for one"
+        return (
+            f"Runner '{runner_name}' never confirmed that it received the command, and {ended}. "
+            "Its connection was most likely lost before the command arrived. It will not be sent "
+            "again: retry it, but first check the machine if the command changes it."
+        )
+    sent = (
+        f"Runner '{runner_name}' took the command"
+        if result.get("received_at")
+        else f"The command was sent to runner '{runner_name}', whose version does not confirm what it receives"
+    )
     if cut_short:
         reason = f"{_CALL_LIMIT_REACHED} before its result came back"
         if fixed is None:
             reason += f" (the machine has up to {default_result_wait_seconds()} s from delivery to report it)"
-        return f"Runner '{runner_name}' took the command and may still be running it: {reason}." + _NOT_SENT_AGAIN
+        return f"{sent}, and it may still be running it: {reason}." + _NOT_SENT_AGAIN
     if fixed is not None:
         return (
-            f"Runner '{runner_name}' took the command but reported no result "
-            f"within the {fixed} s this platform waits for one "
+            f"{sent}, but no result came back within the {fixed} s this platform waits for one "
             "(RUNNER_RESULT_WAIT_TIMEOUT_SECONDS)." + _NOT_SENT_AGAIN
         )
     return (
-        f"Runner '{runner_name}' took the command but no result came back within "
+        f"{sent}, but no result came back within "
         f"its window: {runner_execution_ceiling_seconds()} s to run it (its turn "
         f"on the machine included) and {RUNNER_UPLOAD_RETRY_BUDGET_SECONDS} s to "
         "retry the result upload." + _NOT_SENT_AGAIN
@@ -504,6 +522,11 @@ def build_computer_use_tools(
             activity.settle(STATUS_REFUSED, error=outdated)
             await activity.report()
             return outdated
+        too_old = browser_tabs_refusal(target, kind, payload)
+        if too_old:
+            activity.settle(STATUS_REFUSED, error=too_old)
+            await activity.report()
+            return too_old
 
         requires_approval = command_requires_approval(target, kind, payload)
         command_id, status = await dispatch_command(
@@ -648,7 +671,7 @@ def build_computer_use_tools(
             return "The command could not be found after dispatch."
         if result["status"] != "completed":
             if result["status"] == "dispatched":
-                return _unfinished_result(runner.name, cut_short=cut_short)
+                return _unfinished_result(runner.name, result, cut_short=cut_short)
             if result["status"] == "pending":
                 return (
                     "Timed out waiting for the runner to complete the command. "
@@ -743,6 +766,8 @@ def build_computer_use_tools(
                 provenance.append(f"monitor {meta['monitor']}")
             if meta.get("width") and meta.get("height"):
                 provenance.append(f"{meta['width']}x{meta['height']}px")
+            if meta.get("brought_to_front"):
+                provenance.append(f"tab {meta.get('tab_id')}, brought to the front for the capture")
             if provenance:
                 lines.append("- Provenance: " + ", ".join(provenance) + ".")
             if sidecar_ref is not None:
@@ -1095,6 +1120,7 @@ def build_computer_use_tools(
         expression: str | None = None,
         timeout: float | None = None,
         frame: str | None = None,
+        background: bool | None = None,
         runner_id: str | None = None,
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
@@ -1110,6 +1136,7 @@ def build_computer_use_tools(
             "expression": expression,
             "timeout": timeout,
             "frame": frame,
+            "background": background,
         }
         payload = {k: v for k, v in payload.items() if v is not None}
         return await _run_command("browser_control", payload, runner_id, file_context)
@@ -1502,22 +1529,21 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
             effects=Effects.ASKS,
             description=(
                 "Drive a REAL browser window on a runner (not a headless render): "
-                "navigate, click, type and screenshot the actual browser, browser "
-                "chrome visible. It is the runner's own browser, on a profile that "
+                "navigate, click, type and screenshot the actual browser. "
+                "It is the runner's own browser, on a profile that "
                 "keeps the sign-ins the user made there (or one the user started, "
                 "on a runner set to attach). Use for audit evidence that must show "
                 "the signed-in account. Requires the 'browser_control' "
                 "capability. The screenshot action returns an inline image plus "
                 "its source_file_id, SHA-256, live page URL/title, and an "
-                "integrity-sidecar JSON for evidence filing. Actions act on one "
-                "tab, kept across calls: list_tabs lists the open tabs (tab_id, "
-                "title, url, active = the one the user used last, driven = the "
-                "one acted on); select_tab switches to tab_id, or to the active "
-                "tab without one (e.g. after the user signed in in a new tab). "
+                "integrity-sidecar JSON for evidence filing. Actions act on the driven "
+                "tab, kept across calls, or on tab_id, which stays in the background "
+                "(type and screenshot show it): list_tabs lists the open tabs (active "
+                "= the one the user used last, driven = the one acted on); select_tab "
+                "drives another (e.g. after the user signed in in a new tab); "
+                "open_tab opens url and drives it; close_tab closes tab_id. "
                 "evaluate runs a JavaScript expression in the tab and answers the "
-                "result as text. click, type and get_content take frame (a CSS "
-                "selector of an iframe); a click or type the top document does not "
-                "match also searches its same-origin iframes. Works on a locked "
+                "result as text. Works on a locked "
                 "session, where computer_action is refused. "
                 "NOTE: a page screenshot shows the page only — when the evidence "
                 "must show the OS clock/taskbar too, navigate here first, then "
@@ -1537,6 +1563,8 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                             "get_content",
                             "list_tabs",
                             "select_tab",
+                            "open_tab",
+                            "close_tab",
                             "evaluate",
                         ],
                     },
@@ -1561,10 +1589,9 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                     },
                     "tab_id": {
                         "type": "string",
-                        "description": (
-                            "select_tab: the tab_id list_tabs gave. Omit it to switch to the tab the user used last."
-                        ),
+                        "description": "From list_tabs. Default: the driven tab (select_tab: the active one).",
                     },
+                    "background": {"type": "boolean", "description": "open_tab: keep the driven tab."},
                     "runner_id": runner_id_prop,
                 },
                 "required": ["action"],

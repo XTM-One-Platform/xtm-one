@@ -132,6 +132,12 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     # #4210: the close of observed code repositories runs after a completed evaluation; it reads cases
     # through the database, which this fake session does not carry (covered by test_code_repository_observed_4210).
     monkeypatch.setattr(staleness, "close_observed_code_repositories", _no_code_repository_close)
+
+    async def _nothing_withdrawn(*_a: Any, **_k: Any) -> dict[str, int]:
+        return {"signals": 0, "cases": 0}
+
+    # #7327: so does the withdrawal (covered by test_ctem_stale_source_looks_7327_postgres).
+    monkeypatch.setattr(staleness, "withdraw_unlooked", _nothing_withdrawn)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(organization_context, "current_profile", _profile)
     return SimpleNamespace(redis=redis, records=records, recorded=recorded, clock=clock)
@@ -226,7 +232,14 @@ async def test_a_cursor_kept_under_another_threshold_restarts_from_the_first_rec
 async def test_a_cursor_kept_before_a_sync_was_deleted_restarts_from_the_first_record(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    healthy = SimpleNamespace(id=uuid.uuid4(), paused_reason=None, last_result={})
+    healthy = SimpleNamespace(
+        id=uuid.uuid4(),
+        enabled=True,
+        frequency="daily",
+        paused_reason="",
+        last_run_at=datetime.now(UTC),
+        last_result={},
+    )
 
     async def _one_sync(_db: Any) -> list[Any]:
         return [healthy]

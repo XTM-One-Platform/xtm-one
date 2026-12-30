@@ -65,6 +65,9 @@ const SILENT_REASON_LABEL = {
   never_evaluated: "The inventory has not been evaluated yet: it is evaluated daily",
   no_asset_past_threshold: "No asset is past the threshold and every synced asset still has its sync",
   upstream_sync_failed: "An inventory sync failed: its assets are not judged stale until it reads again",
+  upstream_sync_off: "An inventory sync is off: its assets are not judged stale until it reads again",
+  upstream_sync_late: "An inventory sync has no recent run: its assets are not judged stale until it reads again",
+  upstream_sync_once: "An inventory sync runs once: its assets are not judged stale until it repeats",
   listener_never_fired: "No source of this path has sent an event yet",
   inventory_truncated: "No checked asset is past the threshold, but the inventory is larger than one evaluation reads",
 } as const satisfies Record<CtemSilentReasonCode, string>;
@@ -212,7 +215,8 @@ export function sourceDisplayState(
   platform: readonly { provider: string; kind: string; status: string }[] = [],
 ): SourceState {
   const state = sourceState(source, connected);
-  if (state === "not_connected" || state === "excluded") return state;
+  // An error of the path answer (#7331: a read that failed) is never hidden by a platform line that says connected.
+  if (state === "not_connected" || state === "excluded" || state === "error") return state;
   const own = platform.filter((s) => s.provider === source.provider && s.kind === source.kind);
   if (own.some((s) => s.status === "error")) return "error";
   if (own.some((s) => s.status === "connected")) return "bound";
