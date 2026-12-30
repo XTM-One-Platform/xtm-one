@@ -10,12 +10,14 @@
  */
 import { memo, useEffect, useRef } from "react";
 import { ScanEye, Radar, ShieldAlert, FlaskConical, Wrench, Bot, Plus, ExternalLink, Sparkles, RefreshCw, Lightbulb, type LucideIcon } from "lucide-react";
+import { Icon as DsIcon } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tip } from "@/components/ui/tooltip";
 import { DiffBadge } from "@/components/ui/diff-badge";
 import { MetricInfo } from "@/components/ui/metric-info";
 import { SampleBadge } from "@/components/ui/sample-badge";
 import { cn, safeExternalUrl, exactMetricValue, formatMetricValue } from "@/lib/utils";
+import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { useFormatter } from "@/i18n";
 import { StageSignInHint } from "./stage-sign-in-hint";
 import { StageRefreshFailedHint } from "./stage-refresh-failed-hint";
@@ -24,6 +26,7 @@ import { useCtemStageAssessment, useRefreshStageAssessment } from "@/hooks/api/u
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import type { CtemStage, CtemFact, CtemVertical } from "@/types";
 import { SeverityBars, ValidationDonut, LegendDot, MiniMeter, MiniTrend } from "./ctem-viz";
+import { notMeasuredCopy, stageHasData } from "./not-measured";
 import { stageDensity } from "./widget-density";
 import { useWidgetSize } from "@/components/dashboard-grid/widget-size-context";
 
@@ -33,12 +36,14 @@ import { useWidgetSize } from "@/components/dashboard-grid/widget-size-context";
 function hasDedicatedViz(stage: CtemStage): boolean {
   if (stage.key === "prioritization") return (stage.viz.severity_distribution?.length ?? 0) > 0;
   if (stage.key === "validation") {
+    // No simulation result to score: no donut, no legend, the reason instead (#7354).
+    if (stage.not_measured) return false;
     // OpenAEV connected (the stage has real data, even if every result is 0) ->
     // always show the donut set (placeholders for empty types), mirroring the
     // OpenAEV home which always renders its Prevention / Detection / Vulnerability
     // / Human-response donuts. Only an unconnected blind spot falls back to the
     // headline % meter / greyed sample.
-    if (stage.covered) return true;
+    if (stageHasData(stage)) return true;
     const b = stage.viz.expectation_buckets ?? {};
     return Object.values(b).some((bucket) =>
       Object.values(bucket ?? {}).some((v) => (v ?? 0) > 0),
@@ -96,13 +101,12 @@ function StageViz({ stage }: { stage: CtemStage }) {
       </div>
     );
   }
-  if (stage.key === "validation" && (stage.covered || stage.viz.expectation_buckets)) {
+  if (stage.key === "validation" && !stage.not_measured && (stageHasData(stage) || stage.viz.expectation_buckets)) {
     const buckets = stage.viz.expectation_buckets ?? {};
     // Always render the canonical OpenAEV expectation donuts (Prevention,
     // Detection, Vulnerability, Human response) - the same set the OpenAEV home
-    // shows - plus any extra/future types present. Empty types render a greyed
-    // placeholder donut (via ValidationDonut), so a connected-but-empty OpenAEV
-    // shows the full set instead of nothing.
+    // shows - plus any extra/future types present. A type with no result keeps
+    // its place as an empty ring with no percentage (ValidationDonut).
     const types = Array.from(
       new Set([...CTEM_EXPECTATION_TYPE_ORDER, ...Object.keys(buckets)]),
     ).sort((a, b) => ctemExpectationOrder(a) - ctemExpectationOrder(b));
@@ -125,6 +129,31 @@ function StageViz({ stage }: { stage: CtemStage }) {
     );
   }
   return null;
+}
+
+/** Why the stage has no score yet, and the link that ends it: in place of the chart (#7354). */
+function NotMeasuredNote({ reason, simulationsUrl, compact }: { reason: string; simulationsUrl?: string; compact: boolean }) {
+  const { t_i18n } = useFormatter();
+  const copy = notMeasuredCopy(reason);
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="ctem-stage-card-not-measured">
+      {!compact && <p className="content-compact text-default-secondary">{t_i18n(copy.reason)}</p>}
+      {simulationsUrl && (
+        <a
+          href={simulationsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          // The whole card is a button: neither the click nor Enter may reach it.
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          className={cn("inline-flex w-fit min-w-0 max-w-full items-center gap-1 content-compact font-medium text-accent hover:underline", BUTTON_ROLE_FOCUS_RING)}
+        >
+          <DsIcon name="external-link" size={16} className="shrink-0" aria-hidden />
+          <span className="truncate">{t_i18n(copy.action)}</span>
+        </a>
+      )}
+    </div>
+  );
 }
 
 /** Statuses on which the assessment strip has nothing to show and never runs. */
@@ -227,6 +256,7 @@ function CtemStageCardInner({
   onOpenAgent,
   onOpen,
   scoreHistory,
+  simulationsUrl,
 }: {
   stage: CtemStage;
   sample?: CtemStage;
@@ -240,6 +270,8 @@ function CtemStageCardInner({
   onOpen?: () => void;
   /** Stage-score history (oldest -> newest) for the in-card sparkline. */
   scoreHistory?: (number | null)[];
+  /** The simulations list of OpenAEV, for a stage that waits for a result. */
+  simulationsUrl?: string;
 }) {
   const { t_i18n } = useFormatter();
   const cfg = CTEM_STAGE_CONFIG[stage.key as CtemStageKey];
@@ -253,7 +285,8 @@ function CtemStageCardInner({
   const scored = stage.score != null;
   // A covered stage (real facts) never borrows the sample score: it says it has
   // too little data to score, as the lifecycle band and the stage page do.
-  const unscored = !scored && stage.covered;
+  const hasData = stageHasData(stage);
+  const unscored = !scored && hasData;
   const scoreValue = scored ? stage.score : unscored ? null : sample?.score ?? null;
   const scoreBand = scored ? stage.band : unscored ? "unknown" : sample?.band ?? "unknown";
   const bandConf = CTEM_BAND_CONFIG[scoreBand] ?? CTEM_BAND_CONFIG.unknown;
@@ -261,7 +294,9 @@ function CtemStageCardInner({
   // Merge facts: the full expected set (the sample carries every row), overlaid
   // with the real value by label; any real fact the sample lacks is appended.
   const realByLabel = new Map(stage.facts.map((f) => [f.label, f]));
-  const sampleFacts = sample?.facts ?? [];
+  // A stage waiting for a simulation result shows its real facts alone: a sample
+  // rate beside a real "0 finished simulations" would read as a result (#7354).
+  const sampleFacts = stage.not_measured ? [] : sample?.facts ?? [];
   const sampleLabels = new Set(sampleFacts.map((f) => f.label));
   const displayFacts: DisplayFact[] = [
     ...sampleFacts.map((sf) => {
@@ -278,7 +313,7 @@ function CtemStageCardInner({
   // that would contradict the real 0 facts. Only an unconnected blind spot (not
   // covered) falls back to the sample preview.
   const realHasViz = hasDedicatedViz(stage);
-  const useSampleViz = !realHasViz && !stage.covered;
+  const useSampleViz = !realHasViz && !hasData;
   const vizStage = useSampleViz ? sample ?? stage : stage;
   const vizPlaceholder = useSampleViz;
   // Non-chart stages get a headline-% meter (from the merged facts) so every card
@@ -290,6 +325,10 @@ function CtemStageCardInner({
   // How much of itself the card draws in its grid cell (`stageDensity`): the
   // score trend goes first, then the chart, the AI read and all but four facts.
   const density = stageDensity(useWidgetSize());
+  // A curve only for a score that exists on two recorded days: never a drawn
+  // one, and never the past of a stage that has no score today (#7354).
+  const trend = scored ? scoreHistory ?? [] : [];
+  const hasTrend = trend.filter((v) => v != null).length >= 2;
 
   const primaryMissing = stage.missing_products[0];
   const primaryMissingName = primaryMissing
@@ -336,7 +375,7 @@ function CtemStageCardInner({
           </div>
           {unscored && (
             <span className="shrink-0 text-right content-compact text-default-secondary" data-testid="ctem-stage-unscored">
-              {t_i18n("Not enough data to score")}
+              {stage.not_measured ? t_i18n(notMeasuredCopy(stage.not_measured).label) : t_i18n("Not enough data to score")}
             </span>
           )}
           {scoreValue != null && (
@@ -370,6 +409,9 @@ function CtemStageCardInner({
             exclude={density === "compact" ? undefined : headlineFact?.label}
             limit={density === "compact" ? 4 : density === "medium" ? 6 : undefined}
           />
+          {stage.not_measured && (
+            <NotMeasuredNote reason={stage.not_measured} simulationsUrl={simulationsUrl} compact={density === "compact"} />
+          )}
           {headlineFact && density !== "compact" && (
             <div className={cn(headlineFact.placeholder && "opacity-50 grayscale")}>
               <MiniMeter label={headlineFact.label} value={headlineFact.value as number} color={bandConf.ring} />
@@ -382,13 +424,19 @@ function CtemStageCardInner({
           )}
           {/* Small, discrete score trend pinned to the bottom of the card - the
               mt-auto spacer absorbs any height difference between cards in a row
-              (so it never grows into a giant chart). Greyed placeholder curve until
-              two days of real history accrue. */}
+              (so it never grows into a giant chart). A sentence in the same height
+              until there is a trend to draw. */}
           {density === "full" && (
             <div className="mt-auto pt-1">
               <p className="content-caption text-default-secondary mb-1">{t_i18n("Score trend")}</p>
               <div className="h-9">
-                <MiniTrend values={scoreHistory ?? []} color={scored ? bandConf.ring : "#64748b"} />
+                {hasTrend ? (
+                  <MiniTrend values={trend} color={bandConf.ring} />
+                ) : (
+                  <p className="content-caption text-default-secondary">
+                    {scored ? t_i18n("Trend after 2 days of history") : t_i18n("No trend yet")}
+                  </p>
+                )}
               </div>
             </div>
           )}

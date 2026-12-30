@@ -407,6 +407,11 @@ def parse_value(raw: object) -> dict[str, str] | None:
 
 
 def _refusal_key(exc: HTTPException) -> str:
+    from app.services.decision_cards import ai_refusal_key
+
+    blocked = ai_refusal_key(exc)
+    if blocked is not None:
+        return blocked
     if exc.status_code in (403, 404):
         return "card_decision_refused"
     if exc.status_code == 409:

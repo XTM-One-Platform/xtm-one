@@ -44,7 +44,7 @@ from app.models.ctem_posture_snapshot import CtemPostureSnapshot
 from app.models.platform_registration import PlatformRegistration
 from app.models.user import User
 from app.services.ctem.core.context_scoring import with_context_scores
-from app.services.ctem.core.scoring import STAGE_KEYS, compute_posture, stage_label
+from app.services.ctem.core.scoring import SCORING_RULE, STAGE_KEYS, compute_posture, stage_label
 from app.services.ctem.core.verticals import (
     CTEM_STAGE_AGENT_SLUGS,
     CTEM_VERTICALS,
@@ -54,6 +54,7 @@ from app.services.ctem.core.verticals import (
 )
 from app.services.ctem.reporting.metrics_collector import build_posture_for_user
 from app.services.ctem.reporting.movers import DEFAULT_MOVERS, compute_movers, snapshot_objects
+from app.services.ctem.reporting.scoring_rule import RULE_KEY, changed_on
 from app.services.readable_ids import id_tokens, prose_damage, scrub_prose
 
 logger = logging.getLogger(__name__)
@@ -90,7 +91,9 @@ _HARD_TTL = 172800  # 48 h - keep a stale copy this long to serve while refreshi
 # the page drew its sample in its place. test_ctem_posture_shape pins the viz
 # keys of each shape. 8: the Exposed layer reads the profile assets by
 # reachability (#12284). 9: the Discovery lists OpenCTI did not answer (#7332).
-_POSTURE_SHAPE = 9
+# 10: a stage without a simulation result is not measured, and the policy layer
+# names every saved rule (#7354).
+_POSTURE_SHAPE = 10
 
 # A live build hits OpenCTI/OpenAEV for ~20-30s. Two guards keep that load off the
 # hot path and off the DB pool:
@@ -228,9 +231,9 @@ def _numeric_metrics(facts: dict[str, Any]) -> dict[str, float]:
 
 
 def _build_stage_metrics(posture: dict[str, Any], stage_facts: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """{stage: {"score": int|null, "<numeric metric>": value, ...}} for snapshotting."""
+    """{stage: {"score": int|null, "scoring_rule": n, "<numeric metric>": value, ...}} for snapshotting."""
     return {
-        s["key"]: {"score": s.get("score"), **_numeric_metrics(stage_facts.get(s["key"], {}))}
+        s["key"]: {"score": s.get("score"), RULE_KEY: SCORING_RULE, **_numeric_metrics(stage_facts.get(s["key"], {}))}
         for s in posture.get("stages", [])
     }
 
@@ -241,12 +244,14 @@ async def _record_and_load_history(
     vertical: str,
     posture: dict[str, Any],
     stage_facts: dict[str, dict[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, int | None]]:
-    """Upsert today's posture snapshot and return ``(trend, prev_stage_scores)``.
+) -> tuple[list[dict[str, Any]], dict[str, int | None], str | None]:
+    """Upsert today's posture snapshot and return ``(trend, prev_stage_scores, scoring_changed_on)``.
 
     ``trend`` is ``[{date, score}, ...]`` over the last ``_HISTORY_DAYS`` days
     (oldest first, including today). ``prev_stage_scores`` is the per-stage scores
     from the most recent snapshot *before* today, for period-over-period deltas.
+    ``scoring_changed_on`` is the day a new scoring rule moved the scores
+    (:func:`changed_on`); a previous snapshot scored before it gives no delta.
     The full per-stage metric history is served separately by ``/posture/history``.
     Best-effort: history is a nice-to-have and must never break the live posture.
     """
@@ -287,6 +292,7 @@ async def _record_and_load_history(
 
     trend: list[dict[str, Any]] = []
     prev_stage_scores: dict[str, int | None] = {}
+    scoring_changed_on: str | None = None
     try:
         rows = (
             (
@@ -303,16 +309,17 @@ async def _record_and_load_history(
             .scalars()
             .all()
         )
+        scoring_changed_on = changed_on([(r.snapshot_date.isoformat(), r.stage_metrics) for r in rows])
         for r in rows:
             trend.append({"date": r.snapshot_date.isoformat(), "score": r.posture_score})
             # Rows are ascending, so the last one before today wins as "previous".
-            if r.snapshot_date < today:
+            if r.snapshot_date < today and r.snapshot_date.isoformat() >= (scoring_changed_on or ""):
                 prev_stage_scores = {k: (m or {}).get("score") for k, m in (r.stage_metrics or {}).items()}
     except Exception as exc:
         logger.warning("CTEM history load failed for user %s: %s", user_id, format_exception_message(exc))
         await recover_failed_read(db, exc)
 
-    return trend, prev_stage_scores
+    return trend, prev_stage_scores, scoring_changed_on
 
 
 async def _build_posture_payload(
@@ -335,7 +342,9 @@ async def _build_posture_payload(
 
     # Record today's snapshot + load history for the trend chart and the
     # period-over-period per-stage deltas.
-    trend, prev_stage_scores = await _record_and_load_history(db, user.id, vertical, posture, stage_facts)
+    trend, prev_stage_scores, scoring_changed_on = await _record_and_load_history(
+        db, user.id, vertical, posture, stage_facts
+    )
 
     # Resolve the SINGLE owning analyst per stage (per-user override -> platform
     # default -> seeded ctem-{stage}-analyst) so each card shows one clear owner,
@@ -409,7 +418,7 @@ async def _build_posture_payload(
     blind_spots = [
         {"stage": s["key"], "label": s["label"], "missing_products": s["missing_products"]}
         for s in posture["stages"]
-        if not s["covered"] and s["missing_products"]
+        if not s["covered"] and not s["not_measured"] and s["missing_products"]
     ]
 
     prio = stage_facts.get("prioritization", {})
@@ -464,6 +473,7 @@ async def _build_posture_payload(
         **posture,
         "products": products,
         "trend": trend,
+        "scoring_changed_on": scoring_changed_on,
         "blind_spots": blind_spots,
         "headline": headline,
         "last_sync": {},
@@ -860,7 +870,8 @@ async def ctem_posture_history(
     One entry per recorded day: the composite posture score and, per stage, the
     score + the readiness/efficiency metrics that were snapshotted. Powers the
     dashboard trend chart and the per-stage history charts. Not cached - reads
-    straight from ``ctem_posture_snapshots``.
+    straight from ``ctem_posture_snapshots``. ``scoring_changed_on`` is the day a
+    new scoring rule moved the scores, so the charts mark it (#7354).
     """
     _require_xtm_one()
     vertical = _resolve_vertical(user, vertical)
@@ -882,6 +893,7 @@ async def ctem_posture_history(
     )
     return {
         "vertical": vertical,
+        "scoring_changed_on": changed_on([(r.snapshot_date.isoformat(), r.stage_metrics) for r in rows]),
         "history": [
             {
                 "date": r.snapshot_date.isoformat(),

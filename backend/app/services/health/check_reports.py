@@ -304,10 +304,12 @@ async def apply_verdicts(
 ) -> tuple[list[str | None], dict[str, int]]:
     """Open, refresh or resolve the agentic finding of each verdict; the finding id per verdict and the counts.
 
-    Nothing is committed: the caller writes the report in the same transaction.
+    A finding dismissed until a date stays dismissed on a pass, and on a warn or fail no more severe than
+    the one dismissed; a more severe verdict opens it at once. Nothing is committed: the caller writes the
+    report in the same transaction.
     """
     from app.models.health_check import STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
-    from app.services.health.engine import dismissal_live, finding_key
+    from app.services.health.engine import dismissal_held, dismissal_live, finding_key, worse_than_dismissed
 
     subject = {"registration_id": str(registration_id)}
     logic = check_logic_version(module)
@@ -319,7 +321,9 @@ async def apply_verdicts(
         row = await db.get(HealthCheckFinding, key)
         severity = SEVERITY_BY_VERDICT.get(v.verdict)
         if severity is None:
-            if v.verdict == "pass" and row is not None and row.status in (STATUS_OPEN, STATUS_DISMISSED):
+            if v.verdict == "pass" and row is not None and dismissal_held(row, now):
+                row.pass_streak = (row.pass_streak or 0) + 1
+            elif v.verdict == "pass" and row is not None and row.status in (STATUS_OPEN, STATUS_DISMISSED):
                 row.status, row.resolved_at, row.dismissal = STATUS_RESOLVED, now, None
                 row.pass_streak, row.fail_streak = 0, 0
                 tally["resolved"] += 1
@@ -347,9 +351,12 @@ async def apply_verdicts(
             db.add(row)
             tally["opened"] += 1
         else:
+            kept = row.status == STATUS_DISMISSED and dismissal_live(row, now)
+            if kept and dismissal_held(row, now):
+                kept = not worse_than_dismissed(row, severity=severity)
             row.severity, row.category, row.evidence = severity, v.category, evidence
             row.recommendation, row.last_seen, row.pass_streak = v.recommendation, now, 0
-            if row.status == STATUS_OPEN or (row.status == STATUS_DISMISSED and dismissal_live(row, now)):
+            if row.status == STATUS_OPEN or kept:
                 tally["refreshed"] += 1
             else:
                 row.status, row.resolved_at, row.dismissal = STATUS_OPEN, None, None

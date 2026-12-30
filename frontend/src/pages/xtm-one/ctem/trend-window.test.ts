@@ -4,7 +4,7 @@
 import { createIntl } from "react-intl";
 import { describe, expect, it } from "vitest";
 
-import { TREND_PERIODS, formatTrendDay, historyWindow, periodChange, seriesChange } from "./trend-window";
+import { TREND_PERIODS, comparableHistory, formatTrendDay, historyWindow, periodChange, scoringChangeIndex, seriesChange, stagesMovedByRule } from "./trend-window";
 
 const today = new Date("2026-11-07T09:00:00Z");
 const day = (date: string, score: number | null = 50) => ({ date, posture_score: score });
@@ -42,6 +42,29 @@ describe("historyWindow", () => {
 
   it("offers 30 and 90 days, the 90 the endpoint stores", () => {
     expect(TREND_PERIODS).toEqual([30, 90]);
+  });
+});
+
+describe("comparableHistory, across a scoring rule change (#7354)", () => {
+  const history: { date: string; posture_score: number; stage_metrics: Record<string, Record<string, number | null> | undefined> }[] = [
+    { date: "2026-11-01", posture_score: 35, stage_metrics: { scoping: { score: 70 }, validation: { score: 0, prevention_success_pct: 0 } } },
+    { date: "2026-11-02", posture_score: 87, stage_metrics: { scoping: { score: 72 }, validation: { score: null } } },
+    { date: "2026-11-03", posture_score: 88, stage_metrics: { scoping: { score: 74 }, validation: { score: null } } },
+  ];
+
+  it("leaves out the posture and the stages the rule moved before that day, and nothing else", () => {
+    const days = comparableHistory(history, "2026-11-02");
+    expect(days.map((d) => d.posture_score)).toEqual([null, 87, 88]);
+    expect(days.map((d) => d.stage_metrics.scoping?.score)).toEqual([70, 72, 74]);
+    expect(days[0].stage_metrics.validation).toEqual({});
+    expect([...stagesMovedByRule(history, "2026-11-02")]).toEqual(["validation"]);
+  });
+
+  it("keeps every value without a change, or once the days shown all follow it", () => {
+    expect(comparableHistory(history, null)).toEqual(history);
+    expect(comparableHistory(history, "2026-10-01")).toEqual(history);
+    expect(scoringChangeIndex(history, "2026-10-01")).toBeNull();
+    expect(scoringChangeIndex(history, "2026-11-02")).toBe(1);
   });
 });
 

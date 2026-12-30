@@ -21,6 +21,8 @@ from app.tools.base import ToolCall
 
 NOW = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
 OWNER = str(uuid.uuid4())
+#: A case decision answered while AI was off (#7346).
+HELD = {"payload": {"answer": {"option": "A", "unapplied": True, "unapplied_reason": "ai_off"}}}
 
 
 def _item(**overrides) -> dict:
@@ -81,6 +83,11 @@ def _inbox(kind="assignment") -> WorkItemInbox:
         ({"due_at": (NOW + timedelta(hours=3)).isoformat()}, [True], "automatic"),
         ({}, [False], "filtered_out"),
         ({}, [], "manual"),
+        # An answer held while AI is off waits for AI, whatever the inboxes (#7346).
+        (HELD, [], "waiting_for_ai"),
+        (HELD, [True], "waiting_for_ai"),
+        ({**HELD, "status": "done"}, [], "finished"),
+        ({"payload": {"answer": {"unapplied": True, "unapplied_reason": "owner_disabled"}}}, [], "manual"),
     ],
     ids=[
         "scheduled",
@@ -97,12 +104,22 @@ def _inbox(kind="assignment") -> WorkItemInbox:
         "deadline-ahead",
         "filtered-out",
         "no-inbox",
+        "answer-held-for-ai",
+        "answer-held-for-ai-with-an-inbox",
+        "answer-held-then-finished",
+        "answer-held-for-another-reason",
     ],
 )
 def test_pickup_state(overrides, inboxes, state):
     entries = [(_inbox(), accepts) for accepts in inboxes]
     assert ctx.pickup_state(_item(**overrides), entries, NOW) == state
     assert state in ctx.PICKUP_STATES
+
+
+def test_an_answer_that_waits_for_ai_names_no_cancellation_date() -> None:
+    windows = {"work_item_abandoned_days": 14, "work_item_resolved_days": 90}
+    assert ctx._retention(_item(**HELD), "waiting_for_ai", windows) == (None, None)
+    assert ctx._retention(_item(), "manual", windows)[0] is not None
 
 
 def test_an_item_held_by_a_run_that_ended_is_not_being_worked_on():

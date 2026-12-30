@@ -1040,8 +1040,8 @@ step darkens the surface under it, one shade too far:
 | XTM One (`ia-*`) | purple-300 — 5.55:1 ✓ | purple-500 — 2.41:1 ✗ |
 
 The resting state is comfortable in both; only the interactive state fails. The
-light theme is unaffected — its label is light text, and darkening reads at
-11.4:1.
+library's light theme is unaffected: its label is light text, and its hover step
+is dark (darkblue-900).
 
 Two things make this worth fixing rather than allow-listing further. It cannot
 be fixed by choosing a different label colour: on blue-700, dark text is 3.6:1
@@ -1055,12 +1055,15 @@ lands. Recorded honestly: an earlier version of this entry claimed the button
 failed in its DEFAULT state, which was wrong — that reading came from an axe run
 whose own click had left the button active, and the resting contrast is 9.32:1.
 
-Light theme, seen 2026-12-06 (UX review of xtm-one #4059, advisory A1): the
-hovered primary Button renders `hover:bg-filigran-brand-tertiary`
-rgb(227,214,250) under `text-negative-primary` rgb(242,242,243), about 1.1:1, so
-right after a click the button reads as disabled. The "light theme is
-unaffected" line above no longer holds for this surface; for the library, not a
-product-code change.
+Light theme, seen 2026-12-06 (UX review of xtm-one #4059, advisory A1) and
+corrected 2026-12-30 (xtm-one #7412): the hovered primary Button rendered
+rgb(227,214,250) under `text-negative-primary` rgb(242,242,243), 1.2:1, and a
+hovered Link the same colour on white, 1.4:1. This entry first sent it to the
+library, which was wrong. XTM One pointed `--color-filigran-brand-tertiary` at
+`--color-filigran-ia-tertiary`, purple-100 in light. The host now uses
+purple-700 there (11.4:1 and 12.8:1), and
+`tests_unit/brand-hover-contrast.test.ts` holds the pairs in both themes.
+Nothing is asked of the library for light.
 
 The roadmap allow-lists Button's `wcagStatus: fail` until 2026-08-31 for two
 other pairs (the highlight gradient's second stop, `tonic-primary` in light at

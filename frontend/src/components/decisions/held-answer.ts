@@ -39,6 +39,8 @@ export interface HeldAnswer {
 export interface AnswerOutcome {
   answer_warning?: string;
   answer_warning_count?: number;
+  /** The owner agent, by name, when the answer waits for it (`unappliedAnswerToast`). */
+  answer_warning_agent?: string;
 }
 
 /** Whether a warning code names a held answer: the decision still waits, with the answer on it. Pure. */

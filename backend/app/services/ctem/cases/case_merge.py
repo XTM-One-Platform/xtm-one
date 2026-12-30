@@ -82,7 +82,7 @@ def _take_priority(target: CtemCase, merged: list[CtemCase], *, born: datetime |
 
 
 #: #5690: the reason of the note a merge writes when the survivor takes a merged case's priority or dates.
-MERGE_PRIORITY_REASON = "taken from the merged cases (#5690)"
+MERGE_PRIORITY_REASON = "taken from the merged cases"
 
 
 async def scope_cases(

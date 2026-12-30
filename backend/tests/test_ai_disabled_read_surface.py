@@ -539,6 +539,13 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     # accepted, modified or rejected. A stored review reaching no model; with
     # AI off past runs stay reviewable for the value report.
     "put_roi_record_outcome",
+    # A decision's answer (#7346): the condition is per decision, asked by the decisions router
+    # (``decision_ai_gate``, tests/test_decision_answers_ai_off_7346_postgres.py), not per route. An
+    # answer that only records a person's choice reaches no model; one that resumes an agent is refused.
+    "answer",
+    "answer_by_link",
+    # Ends a decision without answering it: it only removes AI work, like ``dismiss_run``.
+    "dismiss",
     # ROI rates by role (#9321): an administrator setting or removing the
     # organization's hourly rate of a role in a currency. Stored figures
     # reaching no model; with AI off they stay editable for the value report.

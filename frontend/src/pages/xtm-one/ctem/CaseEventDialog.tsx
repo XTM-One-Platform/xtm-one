@@ -23,7 +23,7 @@ import { GATE_LABEL } from "./case-gates";
 import { CASE_FACT_ICON, CaseAutonomyChip, CaseFactChip, CaseIcon, actorIcon, caseEventIcon } from "./case-icons";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { eventIssueLabel } from "./case-issue-label";
-import { evidenceRequestStep, isRecordEvidence, setApartNoteText } from "./case-events";
+import { evidenceRequestStep, isRecordEvidence, personReference, setApartNoteText } from "./case-events";
 import { SHORT_ID, UUID, splitNoteReferences, type NoteReference } from "./note-references";
 import { caseRunHref } from "./case-run-href";
 
@@ -183,6 +183,10 @@ export function CaseEventDialog({
     !(event.kind === "note" && isRecordEvidence(event.evidence)) &&
     // An edited accepted reason says its previous words once, under What happened (UX round 1 on #6132, B1).
     event.kind !== "accepted_reason" &&
+    // The product a fixed version is of is no evidence: What happened names it (UX round 2 on #7374, B9).
+    event.kind !== "fixed_version" &&
+    // The reference a person gave is said once, under What happened (UX round 1 on #7374, B1).
+    !personReference(event) &&
     // A request the platform closed says so in the title, never its stored marker (#4352).
     evidenceRequestStep(event) !== "closed"
       ? event.evidence

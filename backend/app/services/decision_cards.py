@@ -614,7 +614,22 @@ def is_decision_data(data: object) -> bool:
     return isinstance(data, dict) and data.get("kind") == DATA_KIND
 
 
+def ai_refusal_key(exc: HTTPException) -> str | None:
+    """The notice of an answer refused because agentic AI may not run (#7346), else ``None``. Pure."""
+    from app.services import agentic_gate
+
+    code = agentic_gate.refusal_code(exc)
+    if code is None:
+        return None
+    if code == agentic_gate.LICENSE_REQUIRED_CODE:
+        return "card_decision_license_required"
+    return "card_decision_ai_disabled_group" if agentic_gate.refusal_is_personal(exc) else "card_decision_ai_disabled"
+
+
 def _refusal_key(exc: HTTPException) -> str:
+    blocked = ai_refusal_key(exc)
+    if blocked is not None:
+        return blocked
     if exc.status_code in (403, 404):
         return "card_decision_refused"
     if exc.status_code == 409:
@@ -627,7 +642,7 @@ def held_answer_key(result: dict[str, Any] | None) -> str | None:
     reason = (result or {}).get("answer_warning")
     if not reason:
         return None
-    known = ("stale_evidence", "rescope_requested")
+    known = ("stale_evidence", "rescope_requested", "ai_off")
     return f"card_answer_held_{reason}" if reason in known else "card_answer_held"
 
 
