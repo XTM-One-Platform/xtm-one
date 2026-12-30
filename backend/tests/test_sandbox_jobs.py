@@ -564,6 +564,33 @@ def test_saving_a_run_drops_the_oldest_run_directories_beyond_the_kept_count():
     assert commands._stale_run_files(entries, ".xtm/runs/r4", keep=10) == []
 
 
+async def test_the_tool_binds_the_env_of_its_call_to_the_job(monkeypatch):
+    """The key the tool records under is the one the probe of a repeat reads: the call's own arguments, env included."""
+    from app.services.builtin_tools.sandbox_workspace import commands as tool_commands
+    from tests.test_sandbox_workspace_tools import _call as call_tool
+    from tests.test_sandbox_workspace_tools import _composite
+
+    monkeypatch.setattr("app.services.builtin_tools.sandbox_workspace.commands_offered", lambda: True)
+    store = MemoryWorkspaceStore()
+    monkeypatch.setattr("app.services.sandbox_workspace.session.default_store", lambda: store)
+    seen: list[tuple[str, str] | None] = []
+
+    async def run(*_a, **_k):
+        seen.append(jobs.current())
+        return commands.CommandOutcome(text="quick: exit 0", exit_code=0)
+
+    monkeypatch.setattr(tool_commands, "run_with_fallback", run)
+    composite, executor = _composite(uuid.uuid4(), uuid.uuid4())
+    path, checks = _checks(_SIZED)
+    await executor.session.put_bytes(path, checks)
+    calls = [{**QUICK, "env": {"SIZE": "small"}}, {**QUICK, "env": {"SIZE": "large"}}, QUICK]
+    for arguments in calls:
+        answer = await call_tool(composite, "sandbox_run_command", **arguments)
+        assert not answer.is_error, answer.content
+    assert [held[0] for held in seen if held] == [jobs.job_key(arguments) for arguments in calls]
+    assert len(set(seen)) == 3
+
+
 async def test_a_saved_run_leaves_at_most_the_kept_count_of_run_directories(monkeypatch):
     workspace = _worker(_scope(), MemoryWorkspaceStore())
     monkeypatch.setattr(commands, "MAX_KEPT_RUNS", 3)

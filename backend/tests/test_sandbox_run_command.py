@@ -1292,7 +1292,7 @@ async def test_two_checks_called_in_one_round_never_start_together_in_one_contai
 #: A check that prints one of its variables once it slept: which environment a run had is read in its result.
 _ENV_CHECK = (
     '[check.bench]\nargv = ["python", "-c", "import os, time; time.sleep(1); '
-    "print('size=' + os.environ['SIZE'])\"]\nenv = { ZONE = \"z\", SIZE = \"default\" }\n"
+    'print(\'size=\' + os.environ[\'SIZE\'])"]\nenv = { ZONE = "z", SIZE = "default" }\n'
 )
 
 
