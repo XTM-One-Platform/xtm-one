@@ -159,7 +159,9 @@ def flow_problems(flow: Mapping[str, Any]) -> list[str]:
     ids = [str(a.get("actionId") or "") for a in actions_of(flow)]
     if "" in ids:
         problems.append("an action has no actionId")
-    problems.extend(f"actionId {i} is used by several actions" for i in sorted({i for i in ids if i and ids.count(i) > 1}))
+    problems.extend(
+        f"actionId {i} is used by several actions" for i in sorted({i for i in ids if i and ids.count(i) > 1})
+    )
     start = str(flow.get("startActionId") or "")
     if ids and start not in ids:
         problems.append(f"startActionId '{start}' is not one of the actions")
@@ -193,7 +195,12 @@ def _settle_edges(flow: Flow, targets: Iterable[str]) -> None:
         if target not in by_id:
             continue
         ways = sorted(
-            ((order.get(i, len(order)), n, s) for i, a in by_id.items() for n, s in enumerate(slots(a)) if s.target == target),
+            (
+                (order.get(i, len(order)), n, s)
+                for i, a in by_id.items()
+                for n, s in enumerate(slots(a))
+                if s.target == target
+            ),
             key=lambda way: way[:2],
         )
         standard = [s for _, _, s in ways if not s.goto]
@@ -497,10 +504,10 @@ def _op_add_branch(flow: Flow, op: Mapping[str, Any]) -> None:
 
 
 def _position(op: Mapping[str, Any], last: int) -> int:
-    raw = op.get("position")
-    if raw in (None, ""):
+    raw = str(op.get("position") or "")
+    if not raw:
         return last - 1
-    if not str(raw).isdigit() or not 1 <= int(raw) <= last:
+    if not raw.isdigit() or not 1 <= int(raw) <= last:
         raise WorkflowChangeError(f"position must be between 1 and {last}")
     return int(raw) - 1
 
@@ -725,7 +732,12 @@ def mask_flow(value: Any) -> Any:
         return value
     named = value.get("name")
     holds = value.get("value")
-    if isinstance(named, str) and _SECRET_NAME_RE.search(named) and isinstance(holds, Mapping) and "staticValue" in holds:
+    if (
+        isinstance(named, str)
+        and _SECRET_NAME_RE.search(named)
+        and isinstance(holds, Mapping)
+        and "staticValue" in holds
+    ):
         return {**{k: mask_flow(v) for k, v in value.items()}, "value": {**holds, "staticValue": _HIDDEN}}
     return {k: _masked_string(str(k), v) if isinstance(v, str) else mask_flow(v) for k, v in value.items()}
 
@@ -751,7 +763,9 @@ def _hidden_places(value: Any, key: str = "", path: str = "") -> list[str]:
         return [
             place
             for k, v in value.items()
-            for place in _hidden_places(v, "secret" if named and k == "value" else (key if key == "secret" else str(k)), f"{path}/{k}")
+            for place in _hidden_places(
+                v, "secret" if named and k == "value" else (key if key == "secret" else str(k)), f"{path}/{k}"
+            )
         ]
     if isinstance(value, list):
         return [place for n, v in enumerate(value) for place in _hidden_places(v, key, f"{path}/{n}")]

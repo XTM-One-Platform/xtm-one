@@ -2577,6 +2577,14 @@ PROVIDER_CATALOG = {
                     "description": "List sequences and read a contact's sequence enrollment",
                 },
                 {
+                    "scope": "automation",
+                    "description": "Read, create, change, switch, delete and enrol contacts in workflows. An app with HubSpot's finer scopes takes workflows.read, .write, .publish, .delete and .trigger instead",
+                },
+                {
+                    "scope": "crm.lists.read",
+                    "description": "Name the lists a workflow uses",
+                },
+                {
                     "scope": "crm.schemas.contacts.read",
                     "description": "Read contact property definitions (labels of lifecycle stages, lead statuses and other options)",
                 },
@@ -2593,7 +2601,7 @@ PROVIDER_CATALOG = {
                     "description": "List teams and their members (owner regions)",
                 },
             ],
-            "notes": "HubSpot Private Apps provide both an Access Token (for API calls) and a Client Secret (for webhook signature validation). The token is scoped to the permissions you select when creating the app. Super Admin access is required to create private apps. To receive webhook events, configure subscriptions in the Private App's Webhooks tab. Each tool states the scopes it needs in its description, and a tool that meets a missing scope names the scope and itself in its error: add the scope to the private app (the token keeps working) and retry. The activity tools (timeline, engagements, forms, sequences, teams, inbound report) need the engagement, forms, sequences, schema and teams scopes above; without one, the rest still works.",
+            "notes": "HubSpot Private Apps provide both an Access Token (for API calls) and a Client Secret (for webhook signature validation). The token is scoped to the permissions you select when creating the app. Super Admin access is required to create private apps. To receive webhook events, configure subscriptions in the Private App's Webhooks tab. Each tool states the scopes it needs in its description, and a tool that meets a missing scope names the scope and itself in its error: add the scope to the private app (the token keeps working) and retry. The activity tools (timeline, engagements, forms, sequences, teams, inbound report) need the engagement, forms, sequences, schema and teams scopes above; without one, the rest still works. Workflows that use sensitive properties also need the matching sensitive-data scopes (such as crm.objects.contacts.sensitive.read, and .write to change them): without them HubSpot hides those workflows.",
         },
     },
     "jira": {
