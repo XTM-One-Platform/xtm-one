@@ -441,7 +441,10 @@ export default function CtemCaseDetail() {
     // reads whole when the Change column is hidden (UX round 2 on #1520, B3).
     if (e.kind === "state" && e.to) {
       const target = changeWord("state", e.to);
-      return target ? `${eventLabel(e)} ${t_i18n(target)}` : eventLabel(e);
+      const label = target ? `${eventLabel(e)} ${t_i18n(target)}` : eventLabel(e);
+      // With the words the person gave for it, as the Timeline reads (#7345).
+      const why = personReason(e);
+      return why ? t_i18n("{label}: {detail}", { label, detail: why }) : label;
     }
     // A set-apart note reads from its content, never its stored reason (UX round 1 on #7086, B1).
     const apart = setApartNoteText(e, t_i18n);
