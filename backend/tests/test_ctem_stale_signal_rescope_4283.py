@@ -164,6 +164,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(rules, "_records", _records)
     monkeypatch.setattr(rules, "_hosts", _empty)
     monkeypatch.setattr(rules, "_sync_ids", _syncs)
+
+    async def _no_looks(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(rules, "_looks", _no_looks)  # #7327: its reads are covered on PostgreSQL
     monkeypatch.setattr(rules, "_free_surface_keys", _free)
     return state
 

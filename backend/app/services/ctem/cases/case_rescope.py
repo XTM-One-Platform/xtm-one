@@ -62,6 +62,10 @@ A ``stale_asset`` member whose record carries a ``device_id`` that another recor
 ``superseded_by_live_record``, a source-evidence verdict): the device was renamed or re-onboarded, it is
 not stale. The match is on the device id alone, never on a hostname or a MAC.
 
+An ``unseen`` one no longer holds either when nobody had looked for the asset when it was raised (#7327,
+``source_not_read``: its sync runs once, or was off or late), or when its source gave a finding or a signal on it
+within the threshold (``seen_in_findings``). Both are source-evidence verdicts.
+
 ``dry_run`` (the default) writes nothing. The caller commits, then publishes ``pending``.
 """
 
@@ -81,7 +85,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.assets import live_devices
+from app.services.ctem.assets import live_devices, source_looks
 from app.services.ctem.cases import (
     agent_decisions,
     case_drift_declared,
@@ -113,6 +117,10 @@ UNDER_THRESHOLD = "under_threshold"
 SYNC_RESTORED = "sync_restored"
 #: #5625: the record's device is live under another record of the same ``device_id`` (renamed, re-onboarded).
 SUPERSEDED_BY_LIVE_RECORD = "superseded_by_live_record"
+#: #7327: nobody had looked for the asset when the signal was raised; its source gave a finding on it since.
+SOURCE_NOT_READ = "source_not_read"
+SEEN_IN_FINDINGS = "seen_in_findings"
+UNLOOKED: frozenset[str] = frozenset({SOURCE_NOT_READ, SEEN_IN_FINDINGS})
 #: Why a case stays open.
 OTHER_MEMBER_HOLDS = "other_member_holds"
 STILL_STALE = "still_stale"
@@ -213,6 +221,8 @@ SOURCE_EVIDENCE: frozenset[str] = frozenset(
         UNDER_THRESHOLD,
         SYNC_RESTORED,
         SUPERSEDED_BY_LIVE_RECORD,
+        SOURCE_NOT_READ,
+        SEEN_IN_FINDINGS,
         SENSOR_REPORTING,
         SENSOR_ON_POSSIBLE_MATCH,
         AGENT_REPORTING,
@@ -887,6 +897,25 @@ def _decide_drift_asset(
     return Verdict(True, STILL_DRIFTING)
 
 
+def _unlooked(signal: Any, record: Any, looks: source_looks.Looks | None, now: datetime) -> tuple[str, str] | None:
+    """#7327: why the age of *record* does not say its asset is gone, ``(reason, words)``, or ``None`` (pure)."""
+    sync = looks.syncs.get(str(record.sync_id or "")) if looks else None
+    if looks is None or sync is None:
+        return None
+    given = looks.sightings.get(str(record.id))
+    if given is not None:
+        return SEEN_IN_FINDINGS, f"{record.source} gave a finding or a signal on it on {given.isoformat()}"
+    raised = getattr(signal, "first_seen_at", None) or now
+    if source_looks.never_looked(sync, raised):
+        return SOURCE_NOT_READ, "its sync had not looked for it when the signal was raised, nor since"
+    return None
+
+
+def narrowed(verdict: Verdict, only: frozenset[str]) -> Verdict:
+    """*verdict*, held when *only* names the reasons that count and its own is not one (pure, #7327)."""
+    return verdict if verdict.holds or not only or verdict.reason in only else Verdict(True, NO_RULE)
+
+
 def decide_member(
     signal: Any,
     *,
@@ -900,6 +929,7 @@ def decide_member(
     record_sources: tuple[str, ...] = (),
     validations: Any = None,
     live: Any = None,
+    looks: source_looks.Looks | None = None,
 ) -> Verdict:
     """Whether *signal* still holds today (pure): see the module rule.
 
@@ -907,6 +937,8 @@ def decide_member(
 
     *live* (#5625) is ``live_devices.live_devices`` of the members' records: an unseen
     record whose device is live under another record of the same ``device_id`` no longer holds.
+
+    *looks* (#7327): the syncs of the records and what their source said of them since; none, nothing is read of it.
 
     *record_sources* narrows the rule to inventory records of those sources (#4210): any other
     member holds (``no_rescope_rule``), so the case stays open.
@@ -965,6 +997,9 @@ def decide_member(
                     f"{where} last seen {seen.isoformat()} ({(now - seen).days} days): its device is live under "
                     f"record {twin.id} (source {twin.source}), seen {twin.last_seen_at.isoformat()}",
                 )
+            spared = _unlooked(signal, record, looks, now)
+            if spared is not None:
+                return Verdict(False, spared[0], f"{where} last seen {seen.isoformat()}: {spared[1]}")
         if seen is None or seen < limit:
             return Verdict(True, STILL_STALE)
         return Verdict(
@@ -1084,6 +1119,13 @@ async def _records(db: AsyncSession, organization_id: uuid.UUID, signals: list[C
         )
     )
     return {str(r.id): r for r in rows.scalars()}
+
+
+async def _looks(
+    db: AsyncSession, organization_id: uuid.UUID, records: dict[str, Any], at: datetime, stale_days: int
+) -> source_looks.Looks:
+    """#7327: what says whether the source of each record of *records* looked for it (``source_looks.read``)."""
+    return await source_looks.read(db, organization_id, records.values(), since=at - timedelta(days=stale_days))
 
 
 async def _live_devices(

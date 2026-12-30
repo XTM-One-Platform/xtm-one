@@ -71,7 +71,9 @@ PASS_MODULES: dict[str, tuple[str, ...]] = {
         "app.services.ctem.cases.inventory_staleness",
         "app.services.ctem.scheduling.inventory_staleness_pass",
         "app.services.ctem.assets.live_devices",
+        "app.services.ctem.assets.source_looks",
         "app.services.ctem.cases.case_rescope",
+        "app.services.ctem.cases.stale_signal_rescope",
     ),
 }
 #: The passes whose slot is kept when the change cannot be told (it spends provider query credits).

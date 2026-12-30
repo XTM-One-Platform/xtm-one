@@ -1,6 +1,6 @@
 {
   "procedure": "supportingAssets.getEvidencesForCve",
-  "source": "recorded",
+  "source": "recorded; assetDerivedCriticality added as AFFECTED_ASSET_ROW_SCHEMA of OpenCRQ 66602c31 answers it",
   "data": {
     "items": [
       {
@@ -10,6 +10,7 @@
         "assetDerivedName": "workstation-01",
         "assetCategoryId": "host",
         "assetCriticality": "unknown",
+        "assetDerivedCriticality": "high",
         "currentState": "applicable",
         "stateChangedAt": "2026-09-24T11:00:10.021Z",
         "stateReason": "Reported by Microsoft Defender",
@@ -23,6 +24,7 @@
         "assetDerivedName": "workstation-02",
         "assetCategoryId": "host",
         "assetCriticality": "unknown",
+        "assetDerivedCriticality": null,
         "currentState": "applicable",
         "stateChangedAt": "2026-09-30T16:06:20.083Z",
         "stateReason": "Reported by Microsoft Defender",

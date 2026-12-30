@@ -31,6 +31,7 @@ from ._common import (
     _as_int,
     _client,
     _client_only_hint,
+    _fmt_criticality,
     _fmt_empty_page,
     _grc_link,
     _organization_scope,
@@ -111,7 +112,9 @@ def _fmt_finding_row(f: dict) -> str:
         value
         for value in (
             f.get("assetExposure"),
-            f"criticality {f['assetCriticality']}" if f.get("assetCriticality") else "",
+            f"criticality {_fmt_criticality(f['assetCriticality'], f.get('assetDerivedCriticality'))}"
+            if f.get("assetCriticality")
+            else "",
         )
         if value
     ]

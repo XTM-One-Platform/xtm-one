@@ -418,6 +418,37 @@ def upgrade_legacy_type(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+#: The key of an asset row that says its ``criticality`` was derived, never declared (#7321).
+CRITICALITY_DERIVED = "criticality_derived"
+
+
+class DerivedCriticality(BaseModel):
+    """Where a derived ``criticality`` comes from (#7321): the need of the primary assets the asset supports."""
+
+    model_config = _Strict
+
+    #: The level the source holds as declared, under the derived one (``unknown``: none).
+    declared: Literal["unknown", "low", "medium", "high", "very_high"] = "unknown"
+    #: The security criterion that gives the level (``availability``, ``integrity``, ...).
+    criterion: str = Field(default="", max_length=40)
+    #: The names of the primary assets behind it, the first ones; ``primary_assets_total`` counts them all.
+    primary_assets: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=20)
+    primary_assets_total: int = Field(default=0, ge=0)
+
+
+def stated_criticality(row: Any) -> str:
+    """The criticality an asset *row* (an entry or its dict) states: declared or typed, never a derived one (#7321).
+
+    What leaves XTM One, and what decides beside a derived level, reads this.
+    """
+
+    def read(holder: Any, name: str) -> Any:
+        return holder.get(name) if isinstance(holder, Mapping) else getattr(holder, name, None)
+
+    derived = read(row, CRITICALITY_DERIVED)
+    return str(read(derived, "declared") if derived else read(row, "criticality") or "") or "unknown"
+
+
 class AssetEntry(BaseModel):
     """One asset of the attack surface (#11543), typed on OpenAEV's taxonomy (#11781).
 
@@ -452,6 +483,8 @@ class AssetEntry(BaseModel):
     #: A subcategory of ``category`` (empty: none chosen).
     subcategory: str = Field(default="", max_length=50)
     criticality: Literal["unknown", "low", "medium", "high", "very_high"] = "unknown"
+    #: Set when the source derived ``criticality`` instead of declaring it (#7321); ``None``: declared or typed.
+    criticality_derived: DerivedCriticality | None = None
     environment: Literal["", "production", "staging", "development", "test", "other"] = ""
     internet_facing: Literal["yes", "no", "unknown"] = "unknown"
     #: The asset owner (#5583): the person or group accountable for the asset, an inventory identity's name or
@@ -629,11 +662,13 @@ def groups_of(profile: Any, asset: AssetEntry) -> list[AssetGroupEntry]:
 
 
 def effective_criticality(profile: Any, asset: AssetEntry) -> str:
-    """*asset*'s criticality, else the highest its groups give their members (#1773); ``unknown`` when none does."""
-    if asset.criticality != "unknown":
-        return asset.criticality
-    given = [g.criticality for g in groups_of(profile, asset) if g.criticality != "unknown"]
-    return max(given, key=_CRITICALITY_RANK.index) if given else "unknown"
+    """*asset*'s criticality, else the highest its groups give their members (#1773); ``unknown`` when none does.
+
+    A derived criticality (#7321) never lowers what the asset has without it: the higher of the two counts.
+    """
+    stated = stated_criticality(asset)
+    given = [g.criticality for g in groups_of(profile, asset)] if stated == "unknown" else []
+    return max((stated, asset.criticality, *given), key=_CRITICALITY_RANK.index)
 
 
 def legacy_group_row(row: dict[str, Any]) -> dict[str, Any]:

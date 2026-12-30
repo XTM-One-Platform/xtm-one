@@ -11,9 +11,12 @@ This pass reads the inventory records of the primary organization once per day,
 and once at the resync step of a purge (``signal_resync.resync_passes``):
 
 - ``unseen``: a record whose ``last_seen_at`` is older than the profile's
-  ``attack_surface.stale_after_days`` (14 by default). A record whose sync failed
-  its last run is withheld and counted apart: its age is the sync's failure, not
-  the asset's.
+  ``attack_surface.stale_after_days`` (14 by default), when its sync looked for it since
+  (#7327, ``assets/source_looks.py``): it repeats, is on, and its last good run is recent for its
+  frequency and started after the record was last seen. A record whose sync failed its last run, runs
+  once, is off or is late is withheld and counted apart per reason: its age is the sync's, not the
+  asset's. One its source gave a finding or a signal on within the threshold is counted as
+  ``seen_in_findings``.
 - ``orphaned``: a record written by a sync that no longer exists.
 
 Staleness is judged per device (#5625): an ``unseen`` record whose ``device_id`` is carried by another
@@ -42,6 +45,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import live_devices as ctem_live_devices
+from app.services.ctem.assets import source_looks
 from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS, LiveRecord
 from app.services.ctem.cases import (
     case_publish,
@@ -51,7 +55,9 @@ from app.services.ctem.cases import (
     sensor_pass,
     signal_admission,
     signal_record,
+    stale_signal_rescope,
 )
+from app.services.ctem.cases import case_rescope as rules
 from app.services.ctem.cases import sensor_coverage as ctem_sensor_coverage
 from app.services.ctem.scoping import pending_events
 from app.services.ctem.signals import signal_sources
@@ -78,14 +84,15 @@ _CURSOR_KEY = "ctem:inventory-staleness:cursor"
 BATCH_SIZE = 100
 #: A cursor older than this is dropped (the run starts again from the first record).
 _CURSOR_SECONDS = 2 * 24 * 3600
-_COUNT_KEYS = ("evaluated", "unseen", "orphaned", "withheld_sync_failed", "superseded_by_live_record")
+_COUNT_KEYS = (
+    "evaluated",
+    "unseen",
+    "orphaned",
+    *(f"withheld_sync_{why}" for why in source_looks.REASONS),
+    "seen_in_findings",
+    "superseded_by_live_record",
+)
 _LAST_SECONDS = 30 * 24 * 3600
-
-
-def _failed(sync: Any) -> bool:
-    """A sync whose last run failed or that stopped by itself."""
-    result = sync.last_result if isinstance(sync.last_result, dict) else {}
-    return bool(sync.paused_reason or result.get("error"))
 
 
 def findings(
@@ -95,25 +102,19 @@ def findings(
     now: datetime,
     stale_days: int,
     live: Mapping[str, LiveRecord] | None = None,
+    sightings: Mapping[str, datetime] | None = None,
 ) -> tuple[list[tuple[Any, str, dict[str, Any]]], dict[str, int]]:
     """The ``(record, detail, evidence)`` findings of *records*, and the counts the outcome reports.
 
     *syncs* are every organization sync row (``OrganizationContextSync``); a record's
     ``sync_id`` names one of them, or none when the record was typed or imported once.
     *live* is :func:`~app.services.ctem.assets.live_devices.live_devices` of *records*: an unseen record whose device is live under
-    another record raises nothing (#5625).
+    another record raises nothing (#5625). *sightings* is :func:`~app.services.ctem.assets.source_looks.sightings`.
     """
     by_id = {str(s.id): s for s in syncs}
-    failed = {sid for sid, s in by_id.items() if _failed(s)}
     limit = now - timedelta(days=stale_days)
     out: list[tuple[Any, str, dict[str, Any]]] = []
-    counts = {
-        "evaluated": len(records),
-        "unseen": 0,
-        "orphaned": 0,
-        "withheld_sync_failed": 0,
-        "superseded_by_live_record": 0,
-    }
+    counts = {**dict.fromkeys(_COUNT_KEYS, 0), "evaluated": len(records)}
     for record in records:
         if device_lifecycle.lifecycle_ended(record):
             # #4186: an archived, retired or decommissioned asset is decommissioned, not stale.
@@ -135,13 +136,19 @@ def findings(
             # #5625: the device is live under another record (renamed, re-onboarded): not stale.
             counts["superseded_by_live_record"] += 1
             continue
-        if sync_id in failed:
-            counts["withheld_sync_failed"] += 1
-            continue
+        if sync_id:
+            # #7327: nobody looked for it since, or its source saw it in a finding.
+            why = source_looks.withheld(by_id[sync_id], seen, now)
+            spared = f"withheld_sync_{why}" if why else ""
+            if not spared and sightings and str(record.id) in sightings:
+                spared = "seen_in_findings"
+            if spared:
+                counts[spared] += 1
+                continue
         counts["unseen"] += 1
         days = max(stale_days, (now - seen).days)
         out.append((record, "unseen", {"last_seen_at": seen.isoformat(), "days_unseen": days}))
-    counts["failed_syncs"] = len(failed)
+    counts["failed_syncs"] = sum(source_looks.failed(s) for s in syncs)
     return out, counts
 
 
@@ -227,17 +234,20 @@ def _resumed_from(resume: Any, organization_id: uuid.UUID) -> dict[str, Any] | N
         return None
 
 
-def _inputs(stale_days: int, syncs: list[Any]) -> dict[str, Any]:
-    """The evaluation inputs a cursor is valid for: the threshold, the syncs and the failed syncs.
+def _inputs(stale_days: int, syncs: list[Any], at: datetime) -> dict[str, Any]:
+    """The evaluation inputs a cursor is valid for: the threshold, the syncs, the failed ones, those not read at *at*.
 
     A cut run resumes only when they are unchanged; otherwise the records already handled
     would have been judged on other inputs than the rest, so the evaluation starts again.
     The sync ids are part of it: a sync deleted with its rows left makes those rows orphans.
     """
+    unread = {str(s.id): why for s in syncs if (why := source_looks.unread(s, at)) and why != source_looks.FAILED}
     return {
         "stale_after_days": stale_days,
         "sync_ids": sorted(str(s.id) for s in syncs),
-        "failed_syncs": sorted(str(s.id) for s in syncs if _failed(s)),
+        "failed_syncs": sorted(str(s.id) for s in syncs if source_looks.failed(s)),
+        # #7327: said only when there is one, so a cursor of the previous build stays valid.
+        **({"unread_syncs": unread} if unread else {}),
     }
 
 
@@ -264,6 +274,7 @@ async def evaluate(
     surface = getattr(profile, "attack_surface", None)
     stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
     started = _resumed_from(resume, organization_id)
+    begun = now or datetime.now(UTC)
     # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it, nor the #4216
     # re-scope of the blind_spot cases that coverage raises: only the inventory read is left out.
     excluded = signal_sources.is_excluded(
@@ -282,11 +293,11 @@ async def evaluate(
         inputs = {"stale_after_days": stale_days, "failed_syncs": []}
     elif final is None:
         syncs = await _read_syncs(db)
-        inputs = _inputs(stale_days, syncs)
-        if started and started["inputs"] != inputs:
-            # The threshold, the syncs or the failed syncs changed since the cut: restart from the first record.
+        if started and started["inputs"] != _inputs(stale_days, syncs, started["at"]):
+            # The threshold, the syncs or what they read changed since the cut: restart from the first record.
             started = None
-    at: datetime = started["at"] if started else (now or datetime.now(UTC))
+        inputs = _inputs(stale_days, syncs, started["at"] if started else begun)
+    at: datetime = started["at"] if started else begun
     counts: dict[str, int] = dict(started["counts"]) if started else dict.fromkeys(_COUNT_KEYS, 0)
     recorded: int = started["recorded"] if started else 0
     after: uuid.UUID | None = started["after"] if started else None
@@ -319,8 +330,10 @@ async def evaluate(
         for start in range(0, len(page), BATCH_SIZE):
             batch = page[start : start + BATCH_SIZE]
             since = at - timedelta(days=stale_days)
-            live = await ctem_live_devices.live_devices(db, organization_id, _unseen(batch, since), since=since)
-            found, batch_counts = findings(batch, syncs, now=at, stale_days=stale_days, live=live)
+            unseen = _unseen(batch, since)
+            live = await ctem_live_devices.live_devices(db, organization_id, unseen, since=since)
+            sightings = await source_looks.sightings(db, organization_id, unseen, since=since)
+            found, batch_counts = findings(batch, syncs, now=at, stale_days=stale_days, live=live, sightings=sightings)
             for key in _COUNT_KEYS:
                 counts[key] += batch_counts[key]
             pending = pending_events.PendingEvents()
@@ -585,6 +598,7 @@ async def run_due_pass(
     result["code_repository_cases_closed"] = await close_observed_code_repositories(
         db, organization_id=organization_id, deadline=deadline
     )
+    result["withdrawn"] = await withdraw_unlooked(db, organization_id=organization_id, deadline=deadline)
     await _keep(result)
     return result
 
@@ -603,6 +617,54 @@ async def close_observed_code_repositories(
 
     from app.services.inventory.connectors import code
 
+    return await _close_cases(
+        db,
+        organization_id,
+        deadline,
+        reason="code repository observed by its sync (#4210)",
+        record_sources=code.SOURCES,
+    )
+
+
+async def withdraw_unlooked(
+    db: AsyncSession, *, organization_id: uuid.UUID, deadline: float | None = None
+) -> dict[str, int]:
+    """#7327: take back the ``unseen`` signals raised while nobody looked, or whose asset its source saw since.
+
+    The signals with no case are discarded, the cases whose every member is one of them close, by the re-scope's
+    own rules. Only those two reasons are applied: any other change waits for an explicit re-scope. A failure is
+    logged, never raised into the pass, and the next pass goes on.
+    """
+    signals = 0
+    cursor: str | None = None
+    try:
+        while not device_lifecycle.past(deadline):
+            out = await stale_signal_rescope.rescope_signals(
+                db,
+                organization_id=organization_id,
+                dry_run=False,
+                cursor=cursor,
+                seconds=None if deadline is None else max(1.0, deadline - time.monotonic()),
+                only=rules.UNLOOKED,
+            )
+            await db.commit()
+            signals += int(out.get("withdrawn") or 0)
+            cursor = out.get("next_cursor")
+            if not cursor:
+                break
+    except Exception as exc:
+        await db.rollback()
+        logger.warning("CTEM stale_asset signals nobody looked for not withdrawn: %s", type(exc).__name__)
+    cases = await _close_cases(
+        db, organization_id, deadline, reason="its source did not look for the asset (#7327)", only=rules.UNLOOKED
+    )
+    return {"signals": signals, "cases": cases}
+
+
+async def _close_cases(
+    db: AsyncSession, organization_id: uuid.UUID, deadline: float | None, *, reason: str, **narrow: Any
+) -> int:
+    """Re-scope the open ``stale_asset`` cases, *narrow* saying which verdicts count; the cases closed."""
     closed = 0
     cursor: str | None = None
     try:
@@ -615,8 +677,8 @@ async def close_observed_code_repositories(
                 dry_run=False,
                 cursor=cursor,
                 seconds=seconds,
-                reason="code repository observed by its sync (#4210)",
-                record_sources=code.SOURCES,
+                reason=reason,
+                **narrow,
             )
             await db.commit()
             pending = out.pop("pending", None)
@@ -628,5 +690,5 @@ async def close_observed_code_repositories(
                 return closed
     except Exception as exc:  # the pass outcome stands; the next pass tries again
         await db.rollback()
-        logger.warning("CTEM stale_asset close of observed code repositories failed: %s", type(exc).__name__)
+        logger.warning("CTEM stale_asset close failed (%s): %s", reason, type(exc).__name__)
         return closed
