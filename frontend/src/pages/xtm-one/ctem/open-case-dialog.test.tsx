@@ -72,6 +72,8 @@ describe("Open cases from signals", () => {
     expect(screen.getByTestId("ctem-open-case-preview-refused")).toHaveTextContent("1 signal opens no caseCVE-2026-1Its risk is accepted");
 
     const confirm = screen.getByTestId("ctem-open-case-confirm");
+    // One case opens and one is joined: the button counts the one it opens.
+    expect(confirm).toHaveTextContent("Open 1 case");
     expect(confirm).toBeDisabled();
     reason("  The auditor asked  ");
     await act(async () => confirm.click());

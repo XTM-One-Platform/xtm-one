@@ -26,6 +26,7 @@ import {
   useCtemCaseOpeningPreview,
   useOpenCtemCases,
   type CtemCaseOpeningResult,
+  type CtemCasePriority,
   type CtemCaseSeverity,
   type CtemOpeningRefusal,
 } from "@/hooks/api/useCtemCasesApi";
@@ -44,12 +45,8 @@ const ASSETS_MAX = 50;
 /** The rows a list of the dialog draws before it says how many more. */
 const LISTED = 5;
 
-/** The severity a case is stored with, in the words of the Priority column (backend cases_view.SEVERITY_PRIORITY). */
-const SEVERITY_LABEL: Record<CtemCaseSeverity, string> = {
-  P1: CASE_PRIORITY_LABEL.critical,
-  P2: CASE_PRIORITY_LABEL.high,
-  P3: CASE_PRIORITY_LABEL.medium,
-};
+/** The priority the list shows for the severity a case is stored with (backend cases_view.SEVERITY_PRIORITY). */
+const PRIORITY_OF = { P1: "critical", P2: "high", P3: "medium" } as const satisfies Record<CtemCaseSeverity, CtemCasePriority>;
 
 /** Why a signal opens no case. @i18n-keys */
 const REFUSAL_LABEL = {
@@ -151,8 +148,10 @@ export function OpenCaseFromSignalsDialog({ signalIds, onClose, onOpened }: { si
   const open = useOpenCtemCases();
   const result = preview.data;
   const count = result?.cases.length ?? 0;
-  const onlyJoins = count > 0 && result?.cases.every((c) => !c.created);
-  const openLabel = count === 0 ? t_i18n("Open a case") : t_i18n("{count, plural, one {Open # case} other {Open # cases}}", { count });
+  // The button counts the cases it opens; the ones joined are listed above it.
+  const toOpen = result?.cases.filter((c) => c.created).length ?? 0;
+  const onlyJoins = count > 0 && toOpen === 0;
+  const openLabel = toOpen === 0 ? t_i18n("Open a case") : t_i18n("{count, plural, one {Open # case} other {Open # cases}}", { count: toOpen });
   const confirmLabel = onlyJoins ? t_i18n("{count, plural, one {Join # case} other {Join # cases}}", { count }) : openLabel;
 
   const confirm = () =>
@@ -317,7 +316,7 @@ function ReportCaseDialog({ onClose }: { onClose: () => void }) {
               <SelectContent>
                 {CASE_SEVERITIES.map((level) => (
                   <SelectItem key={level} value={level}>
-                    {t_i18n(SEVERITY_LABEL[level])}
+                    {t_i18n(CASE_PRIORITY_LABEL[PRIORITY_OF[level]])}
                   </SelectItem>
                 ))}
               </SelectContent>
