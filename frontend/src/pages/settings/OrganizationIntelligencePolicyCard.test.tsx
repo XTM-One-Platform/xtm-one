@@ -94,6 +94,7 @@ describe("OrganizationIntelligencePolicyCard", () => {
     const notice = await screen.findByTestId("settings.organization.intelligence-policy.community-edition");
     expect(within(notice).getByText("PIRs need OpenCTI Enterprise Edition")).toBeTruthy();
     expect(within(notice).getByText(/^OpenCTI - SOC runs Community Edition\./)).toBeTruthy();
+    expect(within(notice).getByRole("button", { name: "Contact sales" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("table")).toBeNull();
   });
@@ -109,6 +110,15 @@ describe("OrganizationIntelligencePolicyCard", () => {
     renderWithProviders(<MemoryRouter><OrganizationIntelligencePolicyCard id="ip" /></MemoryRouter>);
     expect(await screen.findByText("Ransomware on energy")).toBeTruthy();
     expect(screen.getByTestId("settings.organization.intelligence-policy.community-edition")).toBeTruthy();
+  });
+
+  it("tells a reader why there is no PIR, without the action only an administrator can take", async () => {
+    admin = false;
+    get.mockResolvedValue({ pirs: [], total: 0, community_editions: [{ integration_id: "i-1", integration: "OpenCTI - SOC" }] });
+    renderWithProviders(<MemoryRouter><OrganizationIntelligencePolicyCard id="ip" /></MemoryRouter>);
+    const notice = await screen.findByTestId("settings.organization.intelligence-policy.community-edition");
+    expect(within(notice).getByText("PIRs need OpenCTI Enterprise Edition")).toBeTruthy();
+    expect(within(notice).queryByRole("button")).toBeNull();
   });
 
   it("disables a PIR in signals from its row switch", async () => {

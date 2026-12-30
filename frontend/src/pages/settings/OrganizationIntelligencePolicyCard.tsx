@@ -308,12 +308,12 @@ export function OrganizationIntelligencePolicyCard({ id: anchorId, fold }: Props
               <DashboardNotice
                 variant="info"
                 title={t_i18n("PIRs need OpenCTI Enterprise Edition")}
-                actions={
+                actions={isAdmin ? (
                   <NoticeAction variant="info" onClick={() => window.open(FILIGRAN_CONTACT_URL, "_blank", "noopener,noreferrer")}>
                     <Icon name="external-link" size={16} aria-hidden />
                     {t_i18n("Contact sales")}
                   </NoticeAction>
-                }
+                ) : undefined}
               >
                 {t_i18n(
                   "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}",
