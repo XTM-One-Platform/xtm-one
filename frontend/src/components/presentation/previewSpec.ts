@@ -44,6 +44,7 @@ import type {
   SlideLayout,
   TemplateAsset,
   TemplateCandidate,
+  TemplateContainer,
   TemplateContainerDetail,
 } from "@/types";
 import { templateChromeOf } from "./chrome-pattern";
@@ -52,6 +53,7 @@ import { DECK_ASPECT_RATIOS, presentationKind } from "./geometry";
 import { HERO_LAYOUTS, HERO_TONES, templateHeroDefaults, templateHeroes } from "./hero";
 import { SLIDE_LAYOUTS } from "./layout-options";
 import { THEME_CONFIG_KEYS } from "./palette-keys";
+import { readDeckDefaults } from "./template-deck-defaults";
 import { isSafeThemeValue, trimThemeValue } from "./theme-value";
 
 /** Deck themes the renderer knows (mirrors `PRESENTATION_THEMES`): a theme is a
@@ -320,6 +322,17 @@ export function fitThemeToSchemes(
 ): PresentationTheme {
   if (schemes.length === 0 || schemes.includes(theme)) return theme;
   return schemes[0];
+}
+
+/**
+ * The theme a new deck of this template opens in when nobody chose one: the
+ * template's own default, else dark, fitted to the themes it supports.
+ */
+export function templateOwnTheme(
+  template: Pick<TemplateContainer, "extra_metadata" | "supported_schemes">,
+): PresentationTheme {
+  const declared = readDeckDefaults(template.extra_metadata ?? {}).theme;
+  return fitThemeToSchemes(declared === "light" ? "light" : "dark", template.supported_schemes);
 }
 
 /**

@@ -26,9 +26,6 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * default transition changed here used to come out of the save without its
  * covers, because the object was rebuilt from the string entries alone.
  */
-import type { PresentationTheme, TemplateContainer } from "@/types";
-
-import { fitThemeToSchemes } from "./previewSpec";
 
 /** Every entry of `deck_defaults` as stored, `{}` when absent or malformed. */
 export function readDeckDefaultsRaw(extraMetadata: Record<string, unknown>): Record<string, unknown> {
@@ -44,17 +41,6 @@ export function readDeckDefaults(extraMetadata: Record<string, unknown>): Record
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
-}
-
-/**
- * The theme a new deck of this template opens in when nobody chose one: the
- * template's own default, else dark, fitted to the themes it supports.
- */
-export function templateOwnTheme(
-  template: Pick<TemplateContainer, "extra_metadata" | "supported_schemes">,
-): PresentationTheme {
-  const declared = readDeckDefaults(template.extra_metadata ?? {}).theme;
-  return fitThemeToSchemes(declared === "light" ? "light" : "dark", template.supported_schemes);
 }
 
 /**

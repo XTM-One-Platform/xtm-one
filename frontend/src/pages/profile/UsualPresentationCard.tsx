@@ -23,8 +23,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useId } from "react";
 import { Icon } from "@filigran/design-system";
 
+import { templateOwnTheme } from "@/components/presentation/previewSpec";
 import { useSchemeLabel } from "@/components/presentation/scheme-label";
-import { templateOwnTheme } from "@/components/presentation/template-deck-defaults";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SearchableSelect } from "@/components/ui/searchable-select";

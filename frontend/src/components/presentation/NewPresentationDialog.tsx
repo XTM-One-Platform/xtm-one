@@ -73,9 +73,8 @@ import type { PresentationTheme, PresentationThemeScheme, TemplateContainer } fr
 
 import { createWithAssistantPrompt } from "./assistant-handoff";
 import { useDeckAgents } from "./deck-agents";
-import { DECK_THEMES, fitThemeToSchemes } from "./previewSpec";
+import { DECK_THEMES, fitThemeToSchemes, templateOwnTheme } from "./previewSpec";
 import { useSchemeLabel } from "./scheme-label";
-import { templateOwnTheme } from "./template-deck-defaults";
 import { ThemeSchemePicker } from "./ThemeSchemePicker";
 import { Spinner } from "@filigran/design-system";
 
