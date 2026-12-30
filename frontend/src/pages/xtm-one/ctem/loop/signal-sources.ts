@@ -65,6 +65,9 @@ const SILENT_REASON_LABEL = {
   never_evaluated: "The inventory has not been evaluated yet: it is evaluated daily",
   no_asset_past_threshold: "No asset is past the threshold and every synced asset still has its sync",
   upstream_sync_failed: "An inventory sync failed: its assets are not judged stale until it reads again",
+  upstream_sync_off: "An inventory sync is off: its assets are not judged stale until it reads again",
+  upstream_sync_late: "An inventory sync has no recent run: its assets are not judged stale until it reads again",
+  upstream_sync_once: "An inventory sync runs once: its assets are not judged stale until it repeats",
   listener_never_fired: "No source of this path has sent an event yet",
   inventory_truncated: "No checked asset is past the threshold, but the inventory is larger than one evaluation reads",
 } as const satisfies Record<CtemSilentReasonCode, string>;

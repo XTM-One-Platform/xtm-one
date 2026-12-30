@@ -225,6 +225,18 @@ describe("InventorySourcesSyncs (#1276)", () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith("/inventory/syncs/s-1?rows=purge"));
   });
 
+  it.each([
+    ["an inbound one-off asset sync", {}, true],
+    ["a one-off sync of groups", { section: "asset_groups" }, false],
+    ["an outbound one", { direction: "outbound" }, false],
+  ] as const)("suggests to repeat %s only when it reads assets (#7327)", async (_name, over, expected) => {
+    serve([sync({ section: "assets", direction: "inbound", frequency: "once", next_run_at: null, ...over })], [source()]);
+    render();
+    const [row] = await rows();
+    expect(row.textContent).toContain("Not scheduled");
+    expect(row.textContent?.includes("repeat it to detect missing assets")).toBe(expected);
+  });
+
   it("purges the rows of an agent source with no sync", async () => {
     serve(
       [],

@@ -54,10 +54,12 @@ async def rescope(
     clock: Any = time.monotonic,
     now: datetime | None = None,
     record_sources: tuple[str, ...] = (),
+    only: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor.
 
-    *record_sources* (#4210): only inventory records of those sources may close a case.
+    *record_sources* (#4210): only inventory records of those sources may close a case. *only* (#7327):
+    only a member that no longer holds for one of those reasons counts.
     """
     from app.services.organization import profile as org_context
 
@@ -112,6 +114,9 @@ async def rescope(
         if "stale_asset" in paths
         else {}
     )
+    looks = (
+        await ctem_case_rescope._looks(db, organization_id, records, at, stale_days) if "stale_asset" in paths else None
+    )
     pending = pending_events.PendingEvents()
     closing: list[str] = []
     proposing: list[str] = []
@@ -139,18 +144,22 @@ async def rescope(
         ]
         others = len(rows) - len(mine)
         verdicts = [
-            ctem_case_rescope.decide_member(
-                s,
-                records=records,
-                sync_ids=sync_ids,
-                hosts=hosts,
-                now=at,
-                stale_days=stale_days,
-                drift=drift,
-                coverage=coverage,
-                record_sources=record_sources,
-                validations=getattr(case, "validations", None),
-                live=live,
+            ctem_case_rescope.narrowed(
+                ctem_case_rescope.decide_member(
+                    s,
+                    records=records,
+                    sync_ids=sync_ids,
+                    hosts=hosts,
+                    now=at,
+                    stale_days=stale_days,
+                    drift=drift,
+                    coverage=coverage,
+                    record_sources=record_sources,
+                    validations=getattr(case, "validations", None),
+                    live=live,
+                    looks=looks,
+                ),
+                only,
             )
             for s in mine
         ]
