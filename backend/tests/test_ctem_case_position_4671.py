@@ -35,6 +35,8 @@ KINDS = [
     "gate",
     "stalled",
     "issue_added",
+    "issue_closed",
+    "issue_reopened",
     "ticket",
     "validation",
     "treatment_plan",
@@ -44,7 +46,7 @@ KINDS = [
     "loop_requested",
     "versions",
 ]
-STATES = ["new", "triaged", "waiting_decision", "mitigated_watching", "remediating", "closed"]
+STATES = ["new", "triaged", "waiting_decision", "mitigated_watching", "remediating", "resolved"]
 NOTES = [
     "Validation plan: run the check",
     "remediation started",
