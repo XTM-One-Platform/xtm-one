@@ -25938,5 +25938,6 @@
   "Derived from the availability need of {names}": "Derivada de la necesidad de disponibilidad de {names}",
   "Derived from the confidentiality need of {names}": "Derivada de la necesidad de confidencialidad de {names}",
   "Derived from the integrity need of {names}": "Derivada de la necesidad de integridad de {names}",
-  "Derived from the traceability need of {names}": "Derivada de la necesidad de trazabilidad de {names}"
+  "Derived from the traceability need of {names}": "Derivada de la necesidad de trazabilidad de {names}",
+  "{count, plural, one {Another open case fixes the same CVE with a different update:} other {Other open cases fix the same CVEs with different updates:}}": "{count, plural, one {Otro caso abierto corrige la misma CVE con otra actualización:} other {Otros casos abiertos corrigen las mismas CVE con otras actualizaciones:}}"
 }
