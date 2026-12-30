@@ -25968,6 +25968,11 @@
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Desde {time}: {count, plural, one {{shown} señal espera} other {{shown} señales esperan}} en Nuevo. Dé al usuario «Ejecutar como» de la fuente OpenCTI una cuenta de OpenCTI que pueda leer su conocimiento, o elija otro usuario.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "Desde {time}: {count, plural, one {{shown} señal espera} other {{shown} señales esperan}} en Nuevo. Pida a un administrador que dé a XTM One una cuenta que pueda leer OpenCTI.",
   "No OpenCTI account": "Sin cuenta de OpenCTI",
+  "A risk scenario is required and OpenCRQ is not connected": "Se exige un escenario de riesgo y OpenCRQ no está conectado",
+  "Becomes a case once OpenCRQ is connected and a risk scenario holds it": "Se convierte en caso cuando OpenCRQ esté conectado y un escenario de riesgo lo contenga",
+  "No CVSS read, severity {value}, minimum {threshold}": "Sin CVSS leído, severidad {value}, mínimo {threshold}",
+  "Severity {value}, with no CVSS read: below the policy minimum of {minimum}": "Severidad {value}, sin CVSS leído: por debajo del mínimo de {minimum} de la política",
+  "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}": "{count, plural, one {{products} ya no está conectado: los problemas que notificó siguen como estaban, sin detalles.} other {{products} ya no están conectados: los problemas que notificaron siguen como estaban, sin detalles.}}",
   "Already in a case": "Ya está en un caso",
   "An administrator turned case opening off. No case can be opened until it is on again.": "Un administrador desactivó la apertura de casos. No se puede abrir ningún caso hasta que se active de nuevo.",
   "Case title": "Título del caso",
@@ -25993,10 +25998,5 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Unirse a # caso} other {Unirse a # casos}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Se une a # caso abierto} other {Se une a # casos abiertos}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Abrir # caso} other {Abrir # casos}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}",
-  "A risk scenario is required and OpenCRQ is not connected": "Se exige un escenario de riesgo y OpenCRQ no está conectado",
-  "Becomes a case once OpenCRQ is connected and a risk scenario holds it": "Se convierte en caso cuando OpenCRQ esté conectado y un escenario de riesgo lo contenga",
-  "No CVSS read, severity {value}, minimum {threshold}": "Sin CVSS leído, severidad {value}, mínimo {threshold}",
-  "Severity {value}, with no CVSS read: below the policy minimum of {minimum}": "Severidad {value}, sin CVSS leído: por debajo del mínimo de {minimum} de la política",
-  "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}": "{count, plural, one {{products} ya no está conectado: los problemas que notificó siguen como estaban, sin detalles.} other {{products} ya no están conectados: los problemas que notificaron siguen como estaban, sin detalles.}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}"
 }
