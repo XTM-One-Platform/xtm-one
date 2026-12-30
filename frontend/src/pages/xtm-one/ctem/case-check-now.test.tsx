@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CtemCaseCheck, CtemCaseDetail } from "@/hooks/api/useCtemCasesApi";
 import { renderWithProviders } from "@/testing/providers";
@@ -41,6 +42,15 @@ describe("CaseCheckNowButton (#7377)", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/ctem-cases/c1/check", {}));
   });
 
+  it("keeps the keyboard focus on its place while the check is asked", async () => {
+    post.mockReturnValue(new Promise(() => undefined));
+    renderWithProviders(<CaseCheckNowButton c={kase()} canAct />);
+    button()!.focus();
+    fireEvent.click(button()!);
+    await waitFor(() => expect(button()?.disabled).toBe(true));
+    expect(document.activeElement).toBe(button()!.parentElement);
+  });
+
   it("is absent on a closed case, for a reader, and on an older API", () => {
     renderWithProviders(
       <>
@@ -79,7 +89,7 @@ describe("CaseCheckResult (#7377)", () => {
   it("says the source, the time, the devices and the result", () => {
     const check = last({ source: "Scanner", read_at: AT, devices_read: 3, devices_open: 1, devices_not_read: 2, summary: "One is left." });
     renderWithProviders(<CaseCheckResult c={kase(check)} />);
-    expect(result().textContent).toMatch(/Checked .*30.*: Scanner was read\. 1 device is still open\. 2 open devices were not read\. One is left\./);
+    expect(result().textContent).toMatch(/Checked .*30.*: Scanner was read\. 1 device is still open\. 2 open devices were not read\. One is left\.$/);
   });
 
   it("says a failed read as failed, never as zero devices", () => {
@@ -87,6 +97,63 @@ describe("CaseCheckResult (#7377)", () => {
     expect(result().getAttribute("data-state")).toBe("failed");
     expect(result().textContent).toContain("Scanner could not be read. It refused.");
     expect(result().textContent).not.toMatch(/device/);
+  });
+
+  it("drops an id and the sentence naming a tool from the agent's words", () => {
+    const id = "8b6f1c2e-0f4a-4d5b-9c3d-1a2b3c4d5e6f";
+    const summary = `The scanner refused the connection (case ${id}). Then get_ctem_case_assets was called.`;
+    renderWithProviders(<CaseCheckResult c={kase(last({ state: "failed", source: "Scanner", read_at: AT, summary }))} />);
+    expect(result().textContent).toMatch(/Scanner could not be read\. The scanner refused the connection\.$/);
+  });
+
+  it("says the platform's sentence alone when nothing of the agent's words is left", () => {
+    renderWithProviders(
+      <CaseCheckResult c={kase(last({ state: "failed", source: "Scanner", read_at: AT, summary: "get_ctem_case_assets failed." }))} />,
+    );
+    expect(result().textContent).toMatch(/Scanner could not be read\.$/);
+  });
+
+  it("cuts a long list of hosts and opens it whole from the keyboard, the focus kept", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<CaseCheckResult c={kase(last({ source: "Scanner", read_at: AT, summary: "Still open on srv-a, srv-b, srv-c, srv-d." }))} />);
+    expect(result()).toHaveTextContent("srv-a, srv-b and 2 more");
+    expect(result()).not.toHaveTextContent("srv-d");
+    const more = screen.getByRole("button", { name: "Read more" });
+    more.focus();
+    await user.keyboard("{Enter}");
+    expect(result()).toHaveTextContent("srv-a, srv-b, srv-c, srv-d");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show less" }));
+  });
+
+  it("keeps a long result to two lines, the platform's facts first, and its toggle out of the live region", () => {
+    const heights = Object.getOwnPropertyDescriptors(HTMLElement.prototype);
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 96 });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 32 });
+    try {
+      const summary = "The scanner answered with the state of each device of the case. ".repeat(7);
+      renderWithProviders(<CaseCheckResult c={kase(last({ source: "Scanner", read_at: AT, devices_read: 3, devices_open: 1, summary }))} />);
+      const text = screen.getByRole("status");
+      expect(text).toHaveAttribute("data-clamped", "true");
+      expect(text.textContent).toMatch(/^Checked .*: Scanner was read\. 1 device is still open\. The scanner answered/);
+      const more = screen.getByRole("button", { name: "Read more" });
+      expect(text).not.toContainElement(more);
+      fireEvent.click(more);
+      expect(text).toHaveAttribute("data-clamped", "false");
+    } finally {
+      for (const key of ["scrollHeight", "clientHeight"] as const) {
+        const original = heights[key];
+        if (original) Object.defineProperty(HTMLElement.prototype, key, original);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+      }
+    }
+  });
+
+  it("writes 1,000 devices or more in short, the exact numbers on hover", () => {
+    const check = last({ source: "Scanner", read_at: AT, devices_read: 3000, devices_open: 1237, devices_not_read: 2 });
+    renderWithProviders(<CaseCheckResult c={kase(check)} />);
+    expect(result().textContent).toMatch(/1\.2K devices are still open\. 2 open devices were not read\./);
+    expect(result().textContent).not.toContain("1,237");
+    expect(screen.getByRole("img", { name: "Exact numbers" })).toBeInTheDocument();
   });
 
   it("says a check that ended with no result", () => {

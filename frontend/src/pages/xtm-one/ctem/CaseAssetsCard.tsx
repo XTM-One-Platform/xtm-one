@@ -213,7 +213,7 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
 type Figure = (count: number) => string;
 
 /** A sentence with compact counts (from 1,000), and its exact numbers in a tooltip when one is compacted. */
-function CountedText({ write }: { write: (figure: Figure) => string }) {
+export function CountedText({ write }: { write: (figure: Figure) => string }) {
   const { t_i18n, intl } = useFormatter();
   const text = write((count) => formatCount(intl.locale, count));
   const exact = write((count) => exactCount(intl.locale, count));

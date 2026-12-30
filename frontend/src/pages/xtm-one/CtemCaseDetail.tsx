@@ -64,6 +64,7 @@ import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } 
 import { CaseNextCheckLine } from "./ctem/case-next-check";
 import { CaseCheckNowButton, CaseCheckResult } from "./ctem/case-check-now";
 import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
+import { headerFullText } from "./ctem/case-header-text";
 import { CaseWaitsOnLine } from "./ctem/case-waits-on";
 import { CaseTicketChip, CaseTicketOpenButton, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
@@ -519,7 +520,10 @@ export default function CtemCaseDetail() {
         {/* A note reads its headline, its body behind "Show more" (#1490); any other reason is short. */}
         {e.kind === "note"
           ? (e.headline ?? e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-headline">{setApartNoteText(e, t_i18n) ?? e.headline ?? e.reason}</span>
-          : e.kind !== "gate" &&
+          : e.kind === "case_check"
+            ? // What a check read is kept as a JSON record (#7377): the row's own sentence says it, through the header guard.
+              headerFullText(e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-check-reason">{headerFullText(e.reason)}</span>
+            : e.kind !== "gate" &&
             (reasonLabel(e) || personReason(e)) && (
               <span className="text-default-secondary" data-testid="ctem-audit-reason">
                 {reasonLabel(e) ? t_i18n(reasonLabel(e) ?? "") : personReason(e)}
@@ -537,7 +541,7 @@ export default function CtemCaseDetail() {
         {evidenceRequestStep(e) === "closed" && (
           <span className="text-default-secondary" data-testid="ctem-case-evidence-request-closed">{t_i18n("Case closed by the platform")}</span>
         )}
-        {e.evidence && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && !isRetestFinished(e) && (
+        {e.evidence && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && e.kind !== "case_check" && !isRetestFinished(e) && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>

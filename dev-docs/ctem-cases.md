@@ -1328,7 +1328,10 @@ fleet that owns the case.
 - **What comes next.** `request_loop` from a check is exempt from the 10-minute window, once per check: the
   normal loop goes on under its usual approvals.
 - **What the page shows** (`check.last`): running, read or failed. A run that ends without a result is recorded
-  failed, and one that never answers reads as failed after 30 minutes.
+  failed, and one that never answers reads as failed after 30 minutes. The platform's facts come first (date,
+  source, compact counts with the exact numbers on hover), then the summary of the agent through the header guard
+  (`case-header-text.ts`: no id, no tool name). Two lines at most, "Read more" opens the rest. The History shows
+  the sentence of a `case_check` row through the same guard, never its stored record.
 
 ## 5. Model (additive, reversible migration)
 
