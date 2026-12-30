@@ -3626,6 +3626,7 @@
   "Last hour": "Last hour",
   "Last pricing sync": "Last pricing sync",
   "Last purge result:": "Last purge result:",
+  "Last refreshed": "Last refreshed",
   "Last refreshed {time}": "Last refreshed {time}",
   "Last run {time}": "Last run {time}",
   "Last successful check": "Last successful check",
@@ -22557,6 +22558,7 @@
   "{agents, plural, one {{shown} outside agent supervises this fleet: its runs count in the organization total only.} other {{shown} outside agents supervise this fleet: their runs count in the organization total only.}}": "{agents, plural, one {{shown} outside agent supervises this fleet: its runs count in the organization total only.} other {{shown} outside agents supervise this fleet: their runs count in the organization total only.}}",
   "{count, plural, one {{owners} also listens to the \"{event}\" event with its own trigger} other {{owners} also listen to the \"{event}\" event, each with its own trigger}}: each owner gets its own delivery and starts its own run, as its own run-as user.": "{count, plural, one {{owners} also listens to the \"{event}\" event with its own trigger} other {{owners} also listen to the \"{event}\" event, each with its own trigger}}: each owner gets its own delivery and starts its own run, as its own run-as user.",
   "Provisioned": "Provisioned",
+  "Provisioned source": "Provisioned source",
   "{summary}, owned by Signals": "{summary}, owned by Signals",
   "Other XTM One objects in {platform}, not managed here: {count, plural, one {# object} other {# objects}}": "Other XTM One objects in {platform}, not managed here: {count, plural, one {# object} other {# objects}}",
   "{count, plural, one {# notifier} other {# notifiers}}": "{count, plural, one {# notifier} other {# notifiers}}",
@@ -26023,5 +26025,7 @@
   "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}": "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}",
   "{level}, set by a person, does not apply": "{level}, set by a person, does not apply",
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} sends no criticality. The one you set is kept at each sync.",
-  "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply"
+  "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply",
+  "PIRs need OpenCTI Enterprise Edition": "PIRs need OpenCTI Enterprise Edition",
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}"
 }

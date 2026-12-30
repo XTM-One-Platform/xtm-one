@@ -3622,6 +3622,7 @@
   "Last hour": "Última hora",
   "Last pricing sync": "Última sincronización de precios",
   "Last purge result:": "Resultado de la última purga:",
+  "Last refreshed": "Última actualización",
   "Last refreshed {time}": "Última actualización {time}",
   "Last run {time}": "Última ejecución {time}",
   "Last successful check": "Última comprobación correcta",
@@ -22557,6 +22558,7 @@
   "{agents, plural, one {{shown} outside agent supervises this fleet: its runs count in the organization total only.} other {{shown} outside agents supervise this fleet: their runs count in the organization total only.}}": "{agents, plural, one {{shown} agente externo supervisa esta flota: sus ejecuciones cuentan solo en el total de la organización.} other {{shown} agentes externos supervisan esta flota: sus ejecuciones cuentan solo en el total de la organización.}}",
   "{count, plural, one {{owners} also listens to the \"{event}\" event with its own trigger} other {{owners} also listen to the \"{event}\" event, each with its own trigger}}: each owner gets its own delivery and starts its own run, as its own run-as user.": "{count, plural, one {{owners} también escucha el evento «{event}» con su propio disparador} other {{owners} también escuchan el evento «{event}», cada uno con su propio disparador}}: cada propietario recibe su propia entrega e inicia su propia ejecución, con su propio usuario de ejecución.",
   "Provisioned": "Aprovisionada",
+  "Provisioned source": "Fuente aprovisionada",
   "{summary}, owned by Signals": "{summary}, propiedad de Signals",
   "Other XTM One objects in {platform}, not managed here: {count, plural, one {# object} other {# objects}}": "Otros objetos de XTM One en {platform}, no gestionados aquí: {count, plural, one {# objeto} other {# objetos}}",
   "{count, plural, one {# notifier} other {# notifiers}}": "{count, plural, one {# notificador} other {# notificadores}}",
@@ -26023,5 +26025,7 @@
   "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}": "{count, plural, one {Se aplica a # fila. Una fila sincronizada conserva la exposición que envía su fuente.} other {Se aplica a # filas. Una fila sincronizada conserva la exposición que envía su fuente.}}",
   "{level}, set by a person, does not apply": "{level}, definida por una persona, no se aplica",
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} no envía ninguna criticidad. La que usted defina se conserva en cada sincronización.",
-  "{source} sends {level}, which does not apply": "{source} envía {level}, que no se aplica"
+  "{source} sends {level}, which does not apply": "{source} envía {level}, que no se aplica",
+  "PIRs need OpenCTI Enterprise Edition": "Los PIR requieren OpenCTI Enterprise Edition",
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} usa Community Edition. Cuando se actualice, sus PIR aparecerán aquí en menos de una hora.} other {{integrations} usan Community Edition. Cuando se actualicen, sus PIR aparecerán aquí en menos de una hora.}}"
 }

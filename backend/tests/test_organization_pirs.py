@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from app.integrations.providers.opencti.edition import EDITION_QUERY
 from app.models.organization_pir import OrganizationPir
 from app.services import opencti_trigger_provisioning as prov
 from app.services.ctem.scoping import trigger_rules as rules
@@ -19,6 +20,7 @@ from app.services.organization.profile import OrganizationProfile
 
 NOW = datetime(2026, 11, 26, 1, 0, tzinfo=UTC)
 OCTI = uuid.uuid4()
+ENTERPRISE = {"settings": {"platform_enterprise_edition": {"license_validated": True}}}
 
 
 def _row(pir_id: str, *, enabled: bool = True, min_score: int = 75, integration_id=OCTI, **kw) -> OrganizationPir:
@@ -283,6 +285,8 @@ def test_the_refresh_names_an_unnamed_opencti_and_reads_every_page(monkeypatch: 
     added: list[OrganizationPir] = []
 
     async def gql(query: str, variables: dict[str, Any]) -> tuple[dict[str, Any], None]:
+        if query == EDITION_QUERY:
+            return ENTERPRISE, None
         asked.append((query, variables))
         last = variables["after"] is not None
         node = {"id": "pir-2" if last else "pir-1", "name": "P"}
@@ -310,6 +314,7 @@ def test_the_refresh_names_an_unnamed_opencti_and_reads_every_page(monkeypatch: 
         "added": 2,
         "errors": {},
         "names": {str(OCTI): "OpenCTI"},
+        "community": [],
     }
     assert [r.pir_id for r in added] == ["pir-1", "pir-2"]
     assert [v for _q, v in asked] == [{"first": 100, "after": None}, {"first": 100, "after": "c1"}]
@@ -326,7 +331,19 @@ def test_the_manual_refresh_reads_as_the_clicker_and_answers_the_errors(monkeypa
 
     async def refresh_all(_db, *, acting_user_id=None):
         seen["acting"] = acting_user_id
-        return {"read": 0, "added": 0, "errors": {str(OCTI): "refused"}, "names": {str(OCTI): "OpenCTI - CTEM"}}
+        return {
+            "read": 0,
+            "added": 0,
+            "errors": {str(OCTI): "refused"},
+            "names": {str(OCTI): "OpenCTI - CTEM"},
+            "community": ["other"],
+        }
+
+    async def remember(ids: list[str]) -> None:
+        seen["community"] = ids
+
+    async def editions(_db: object) -> list[dict[str, str]]:
+        return [{"integration_id": "other", "integration": "OpenCTI - SOC"}]
 
     async def list_rows(_db):
         return []
@@ -337,8 +354,13 @@ def test_the_manual_refresh_reads_as_the_clicker_and_answers_the_errors(monkeypa
 
     monkeypatch.setattr(pirs, "refresh_all", refresh_all)
     monkeypatch.setattr(pirs, "list_rows", list_rows)
+    monkeypatch.setattr(pirs, "remember_community", remember)
+    monkeypatch.setattr(pirs, "community_editions", editions)
     admin = types.SimpleNamespace(id=uuid.uuid4())
     response = asyncio.run(route.refresh_intelligence_policy(db=_Db(), admin=admin))
     assert seen["acting"] == admin.id
     assert [(e.integration, e.reason) for e in response.errors] == [("OpenCTI - CTEM", "refused")]
     assert response.total == 0
+    # #7347: a Community Edition OpenCTI is named apart, never among the errors.
+    assert seen["community"] == ["other"]
+    assert [c.integration for c in response.community_editions] == ["OpenCTI - SOC"]
