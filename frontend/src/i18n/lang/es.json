@@ -25993,5 +25993,8 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Unirse a # caso} other {Unirse a # casos}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Se une a # caso abierto} other {Se une a # casos abiertos}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Abrir # caso} other {Abrir # casos}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}",
+  "Reading the devices of this case": "Leyendo los dispositivos de este caso",
+  "The devices of this case could not be read, trying again": "No se pudieron leer los dispositivos de este caso, se vuelve a intentar",
+  "The last update failed, trying again": "La última actualización falló, se vuelve a intentar"
 }
