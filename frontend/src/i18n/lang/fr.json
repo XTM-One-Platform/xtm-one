@@ -24348,6 +24348,7 @@
   "{name} chose {option}": "{name} a choisi {option}",
   "{name} answered in their own words": "{name} a répondu en texte libre",
   "Answered by {name}": "Répondu par {name}",
+  "Answered by {actor} on behalf of {name}": "Répondu par {actor} au nom de {name}",
   "Asked of {who}": "Demandé à {who}",
   "Waiting {wait}": "En attente depuis {wait}",
   "Deadline {date}": "Échéance {date}",
