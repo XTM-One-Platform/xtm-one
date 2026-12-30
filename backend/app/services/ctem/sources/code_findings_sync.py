@@ -33,6 +33,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import release_db_connection_before_loop
 from app.services.ctem.signals import signal_sources
 from app.services.ctem.signals.signal_sources import CODE_HOSTS
 from app.services.ctem.sources import code_findings as ctem_code_findings
@@ -156,6 +157,8 @@ async def sync_provider(
                 db, integration_id, provider, exposure_findings.run_status(started, error=reason or "no token")
             )
             continue
+        # #7318: a read of minutes, all of it on the network: never with a database connection held (345 s on one).
+        await release_db_connection_before_loop(db)
         read = await READER["read"](provider, token, api)
         if read.error:
             logger.info("CTEM %s code findings unread on %s: %s", provider, integration_id, read.error)

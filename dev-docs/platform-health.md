@@ -355,7 +355,10 @@ than `WEDGED_LOOP_SECONDS` (120 s) and the reconciler published that record with
 the loop stays healthy, still lapses and its work is taken back.
 The renewed record carries `loop_lag_seconds`, `loop_lag_max_seconds` and `saturated` (lag of
 1 s or more). `xtm_one.worker_saturated` (warning, capacity) reads them: absent and busy are
-two findings. The worker's loop watchdog logs every stall of 1 s or more with its stack.
+two findings. The worker's loop watchdog logs every stall of 1 s or more with its stack. When a
+process keeps about one core busy for 30 s or more, one line at the end (`Process of event loop
+'...' was busy for ...`) names the work that used the CPU, measured per thread: read that line to
+find the cause, the stack of a stall may only show what was waiting.
 
 **Implementation (#768).** `xtm_one.maintenance_stalled` (warning when the hourly
 maintenance of the scheduler tick, retention sweeps and purges included, has not completed

@@ -32,14 +32,22 @@ This watchdog produces evidence from inside the hang:
    inside collection callbacks (weakref removals, ``_collection_gced``) on
    top of whatever frame allocated last, which named the wrong culprit.
 
+5. A **busy episode** line (#7318): when the process keeps about one core busy for
+   :data:`BUSY_EPISODE_SECONDS`, one line at its end names the work by the CPU each
+   thread was measured to use, and the loop's tasks by the CPU of the loop thread. A
+   stack dump names what the loop runs when it is sampled: with another thread holding
+   the interpreter lock, that is a victim.
+
 The watchdog is intentionally cheap: one timestamp write per interval on
-the loop, and one comparison per interval on the sampler thread.
+the loop, one comparison and one process CPU read per interval on the sampler
+thread, which reads the CPU of each thread only while the process is busy.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import faulthandler
 import functools
 import gc
@@ -49,6 +57,8 @@ import sys
 import threading
 import time
 import traceback
+from pathlib import Path
+from types import FrameType
 from typing import Any
 
 logger = logging.getLogger("app.loop_watchdog")
@@ -179,6 +189,117 @@ def _summarize_tasks(loop: asyncio.AbstractEventLoop) -> str:
     return "\n".join(lines)
 
 
+#: #7318: the share of one core from which the process counts as busy: one interpreter fills one core at most.
+BUSY_CORE_SHARE = 0.7
+#: How long the process must stay busy for its episode to be logged.
+BUSY_EPISODE_SECONDS = 30.0
+#: An episode ends once the process has not been busy for this long.
+BUSY_EPISODE_GAP_SECONDS = 10.0
+#: The works one episode line names, the most CPU first, and the application calls that name one.
+_WORKS_IN_REPORT = 5
+_CALLS_IN_WORK = 4
+_APP_DIR = str(Path(__file__).resolve().parents[1])
+
+
+def _thread_cpu_seconds() -> dict[int, float]:
+    """The CPU seconds of each live thread by its identifier; empty where the system does not say (not Linux)."""
+    out: dict[int, float] = {}
+    for thread in threading.enumerate():
+        if thread.ident is None or thread.native_id is None:
+            continue
+        try:
+            # Nanoseconds on a CPU: the first field. Read by path, so a thread that just ended is a missing file.
+            text = Path(f"/proc/self/task/{thread.native_id}/schedstat").read_text()
+            out[thread.ident] = int(text.split()[0]) / 1e9
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def _work_of(frame: FrameType | None) -> str:
+    """The first application calls of a thread's stack, outermost first: what it was asked to do."""
+    calls: list[str] = []
+    while frame is not None:
+        if frame.f_code.co_filename.startswith(_APP_DIR):
+            calls.append(frame.f_code.co_name)
+        frame = frame.f_back
+    return " > ".join(calls[::-1][:_CALLS_IN_WORK]) or "outside the application"
+
+
+def _task_name(loop: asyncio.AbstractEventLoop) -> str:
+    """The task *loop* runs now: its name, or its coroutine when it was given none."""
+    try:
+        task = asyncio.current_task(loop)
+    except RuntimeError:
+        task = None
+    if task is None:
+        return "event loop"
+    name = task.get_name()
+    if name.startswith("Task-"):
+        name = getattr(task.get_coro(), "__qualname__", name)
+    return f"task {name}"
+
+
+@dataclasses.dataclass
+class _BusyEpisode:
+    """#7318: a stretch during which the process kept about one core busy, and the CPU of each work in it."""
+
+    started: float
+    last_busy: float
+    process_cpu: float = 0.0
+    works: dict[str, float] = dataclasses.field(default_factory=dict)
+
+    def line(self) -> str:
+        works = sorted(self.works.items(), key=lambda work: -work[1])[:_WORKS_IN_REPORT]
+        return "; ".join(f"{seconds:.1f}s {work}" for work, seconds in works) or "no thread could be measured"
+
+
+class BusyEpisodes:
+    """Measures the process between two calls of :meth:`sample` and answers each busy episode that ended."""
+
+    def __init__(self) -> None:
+        self._at: float | None = None
+        self._process_cpu = 0.0
+        self._threads: dict[int, float] = {}
+        self._episode: _BusyEpisode | None = None
+
+    def sample(
+        self, now: float, process_cpu: float, loop: asyncio.AbstractEventLoop | None, loop_thread_id: int | None
+    ) -> _BusyEpisode | None:
+        """Take one sample; the episode that ended with it when it is long enough to be logged, else ``None``."""
+        before, spent = self._at, process_cpu - self._process_cpu
+        self._at, self._process_cpu = now, process_cpu
+        if before is None or now <= before:
+            return None
+        episode = self._episode
+        if spent < BUSY_CORE_SHARE * (now - before):
+            if episode is None or now - episode.last_busy < BUSY_EPISODE_GAP_SECONDS:
+                return None
+            self._episode, self._threads = None, {}
+            lasted = episode.last_busy - episode.started
+            # Short bursts with pauses between them are no episode: the core was mostly free.
+            long_enough = lasted >= BUSY_EPISODE_SECONDS and episode.process_cpu >= BUSY_CORE_SHARE * lasted
+            return episode if long_enough else None
+        if episode is None:
+            episode = self._episode = _BusyEpisode(started=before, last_busy=now)
+        episode.last_busy = now
+        episode.process_cpu += spent
+        self._add_works(episode, loop, loop_thread_id)
+        return None
+
+    def _add_works(
+        self, episode: _BusyEpisode, loop: asyncio.AbstractEventLoop | None, loop_thread_id: int | None
+    ) -> None:
+        known, self._threads = self._threads, _thread_cpu_seconds()
+        frames = sys._current_frames()
+        for ident, seconds in self._threads.items():
+            used = seconds - known.get(ident, seconds)
+            if used <= 0:
+                continue
+            work = _task_name(loop) if loop is not None and ident == loop_thread_id else _work_of(frames.get(ident))
+            episode.works[work] = episode.works.get(work, 0.0) + used
+
+
 class EventLoopWatchdog:
     """Detect and report event-loop stalls for one asyncio loop."""
 
@@ -203,6 +324,7 @@ class EventLoopWatchdog:
         # Sampler-side stall bookkeeping (only touched by the sampler thread).
         self._stall_started_at: float | None = None
         self._last_dump_at = 0.0
+        self._busy = BusyEpisodes()
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -283,8 +405,24 @@ class EventLoopWatchdog:
 
     # ── sampler side: in-stall stack capture ────────────────────────────
 
+    def _report_busy(self) -> None:
+        """#7318: one line per busy episode, at its end. Never raises: the stall dumps go on without it."""
+        try:
+            ended = self._busy.sample(time.monotonic(), time.process_time(), self._loop, self._loop_thread_id)
+            if ended is not None:
+                logger.warning(
+                    "Process of event loop '%s' was busy for %.0fs (%.0fs of CPU). Most CPU: %s",
+                    self.name,
+                    ended.last_busy - ended.started,
+                    ended.process_cpu,
+                    ended.line(),
+                )
+        except Exception:
+            logger.debug("Busy episode report failed", exc_info=True)
+
     def _sampler(self) -> None:
         while not self._stop_event.wait(self.interval):
+            self._report_busy()
             staleness = time.monotonic() - self._last_beat
             if staleness < self.threshold + self.interval:
                 # Healthy (the +interval grace absorbs scheduler jitter of a
