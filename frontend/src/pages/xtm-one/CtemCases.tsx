@@ -61,6 +61,7 @@ import {
 import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
+import { OpenCaseButton } from "./ctem/OpenCaseDialog";
 import { ACCEPTED_RISKS_PATH, CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
 import { PageConfigurationButton, PageHeaderLinkButton } from "@/components/ui/page-configuration-button";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
@@ -438,6 +439,7 @@ export default function CtemCases() {
           <>
             <PageHeaderLinkButton to={ACCEPTED_RISKS_PATH} testId="ctem-cases-accepted-risks-open" icon="circle-check" label={t_i18n("Accepted risks")} />
             <PageConfigurationButton to={CASES_CONFIGURATION_PATH} testId="ctem-cases-configuration-open" />
+            <OpenCaseButton />
           </>
         }
       />

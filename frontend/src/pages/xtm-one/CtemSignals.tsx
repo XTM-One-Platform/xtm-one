@@ -37,6 +37,7 @@ import { SourceBadge, SourceMark, sourceKeys } from "@/components/ui/source-badg
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompactToolbar, useMediaQuery } from "@/hooks/useCompactToolbar";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { Tip } from "@/components/ui/tooltip";
 import {
   CTEM_SIGNAL_FILTER_STATES,
@@ -61,6 +62,7 @@ import { useFormatter } from "@/i18n";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
+import { OpenCaseFromSignalsDialog } from "./ctem/OpenCaseDialog";
 import { DecisionReason, decisionSentence, SIGNAL_STATE_LABEL } from "./ctem/loop/DecisionReason";
 import { configurationHref, configurationStatus } from "./ctem/loop/signals-configuration";
 import { SignalsPurgeAction } from "./ctem/loop/SignalsPurgeAction";
@@ -197,6 +199,9 @@ function SignalsTab() {
   const triage = useTriageCtemSignals();
   const addToInventory = useAddCtemSignalsToInventory();
   const { isAdmin } = useAuth();
+  const { decide } = useCtemRights();
+  // The signals a person opens cases from (#7337): the rows picked, never every signal of a filter.
+  const [openingFrom, setOpeningFrom] = useState<string[] | null>(null);
   const busy = triage.isPending || addToInventory.isPending;
   const [selected, setSelected] = useState<string[]>([]);
   const [allMatching, setAllMatching] = useState(false);
@@ -269,7 +274,10 @@ function SignalsTab() {
   // re-check (UX round 1 on #1521, B2). Two show as toolbar buttons (one below 1440 px), the
   // rest in the shared "More actions" menu, so the toolbar keeps one 32 px row at 1080 with a
   // selection (UX rounds 1 and 2 on #1521, B1).
-  const bulkActions: { id: string; label: string; glyph: "plus" | "eye-off" | "refresh-cw" | "rotate-ccw"; run: () => void }[] = [
+  const bulkActions: { id: string; label: string; glyph: "plus" | "folder-open" | "eye-off" | "refresh-cw" | "rotate-ccw"; run: () => void }[] = [
+    ...(decide && !allMatching && selected.length > 0
+      ? [{ id: "open-case", label: t_i18n("Open a case"), glyph: "folder-open" as const, run: () => setOpeningFrom(selected) }]
+      : []),
     ...(isAdmin && anyUnmatched ? [{ id: "add-to-inventory", label: t_i18n("Add to inventory"), glyph: "plus" as const, run: runAddToInventory }] : []),
     ...(anyOpen ? [{ id: "dismiss", label: t_i18n("Dismiss signals"), glyph: "eye-off" as const, run: () => runTriage("dismiss") }] : []),
     ...(anyOpen ? [{ id: "recheck", label: t_i18n("Check again"), glyph: "refresh-cw" as const, run: () => runTriage("recheck") }] : []),
@@ -506,6 +514,7 @@ function SignalsTab() {
           </FilterClearButton>
         </div>
       )}
+      {openingFrom && <OpenCaseFromSignalsDialog signalIds={openingFrom} onClose={() => setOpeningFrom(null)} onOpened={() => setSelected([])} />}
       <LoopTraceSheet signalId={view.signal} onClose={() => setParam(SIGNALS_PARAMS.signal, null)} />
       <DataTable
         rows={signals}
