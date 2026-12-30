@@ -20217,7 +20217,7 @@
   "Changed the target version": "目標バージョンを変更しました",
   "Asked the loop to run again": "ループの再実行を依頼しました",
   "Not affected": "影響なし",
-  "Fixed version unknown: OpenCTI has no Software that remediates these issues and no course of action names a version.": "修正バージョン不明: OpenCTI にはこれらの問題を修正するソフトウェアがなく、バージョンを示す対応策もありません。",
+  "Fixed version unknown: no source names a fixed version.": "修正バージョン不明: 修正バージョンを示すソースがありません。",
   "Version {version} not known to OpenCTI": "バージョン {version} は OpenCTI に登録されていません",
   "Named by {courseOfAction}": "{courseOfAction} による指定",
   "Matched on Software {software}": "ソフトウェア {software} で一致",
@@ -22006,8 +22006,8 @@
   "Scope and criticality": "スコープと重要度",
   "No score read": "スコア未取得",
   "Hold signals with no score": "スコアのないシグナルを保留",
-  "A vulnerability with no CVSS or EPSS to compare waits on the watchlist for validation.": "比較する CVSS も EPSS もない脆弱性は、検証のためウォッチリストで待機します。",
-  "On: when a minimum is set and no score is read, neither in the signal nor in OpenCTI, the signal is held on the watchlist. Off: it passes that minimum. Both record no score read. Read by the CTEM scope gate.": "オン: 最小値が設定され、シグナルにも OpenCTI にもスコアがない場合、シグナルはウォッチリストに保留されます。オフ: その最小値を通過します。どちらもスコア未取得と記録されます。CTEM スコープゲートが読み取ります。",
+  "When a minimum has no EPSS to compare, or neither a CVSS nor a severity, the vulnerability waits on the watchlist for validation.": "最小値と比較する EPSS がない場合、または CVSS も重大度もない場合、脆弱性は検証のためウォッチリストで待機します。",
+  "A CVSS that no connected module holds is compared through the severity the source gives: below the minimum, the signal goes to the watchlist. This switch applies when there is no severity either, when a connected module did not answer, or when no EPSS is read. On: the signal is held on the watchlist. Off: it passes that minimum. Both record no score read. Read by the CTEM scope gate.": "接続済みのどのモジュールにもない CVSS は、ソースが示す重大度で比較されます。最小値を下回るシグナルはウォッチリストに入ります。このスイッチは、重大度もない場合、接続済みのモジュールが応答しなかった場合、または EPSS を取得できない場合に適用されます。オン: シグナルはウォッチリストに保留されます。オフ: その最小値を通過します。どちらもスコア未取得と記録されます。CTEM のスコープゲートが読み取ります。",
   "{value} ≥ {threshold}": "{value} ≥ {threshold}",
   "{value} < {threshold}": "{value} < {threshold}",
   "{value}, minimum {threshold}": "{value}、最小 {threshold}",
@@ -25993,5 +25993,10 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, other {#件のケースに追加}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, other {#件の未解決のケースに追加します}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, other {#件のケースを作成}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}",
+  "A risk scenario is required and OpenCRQ is not connected": "リスクシナリオが必須ですが、OpenCRQ が接続されていません",
+  "Becomes a case once OpenCRQ is connected and a risk scenario holds it": "OpenCRQ が接続され、リスクシナリオに含まれるとケースになります",
+  "No CVSS read, severity {value}, minimum {threshold}": "CVSS 未取得、重大度 {value}、最小値 {threshold}",
+  "Severity {value}, with no CVSS read: below the policy minimum of {minimum}": "CVSS 未取得、重大度 {value}: ポリシーの最小値 {minimum} を下回っています",
+  "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}": "{count, plural, other {{products} は接続されていません。報告された課題は詳細なしでそのまま残ります。}}"
 }
