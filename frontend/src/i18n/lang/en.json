@@ -24096,6 +24096,10 @@
   "Becomes a case if OpenAEV links it to an asset": "Becomes a case if OpenAEV links it to an asset",
   "Becomes a case once your inventory holds this exact host": "Becomes a case once your inventory holds this exact host",
   "Decided again once OpenAEV can be read": "Decided again once OpenAEV can be read",
+  "Same vulnerability as {cve}, which another signal follows": "Same vulnerability as {cve}, which another signal follows",
+  "No CVE and no affected product known for this vulnerability yet": "No CVE and no affected product known for this vulnerability yet",
+  "Decided again once OpenCTI names a CVE or an affected product for it": "Decided again once OpenCTI names a CVE or an affected product for it",
+  "Decided with the signal of {cve}": "Decided with the signal of {cve}",
   "OpenAEV finding type": "OpenAEV finding type",
   "Passive observation": "Passive observation",
   "Linked to nothing": "Linked to nothing",
@@ -25960,5 +25964,6 @@
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.",
+  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
   "No OpenCTI account": "No OpenCTI account"
 }
