@@ -16,6 +16,7 @@ from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets import cve_software
 from app.services.ctem.scoping import gate_reads, watched_findings
 from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 from app.services.ctem.signals import gate_clock
@@ -43,14 +44,17 @@ async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:
     return copies
 
 
-def _watched_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime]) -> Any:
+def _watched_select(
+    at: datetime, size: int, *, copies: dict[uuid.UUID, datetime], opencti_connected: bool = False
+) -> Any:
     """#7317: the findings on hosts outside the inventory that are due a decision, oldest attempt first.
 
-    Three reasons, each a selection of its own on the organization and reason indexes, so no index is added for them:
+    Four reasons, each a selection of its own on the organization and reason indexes, so no index is added for them:
 
     - an earlier build parked it as an unknown asset: decided once, which moves it;
     - an asset record written since its decision names its host, whoever wrote it (a sync, a person, an import);
-    - it is a weakness and the profile was saved since its decision, as for a parked signal.
+    - it is a weakness and the profile was saved since its decision, as for a parked signal;
+    - it was decided while OpenCTI was not connected, and it is now (*opencti_connected*, #7323).
 
     The pile itself is never decided again. A row tried waits :data:`PARKED_RETRY_SECONDS`.
     """
@@ -73,6 +77,7 @@ def _watched_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime
         return select(picked.c.id)
 
     before = ctem_scope_gate_store.decided_before
+    without = ctem_scope_gate_store.decided_without_opencti
     ids = union_all(
         due(lambda _saves: (watched_findings.parked_unmatched_finding(),)),
         due(lambda _saves: (watched_findings.watched_unlinked(), watched_findings.host_in_inventory(before))),
@@ -82,6 +87,7 @@ def _watched_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime
                 before(ctem_scope_gate_store._readable_saves(saves, copies)),
             )
         ),
+        *([due(lambda _saves: (watched_findings.watched_unlinked(), without()))] if opencti_connected else []),
     )
     return select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(clock).limit(size)
 
@@ -133,8 +139,9 @@ async def recheck_parked(
             )
         )
     ).scalars()
+    connected = await cve_software.opencti_connected(db)
     watched: list[CtemSignal] = list(
-        (await db.execute(_watched_select(at, max(1, size // 2), copies=copies))).scalars()
+        (await db.execute(_watched_select(at, max(1, size // 2), copies=copies, opencti_connected=connected))).scalars()
     )
     progress.phases["watched"] = len(watched)
     turns = chain.from_iterable(zip_longest(watched, parked))

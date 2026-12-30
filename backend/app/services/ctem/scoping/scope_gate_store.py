@@ -69,7 +69,7 @@ from app.models.ctem_signal import (
     CtemSignal,
 )
 from app.services.ctem.assets import cve_software as ctem_cve_software
-from app.services.ctem.assets import device_versions, finding_subject, object_references
+from app.services.ctem.assets import device_versions, finding_subject, object_references, opencti_reader
 from app.services.ctem.assets import primary_assets as ctem_primary_assets
 from app.services.ctem.assets import threat_software as ctem_threat_software
 from app.services.ctem.core import cpu_lanes
@@ -129,7 +129,16 @@ _SHAREABLE_OPENCRQ_READS = frozenset({"opencrq_connection", "opencrq_tenant", "o
 PARTIAL_SCENARIOS = "partial_scenarios"
 _SHAREABLE_READS = (
     frozenset(
-        {"profile", "links", "fallback_reader", "scenarios", PARTIAL_SCENARIOS, "inventory-identifiers", "devices"}
+        {
+            "profile",
+            "links",
+            "fallback_reader",
+            "opencti_reader",
+            "scenarios",
+            PARTIAL_SCENARIOS,
+            "inventory-identifiers",
+            "devices",
+        }
     )
     | _SHAREABLE_REMOTE_READS
     | _SHAREABLE_OPENCRQ_READS
@@ -742,7 +751,7 @@ def scenario_reader(row: CtemSignal, evaluator_id: uuid.UUID | None) -> uuid.UUI
     administrator's, and so does a signal its own agent recorded (#5723); a
     recorder id that is no user reads nothing.
     """
-    if not row.recorded_by or row.recorded_by == signals.SYSTEM_ACTOR or recorded_by_its_agent(row):
+    if _read_as_system(row):
         return evaluator_id
     try:
         return uuid.UUID(str(row.recorded_by))
@@ -1165,6 +1174,8 @@ def left_out_record(row: CtemSignal, *, source: str, kind: str, at: datetime) ->
 async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
     """#1591 S3: whose OpenCRQ read decides a ``system`` signal no administrator evaluates (the listener path).
 
+    #7323: OpenCRQ only; OpenCTI is read as :func:`_opencti_reader`.
+
     The owner of the enabled OpenCRQ primary-asset sync: the administrator who
     connected OpenCRQ for the organization. ``None`` when there is none.
     """
@@ -1185,6 +1196,48 @@ async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
         )
     ).scalar_one_or_none()
     return owner
+
+
+def _opencti_reader_key(row: Any) -> tuple[str, str, str]:
+    """#7323: what the OpenCTI reader of a ``system`` signal depends on: the OpenCTI source that recorded it, if any."""
+    evidence = row.evidence if isinstance(getattr(row, "evidence", None), dict) else {}
+    provider, _sep, kind = str(evidence.get(signals.SOURCE_KEY_EVIDENCE) or "").partition(":")
+    if (provider or getattr(row, "source_provider", "")) != opencti_reader.PROVIDER:
+        return ("opencti_reader", "", "")
+    return ("opencti_reader", str(evidence.get(signals.INTEGRATION_EVIDENCE) or "").lower(), kind)
+
+
+def _read_as_system(row: Any) -> bool:
+    """#7323: whether nobody recorded *row* as themself, so the platform finds who reads OpenCTI for it."""
+    return not row.recorded_by or row.recorded_by == signals.SYSTEM_ACTOR or recorded_by_its_agent(row)
+
+
+async def _opencti_reader(db: AsyncSession, row: Any, *, release: bool = False) -> uuid.UUID | None:
+    """#7323: whose OpenCTI access reads for *row*: its recorder's own, else the platform's (``opencti_reader``).
+
+    Found once per session and OpenCTI source. *release* as :func:`ctem_cve_software.opencti_access`: no savepoint
+    is open here when it is True.
+    """
+    own = scenario_reader(row, None)
+    if own is not None or not _read_as_system(row):
+        return own
+    key = _opencti_reader_key(row)
+
+    async def found() -> tuple[uuid.UUID | None]:
+        async with db.begin_nested():
+            last = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
+        return (await opencti_reader.system_reader(db, integration_id=key[1], kind=key[2], last=last, release=release),)
+
+    return cast(tuple[uuid.UUID | None], await _session_cached(db, key, found))[0]
+
+
+def _held_opencti_reader(db: AsyncSession, row: Any) -> uuid.UUID | None:
+    """#7323: the reader :func:`_opencti_reader` found in this session, ``None`` when it was not asked."""
+    own = scenario_reader(row, None)
+    if own is not None or not _read_as_system(row):
+        return own
+    held = _session_hit(db, _opencti_reader_key(row))
+    return held[0] if isinstance(held, tuple) else None
 
 
 async def _session_cached(
@@ -1242,8 +1295,9 @@ def _shareable(key: tuple[Any, ...], value: Any) -> bool:
 
 
 def _read_ok(value: Any) -> bool:
-    """#2542: an OpenCTI software read ``(found, how)`` that answered; only those are cached."""
-    return isinstance(value, tuple) and len(value) == 2 and value[1] == gate.LOOKUP_READ
+    """#2542: an OpenCTI software read ``(found, how)`` that answered, or that does not apply (#7323); only those are
+    cached."""
+    return isinstance(value, tuple) and len(value) == 2 and value[1] in (gate.LOOKUP_READ, gate.LOOKUP_NOT_CONNECTED)
 
 
 async def _software_read(
@@ -1456,8 +1510,7 @@ async def _with_cve_software(
     if not remote:
         # #4409 reopen: the cache is looked up before the resolve: a row this session never read
         # answers unchanged without a resolve (seconds on a large profile), as before.
-        fallback = _session_hit(db, ("fallback_reader",))
-        hit = _software_hit(db, ("cve_software", scenario_reader(row, fallback), tuple(cves)))
+        hit = _software_hit(db, ("cve_software", _held_opencti_reader(db, row), tuple(cves)))
         if hit is None or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
             return facts
         found, how = hit
@@ -1465,9 +1518,7 @@ async def _with_cve_software(
     if (await resolve_off_loop(profile, facts, primary_assets)).resolved:
         return facts
     try:
-        async with db.begin_nested():
-            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
-        reader = scenario_reader(row, fallback)
+        reader = await _opencti_reader(db, row, release=release)
         found, how = await _software_read(
             db,
             ("cve_software", reader, tuple(cves)),
@@ -1509,8 +1560,7 @@ async def _with_threat_software(
         return facts
     if not remote:
         # #4409 reopen: the cache first, the resolve only for a row this session read (as above).
-        fallback = _session_hit(db, ("fallback_reader",))
-        hit = _software_hit(db, ("threat_software", scenario_reader(row, fallback), threat_id))
+        hit = _software_hit(db, ("threat_software", _held_opencti_reader(db, row), threat_id))
         if hit is None or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
             return facts
         found, how = hit
@@ -1518,9 +1568,7 @@ async def _with_threat_software(
     if (await resolve_off_loop(profile, facts, primary_assets)).resolved:
         return facts
     try:
-        async with db.begin_nested():
-            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
-        reader = scenario_reader(row, fallback)
+        reader = await _opencti_reader(db, row, release=release)
         found, how = await _software_read(
             db,
             ("threat_software", reader, threat_id),
@@ -1701,8 +1749,7 @@ async def _with_cve_fixes(
     if not remote:
         # #4409 reopen: the cache first; _needs_fixes resolves, and answers these CVEs or none.
         probe = gate.matched_cve_ids(facts)
-        fallback = _session_hit(db, ("fallback_reader",))
-        if not probe or _software_hit(db, ("cve_fixes", scenario_reader(row, fallback), tuple(probe))) is None:
+        if not probe or _software_hit(db, ("cve_fixes", _held_opencti_reader(db, row), tuple(probe))) is None:
             return facts
     cves = await _needs_fixes(profile, facts, primary_assets)
     if not cves:
@@ -1722,13 +1769,10 @@ async def _with_cve_fixes(
         )
 
     if not remote:
-        fallback = _session_hit(db, ("fallback_reader",))
-        hit = _software_hit(db, ("cve_fixes", scenario_reader(row, fallback), tuple(cves)))
+        hit = _software_hit(db, ("cve_fixes", _held_opencti_reader(db, row), tuple(cves)))
         return facts if hit is None else fixed(*hit)
     try:
-        async with db.begin_nested():
-            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
-        reader = scenario_reader(row, fallback)
+        reader = await _opencti_reader(db, row, release=release)
         found, how = await _software_read(
             db,
             ("cve_fixes", reader, tuple(cves)),
@@ -1817,20 +1861,17 @@ async def _with_cve_scores(
         )
 
     if not remote:
-        fallback = _session_hit(db, ("fallback_reader",))
-        reader = scenario_reader(row, fallback)
-        hit = _software_hit(db, ("cve_scores", reader, tuple(cves)))
+        hit = _software_hit(db, ("cve_scores", _held_opencti_reader(db, row), tuple(cves)))
         if hit is None:
             return facts
         out = scored(*hit)
         if not _scores_missing(profile, out):
             return out
-        crq = _software_hit(db, ("opencrq_scores", reader, tuple(cves)))
+        risk_reader = scenario_reader(row, _session_hit(db, ("fallback_reader",)))
+        crq = _software_hit(db, ("opencrq_scores", risk_reader, tuple(cves)))
         return out if crq is None else with_opencrq_scores(out, *crq)
     try:
-        async with db.begin_nested():
-            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
-        reader = scenario_reader(row, fallback)
+        reader = await _opencti_reader(db, row, release=release)
         found, how = await _software_read(
             db,
             ("cve_scores", reader, tuple(cves)),
@@ -1840,16 +1881,21 @@ async def _with_cve_scores(
     except Exception as exc:
         _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
-        reader = None
         found, how = (None, None, False), ctem_cve_software.LOOKUP_FAILED
     out = scored(found, how)
-    if reader is None or not _scores_missing(profile, out):
+    if not _scores_missing(profile, out):
         return out
     try:
+        async with db.begin_nested():
+            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
+        # #7323: OpenCRQ is read with its own reader, whoever read OpenCTI.
+        risk_reader = scenario_reader(row, fallback)
+        if risk_reader is None:
+            return out
         crq, crq_how = await _software_read(
             db,
-            ("opencrq_scores", reader, tuple(cves)),
-            lambda: read_opencrq_scores(db, user_id=reader, cves=cves),
+            ("opencrq_scores", risk_reader, tuple(cves)),
+            lambda: read_opencrq_scores(db, user_id=risk_reader, cves=cves),
             reuse_failure=reuse_failure,
         )
     except Exception as exc:  # the gate never fails on OpenCRQ
@@ -2523,8 +2569,7 @@ def _reads_answered(
     A failure kept for a key never counts: it may be a read the deadline cut, and deciding on it would record it
     as failed (#4409); the row waits for its own read.
     """
-    fallback = _session_hit(db, ("fallback_reader",))
-    reader = scenario_reader(row, fallback)
+    reader = _held_opencti_reader(db, row)
     cves = gate.cve_software_cves(facts)
     if cves:
         hit = _session_hit(db, ("cve_software", reader, tuple(cves)))
@@ -2560,7 +2605,12 @@ def _reads_answered(
             return False
         values = hit[0] if isinstance(hit[0], tuple) and len(hit[0]) in (3, 4) else (None, None, False)
         out = replace(facts, cve_cvss=values[0], cve_epss=values[1])
-        if _scores_missing(profile, out) and _session_hit(db, ("opencrq_scores", reader, tuple(scored))) is None:
+        risk_reader = scenario_reader(row, _session_hit(db, ("fallback_reader",)))
+        if (
+            _scores_missing(profile, out)
+            and risk_reader is not None
+            and _session_hit(db, ("opencrq_scores", risk_reader, tuple(scored))) is None
+        ):
             return False
     return True
 
@@ -2716,8 +2766,6 @@ async def _prefetch_cves_bulk(
     answered = stats.get("bulk_cves_answered", 0.0)
     read = False
     try:
-        async with db.begin_nested():
-            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
         wanted: dict[Any, set[str]] = {}
         keys: list[tuple[str, Any, tuple[str, ...]]] = []
         for row in rows:
@@ -2726,12 +2774,14 @@ async def _prefetch_cves_bulk(
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
                 continue
-            reader = scenario_reader(row, fallback)
             cves = gate.cve_software_cves(facts)
-            if cves and _session_hit(db, ("cve_software", reader, tuple(cves))) is None:
-                keys.append(("cve_software", reader, tuple(cves)))
             profile = (profiles or {}).get(row.organization_id)
             scored = _needs_scores(profile, facts) if profile is not None else []
+            if not cves and not scored:
+                continue
+            reader = await _opencti_reader(db, row, release=release)
+            if cves and _session_hit(db, ("cve_software", reader, tuple(cves))) is None:
+                keys.append(("cve_software", reader, tuple(cves)))
             if scored and _session_hit(db, ("cve_scores", reader, tuple(scored))) is None:
                 keys.append(("cve_scores", reader, tuple(scored)))
         for _kind, reader, cves in keys:
@@ -2759,14 +2809,24 @@ async def _prefetch_cves_bulk(
                 # this lane inside its window: its head rows are prepared after the read, within the window.
                 bound = now + min(own, share)
         found: dict[Any, dict[str, tuple[list[str], list[dict[str, Any]]]]] = {}
+        absent = False
         with ctem_cve_software.read_deadline(bound):
             for reader, cves in wanted.items():
                 answer, how = await ctem_cve_software.cves_bulk(db, reader, sorted(cves), release=release, stats=stats)
                 found[reader] = answer
+                if how == gate.LOOKUP_NOT_CONNECTED:
+                    # #7323: nobody has an OpenCTI to read: every key is settled, and nothing went unanswered.
+                    absent = True
+                    break
                 if cves and not answer:
                     # #5949: a bulk read that answered nothing says why in the pass phases (no reader, no
                     # OpenCTI access, OpenCTI did not answer), never only in a warning log.
                     _add(f"bulk_unanswered_{BULK_UNANSWERED.get(how, 'other')}", len(cves))
+        if absent:
+            for key in dict.fromkeys(keys):
+                nothing: Any = () if key[0] == "cve_software" else (None, None, False)
+                _session_put(db, key, (nothing, gate.LOOKUP_NOT_CONNECTED))
+            return len(dict.fromkeys(keys))
         seeded = 0
         for kind, reader, cves in dict.fromkeys(keys):
             known = found.get(reader) or {}
@@ -2939,7 +2999,6 @@ async def _prefetch_rows_bulk(
         return found
 
     try:
-        fallback = _session_hit(db, ("fallback_reader",))
         prepared: list[tuple[CtemSignal, gate.SignalFacts, Any, Any, Any]] = []
         threats: dict[Any, dict[tuple[Any, ...], ctem_cve_software.Read]] = {}
         for row in rows:
@@ -2953,7 +3012,9 @@ async def _prefetch_rows_bulk(
             primary_assets = (links or {}).get(org)
             if profile is None:
                 continue
-            reader = scenario_reader(row, fallback)
+            if not threat_opencti_id(facts) and facts.trigger_path not in gate.VERSION_PATHS:
+                continue  # neither read below is for it
+            reader = await _opencti_reader(db, row, release=release)
             if reader is not None:
                 prepared.append((row, facts, profile, primary_assets, reader))
 
@@ -3041,7 +3102,6 @@ async def _prefetch_row_cves(
     """
     stats = {} if stats is None else stats
     try:
-        fallback = _session_hit(db, ("fallback_reader",))
         wanted: dict[Any, dict[tuple[Any, ...], ctem_cve_software.Read]] = {}
         for row in rows:
             if row.state not in states:
@@ -3049,15 +3109,15 @@ async def _prefetch_row_cves(
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
                 continue
-            reader = scenario_reader(row, fallback)
+            cves = gate.matched_cve_ids(facts)
+            profile = (profiles or {}).get(row.organization_id)
+            scored = _needs_scores(profile, facts) if profile is not None else []
+            reader = await _opencti_reader(db, row, release=release) if cves or scored else None
             if reader is None:
                 continue
-            cves = gate.matched_cve_ids(facts)
             key = ("cve_software", reader, tuple(cves))
             if cves and _software_hit(db, key) is None:
                 wanted.setdefault(reader, {})[key] = partial(_cve_list_read, cve_reads.read_cve_software, list(cves))
-            profile = (profiles or {}).get(row.organization_id)
-            scored = _needs_scores(profile, facts) if profile is not None else []
             key = ("cve_scores", reader, tuple(scored))
             if scored and _software_hit(db, key) is None:
                 wanted.setdefault(reader, {})[key] = partial(_cve_list_read, cve_reads.read_cve_scores, list(scored))
@@ -3739,6 +3799,16 @@ def lookup_backoff(attempts: int) -> timedelta:
     return LOOKUP_RETRY_BASE * (1 << doublings)
 
 
+def decided_without_opencti() -> Any:
+    """#7323: the clause of a decision taken while OpenCTI was not connected, on a read it would have needed."""
+    from sqlalchemy import or_
+
+    lookups = (
+        CtemSignal.decision[("reconcile", key)].as_string() for key in ("cve_lookup", "threat_lookup", "fix_lookup")
+    )
+    return or_(*(lookup == gate.LOOKUP_NOT_CONNECTED for lookup in lookups))
+
+
 def _lookup_failed(record: Any) -> bool:
     """#2542: *record* is a decision whose OpenCTI software read the subject needed did not answer.
 
@@ -3830,6 +3900,7 @@ async def recheck_lookup_failed(
     before #2829 decided without reading the fix (no ``reconcile.fixed_version_source``): each is
     decided once more with the read, so the signals held before the fix need no purge.
     #3044: and the ``version_not_verified`` ones decided under an older :data:`gate.VERSION_RULE`.
+    #7323: and, once OpenCTI is connected, the ones decided while it was not.
     #6750: and the signals an older rule discarded ``version_not_affected`` (:func:`old_rule_discards_due`), which
     :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked` reaches only once their profile is saved again.
 
@@ -3882,6 +3953,8 @@ async def recheck_lookup_failed(
                 decision[("reconcile", "cve_lookup")].as_string().in_(LOOKUP_FAILURES),
             ),
         ),
+        # #7323: OpenCTI is connected now: what was decided without it is decided with it, at this pass's pace.
+        *([decided_without_opencti()] if await ctem_cve_software.opencti_connected(db) else []),
     )
     # #6010: the selection is a phase of its own (``select``), and it takes only the rows the last runs of this
     # process reached (:func:`lookup_retry_limit`): 500 rows with their decisions took 7-8 s of a 20 s run, and
@@ -5401,6 +5474,7 @@ async def _screen_scores(
     kept at the head, such rows would fill every batch. The answers stay in the session cache for the gate.
     """
     fallback = await _session_cached(db, ("fallback_reader",), partial(default_scenario_reader, db))
+    release = not _in_savepoint(db)
     profiles: dict[uuid.UUID, Any] = {}
     by_reader: dict[uuid.UUID | None, list[tuple[CtemSignal, gate.SignalFacts, list[str]]]] = {}
     for row in rows:
@@ -5409,7 +5483,7 @@ async def _screen_scores(
             profiles[org] = await _session_cached(db, ("profile", org), partial(_profile, db, org))
         facts = facts_of(row)
         cves = _needs_scores(profiles[org], facts)
-        by_reader.setdefault(scenario_reader(row, fallback), []).append((row, facts, cves))
+        by_reader.setdefault(await _opencti_reader(db, row, release=release), []).append((row, facts, cves))
     scored: list[CtemSignal] = []
     unscored: list[CtemSignal] = []
     asked: dict[uuid.UUID, list[tuple[CtemSignal, gate.SignalFacts, list[str]]]] = {}
@@ -5421,7 +5495,7 @@ async def _screen_scores(
         wanted = list(dict.fromkeys(c.strip().upper() for _r, _f, cves in group for c in cves[:MAX_SCORED_CVES]))
         share = None if deadline is None else max(BULK_READ_SECONDS_FLOOR, (deadline - now) * BULK_READ_SHARE)
         with ctem_cve_software.read_deadline(None if share is None else now + share):
-            nodes, how, late = await ctem_cve_software.scores_bulk(db, reader, wanted, release=not _in_savepoint(db))
+            nodes, how, late = await ctem_cve_software.scores_bulk(db, reader, wanted, release=release)
         waits = late or how == ctem_cve_software.LOOKUP_FAILED
         for row, facts, cves in group:
             policy = getattr(profiles[row.organization_id], "prioritization_policy", None)
@@ -5436,8 +5510,8 @@ async def _screen_scores(
             facts = await _with_cve_scores(db, row, facts, profiles[row.organization_id], remote=False)
             if not gate.held_for_missing_score(policy, facts):
                 scored.append(row)
-            elif cves and reader is not None:
-                asked.setdefault(reader, []).append((row, facts, cves))
+            elif cves and (risk_reader := scenario_reader(row, fallback)) is not None:
+                asked.setdefault(risk_reader, []).append((row, facts, cves))
             else:
                 unscored.append(row)
     phases["scores"] = round(time.monotonic() - started, 3)

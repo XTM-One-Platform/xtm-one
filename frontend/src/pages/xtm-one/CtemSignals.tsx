@@ -24,7 +24,7 @@
  * logos, so the page never reads empty (Sam, 22 Nov 2026).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
@@ -476,6 +476,30 @@ function SignalsTab() {
               count: data.opencti_wait.count,
             },
           )}
+        />
+      )}
+      {/* #7323: OpenCTI answers and no account can read it: never said as an outage, with where to fix it. */}
+      {!!data?.opencti_wait?.no_account && (
+        <Alert
+          severity="warning"
+          data-testid="ctem-signals-opencti-no-account"
+          title={t_i18n("No account can read OpenCTI")}
+          description={t_i18n(
+            "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
+            {
+              time: data.opencti_wait.no_account_since
+                ? intl.formatDate(new Date(data.opencti_wait.no_account_since), { dateStyle: "medium", timeStyle: "short" })
+                : "-",
+              count: data.opencti_wait.no_account,
+            },
+          )}
+          action={
+            isAdmin ? (
+              <Button variant="outline" size="sm" asChild>
+                <Link to={configurationHref("sources")}>{t_i18n("View sources")}</Link>
+              </Button>
+            ) : undefined
+          }
         />
       )}
       {/* The trace opens in the side sheet, out of the page flow: the table stays the page's last
