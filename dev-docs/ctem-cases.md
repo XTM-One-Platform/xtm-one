@@ -1402,26 +1402,6 @@ shown chooses it too.
 
 "Overdue" and "Accepted risk expiring in 14 days" are computed, never stored.
 
-### By hand, from the case page (#7345)
-
-A person with the decide right takes a case to its end on its page, with no fleet, model or module. The forms
-(`CaseByHandDialogs.tsx`) use the routes and the state rules above; `case-actions.ts` says which one a state takes.
-
-- **Case update.** `PATCH /ctem-cases/{id}` and `POST /ctem-cases/bulk` refuse a field they do not know (422, the
-  field named), never drop it behind a 200.
-- **Fixed version.** `fixed_version`, `fixed_version_source` (required with it) and `fixed_version_product` (the case's
-  own when absent), on one case only (`services/ctem/cases/person_fix.py`). It is written where a source's fix is, so
-  every reading compares the devices with it, and open decisions filed on the former version are flagged as on any
-  retarget. A version a source named is never replaced; recording again corrects the person's own. The case read
-  carries `fixed_version_entry`: `refusal` (`not_by_version`, `closed`, `named_by_source`, or null), the person's
-  record from its `fixed_version` history event, and `named_by_sources`.
-- **Validation.** The form sends `evidence_type` `remediation` for "The fix is installed" and `validation` for "The test
-  passed". A passing test on a patch or upgrade case stays not conclusive and the reference keeps
-  `not_conclusive_reason`.
-- **Without a fleet.** Where AI is off for everyone or not licensed (`useLoopOff`), no line says that a fleet or a check is
-  missing: "Waits on" gives the person's next step.
-- **History.** `cases_view.plain_reason` removes the issue numbers the platform wrote in its own sentences.
-
 ## 7. Screens
 
 ### 7.0 Shared visual language (UX round 1 B4, B5, B7; round 2 B1)
@@ -2610,6 +2590,16 @@ Open decisions of a retargeted case (#3484): a `ctem:<x>:<case id>` decision rec
 A flagged decision is never applied (#3496, `decision_retarget.stale_retarget`, read against the case's live `fixed_version`, the flag's `retargeted_to` when the case is unreadable): answered on its own card (`work_item.answer_work_item`), the answer is stored with `payload.answer.not_applied` = `stale_target` and a stamped note naming the retarget, the item keeps waiting with its ask and no transition is published, so the gate-answered listener never reopens the case's blocked step. At the retarget a flagged decision waiting on a group card leaves it with its own card back and a note (`decision_group_cards.release_stale_members`): a group left with no member is cancelled (`needs_human` cleared, result `RETARGETED_GROUP_RESULT`), a mixed group keeps its current members and its card is rewritten from them. `fan_out` also gives a flagged member its own card back instead of the group's answer, for a decision flagged before #3496.
 
 A signal that joins a case outdates its open decisions (#5169, #6580). `flag_decisions_on_join` marks each decision filed before the join (`payload.stale_evidence`, `joined_signals`, `joined_at`) and asks the loop to run at once (`stale_decisions.request_recheck`, `ctem_case.rescope_requested`): one request per burst (`JOIN_BURST_WINDOW`, one minute), with no state change, so every signal of the burst is named on the decision. A signal that folded into an open member brings no new fact and flags nothing. A decision filed by a run that started before a signal joined, and that does not name it, is flagged at its filing (`flag_joined_during_run`). The stall sweep reads a `stale_evidence` decision like a `stale_target` one: it does not count as waiting on a person.
+
+**Only a new fact outdates a decision (#7328, `scoping/join_facts.py`).** A joining signal that repeats what the members already say is attached and kept in the history; the decisions stand and no loop run is asked. New is a finding on another device or place, an affected version, a fix, a severity, a CVSS or EPSS rise (`new_facts`), a proof, a KEV or PIR match, an exposed service, a first active read, or a join that moved the case's severity or SLA. Members that cannot be read count as a new fact.
+
+**The due date of a decision (#7328, `cases/decision_due.py`).** A `ctem:<x>:<case id>` decision filed with no date, or with one past the case deadline, is due at that deadline (`payload.due_from_case`). It moves with it: at once when a due date is chosen, a priority set, a signal joins or cases fold, and at each case sweep for the bulk writers and the decisions filed earlier (`decisions_dated`). An agent's earlier date is kept. A date a person wrote is never moved (`payload.due_set_by_person`). When the case deadline has passed, a decision with no date takes the hours of the case severity from now, so none is filed overdue. A grouped card is due at its earliest member.
+
+**Work items of an open case (#7328).** `reap_work_items` never cancels an item a person is asked on, nor one about an open case by its `ctem:` key or `payload.ctem_case_id`; its context then shows no `auto_cancel_at`.
+
+**Runs of a case (#7328, `fleet_views.case_run_clause`).** `GET /fleets/case-runs/{id}` lists every run that worked on the case: started by a case event, a loop reminder, an answered or released decision or an inbox item, or that filed a work item under a key of the case.
+
+**Active PIRs (#7328, `scoping/active_pirs.py`).** A relevance verdict counts only the PIRs enabled in the Intelligence policy and still in OpenCTI. The finalize step scores the `pir` factor 0 for any other PIR, sets it not applicable when none is active, and refuses relevance by the PIR floor; `update_case` refuses `rule` `pir_bar` on such a PIR and drops its figures. A profile that cannot be read rules nothing out. Existing cases keep their record until the next analysis.
 
 A close answered on such a decision is held, never applied: `payload.answer.not_applied` = `stale_evidence`, the item keeps waiting, the case goes back to `analyzing` and its loop runs. A held answer is always said. The answer route returns `answer_warning` (`stale_evidence`, `stale_target` or `rescope_requested`) and `answer_warning_count`; `decision_router.answer_decision` passes both on, so the Teams, Slack, Google Chat and WhatsApp cards, the answer link, the inbox and `record_decision_answer` word it as recorded, not applied. The inbox and the answer link also serve `held_answer`, and the card shows that answer and why in place of the options, which stay folded behind "Change the answer". On the case page, the Decisions block, its status chip and the Worked by card read the same held state (`gate-applying.ts` `useHeldGates`, `caseLoopWait` `held`), and name another gate or decision card first when one still waits for a person; `rescope_requested` still waits for its person there. The same close sent again on a `stale_evidence` hold writes nothing. A grouped member keeps the held answer on its own card, and its case runs again.
 
