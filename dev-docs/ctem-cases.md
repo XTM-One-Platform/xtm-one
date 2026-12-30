@@ -1534,8 +1534,9 @@ then the existing AI assessment and facts grid unchanged.
   section read error (inline error with Retry, the rest of the page loads),
   no source configured (setup row: "Add your tech stack" to Settings >
   Organization and "Connect OpenAEV" to Integrations, A9), data but no open
-  issue (positive state "No open exposure on your software", last grouping
-  time). The positive state is an all-clear only when every product
+  case ("No open case", then what keeps the signals out of a case, #7336: see
+  the list's empty state; the green mark only when signals were received and
+  none is held or waiting). It is drawn only when every product
   answered: when the list carries `details_unavailable`, the line names the
   products instead ("OpenAEV could not be read, so open exposures there may
   be missing.") with a warning icon (#12139). The API sends product ids
@@ -1836,8 +1837,17 @@ then the existing AI assessment and facts grid unchanged.
   button's tooltip (A7). Every action is reachable by Tab.
 - States: loading (table skeleton, toolbar mounted), read error (table error
   with Retry), empty (no source: the setup row of 7.1; sources but no case:
-  "No open exposure on your software", or the products that could not be read
-  when `details_unavailable` is not empty, #12139), no results (filters match nothing, with
+  "No open case", or the products that could not be read
+  when `details_unavailable` is not empty, #12139; under "No open case" one
+  neutral line, #7336 (`CasesEmptyState.tsx`, `held-signals.ts`): the reason
+  that holds the most watchlist signals, its count (compact from 1,000, the
+  exact one on hover) and one link, to the assets
+  of unknown criticality, the exposure policy or the watchlist; the unmatched
+  signals when none is on the watchlist; "No signal received yet" and the
+  signal sources when there is none. It reads
+  `GET /ctem-signals/counts?group_by=state&group_by=reason_code` only while the
+  empty state is drawn, without polling; not drawn while case opening is off or
+  on a scope other than Open and All), no results (filters match nothing, with
   "Clear all filters").
 - **Filters panel and Signal type** (#2556): the Filters pill opens the
   DataTable's faceted panel (`facetGrid`): the groups in columns of at least
