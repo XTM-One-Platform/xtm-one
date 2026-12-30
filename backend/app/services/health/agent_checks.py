@@ -71,7 +71,7 @@ from app.services.fleet_health_signals import (
     missed_schedule_slots,
     read_daily_tokens,
 )
-from app.services.health.engine import Check, CheckResult, close_out, enrolled_agent_ids, register_check
+from app.services.health.engine import Check, CheckResult, Measure, close_out, enrolled_agent_ids, register_check
 from app.services.health.settings import HealthSignalSettings
 from app.services.health.signals import FAILURE_LOOKBACK, cost_crossed, failure_crossed, feedback_crossed
 
@@ -259,6 +259,7 @@ async def cost_spike(db: AsyncSession, now: datetime, agents: list[uuid.UUID]) -
                     "values": {"tokens_last_day": tokens.today, "tokens_previous_7_days": tokens.week},
                     "threshold": f"{SPIKE_FACTOR:g}x the daily average, {SPIKE_MIN_TOKENS:,} tokens minimum",
                 },
+                measure=Measure(tokens.today),
                 recommendation="Read the agent's runs of the day for a loop or an oversized read.",
             )
         )
@@ -339,6 +340,7 @@ async def failure_spike(db: AsyncSession, now: datetime, agents: list[uuid.UUID]
                     },
                     "threshold": f"over {s.failure_rate_pct:g} % of the last {s.failure_last_runs} settled runs",
                 },
+                measure=None if rate is None else Measure(rate, percent=True),
                 recommendation="Read the failed runs of the assignment for a common cause; fix it or pause the assignment.",
             )
         )
@@ -380,6 +382,7 @@ async def feedback_drop(db: AsyncSession, now: datetime, agents: list[uuid.UUID]
                         f"{s.feedback_min_ratings} ratings minimum"
                     ),
                 },
+                measure=None if cur_score is None else Measure(100 - cur_score * 100, percent=True),
                 recommendation="Read the low-rated answers of the window; adjust the persona, skill or tools they share.",
             )
         )
@@ -440,6 +443,7 @@ async def cost_drift(db: AsyncSession, now: datetime, agents: list[uuid.UUID]) -
                         f"+{s.cost_increase_pct:g} % over {s.cost_window_days} days, {s.cost_min_runs} runs minimum"
                     ),
                 },
+                measure=None if cur is None else Measure(cur),
                 recommendation="Compare a recent run with an older one for a larger read, a longer loop or a model change.",
             )
         )
@@ -604,6 +608,7 @@ async def orphaned_claims(db: AsyncSession, now: datetime, agents: list[uuid.UUI
             evidence={
                 "values": {"items": sorted(orphaned.get(agent_id, []))[:10], "count": len(orphaned.get(agent_id, []))}
             },
+            measure=Measure(len(orphaned.get(agent_id, []))),
             recommendation="Released by the platform's claim sweep; if it persists, read the item's last run.",
         )
         for agent_id in agents
@@ -639,6 +644,7 @@ async def blocked_without_blocker_items(db: AsyncSession, now: datetime, agents:
                 bool(bare),
                 {"agent_id": str(agent_id)},
                 evidence={"values": {"items": bare[:10], "count": len(bare)}},
+                measure=Measure(len(bare)),
                 recommendation=(
                     "Give each item a blocker the platform releases (blocked_on, blocked_on_refs) or park it for a "
                     "person with needs_human and an ask card; else reopen it."

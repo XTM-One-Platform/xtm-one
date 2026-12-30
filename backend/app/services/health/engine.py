@@ -27,14 +27,18 @@ records the results through :func:`record_results`:
 * a failing result marked ``in_grace`` (a restart of XTM One or of a module,
   :func:`in_startup_grace`, :func:`apply_grace`) counts towards nothing: it
   refreshes an open finding but never opens one;
-* a passing result counts towards resolving an open or a dismissed finding: two
-  passes in a row resolve it (:data:`RESOLVE_AFTER_PASSES`) and end its
-  dismissal, whatever its duration, so a later failure is a new episode (#6611);
+* a passing result counts towards resolving an open finding, or one dismissed
+  until it resolves: two passes in a row resolve it (:data:`RESOLVE_AFTER_PASSES`)
+  and end its dismissal, so a later failure is a new episode (#6611);
 * a result marked ``not_read`` (no fresh snapshot, a key the snapshot lacks)
   is neither a failure nor a pass: the findings of its subject stay as they are
   (#6611);
-* a dismissed finding whose check keeps failing stays silent until its
-  dismissal expires, then reopens.
+* a dismissal with an end date holds until that date, even when the check passes
+  and fails again before it (#7406): not listed as open, not scored, not alerted.
+  It ends early only when the problem gets worse than the one dismissed, on
+  :data:`OPEN_AFTER_FAILS` reads in a row: a higher severity, or a
+  :class:`Measure` :func:`clearly_worse`. At the date, a check that still fails
+  reopens the finding and one that passes resolves it.
 
 **Not metered.** A pass is not an assignment run, not an agent run, holds no
 ``RunContext`` and imports nothing from ``services/quota.py``: a day of passes
@@ -109,6 +113,43 @@ HISTORY_DAYS = 90
 SEVERITY_WEIGHTS: dict[str, int] = {"critical": 25, "warning": 8, "info": 1}
 #: The longest dismissal reason kept (characters).
 MAX_DISMISSAL_REASON = 500
+#: A measure this many times the one dismissed is clearly worse (:func:`clearly_worse`).
+WORSE_FACTOR = 2
+#: A percentage must also rise by this many points: near 0 or 100, a small move is noise.
+WORSE_MIN_POINTS = 10
+
+
+@dataclass(frozen=True)
+class Measure:
+    """How bad the problem a check read is, as one number: the higher, the worse.
+
+    A check supplies one when its evidence holds a size (a count, a share, a lag), never the time elapsed
+    since an event, which grows by itself. It is what a dismissal with an end date is compared on.
+    """
+
+    value: float
+    #: A share of 100, compared on what is left before 100 as well.
+    percent: bool = False
+
+    def stored(self) -> dict[str, Any]:
+        return {"value": self.value, "percent": self.percent}
+
+
+def clearly_worse(dismissed: dict[str, Any] | None, read: dict[str, Any] | None) -> bool:
+    """Whether the measure *read* is clearly worse than the one *dismissed* (both as :meth:`Measure.stored`).
+
+    At least :data:`WORSE_FACTOR` times the dismissed value. A percentage also counts once it is halfway from
+    the dismissed value to 100, and always needs :data:`WORSE_MIN_POINTS` points more. Two measures of
+    different kinds, a missing one or a dismissed value of zero are not comparable: never worse.
+    """
+    if not dismissed or not read or bool(dismissed.get("percent")) != bool(read.get("percent")):
+        return False
+    before, now = float(dismissed.get("value") or 0), float(read.get("value") or 0)
+    if before <= 0:
+        return False
+    if not read.get("percent"):
+        return now >= WORSE_FACTOR * before
+    return now - before >= WORSE_MIN_POINTS and now >= min(WORSE_FACTOR * before, (before + 100) / 2)
 
 
 @dataclass(frozen=True)
@@ -131,6 +172,12 @@ class CheckResult:
     not_read: bool = False
     #: Closes a finding whose subject left the check's scope (:func:`close_out`): nothing was read.
     closing: bool = False
+    #: How bad the problem is, when the check can say it as a number (:class:`Measure`).
+    measure: Measure | None = None
+
+    def stored_evidence(self) -> dict[str, Any]:
+        """The evidence kept on the finding: the check's own, with its measure."""
+        return {**self.evidence, **({"measure": self.measure.stored()} if self.measure else {})}
 
 
 def in_startup_grace(now: datetime, *, started_at: datetime | None = None) -> bool:
@@ -200,6 +247,26 @@ def _dismissal_live(row: HealthCheckFinding, now: datetime) -> bool:
         return False
 
 
+def dismissal_held(row: HealthCheckFinding, now: datetime) -> bool:
+    """Whether *row* is dismissed until a date still ahead: passing reads do not end that dismissal."""
+    return row.status == STATUS_DISMISSED and bool((row.dismissal or {}).get("until")) and _dismissal_live(row, now)
+
+
+def worse_than_dismissed(row: HealthCheckFinding, *, severity: str, measure: dict[str, Any] | None = None) -> bool:
+    """Whether a failing read is worse than what the dismissal of *row* set aside; call it before the refresh.
+
+    A rise in severity, or a measure :func:`clearly_worse`. A dismissal that recorded no severity (made before
+    the rule) is compared with the finding as it stands; one that recorded no measure takes this read's.
+    """
+    record = dict(row.dismissal or {})
+    record["severity"] = record.get("severity") or row.severity
+    record["measure"] = record.get("measure") or (row.evidence or {}).get("measure") or measure
+    if record != row.dismissal:
+        row.dismissal = record
+    risen = SEVERITY_WEIGHTS.get(severity, 0) > SEVERITY_WEIGHTS.get(record["severity"], 0)
+    return risen or clearly_worse(record["measure"], measure)
+
+
 async def record_results(
     db: AsyncSession, results: Iterable[CheckResult], *, now: datetime, opened_ids: list[str] | None = None
 ) -> dict[str, int]:
@@ -207,8 +274,13 @@ async def record_results(
 
     A finding opens on the :data:`OPEN_AFTER_FAILS`-th failing read in a row; a
     failing read ``in_grace`` never counts towards it, and a result ``not_read``
-    changes nothing. An open or dismissed finding resolves on the
-    :data:`RESOLVE_AFTER_PASSES`-th passing read in a row, its dismissal cleared.
+    changes nothing. An open finding, or one dismissed until it resolves, resolves on
+    the :data:`RESOLVE_AFTER_PASSES`-th passing read in a row, its dismissal cleared.
+
+    A dismissal with an end date holds until that date whatever the check reads. It
+    ends early only on the :data:`OPEN_AFTER_FAILS`-th failing read in a row worse than
+    what was dismissed (:func:`worse_than_dismissed`): the finding opens as a new
+    episode. After the date, a finding whose check passes is resolved.
     The id of every finding opened or reopened is appended to *opened_ids* when given.
     """
     counts = {"opened": 0, "updated": 0, "resolved": 0}
@@ -229,7 +301,7 @@ async def record_results(
                     category=result.category,
                     severity=result.severity,
                     status=STATUS_PENDING,
-                    evidence=dict(result.evidence),
+                    evidence=result.stored_evidence(),
                     recommendation=result.recommendation,
                     doc_link=result.doc_link,
                     pass_streak=0,
@@ -243,15 +315,27 @@ async def record_results(
                 counts["updated"] += 1
                 continue
             if row.status == STATUS_DISMISSED and _dismissal_live(row, now):
+                if dismissal_held(row, now) and not result.in_grace:
+                    measure = result.measure.stored() if result.measure else None
+                    worse = worse_than_dismissed(row, severity=result.severity, measure=measure)
+                    row.fail_streak = (row.fail_streak or 0) + 1 if worse else 0
+                    if row.fail_streak >= OPEN_AFTER_FAILS:
+                        _open(row, now)
+                        counts["opened"] += 1
+                        if opened_ids is not None:
+                            opened_ids.append(key)
                 _refresh(row, result, now)
                 continue
+            if row.status == STATUS_DISMISSED and row.pass_streak >= RESOLVE_AFTER_PASSES:
+                # The end date passed while the check was passing: this failure starts a new episode.
+                row.status, row.resolved_at, row.dismissal, row.fail_streak = STATUS_RESOLVED, now, None, 0
+                counts["resolved"] += 1
             if result.in_grace:
                 continue
             _refresh(row, result, now)
             row.fail_streak = (row.fail_streak or 0) + 1
             if row.fail_streak >= OPEN_AFTER_FAILS:
-                row.status, row.resolved_at, row.dismissal = STATUS_OPEN, None, None
-                row.opened_at, row.alerted_at, row.fail_streak = now, None, 0
+                _open(row, now)
                 counts["opened"] += 1
                 if opened_ids is not None:
                     opened_ids.append(key)
@@ -259,7 +343,7 @@ async def record_results(
             continue
         elif row.status in (STATUS_OPEN, STATUS_DISMISSED):
             row.pass_streak, row.fail_streak = row.pass_streak + 1, 0
-            if row.pass_streak >= RESOLVE_AFTER_PASSES:
+            if row.pass_streak >= RESOLVE_AFTER_PASSES and not dismissal_held(row, now):
                 row.status, row.resolved_at, row.dismissal = STATUS_RESOLVED, now, None
                 counts["resolved"] += 1
         elif row.status == STATUS_PENDING:
@@ -271,9 +355,15 @@ async def record_results(
     return counts
 
 
+def _open(row: HealthCheckFinding, now: datetime) -> None:
+    """Start an open episode of *row*: its dismissal cleared, not alerted yet."""
+    row.status, row.resolved_at, row.dismissal = STATUS_OPEN, None, None
+    row.opened_at, row.alerted_at, row.fail_streak = now, None, 0
+
+
 def _refresh(row: HealthCheckFinding, result: CheckResult, now: datetime) -> None:
     row.severity, row.category = result.severity, result.category
-    row.evidence, row.last_seen, row.pass_streak = dict(result.evidence), now, 0
+    row.evidence, row.last_seen, row.pass_streak = result.stored_evidence(), now, 0
     row.recommendation, row.doc_link = result.recommendation, result.doc_link
 
 
@@ -281,7 +371,9 @@ async def close_out(db: AsyncSession, check_id: str, read: Sequence[CheckResult]
     """A passing result for each open or dismissed finding of ``check_id`` whose subject left the check's scope.
 
     The subject is absent from *read* (fixed, paused, deleted, unenrolled): its
-    cause is gone for this check, so the engine resolves it after two such reads.
+    cause is gone for this check, so the engine resolves it after two such reads
+    (one dismissed until a date: at that date, since a check that lists only its
+    failing subjects reads a fixed subject and a deleted one alike).
     A subject covered by a ``not_read`` result did not leave the scope, it could
     not be read: its finding is kept as it is (#6611).
     """
@@ -324,7 +416,9 @@ async def dismiss_finding(
 ) -> HealthCheckFinding:
     """Dismiss an open finding with a reason and an optional expiry (the ``fleet_health_dismissals`` pattern).
 
-    The passing reads that end the dismissal are counted from here: one made before it does not count.
+    With *until*, the dismissal holds until that date unless the problem gets worse than it is now: the
+    severity and the measure of the finding are kept with it to compare. Without, two passing reads end it.
+    The passing reads are counted from here: one made before the dismissal does not count.
     """
     reason = (reason or "").strip()
     if not reason:
@@ -332,13 +426,15 @@ async def dismiss_finding(
     row = await db.get(HealthCheckFinding, finding_id)
     if row is None:
         raise LookupError("Health finding not found")
-    row.status, row.pass_streak = STATUS_DISMISSED, 0
+    row.status, row.pass_streak, row.fail_streak = STATUS_DISMISSED, 0, 0
     row.dismissal = {
         "reason": reason[:MAX_DISMISSAL_REASON],
         "by": by,
         "by_name": by_name,
         "at": now.isoformat(),
         "until": until.isoformat() if until else None,
+        "severity": row.severity,
+        "measure": (row.evidence or {}).get("measure"),
     }
     await db.flush()
     return row
