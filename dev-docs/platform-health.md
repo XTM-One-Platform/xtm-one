@@ -505,8 +505,9 @@ no network call); the snapshot gives `total` and `offline`.
   `virtual_machine` too when OpenAEV reads it as a server); user endpoints and mobile devices are
   counted; anything else, and a Windows machine only OpenAEV knows, is counted as unknown.
 - Left out: `lifecycle_ended`, and past `attack_surface.stale_after_days` (path 6 covers it).
-- One finding, 10 servers named, `servers_offline` counts them all. A sole tenant keeps its subject;
-  with several the subject is the registration alone and `tenant_known` is false.
+- One finding, 10 servers named, `servers_offline` counts them all and is the check's `Measure`.
+  A sole tenant keeps its subject; with several the subject is the registration alone and
+  `tenant_known` is false.
 - `agents_offline_max_percent` is gone; a stored value is dropped on load (`settings._read`).
 
 Pinned by `tests/test_health_openaev_agents_7380.py` and its `_postgres` twin.

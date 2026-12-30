@@ -12,6 +12,7 @@ import pytest
 
 from app.integrations.providers.openaev.inventory_reads import openaev_asset
 from app.services.health import openaev_agents, openaev_checks
+from app.services.health.engine import Measure
 from app.services.health.openaev_agents import PERSONAL, SERVER, UNKNOWN, AgentRow, OfflineAgents, judge, kind_of
 from app.services.inventory import asset_identity as identity
 
@@ -67,6 +68,8 @@ def test_the_names_are_bounded_and_the_count_is_not() -> None:
     offline = _judge(*[_row(f"srv-{i:02}", timedelta(days=2)) for i in range(25)])
     (result,) = openaev_checks.agents_offline(REGISTRATION, SNAPSHOT, NOW, offline=offline)
     assert result.evidence["values"]["servers_offline"] == 25
+    # The size a dismissal with an end date is compared on (#7406): the servers, never the share of agents.
+    assert result.measure == Measure(25)
     assert len(result.evidence["values"]["servers"]) == openaev_checks.MAX_NAMED_SERVERS
     assert "and 15 more" in result.recommendation
 
