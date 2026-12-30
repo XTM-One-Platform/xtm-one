@@ -166,7 +166,7 @@ async def _hears_checks(db: AsyncSession, fleet_id: uuid.UUID) -> bool:
     from app.models.assignment import Assignment
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
 
-    configs = await db.execute(
+    rows = await db.execute(
         select(Assignment.trigger_config)
         .join(FleetMember, FleetMember.agent_id == Assignment.agent_id)
         .where(
@@ -176,7 +176,8 @@ async def _hears_checks(db: AsyncSession, fleet_id: uuid.UUID) -> bool:
             Assignment.enabled.is_(True),
         )
     )
-    return any(_subscribes(config) for config in configs.scalars().all())
+    configs: list[Any] = list(rows.scalars().all())
+    return any(_subscribes(config) for config in configs)
 
 
 def _subscribes(trigger_config: Any) -> bool:
@@ -314,9 +315,7 @@ async def finish(run: Any) -> None:
             ask = newest_ask(history)
             if ask is None or newest_result(history, clock.as_utc(ask.at)) is not None:
                 return
-            db.add(
-                case_events.case_event(case.id, SYSTEM_ACTOR, CASE_CHECK, datetime.now(UTC), to_value=FAILED)
-            )
+            db.add(case_events.case_event(case.id, SYSTEM_ACTOR, CASE_CHECK, datetime.now(UTC), to_value=FAILED))
             await db.commit()
     except Exception:
         logger.warning("CTEM case check: its end without a result was not recorded", exc_info=True)
@@ -350,7 +349,7 @@ async def record_result(
     else:
         named = _devices(devices)
         members = await case_devices.case_devices(db, case)
-        open_names = members.names(open_only=True)
+        open_names, known = members.open_hosts()
         if open_names and not named:
             raise rules.CaseRuleError(
                 "check_result.devices is empty and the case has open devices: read them at the source, or record "
@@ -360,7 +359,7 @@ async def record_result(
         facts["devices_read"] = len(named)
         facts["devices_open"] = sum(named.values())
         facts["devices_not_read"] = len(not_read)
-        facts["devices_known"] = members.members_read
+        facts["devices_known"] = known
         if not_read:
             facts["not_read"] = not_read[:50]
     db.add(

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import uuid
 from collections.abc import Iterator
@@ -13,25 +14,28 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.defender import control_members
 from app.models.ctem_case import CtemCaseEvent
 from app.services import run_limits
-from app.services.ctem.cases import case_check, case_check_limit, control_members, source_control_reads
+from app.services.ctem.cases import case_check, case_check_limit, source_control_reads
 from app.services.ctem.scoping import loop_requests, pending_events
 from app.tools.base import CompositeToolExecutor, StartsTest, ToolCall, ToolDefinition, ToolResult
-from app.tools.effects import Effects
+from app.tools.effects import Effects, ToolEffects
 
 CASE = str(uuid.uuid4())
 NOW = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 LIMIT = run_limits.RunLimit(case_check.LIMIT_KIND, CASE)
 
 
-def _tool(name: str, effects: Effects | None, *, source: str = "builtin:test", **over: Any) -> ToolDefinition:
+def _tool(name: str, effects: ToolEffects | None, *, source: str = "builtin:test", **over: Any) -> ToolDefinition:
     return ToolDefinition(
         name=name, description="d", input_schema={"type": "object"}, source=source, effects=effects, **over
     )
 
 
 class _Executor:
+    file_context: Any = None
+
     def __init__(self) -> None:
         self.ran: list[str] = []
 
@@ -53,7 +57,7 @@ def state(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     held = SimpleNamespace(waiting=set())
 
     async def waiting(_case_id: str) -> set[str]:
-        return held.waiting
+        return set(held.waiting)
 
     async def unproven(_case_id: str) -> str | None:
         return "Refused, not proven"
@@ -70,8 +74,8 @@ async def _refused(name: str, definition: ToolDefinition | None = None, **argume
 
 @pytest.mark.usefixtures("bound")
 async def test_reads_run_and_every_other_change_is_refused() -> None:
-    assert await _refused("get_ctem_case", _tool("get_ctem_case", Effects.READS)) is None
-    launch = _tool("run_scenario", Effects.READS, starts_test=StartsTest(launches=lambda _a: True))
+    assert await _refused("get_ctem_case", _tool("get_ctem_case", Effects.READ)) is None
+    launch = _tool("run_scenario", Effects.READ, starts_test=StartsTest())
     assert "starts no simulation" in str(await _refused("run_scenario", launch))
     for name in ("create_jira_issue", "send_teams_message", "arm_timer", "cancel_timer", "delegate_to_assignment"):
         assert "changes something else" in str(await _refused(name)), name
@@ -99,7 +103,7 @@ async def test_the_case_write_is_the_result_the_hand_over_and_a_proven_close() -
 @pytest.mark.usefixtures("bound")
 async def test_a_new_decision_card_is_filed_and_one_already_waiting_stays(state: SimpleNamespace) -> None:
     key = f"ctem:accept-risk:{CASE}"
-    card = {"title": "t", "needs_human": True, "ask": {"question": "q"}, "correlation_key": key}
+    card: dict[str, Any] = {"title": "t", "needs_human": True, "ask": {"question": "q"}, "correlation_key": key}
     assert await _refused("create_work_item", **card) is None
     assert await _refused("create_work_item", **{**card, "needs_human": False})
     assert await _refused("create_work_item", **{**card, "correlation_key": "dev:other"})
@@ -114,7 +118,7 @@ async def test_a_new_decision_card_is_filed_and_one_already_waiting_stays(state:
 async def test_the_dispatch_refuses_and_a_delegated_task_keeps_the_limit() -> None:
     ran = _Executor()
     tools = CompositeToolExecutor()
-    tools.register(ran, [_tool("create_jira_issue", Effects.CHANGES), _tool("read_devices", Effects.READS)])
+    tools.add_tools([_tool("create_jira_issue", Effects.CHANGES), _tool("read_devices", Effects.READ)], ran)
 
     async def call(name: str) -> ToolResult:
         return await tools.execute_tool(ToolCall(id="c", name=name, arguments={}))
@@ -180,7 +184,9 @@ def test_a_close_rests_on_every_open_device_read_and_none_open() -> None:
 
 
 def test_a_check_shares_the_window_and_hands_over_past_it_once() -> None:
-    case = SimpleNamespace(id=uuid.UUID(CASE), vertical="cyber", state="analyzing", trigger_path="new_vulnerability")
+    case: Any = SimpleNamespace(
+        id=uuid.UUID(CASE), vertical="cyber", state="analyzing", trigger_path="new_vulnerability"
+    )
     rows: list[Any] = []
     db: Any = SimpleNamespace(add=rows.append)
 
@@ -189,7 +195,7 @@ def test_a_check_shares_the_window_and_hands_over_past_it_once() -> None:
         loop_requests.request_loop(
             db, events, case, history=list(rows), now=NOW + timedelta(minutes=minutes),
             **{"actor": "agent", "reason": "r", **over},
-        )  # type: ignore[arg-type]  # fmt: skip
+        )  # fmt: skip
         return [name for name, _data, _id in events.items]
 
     assert ask(0, actor="person", reason="", check=True) == [loop_requests.CASE_CHECK_REQUESTED]
@@ -207,8 +213,6 @@ def test_a_check_shares_the_window_and_hands_over_past_it_once() -> None:
 
 
 async def test_a_check_reads_the_control_past_the_kept_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    import dataclasses
-
     calls: list[str] = []
 
     async def bearers(_db: Any) -> list[str]:
@@ -216,11 +220,12 @@ async def test_a_check_reads_the_control_past_the_kept_answer(monkeypatch: pytes
 
     async def read(_bearer: str, _kind: str, _value: str, **_k: Any) -> source_control_reads.SourceRead:
         calls.append("read")
-        return source_control_reads.SourceRead(read=True, devices=[f"mac-{len(calls)}"], tried_at=NOW.isoformat())
+        return source_control_reads.SourceRead(devices=[f"mac-{len(calls)}"])
 
-    key = "control:scid/scid-7377"
+    key = "restore_control:control/scid-7377"
     monkeypatch.setattr(source_control_reads, "_bearers", bearers)
     monkeypatch.setattr(control_members, "CONTROL", dataclasses.replace(control_members.CONTROL, read=read))
+    monkeypatch.setattr(source_control_reads, "_CACHE", {})
     db: Any = None
     first = await source_control_reads.read_source(db, key, now=0.0)
     kept = await source_control_reads.read_source(db, key, now=1.0)

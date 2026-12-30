@@ -147,6 +147,22 @@ class CaseDevices:
         found.pop("", None)
         return list(found.values())
 
+    def open_hosts(self) -> tuple[list[str], bool]:
+        """Every host the open members name, those the inventory lacks included, and whether that is all of them.
+
+        Not all when a count may not be stored, a member names no host, or its evidence named more than it kept.
+        """
+        open_members = [m for m in self.members if m.open]
+        issues = self._issues(open_only=True)
+        found = {asset_keys.asset_key(name): name for name in self.names(open_only=True)}
+        for name in (n for issue in issues for n in issue.assets_not_in_inventory):
+            found.setdefault(asset_keys.asset_key(name), name)
+        found.pop("", None)
+        whole = len(issues) == len(open_members) and all(
+            (i.assets or i.assets_not_in_inventory) and not i.assets_not_in_inventory_more for i in issues
+        )
+        return sorted(found.values()), self.countable and bool(issues) and whole
+
     def open_count(self) -> int:
         """How many devices the open members name: the ``open_asset_count`` of the case page."""
         return len(self.names(open_only=True))
