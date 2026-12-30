@@ -172,6 +172,10 @@ CODE_HOSTS: Mapping[str, str] = DeclaredView(
 CONTROL_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.control_members for p, signals in declared.items() if signals.control_members}
 )
+#: #7319: the module that proves the activity of a provider's endpoint sensors (``services/sensor_activity``).
+ACTIVITY_READERS: Mapping[str, str] = DeclaredView(
+    lambda declared: {p: signals.sensor_activity for p, signals in declared.items() if signals.sensor_activity}
+)
 
 
 def attack_surface_providers() -> tuple[str, ...]:

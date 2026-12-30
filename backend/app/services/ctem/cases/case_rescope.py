@@ -85,6 +85,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.services import sensor_activity as edr_activity
 from app.services.ctem.assets import live_devices, source_looks
 from app.services.ctem.cases import (
     agent_decisions,
@@ -97,7 +98,7 @@ from app.services.ctem.cases import (
 )
 from app.services.ctem.cases import case_asset_retire as retire
 from app.services.ctem.core import system_actor
-from app.services.ctem.scoping import loop_requests, openaev_injects, same_upgrade
+from app.services.ctem.scoping import coverage_causes, loop_requests, openaev_injects, same_upgrade
 from app.services.ctem.signals import signal_sources
 
 logger = logging.getLogger(__name__)
@@ -317,6 +318,10 @@ class CoverageContext:
     #: #6854: device key (``asset:<id>``) of a ``merge_candidate`` gap -> the ids of the assets an administrator split
     #: it from.
     split_from: dict[str, frozenset[str]] = dc_field(default_factory=dict)
+    #: #7319: the device keys of ``sensor_seen`` whose every EDR record is a silent sensor, its activity known or not.
+    silent_sensors: frozenset[str] = frozenset()
+    #: #7319: the id of a silent-sensor control signal -> its device key, when the inventory holds the device.
+    control_devices: dict[str, str] = dc_field(default_factory=dict)
 
 
 def _other_sources(coverage: CoverageContext, keys: list[str], exclude: tuple[str, ...]) -> dict[str, datetime]:
@@ -636,9 +641,14 @@ def _decide_blind_spot(
         if seen is None:
             return Verdict(True, NOT_READABLE)
         before = _instant(evidence.get("sensor_last_seen_at"))
+        sighting = _instant(getattr(signal, "first_seen_at", None))
+        newer = before is None or seen > before
+        if newer and device in coverage.silent_sensors and sighting is not None and seen <= sighting:
+            # #7319: a silent sensor is back once it sent data after the finding was first seen, not before.
+            return Verdict(True, STILL_STALE)
         return Verdict(
             False,
-            SEEN_AGAIN if before is None or seen > before else UNDER_THRESHOLD,
+            SEEN_AGAIN if newer else UNDER_THRESHOLD,
             f"device {device}: its EDR sensor sent activity {seen.isoformat()}, within the {stale_days}-day threshold",
         )
     asset_host = member_ends.asset_host(key)
@@ -691,6 +701,30 @@ def _decide_blind_spot(
         AGENT_REPORTING,
         f"OpenAEV record {getattr(record, 'name', '?')} ({getattr(record, 'external_id', '') or 'no id'}, status "
         f"{status}) last seen {seen.isoformat()}, after the gap's sighting {sighting.isoformat()}",
+    )
+
+
+def _decide_silent_control(
+    signal: Any, evidence: dict[str, Any], coverage: CoverageContext, limit: datetime, stale_days: int
+) -> Verdict:
+    """A control reading of a silent sensor (#7319, pure): the coverage rule on its device, as for the coverage finding.
+
+    A device the inventory does not hold is judged on the activity its source gave for it.
+    """
+    device = coverage.control_devices.get(str(getattr(signal, "id", None)))
+    if device:
+        key = f"{member_ends.SENSOR_GAP}sensor_silent:{device}"
+        return _decide_blind_spot(signal, key, evidence, coverage, limit, stale_days)
+    at = edr_activity.stamp(evidence.get(edr_activity.LAST_EVENT))
+    if at is None:
+        return Verdict(True, NOT_READABLE)
+    if not edr_activity.ends_silence(at, _instant(getattr(signal, "first_seen_at", None)), limit):
+        return Verdict(True, STILL_STALE)
+    return Verdict(
+        False,
+        SEEN_AGAIN,
+        f"device {signal.subject_ref}: its EDR sensor sent activity {at.isoformat()}, within the {stale_days}-day "
+        "threshold",
     )
 
 
@@ -966,6 +1000,11 @@ def decide_member(
         if coverage is None:
             return Verdict(True, NOT_READABLE)
         return _decide_blind_spot(signal, key, evidence, coverage, now - timedelta(days=stale_days), stale_days)
+    if signal.trigger_path == "control_decay":
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        if coverage is None:
+            return Verdict(True, NOT_READABLE)
+        return _decide_silent_control(signal, evidence, coverage, now - timedelta(days=stale_days), stale_days)
     if signal.trigger_path == "surface_drift":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
         if drift is None:
@@ -1244,6 +1283,39 @@ async def _joined_assets(
     return {device: asset for device, asset in moved.items() if uuid.UUID(device[len("asset:") :]) not in alive}
 
 
+async def _control_devices(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> dict[str, str]:
+    """The device key of each silent-sensor control signal the inventory holds one EDR device for (#7319).
+
+    By the source's device id, else by the name when one device alone has it.
+    """
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.inventory.rows import name_key
+
+    wanted: dict[str, tuple[str, str]] = {}
+    for s in signals:
+        if getattr(s, "trigger_path", "") != "control_decay" or not coverage_causes.is_silent_sensor(s):
+            continue
+        device = str(s.evidence.get("device_id") or "").strip().lower()
+        wanted[str(s.id)] = ("device", device) if device else ("name", name_key(str(s.subject_ref or "")))
+    if not wanted:
+        return {}
+    ids = sorted({value for kind, value in wanted.values() if kind == "device"})
+    names = sorted({value for kind, value in wanted.values() if kind == "name" and value})
+    rows = await db.execute(
+        select(Rec.id, Rec.asset_id, func.lower(Rec.external_id), Rec.name_key).where(
+            Rec.organization_id == organization_id,
+            func.lower(Rec.source).in_(sensor_coverage.edr_sources()),
+            or_(func.lower(Rec.external_id).in_(ids), Rec.name_key.in_(names)),
+        )
+    )
+    held: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for record_id, asset_id, external_id, named in rows.all():
+        key = f"asset:{asset_id}" if asset_id else f"record:{record_id}"
+        held[("device", str(external_id))].add(key)
+        held[("name", str(named))].add(key)
+    return {signal: next(iter(held[on])) for signal, on in wanted.items() if len(held.get(on, ())) == 1}
+
+
 async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> CoverageContext | None:
     """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
@@ -1258,6 +1330,13 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
     agent_ids: set[str] = set()
     hosts: set[str] = set()
     asset_hosts: set[str] = set()
+    try:
+        control_devices = await _control_devices(db, organization_id, signals)
+    except Exception:
+        logger.warning("CTEM re-scope: the sensor records of %s are unreadable", organization_id, exc_info=True)
+        return None
+    devices.update(control_devices.values())
+    silenceable.update(control_devices.values())
     for s in signals:
         if getattr(s, "trigger_path", "") != "blind_spot":
             continue
@@ -1282,6 +1361,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
     try:
         sensor_seen: dict[str, datetime | None] = {}
         silent_devices: frozenset[str] = frozenset()
+        silent_sensors: set[str] = set()
         asset_of: dict[str, uuid.UUID] = {}
         record_asset: dict[str, uuid.UUID] = {}
         record_ids = [uuid.UUID(d[len("record:") :]) for d in devices if d.startswith("record:")]
@@ -1291,10 +1371,13 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
                     Rec.organization_id == organization_id, Rec.id.in_(record_ids)
                 )
             )
-            for rid, asset_id, source, check_in, fields in rows.all():
+            record_rows: list[Any] = list(rows.all())
+            for rid, asset_id, source, check_in, fields in record_rows:
                 if str(source or "").lower() in sensors:
                     # #5617: the sensor's activity, never a silent sensor's check-in.
-                    sensor_seen[f"record:{rid}"] = sensor_coverage.sensor_activity(fields, check_in)[0]
+                    sensor_seen[f"record:{rid}"], silent = sensor_coverage.sensor_activity(fields, check_in)
+                    if silent:
+                        silent_sensors.add(f"record:{rid}")
                     if asset_id:
                         # #4803: its device's other sources are read through the canonical asset.
                         record_asset[f"record:{rid}"] = asset_id
@@ -1312,13 +1395,18 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
                 )
             )
             # #5617: the latest sensor activity of the asset's EDR records, never a silent sensor's check-in.
-            by_asset, unknown = sensor_coverage.latest_activity(rows.all())
+            sensor_rows = rows.all()
+            by_asset, unknown = sensor_coverage.latest_activity(sensor_rows)
+            silent_assets = sensor_coverage.proven_silent(sensor_rows)
+            silent_sensors |= {f"asset:{asset_id}" for asset_id in silent_assets}
             silent_devices = frozenset(f"asset:{asset_id}" for asset_id in unknown)
             for asset_id, seen in by_asset.items():
                 sensor_seen[f"asset:{asset_id}"] = seen
             for device, asset_id in asset_of.items():
                 if asset_id in by_asset:
                     sensor_seen[device] = by_asset[asset_id]
+                    if asset_id in silent_assets:
+                        silent_sensors.add(device)
                     if asset_id in unknown and device.startswith("asset:"):
                         silent_devices |= {device}
         agents: dict[str, Any] = {}
@@ -1413,6 +1501,8 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         sensor_matches=sensor_matches,
         silent_devices=silent_devices,
         split_from=split_from,
+        silent_sensors=frozenset(silent_sensors),
+        control_devices=control_devices,
     )
 
 
