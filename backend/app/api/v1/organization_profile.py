@@ -55,12 +55,6 @@ class OrganizationContextResponse(BaseModel):
         default=None,
         description="On a save that changed attack_surface.stale_after_days: the dry-run counts of the stale_asset re-scope.",
     )
-    #: #7389: on a save that changed the criticality settings of the policy, ``{signals_to_check}``: how many held
-    #: signals are decided again (``None``: not counted in time).
-    criticality_recheck: dict[str, int | None] | None = Field(
-        default=None,
-        description="On a save that changed the criticality settings of the policy: the held signals decided again.",
-    )
 
 
 class SaveOrganizationContextRequest(BaseModel):
@@ -108,8 +102,9 @@ class OrganizationPir(BaseModel):
 
 class OrganizationPirsResponse(BaseModel):
     pirs: list[OrganizationPir]
-    #: ``None`` when read; ``not_connected`` or ``unreadable`` otherwise (the page shows the saved names).
-    unavailable: Literal["not_connected", "unreadable"] | None = None
+    #: ``None`` when read; otherwise why there is none (the page shows the saved names). ``community_edition``:
+    #: that OpenCTI has no PIRs until it is upgraded, nothing failed.
+    unavailable: Literal["not_connected", "unreadable", "community_edition"] | None = None
     #: The connected OpenCTI's base URL, to link each PIR; empty when not connected.
     opencti_url: str = ""
 
@@ -145,32 +140,14 @@ async def _write_answer(
     return _response(row, removed_rows, profile=profile)
 
 
-async def criticality_recheck(
-    db: AsyncSession, organization_id: uuid.UUID | None, before: dict[str, Any] | None, after: dict[str, Any]
-) -> dict[str, int | None] | None:
-    """#7389: the held signals a save decides again, ``None`` when it left the criticality settings as they were."""
-    from app.services.ctem.scoping.changed_recheck import count_held
-
-    was, now = ((p or {}).get("prioritization_policy") for p in (before, after))
-    if organization_id is None or org_context.criticality_settings(was) == org_context.criticality_settings(now):
-        return None
-    return {"signals_to_check": await count_held(db, organization_id)}
-
-
-async def _with_rechecks(
-    db: AsyncSession,
-    answer: OrganizationContextResponse,
-    row: OrganizationProfileRecord,
-    before: dict[str, Any] | None,
+async def _with_threshold_rescope(
+    answer: OrganizationContextResponse, row: OrganizationProfileRecord, before: dict[str, Any] | None
 ) -> OrganizationContextResponse:
-    """*answer* with what the save sets off: the signals decided again (#7389), the re-scope dry run a
-    ``stale_after_days`` change calls for (#4283 point 3)."""
+    """#4283 point 3: *answer* with the re-scope dry run a ``stale_after_days`` change calls for."""
     from app.core.config import settings
     from app.services.ctem.cases import stale_signal_rescope as caseless
 
-    saved = org_context.profile_json(row)
-    answer.criticality_recheck = await criticality_recheck(db, getattr(row, "organization_id", None), before, saved)
-    change = caseless.threshold_changed(before, saved)
+    change = caseless.threshold_changed(before, org_context.profile_json(row))
     organization_id = getattr(row, "organization_id", None)
     if change is None or organization_id is None or settings.is_copilot_like:
         return answer
@@ -480,7 +457,7 @@ async def patch_organization_context(
         org_context.removed_rows(stored, profile.model_dump(mode="json")),
         profile=await org_context.hydrated_profile(db, row) if getattr(row, "organization_id", None) else None,
     )
-    return await _with_rechecks(db, answer, row, stored if current is not None else None)
+    return await _with_threshold_rescope(answer, row, stored if current is not None else None)
 
 
 @router.put("", response_model=OrganizationContextResponse)
@@ -558,7 +535,7 @@ async def save_organization_context(
         ) from None
     await db.refresh(row)
     answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")))
-    return await _with_rechecks(db, answer, row, before)
+    return await _with_threshold_rescope(answer, row, before)
 
 
 class EnterpriseKnowledgeLink(BaseModel):
@@ -2509,11 +2486,20 @@ class IntelligencePolicyReadError(BaseModel):
     reason: str
 
 
+class IntelligencePolicyCommunityEdition(BaseModel):
+    """One connected OpenCTI in Community Edition: it has no PIRs until it is upgraded."""
+
+    integration_id: str
+    integration: str
+
+
 class IntelligencePolicyResponse(BaseModel):
     pirs: list[IntelligencePolicyPir]
     total: int
     #: Set by a refresh: the OpenCTIs it could not read (their rows are kept as they were).
     errors: list[IntelligencePolicyReadError] = Field(default_factory=list)
+    #: The OpenCTIs the last refresh found in Community Edition: an invitation on the page, never an error (#7347).
+    community_editions: list[IntelligencePolicyCommunityEdition] = Field(default_factory=list)
 
 
 class IntelligencePolicyPatch(BaseModel):
@@ -2558,14 +2544,18 @@ async def get_intelligence_policy(
     _user: User = Depends(get_current_user),
 ) -> IntelligencePolicyResponse:
     """The stored OpenCTI PIRs with the policy on each (#2435), enabled first, searchable, paged."""
-    from app.services.organization.pirs import list_rows
+    from app.services.organization.pirs import community_editions, list_rows
 
     rows = await list_rows(db)
     needle = search.strip().casefold()
     if needle:
         rows = [r for r in rows if needle in f"{r.name} {r.pir_id} {r.owner} {r.question}".casefold()]
     offset, limit = max(offset, 0), min(max(limit, 1), 200)
-    return IntelligencePolicyResponse(pirs=[_policy_pir(r) for r in rows[offset : offset + limit]], total=len(rows))
+    return IntelligencePolicyResponse(
+        pirs=[_policy_pir(r) for r in rows[offset : offset + limit]],
+        total=len(rows),
+        community_editions=[IntelligencePolicyCommunityEdition(**row) for row in await community_editions(db)],
+    )
 
 
 @router.patch("/intelligence-policy/{row_id}", response_model=IntelligencePolicyPir)
@@ -2607,10 +2597,11 @@ async def refresh_intelligence_policy(
     The background refresh does it hourly. An OpenCTI that could not be read
     is answered in ``errors`` with the reason, never silently.
     """
-    from app.services.organization.pirs import list_rows, refresh_all
+    from app.services.organization.pirs import community_editions, list_rows, refresh_all, remember_community
 
     result = await refresh_all(db, acting_user_id=admin.id)
     await db.commit()
+    await remember_community(result["community"])
     rows = await list_rows(db)
     [pir_source] = sources_of("pirs")
     errors = [
@@ -2621,7 +2612,12 @@ async def refresh_intelligence_policy(
         )
         for integration_id, reason in result.get("errors", {}).items()
     ]
-    return IntelligencePolicyResponse(pirs=[_policy_pir(r) for r in rows[:25]], total=len(rows), errors=errors)
+    return IntelligencePolicyResponse(
+        pirs=[_policy_pir(r) for r in rows[:25]],
+        total=len(rows),
+        errors=errors,
+        community_editions=[IntelligencePolicyCommunityEdition(**row) for row in await community_editions(db)],
+    )
 
 
 class ImportSourceStatus(BaseModel):

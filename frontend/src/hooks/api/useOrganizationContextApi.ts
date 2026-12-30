@@ -86,8 +86,6 @@ export interface OrganizationProfile {
 }
 
 export interface OrganizationContextResponse {
-  /** On a save that changed the criticality settings of the policy (#7389): the held signals decided again, null when not counted in time. */
-  criticality_recheck?: { signals_to_check: number | null } | null;
   /** Rises by one on every save; sent back with a save to be refused (409) if someone saved since (#5187). */
   revision: number | null;
   source: string | null;
@@ -312,7 +310,8 @@ export function usePatchOrganizationContext() {
  */
 export interface OrganizationPirsResponse {
   pirs: { id: string; name: string }[];
-  unavailable: "not_connected" | "unreadable" | null;
+  /** `community_edition`: that OpenCTI has no PIRs until it is upgraded, nothing failed. */
+  unavailable: "not_connected" | "unreadable" | "community_edition" | null;
   opencti_url?: string;
 }
 
@@ -359,6 +358,8 @@ export interface IntelligencePolicyResponse {
   total: number;
   /** Set by a refresh only. */
   errors?: IntelligencePolicyReadError[];
+  /** The OpenCTIs the last refresh found in Community Edition, which has no PIRs (#7347). */
+  community_editions?: { integration_id: string; integration: string }[];
 }
 
 export type IntelligencePolicyPatch = Partial<
