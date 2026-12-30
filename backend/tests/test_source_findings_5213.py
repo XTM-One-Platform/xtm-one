@@ -124,7 +124,10 @@ async def test_one_page_filters_by_source_sorts_pages_and_counts_every_match() -
     assert (
         f"ctem_signals.organization_id = '{ORG}'" in cases_sql and f"ctem_cases.organization_id = '{ORG}'" in cases_sql
     )
-    assert "count(*)" in count_sql and "LIMIT" not in count_sql
+    # #7344: the counts kept on write answer these filters, whatever the page.
+    assert "FROM exposure_finding_counts" in count_sql and "LIMIT" not in count_sql
+    assert "source_provider IN ('opencti')" in count_sql and "integration_id IN ('i-1')" in count_sql
+    assert f"organization_id = '{ORG}'" in count_sql
 
 
 async def test_no_finding_with_an_external_id_reads_no_case() -> None:

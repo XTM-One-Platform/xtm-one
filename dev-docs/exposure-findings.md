@@ -367,6 +367,13 @@ total of every match; each row carries the case its signal joined
 (`cases_of_findings`: same provider, one of the finding's source issues = signal
 `source_external_id`, organization-scoped on both sides).
 
+Neither read grows with the tables (#7344). A filter on the provider, the
+integration, the kind and open or not takes its total from
+`exposure_finding_counts` (`_source_total`); any other filter counts the
+findings. The cases are matched on `ix_ctem_signals_case_external`, the signals
+of a case by their source's own id: a query on the pair (provider, id) names the
+id by itself too, or no index serves.
+
 ### Agent reads (#5188)
 
 The `ctem` built-in group serves `list_exposure_findings` and
