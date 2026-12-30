@@ -178,7 +178,7 @@ async def test_not_run_leaves_the_finding_as_it_is(status: str) -> None:
 async def test_a_live_dismissal_is_refreshed_never_reopened() -> None:
     until = (NOW + timedelta(days=3)).isoformat()
     db = _Session([_row("jobs_state", STATUS_DISMISSED, dismissal={"reason": "known", "until": until})])
-    verdicts = clean_checks([{"id": "jobs_state", "verdict": "fail", "recommendation": "r"}])
+    verdicts = clean_checks([{"id": "jobs_state", "verdict": "warn", "recommendation": "r"}])
     _ids, tally = await apply_verdicts(
         cast(AsyncSession, db), module="opencrq", registration_id=REG, verdicts=verdicts, now=NOW
     )
@@ -186,6 +186,35 @@ async def test_a_live_dismissal_is_refreshed_never_reopened() -> None:
     row = db.rows[_key("jobs_state")]
     assert row.status == STATUS_DISMISSED
     assert row.last_seen == NOW
+
+
+async def test_a_dismissal_with_an_end_date_holds_through_a_pass_and_ends_on_a_worse_verdict() -> None:
+    """#7406: a pass, then the same verdict, keep it dismissed; a warn dismissed that becomes a fail opens it."""
+    until = (NOW + timedelta(days=90)).isoformat()
+    db = _Session([_row("jobs_state", STATUS_DISMISSED, dismissal={"reason": "known", "until": until})])
+    row = db.rows[_key("jobs_state")]
+
+    async def judge(verdict: str, now: datetime) -> dict[str, int]:
+        verdicts = clean_checks([{"id": "jobs_state", "verdict": verdict, "recommendation": "r"}])
+        _ids, tally = await apply_verdicts(
+            cast(AsyncSession, db), module="opencrq", registration_id=REG, verdicts=verdicts, now=now
+        )
+        return tally
+
+    assert (await judge("pass", NOW))["resolved"] == 0
+    assert (row.status, row.pass_streak) == (STATUS_DISMISSED, 1)
+    assert (await judge("warn", NOW + timedelta(hours=6)))["opened"] == 0
+    assert row.status == STATUS_DISMISSED
+    assert (await judge("fail", NOW + timedelta(hours=12)))["opened"] == 1
+    assert (row.status, row.dismissal, row.alerted_at) == (STATUS_OPEN, None, None)
+
+
+async def test_a_pass_after_the_end_date_resolves_the_dismissed_finding() -> None:
+    until = (NOW - timedelta(minutes=1)).isoformat()
+    db = _Session([_row("jobs_state", STATUS_DISMISSED, dismissal={"reason": "known", "until": until})])
+    passed = clean_checks([{"id": "jobs_state", "verdict": "pass"}])
+    await apply_verdicts(cast(AsyncSession, db), module="opencrq", registration_id=REG, verdicts=passed, now=NOW)
+    assert db.rows[_key("jobs_state")].status == STATUS_RESOLVED
 
 
 async def test_a_resolved_finding_reopens_on_a_new_failure() -> None:

@@ -65,7 +65,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.docs_links import docs_url
-from app.services.health.engine import RESTART_GRACE, Check, CheckResult, apply_grace, close_out, register_check
+from app.services.health.engine import (
+    RESTART_GRACE,
+    Check,
+    CheckResult,
+    Measure,
+    apply_grace,
+    close_out,
+    register_check,
+)
 from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
 from app.services.health.settings import HealthOpenCTIThresholds, load_health_settings
 
@@ -279,6 +287,7 @@ def connector_restarting(
                 connector["starts_last_hour"] >= CONNECTOR_RESTARTING_STARTS,
                 {**_subject(registration), "connector_id": connector["id"]},
                 evidence=evidence,
+                measure=Measure(connector["starts_last_hour"]),
                 recommendation=(
                     "Read the logs of the connector's container for the error that stops it. If the connector is "
                     "meant to exit after each run, set CONNECTOR_RUN_AND_TERMINATE to true on it."
@@ -306,6 +315,7 @@ def connector_errors(
                 "threshold": limits.connector_errors_max,
                 "source": "OpenCTI health snapshot",
             },
+            measure=Measure(connector["works_in_error"]),
             recommendation="Open the connector's works in OpenCTI and fix the cause of the errors.",
         )
         if "works_in_error" in connector
@@ -332,6 +342,7 @@ def queue_depth(
                 "threshold": limits.queue_depth_max,
                 "source": "OpenCTI health snapshot",
             },
+            measure=Measure(queue["queue_messages"]),
             recommendation="Add OpenCTI workers or slow the connectors that fill the queue.",
         )
     ]
@@ -393,6 +404,7 @@ def search_disk(
                 "threshold": limits.search_disk_max_percent,
                 "source": "OpenCTI health snapshot",
             },
+            measure=Measure(used, percent=True),
             recommendation="Free or add disk on the search engine nodes, or set retention rules in OpenCTI.",
         )
     ]
@@ -416,6 +428,7 @@ def ingestion_lag(
                 "threshold": limits.ingestion_lag_minutes * 60,
                 "source": "OpenCTI health snapshot",
             },
+            measure=Measure(lag),
             recommendation="Add OpenCTI workers or check the broker: ingestion is falling behind.",
         )
     ]
