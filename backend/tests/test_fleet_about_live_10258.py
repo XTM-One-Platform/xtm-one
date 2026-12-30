@@ -275,6 +275,27 @@ async def test_a_broken_binding_is_not_met_and_an_unshared_one_is_unreadable_nev
     # No automation at all: no automations line.
     assert "automations:enabled" not in lines
 
+    # #7339: a module nobody connected is optional; one connected here without the reader's account is not met.
+    async def not_connected(*_args):
+        return False
+
+    async def modules(_db):
+        return frozenset({"openaev"})
+
+    lead_agent.integration_template_bindings = ["opencti", "openaev"]
+    monkeypatch.setattr(fleet_about, "_integration_connected", not_connected)
+    monkeypatch.setattr("app.services.integration_state.connected_modules", modules)
+    lines = {line.check: line for line in await live_prerequisites(_Db([]), user, fleet, [], group_ids=[], now=NOW)}
+    absent, unowned = lines["template:opencti"], lines["template:openaev"]
+    assert (absent.state, absent.reason_code, absent.label) == (fleet_about.OPTIONAL, "module_optional", "OpenCTI")
+    assert (unowned.state, unowned.reason_code) == (NOT_MET, "own_account_missing")
+    documented = [
+        fleet_about.PrerequisiteState(check=f"integration:{m}", label=m, fix_route="", met=False)
+        for m in ("opencti", "openaev", "slack")
+    ]
+    kept = await fleet_about.without_absent_modules(_Db([]), documented)
+    assert [s.label for s in kept] == ["openaev", "slack"]
+
 
 def test_the_ticketing_destination_state_2888():
     from app.services.ctem.ticketing.ticketing import TargetCheck

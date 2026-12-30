@@ -3119,6 +3119,7 @@ def build_sandbox_workspace_tools(
             "argv": argv,
             "cwd": cwd,
             "affected": affected,
+            "env": env,
         }
         with jobs.bound(call_arguments):
             outcome = await commands.run_with_fallback(

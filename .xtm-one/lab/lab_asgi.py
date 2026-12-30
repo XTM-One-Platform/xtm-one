@@ -546,10 +546,14 @@ def screens_ctem_cases(environ: dict) -> bool:
     The stub takes every keyword argument of the real read (the recompute passes ``remap=True``): a missing one
     made the recompute answer 500 and the lab start with no case (#2081). The sample has no OpenAEV member
     gone at source, so *remap* reads the same issues.
+
+    A module deleted from the lab's integrations is absent, as in the real read (#7338): its issues are not read
+    and it is named in ``absent``, so a case shows its disconnected source.
     """
     if environ.get("LAB_CTEM_SCREENS", "").strip().lower() != "on":
         return False
     from app.services.ctem.cases import cases_source as ctem_cases_source
+    from app.services.ctem.core import module_account
 
     async def read_open_issues(db, user_id, vertical, *, now=None, members=None, remap=False):  # noqa: ARG001
         out = ctem_cases_source.SourceRead()
@@ -557,7 +561,9 @@ def screens_ctem_cases(environ: dict) -> bool:
             return out
         email = await screens_viewer_email(db, user_id)
         hidden = ctem_sample.SCREENS_RESTRICTED.get((email or "").lower(), ())
-        out.issues = screens_source_issues(now or datetime.now(UTC), hidden)
+        if db is not None:
+            out.absent = [p for p in ("opencti", "openaev") if not await module_account.module_connected(db, p)]
+        out.issues = [i for i in screens_source_issues(now or datetime.now(UTC), hidden) if i.source not in out.absent]
         return out
 
     ctem_cases_source.read_open_issues = read_open_issues

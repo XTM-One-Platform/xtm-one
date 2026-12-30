@@ -86,22 +86,25 @@ interface ActivityAutomations {
   total: number;
   enabled: number;
   paused: number;
-  /** The names of the automations that are not on, sorted (#11996); absent on an older backend. */
+  /** The names of the automations that are off and could be on, sorted (#11996); absent on an older backend. */
   off_names?: string[];
+  /** Of the ones off, those that start when a module is connected (#7339); absent on an older backend. */
+  waiting?: number;
 }
 
 /** Whether a fleet is set up, from its automations, never from its runs. */
 export type FleetOptIn = "not_set_up" | "partial" | "on" | "paused";
 
 /**
- * The opt-in state of a fleet: every automation on is "on", some is
+ * The opt-in state of a fleet: every automation that can start on is "on" (one
+ * waiting for a module nobody connected does not count, #7339), some is
  * "partial", none on but one switched off after being on is "paused",
  * otherwise "not_set_up" (as seeded). `null` while the health is not read.
  */
 export function fleetOptIn(automations: ActivityAutomations | null | undefined): FleetOptIn | null {
   if (!automations) return null;
-  const { total, enabled, paused } = automations;
-  if (total > 0 && enabled >= total) return "on";
+  const { total, enabled, paused, waiting = 0 } = automations;
+  if (enabled > 0 && enabled >= total - waiting) return "on";
   if (enabled > 0) return "partial";
   if (paused > 0) return "paused";
   return "not_set_up";
@@ -202,10 +205,12 @@ export interface FleetActivityTile {
   reviewRate: number | null;
   /** Runs per day over the last 30 days, oldest first, for the fleet's sparkline (#11547 S2d); absent or `null` for a fleet that is not on or whose health is not read. */
   runsByDay?: number[] | null;
-  /** The fleet's automations on and in all; `null` while its health is not read (#11996). */
+  /** The fleet's automations on, and all that can start; `null` while its health is not read (#11996). */
   automationsOn?: number | null;
   automationsTotal?: number | null;
-  /** The names of its automations that are off, sorted (#11996). */
+  /** The ones outside the total that start when a module is connected (#7339). */
+  automationsWaiting?: number;
+  /** The names of its automations that are off and could be on, sorted (#11996). */
   offAutomations?: string[];
   /** The last {@link WIDGET_DAYS} days, oldest first: succeeded and failed runs per day; `null` for a fleet that is not on. */
   succeededByDay?: number[] | null;
@@ -423,7 +428,8 @@ export function fleetActivity(
         reviewRate: roiShown ? (figures?.review_rate ?? null) : null,
         runsByDay: on ? runsByDay(health) : null,
         automationsOn: health?.automations ? health.automations.enabled : null,
-        automationsTotal: health?.automations ? health.automations.total : null,
+        automationsTotal: health?.automations ? health.automations.total - (health.automations.waiting ?? 0) : null,
+        automationsWaiting: health?.automations?.waiting ?? 0,
         offAutomations: health?.automations?.off_names ?? [],
         succeededByDay: on ? lastDays(health?.run_stats?.succeeded_by_day) : null,
         failedByDay: on ? lastDays(health?.run_stats?.failed_by_day) : null,

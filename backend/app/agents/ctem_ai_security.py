@@ -32,7 +32,7 @@ works alone and gains them when they land.
 
 from __future__ import annotations
 
-from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
+from app.agents.fleet_opt_in import REQUIRES_MODULES_KEY, SEEDED_FLEET_OPT_IN
 from app.services.builtin_tool_wiring import seed_selection
 
 ORCHESTRATOR = "ctem-ai-security-orchestrator"
@@ -227,6 +227,8 @@ AI_SECURITY_ASSIGNMENTS: list[dict] = [
         "description": "Weekly summary of the new AI campaigns with their ATLAS techniques, and the AI targets they reach.",
         "trigger_type": "schedule",
         "trigger_config": {"cron": "0 7 * * 2"},
+        # The watch reads the reports and campaigns of OpenCTI (#7339).
+        REQUIRES_MODULES_KEY: ("opencti",),
         "prompt": (
             "Weekly AI threat watch. Read the OpenCTI reports, campaigns and intrusion sets of the "
             "last 7 days that carry the 'ai' label or an ATLAS technique, and the cases this fleet "
@@ -242,6 +244,8 @@ AI_SECURITY_ASSIGNMENTS: list[dict] = [
         "description": "A work item whose key starts with ctem:f3:ai-target: (then the asset name) asks for the baseline test proposal of a new AI target asset.",
         "trigger_type": "work_item",
         "trigger_config": {"correlation_prefix": AI_TARGET_PREFIX},
+        # What it proposes is an OpenAEV test (#7339).
+        REQUIRES_MODULES_KEY: ("openaev",),
         "prompt": (
             "An asset of category ai_target was added to the inventory (the work item names it). "
             "Read it with get_asset (its name), or search_assets with category "

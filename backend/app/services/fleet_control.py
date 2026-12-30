@@ -17,11 +17,13 @@
 except one an emergency stop holds: a seeded fleet automation (``created_disabled``),
 one a person switched off, one the fleet's Pause all switched off. It is the
 fleet-wide form of the per-automation switch and follows its rules: a seeded
-fleet automation runs as the run-as user the caller picks (the caller by
-default, ``app.services.fleet_run_as``) and is refused while that user lacks a
-connected module it needs, so the whole call is refused rather than half
-applied; a dry run answers the plan (each automation and what it misses) for
-the setup dialog. Refused during a platform emergency stop, as Resume is.
+fleet automation runs as the run-as user the caller picks
+(``app.services.fleet_run_as``). Every module is optional (#7339): an automation
+that requires a module nobody connected stays off and starts once it is, and the
+others switch on. The call is refused only while the picked user has no access to
+a connected module an automation requires; a dry run answers the plan (each
+automation, what it misses and what it waits for) for the setup dialog. Refused
+during a platform emergency stop, as Resume is.
 
 "Pause all" switches off every fleet automation that is on (the population of
 :func:`app.services.fleet_views.is_fleet_automation`: on a built-in fleet its
@@ -258,15 +260,27 @@ ENABLE_UNKNOWN_SELECTION = "Pick automations of this fleet that are off: {names}
 ENABLE_EMPTY_SELECTION = "Pick at least one automation to switch on."
 
 
+def waiting_line(plan: FleetEnablePlan) -> str:
+    """The automations of *plan* that start when a module is connected, one sentence per module set; "" for none."""
+    from app.services.fleet_run_as import starts_when_connected
+
+    groups: dict[tuple[str, ...], list[str]] = {}
+    for item in plan.items:
+        if item.waiting:
+            groups.setdefault(item.waiting, []).append(item.name)
+    return " ".join(starts_when_connected(names, list(modules)) for modules, names in groups.items())
+
+
 @dataclass(frozen=True)
 class FleetEnableItem:
     """One automation Enable fleet can switch on, and the modules its run-as user misses."""
 
     id: uuid.UUID
     name: str
-    #: Module providers (``opencti``, ``openaev``, ``opencrq``) the automation acts through.
+    #: Module providers (``opencti``, ``openaev``, ``opencrq``) the automation acts through: the ones it
+    #: requires, then the connected ones its agent also reads (#7339).
     providers: tuple[str, ...]
-    #: Of ``providers``, the ones the run-as user has no connected integration for.
+    #: Of the modules it requires, the connected ones the run-as user has no access to: Enable is refused.
     missing: tuple[str, ...]
     #: Part of this call: every automation that is off unless the call names a subset (#9173 S5).
     selected: bool = True
@@ -278,6 +292,9 @@ class FleetEnableItem:
     run_as: uuid.UUID | None = None
     #: Of ``providers``, the modules nobody was chosen for yet: Enable is refused until each is (#2650).
     unchosen: tuple[str, ...] = ()
+    #: The modules it requires that are not connected on the platform (#7339): it stays off, never selected,
+    #: and starts once they are.
+    waiting: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -450,44 +467,66 @@ async def _enable_plan(
     """The plan over *rows* and the ``(assignment, agent)`` pairs this call would switch on.
 
     *assignment_ids* ``None`` picks every automation that is off; a list picks
-    those (checked first with :func:`check_enable_selection`). An automation
-    acts in each of its modules as the user chosen for that module in
-    *run_as_by_module*, else *run_as_user_id*; a module with neither is
-    ``unchosen`` and refuses the enable (#2650: never the caller by default).
+    those (checked first with :func:`check_enable_selection`). One that requires
+    a module nobody connected is ``waiting`` and left off, whoever picked it: it
+    never refuses the others (#7339). An automation acts in each of its
+    connected modules as the user chosen for that module in *run_as_by_module*,
+    else *run_as_user_id*; a module with neither is ``unchosen`` and refuses the
+    enable (#2650: never the caller by default).
     """
-    from app.services.fleet_run_as import is_fleet_automation, missing_providers, required_providers
+    from app.services.fleet_run_as import (
+        connected_modules,
+        is_fleet_automation,
+        missing_providers,
+        optional_providers,
+        required_providers,
+    )
 
     check_enable_selection(rows, assignment_ids)
     picked = None if assignment_ids is None else set(assignment_ids)
     candidates = [(a, agent) for a, agent in rows if _enableable(a)]
-    targets = [(a, agent) for a, agent in candidates if picked is None or a.id in picked]
     chosen = {p: u for p, u in (run_as_by_module or {}).items() if u is not None}
     cache: dict[tuple[tuple[str, ...], uuid.UUID], list[str]] = {}
     items: list[FleetEnableItem] = []
+    targets: list[_AutomationRow] = []
+    connected: frozenset[str] | None = None
     for assignment, agent in candidates:
         # Only a seeded fleet automation runs as the picked user (#9188); any
         # other assignment keeps its own identity, as the per-automation switch does.
-        providers = tuple(required_providers(agent, assignment)) if is_fleet_automation(agent, assignment) else ()
-        # One assignment runs as one user: the choice of its first module, which must hold
-        # every module it acts in (an automation over two modules needs both connected).
-        unchosen = [p for p in providers if (chosen.get(p) or run_as_user_id) is None]
-        run_as = next((chosen.get(p) or run_as_user_id for p in providers if (chosen.get(p) or run_as_user_id)), None)
+        seeded = is_fleet_automation(agent, assignment)
+        required = tuple(required_providers(agent, assignment)) if seeded else ()
+        optional = tuple(optional_providers(agent, assignment)) if seeded else ()
+        if connected is None and (required or optional):
+            connected = await connected_modules(db)
+        present = connected or frozenset()
+        waiting = tuple(p for p in required if p not in present)
+        providers = (*required, *(p for p in optional if p in present))
+        acts_in = [p for p in providers if p in present]
+        # One assignment runs as one user: the choice of the module it requires, else of the first
+        # it reads. That user must hold the modules it requires; the others are read when they can.
+        unchosen = [p for p in acts_in if (chosen.get(p) or run_as_user_id) is None]
+        run_as = next((chosen.get(p) or run_as_user_id for p in acts_in if (chosen.get(p) or run_as_user_id)), None)
         missing: list[str] = []
-        if providers and run_as is not None:
-            if (providers, run_as) not in cache:
-                cache[(providers, run_as)] = await missing_providers(db, run_as, list(providers))
-            missing = [p for p in cache[(providers, run_as)] if p not in unchosen]
+        needed = tuple(p for p in required if p in present)
+        if needed and run_as is not None:
+            if (needed, run_as) not in cache:
+                cache[(needed, run_as)] = await missing_providers(db, run_as, list(needed))
+            missing = [p for p in cache[(needed, run_as)] if p not in unchosen]
+        selected = (picked is None or assignment.id in picked) and not waiting
+        if selected:
+            targets.append((assignment, agent))
         items.append(
             FleetEnableItem(
                 id=assignment.id,
                 name=assignment.name,
                 providers=providers,
                 missing=tuple(missing),
-                selected=picked is None or assignment.id in picked,
+                selected=selected,
                 runs_per_day=scheduled_runs_per_day([assignment]),
                 event_driven=str(getattr(assignment, "trigger_type", "") or "") in EVENT_TRIGGERS,
-                run_as=run_as if providers else run_as_user_id,
+                run_as=run_as if acts_in else run_as_user_id,
                 unchosen=tuple(unchosen),
+                waiting=waiting,
             )
         )
     plan = FleetEnablePlan(
@@ -513,11 +552,11 @@ async def plan_fleet_enable(
 async def estimate_fleet_enable(
     db: AsyncSession, fleet: Fleet, *, assignment_ids: list[uuid.UUID] | None = None
 ) -> FleetEnableEstimate:
-    """The expected load of what Enable fleet picks (every automation that is off, or *assignment_ids*)."""
+    """The expected load of what Enable fleet picks (every automation that is off, or *assignment_ids*),
+    without the ones waiting for a module (#7339)."""
     rows = await _fleet_automation_rows(db, fleet, lock=False)
-    picked = None if assignment_ids is None else set(assignment_ids)
-    targets = [a for a, _agent in rows if _enableable(a) and (picked is None or a.id in picked)]
-    return await estimate_enable(db, targets)
+    _plan, targets = await _enable_plan(db, rows, None, assignment_ids)
+    return await estimate_enable(db, [a for a, _agent in targets])
 
 
 async def enable_fleet(
@@ -536,8 +575,10 @@ async def enable_fleet(
     #9173 S5); ``None`` picks every one. All or nothing over the pick: refused
     (409) during a platform emergency stop, (409) when nothing is off, (422)
     for an empty pick or an id that is not an automation of the fleet that is
-    off, (400) when nobody was chosen for a module a picked automation acts
-    in (#2650) or the chosen user misses it, before anything is written. Each switch clears its pause stamp,
+    off, (400) when nobody was chosen for a connected module a picked automation acts
+    in (#2650) or the chosen user has no access to one it requires, before anything is
+    written. An automation waiting for a module nobody connected is left off and never
+    refuses the others (#7339). Each switch clears its pause stamp,
     anchors its schedule at now (no catch-up run) and writes its resume audit row.
     """
     from app.services.fleet_run_as import is_fleet_automation, missing_refusal
@@ -551,7 +592,7 @@ async def enable_fleet(
         raise FleetActionRefusedError(409, ENABLE_NOTHING_TO_ENABLE)
     plan, targets = await _enable_plan(db, rows, run_as_user_id, assignment_ids, run_as_by_module)
     if not targets:
-        raise FleetActionRefusedError(409, ENABLE_NOTHING_TO_ENABLE)
+        raise FleetActionRefusedError(409, waiting_line(plan) or ENABLE_NOTHING_TO_ENABLE)
     if plan.unchosen:
         raise FleetActionRefusedError(400, missing_choice_refusal(plan.unchosen))
     if plan.missing:

@@ -231,6 +231,8 @@ class SignalFacts:
     score_lookup: str = ""
     #: #2966: how the OpenCRQ score read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     opencrq_score_lookup: str = ""
+    #: #7338: how the read of the public KEV and EPSS data went, taken for a score no connected module holds.
+    public_score_lookup: str = ""
     #: #2829: the fixed versions OpenCTI holds on the signal's CVEs (one per release branch), read by the
     #: store when the evidence names none and a CVE reached inventory software with no version proven.
     cve_fixes: tuple[str, ...] = ()
@@ -386,11 +388,13 @@ class ScenarioIndex:
     says why not when it was not (the decision record names it).
     ``unanswered`` (#6628): OpenCRQ is connected and did not answer, whole
     (``connected`` false) or in part (``connected`` true, some scenarios missing).
+    ``absent`` (#7338): OpenCRQ is not connected on the platform: nothing to read, now or later.
     """
 
     connected: bool = False
     note: str = "OpenCRQ not read"
     unanswered: bool = False
+    absent: bool = False
     by_asset_id: dict[str, list[RiskScenarioRef]] = field(default_factory=dict)
     by_asset_name: dict[str, list[RiskScenarioRef]] = field(default_factory=dict)
 
@@ -594,6 +598,30 @@ def dependency_scope(evidence: dict[str, Any]) -> str:
     return str(evidence.get("scope") or evidence.get("dependency_scope") or "").strip().lower()
 
 
+def scores_settled(facts: SignalFacts) -> bool:
+    """#7338: whether OpenCTI and OpenCRQ have each said what they hold, or are not connected (pure).
+
+    A module that did not answer may still hold the score: it is waited for, as before.
+    """
+    settled = (LOOKUP_READ, LOOKUP_NOT_CONNECTED)
+    return facts.score_lookup in settled and facts.opencrq_score_lookup in settled
+
+
+def severity_for_cvss(facts: SignalFacts, minimum: float) -> tuple[str, bool] | None:
+    """#7338: the source's severity standing for a CVSS no connected module holds, and whether it meets *minimum*.
+
+    The word meets the minimum when it is at or above the CVSS band the minimum falls in (pure). ``None``
+    when the source names no severity, or a module may still hold the score.
+    """
+    if not scores_settled(facts):
+        return None
+    word, _source = flaw_severity(facts.evidence, None)
+    if not word:
+        return None
+    band = cvss_severity(minimum)
+    return word, not band or _rank(word) >= _rank(band)
+
+
 def held_for_missing_score(policy: Any, facts: SignalFacts) -> bool:
     """#6320: whether the score thresholds of :func:`decide` still hold *facts* ``score_missing`` (pure).
 
@@ -610,7 +638,12 @@ def held_for_missing_score(policy: Any, facts: SignalFacts) -> bool:
         if minimum is None:
             continue
         if scores[name] is None:
-            return True
+            stated = severity_for_cvss(facts, minimum) if name == "cvss" else None
+            if stated is None:
+                return True
+            if not stated[1]:
+                return False
+            continue
         if scores[name] < minimum:
             return False
     return False
@@ -3065,8 +3098,9 @@ def decide(
             )
 
     # CVE-bearing signals: the score thresholds of the policy, read from the evidence first, then
-    # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966); a score read nowhere
-    # follows ``missing_score``.
+    # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966), then from the public KEV and
+    # EPSS data (#7338); a CVSS read nowhere is weighed on the source's severity, and a score still
+    # unknown follows ``missing_score``.
     scores = signal_scores(facts)
     vulnerability_path = facts.trigger_path in VULNERABILITY_PATHS
     # #4125: a dependency alert names its advisory CVE as ``cve_id`` only; its scores are weighed too.
@@ -3079,6 +3113,8 @@ def decide(
         )
         if facts.opencrq_score_lookup:
             record["reconcile"]["score_lookup_opencrq"] = facts.opencrq_score_lookup
+        if facts.public_score_lookup:
+            record["reconcile"]["score_lookup_public"] = facts.public_score_lookup
         if scores["kev"] and policy.kev_always_in:
             checks.append({"rule": "kev_always_in", "value": True, "passed": True})
         else:
@@ -3087,6 +3123,26 @@ def decide(
                     continue
                 value = scores[name]
                 score = name.upper()
+                stated = severity_for_cvss(facts, minimum) if value is None and name == "cvss" else None
+                if stated is not None:
+                    severity, meets = stated
+                    checks.append(
+                        {
+                            "rule": rule,
+                            "value": severity,
+                            "threshold": minimum,
+                            "passed": meets,
+                            "source": "severity",
+                        }
+                    )
+                    if not meets:
+                        return done(
+                            "watchlist",
+                            f"severity {severity}, with no CVSS read, below the policy minimum CVSS {minimum}",
+                            code="score_below_policy",
+                            params={"score": score, "value": severity, "minimum": minimum},
+                        )
+                    continue
                 if value is None:
                     hold_missing = policy.missing_score == "hold"
                     checks.append(
@@ -3182,7 +3238,7 @@ def decide(
                 "watchlist",
                 f"a risk scenario is required ({scenarios.note})",
                 code="risk_scenario_unreadable",
-                params={"note": scenarios.note},
+                params={"note": scenarios.note, **({"not_connected": 1} if scenarios.absent else {})},
             )
     # #7389: the criticality, read by the one rule: both levels, both minimums, how they combine and what decided.
     levels_said: dict[str, Any] = {

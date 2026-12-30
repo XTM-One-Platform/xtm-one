@@ -166,10 +166,24 @@ async def evaluate_prerequisites(
     return states
 
 
+async def without_absent_modules(db: AsyncSession, states: list[PrerequisiteState]) -> list[PrerequisiteState]:
+    """*states* without the unmet lines about a module nobody connected (#7339): optional, never "Missing"."""
+    from app.core.suite_products import PRODUCT_IDS
+    from app.services.integration_state import connected_modules
+
+    checks = {f"integration:{module}": module for module in PRODUCT_IDS}
+    if not any(s.met is False and s.check in checks for s in states):
+        return states
+    connected = await connected_modules(db)
+    return [s for s in states if s.met is not False or checks.get(s.check, "") in {"", *connected}]
+
+
 # --- The live checklist derived from the configuration (#10258 S1) -------------------
 
 #: The states a derived line takes. ``to_confirm`` only for a documented ``manual`` line.
 MET, NOT_MET, UNREADABLE, TO_CONFIRM = "met", "not_met", "unreadable", "to_confirm"
+#: A module nobody connected on the platform (#7339): an invitation, never a failure and never counted.
+OPTIONAL = "optional"
 #: Documented ``manual`` lines kept beside the derived ones: what no system can read.
 MANUAL_LINES_KEPT = 2
 #: A manual line's check id prefix; the rest is :func:`manual_key` of its label (#10469 S2).
@@ -194,6 +208,7 @@ _REASON_TEXT = {
     "integration_not_connected": "not connected: reconnect it",
     "token_expired": "token expired {date}",
     "own_account_missing": "connect your own account",
+    "module_optional": "optional: connect it to add what it covers",
     "account_switched_off": "switched off",
     "account_integration_deleted": "its integration was deleted",
     "account_paused": "paused",
@@ -554,6 +569,7 @@ async def live_prerequisites(
     integration is a bound, connected one.
     """
     from app.api.v1.helpers import get_user_group_ids
+    from app.core.suite_products import PRODUCT_IDS
     from app.models.agent import Agent
     from app.models.agent_account import AgentAccount
     from app.models.integration import Integration
@@ -563,6 +579,7 @@ async def live_prerequisites(
     from app.services.fleet_views import HEALTH_SETTINGS_ROUTE, fleet_automation_counts, home_member_ids
     from app.services.fleets import fleet_members
     from app.services.health.read_only import is_health_fleet
+    from app.services.integration_state import connected_modules
 
     now = now or datetime.now(UTC)
     if group_ids is None:
@@ -614,8 +631,17 @@ async def live_prerequisites(
             f"{_INTEGRATIONS_ROUTE}/{key}",
             row.provider if row is not None else "",
         )
+    connected: frozenset[str] | None = None
     for provider, who in _members_by(templates).items():
         met = await _integration_connected(db, user, group_ids, provider)
+        if not met and provider in PRODUCT_IDS:
+            connected = connected if connected is not None else await connected_modules(db)
+            if provider not in connected:
+                # Every module is optional (#7339): absent from the platform is not a missing account.
+                state = (OPTIONAL, "module_optional", {})
+                name = _provider_name(provider)
+                out.add(f"template:{provider}", "integration", name, state, who, _INTEGRATIONS_ROUTE, provider)
+                continue
         out.add(
             f"template:{provider}",
             "integration",

@@ -153,6 +153,28 @@ describe("FleetSetupWizard", () => {
     expect(api.mutateAsync).toHaveBeenCalledWith({ runAsByModule: {}, assignmentIds: ["a1"] });
   });
 
+  it("switches on what can start and invites to connect the module the rest waits for (#7339)", async () => {
+    api.plan = plan({
+      items: [
+        { id: "a1", name: "Case opened", providers: [], missing: [], selected: true },
+        { id: "a2", name: "Weekly PIR answer", providers: ["opencti"], missing: [], waiting: ["opencti"], selected: false },
+      ],
+    });
+    open("automations");
+    expect(screen.getByTestId("fleet-enable-item-waiting")).toHaveTextContent("Starts when OpenCTI is connected");
+    expect(screen.getByTestId("fleet-enable-waiting")).toHaveTextContent("Connect OpenCTI to add 1 more automation.");
+    expect(screen.queryByTestId("fleet-enable-missing")).toBeNull();
+    const row = screen.getByRole("checkbox", { name: "Switch on Weekly PIR answer" });
+    expect(row).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-checked", "false");
+    next();
+    expect(screen.getByTestId("fleet-setup-review-waiting")).toHaveTextContent("1 starts when its module is connected");
+    fireEvent.click(screen.getByRole("button", { name: "Enable 1 automation" }));
+    await waitFor(() => expect(api.mutateAsync).toHaveBeenCalledWith({ runAsByModule: {}, assignmentIds: ["a1"] }));
+    expect(await screen.findByTestId("fleet-setup-done-off")).toHaveTextContent("1 automation stays off until its module is connected.");
+  });
+
   it("keeps Enable off while a module has nobody chosen (#2650)", () => {
     api.plan = plan({ modules: ["opencti"], unchosen: ["opencti"] });
     open("review");

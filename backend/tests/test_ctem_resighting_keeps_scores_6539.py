@@ -18,6 +18,7 @@ import pytest
 
 from app.models.ctem_signal import SCORES_DUE_KEY as DUE
 from app.services.ctem.assets import cve_software as ctem_cve_software
+from app.services.ctem.assets import public_scores
 from app.services.ctem.cases import signal_admission
 from app.services.ctem.scoping import case_join, opening_pause
 from app.services.ctem.scoping import scope_gate as gate
@@ -64,11 +65,12 @@ def _row(**evidence: Any) -> Any:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """What OpenCTI and OpenCRQ hold on the CVE, every remote read taken, and the joins tried."""
+    """What OpenCTI, OpenCRQ and the public data hold on the CVE, every remote read taken, and the joins tried."""
     state: dict[str, Any] = {
         "policy": {"epss_min": 0.05},
         "opencti": (None, None, False),
         "opencrq": (None, 0.00412),
+        "public": (None, False),
         "reads": [],
         "joins": [],
     }
@@ -98,6 +100,10 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["reads"].append("opencrq")
         return state["opencrq"], gate.LOOKUP_READ
 
+    async def public(*_a: Any, **_kw: Any) -> Any:
+        state["reads"].append("public")
+        return state["public"], gate.LOOKUP_READ
+
     async def software(*_a: Any, **_kw: Any) -> Any:
         state["reads"].append("software")
         return ("Java SE",), gate.LOOKUP_READ
@@ -115,6 +121,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(store, "related_signals", no_related)
     monkeypatch.setattr(store, "read_scenarios", scenarios)
     monkeypatch.setattr(store, "read_opencrq_scores", opencrq)
+    monkeypatch.setattr(public_scores, "public_scores", public)
     monkeypatch.setattr(ctem_cve_software, "cve_scores", opencti)
     monkeypatch.setattr(ctem_cve_software, "cve_software", software)
     monkeypatch.setattr(ctem_cve_software, "cve_fixes", fixes)
@@ -181,6 +188,7 @@ async def test_scores_read_and_held_by_no_source_still_read_score_missing(world:
     row = await _decided(world)
     assert row.decision["reason_code"] == "score_missing"
     assert row.decision["reconcile"]["score_lookup"] == gate.LOOKUP_READ
+    assert row.decision["reconcile"]["score_lookup_public"] == gate.LOOKUP_READ
     await _sighted(row)
     assert row.decision["reason_code"] == "score_missing"
     assert row.decision["reconcile"]["score_lookup_opencrq"] == gate.LOOKUP_READ
@@ -191,6 +199,17 @@ async def test_scores_read_and_held_by_no_source_still_read_score_missing(world:
     world["opencrq"] = (None, None)
     await store.evaluate(_db(), scored)
     assert scored.decision["reason_code"] == "score_missing"
+
+
+async def test_a_score_only_the_public_data_holds_is_weighed_and_kept(world: dict[str, Any]) -> None:
+    """#7338: the public EPSS decides the signal no module scores, and a re-sighting keeps that verdict."""
+    world.update(opencrq=(None, None), public=(0.00412, False))
+    row = await _decided(world)
+    assert row.decision["reason_code"] == "score_below_policy"
+    assert (_epss(row)["value"], _epss(row)["source"]) == (0.00412, "public")
+    before = row.decision
+    await _sighted(row)
+    assert row.decision == before and world["reads"] == []
 
 
 async def test_a_changed_gate_field_makes_the_scores_due_at_once(world: dict[str, Any]) -> None:

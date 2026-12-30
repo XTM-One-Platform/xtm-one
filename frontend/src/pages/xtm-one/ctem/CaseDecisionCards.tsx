@@ -13,8 +13,8 @@
  * Each card is drawn as the gate step next to it draws its decision (UX round 1 on #5834, B3): the shared status
  * row of `GateDecisionRecord` (the Waiting or Being applied chip, the wait and deadline, the explanation), then,
  * while it waits, the unified decision card (`WorkItemDecisionCard`) answered in place. What the card asks is
- * written only when its item carries no question of its own. An answered card reads "Being applied" until its
- * item is done or cancelled, when the backend stops listing it.
+ * written only when its item carries no question of its own. An answered card reads "Being applied", with who
+ * answered and when (#7396), until its item is done or cancelled, when the backend stops listing it.
  * The artifacts of a decision (a drafted rule, an approved artefact) are #5742's: the tab leaves them to it.
  *
  * A PIR desk hunt draft card is a decision of its hunting case, drawn like the others (#5875). A PIR desk filing
@@ -50,7 +50,8 @@ const FAMILY_ASKS: Record<string, string> = {
 
 /**
  * A card as the decision record the gate steps draw (B3 of UX round 1 on #5834): waiting while it waits for a
- * person, else being applied. Built from the case read alone, so the status row never waits on the item read.
+ * person, else being applied, with who answered and when (#7396). Built from the case read alone, so the status row
+ * never waits on the item read.
  */
 function decisionCardRecord(card: CtemCaseDecisionCard, now: number = Date.now()): CtemCaseGateRecord {
   const asked = card.asked_at ? Date.parse(card.asked_at) : Number.NaN;
@@ -63,8 +64,9 @@ function decisionCardRecord(card: CtemCaseDecisionCard, now: number = Date.now()
     asked_of: null,
     asked_by_agent: null,
     deadline: card.deadline,
-    answered_at: null,
-    answered_by: null,
+    answered_at: card.waiting ? null : (card.answered_at ?? null),
+    answered_by: card.waiting ? null : (card.answered_by ?? null),
+    acted_by: card.waiting ? null : (card.acted_by ?? null),
     surface: null,
     option: null,
     comment: null,

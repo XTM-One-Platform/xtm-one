@@ -49,7 +49,7 @@ from app.agents.builtin_fleet_docs import (
     PIR_DRAFT_VALIDATION_HIGH_GATE,
     PIR_HUNT_HITS_TRIAGE_GATE,
 )
-from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
+from app.agents.fleet_opt_in import REQUIRES_MODULES_KEY, SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment, gate_reminder_assignment
 from app.services.builtin_tool_wiring import seed_selection
 from app.services.builtin_tools.ctem_settings import INVENTORY_SUMMARY_TOOL
@@ -693,6 +693,8 @@ _CASE_CHECK = (
 _COMMON = {
     "agent_slug": ORCHESTRATOR,
     **SEEDED_FLEET_OPT_IN,
+    # Every automation of this desk is about OpenCTI (#7339).
+    REQUIRES_MODULES_KEY: ("opencti",),
     "ai_label": False,
     "notify_on_complete": False,
     "show_in_digest": True,

@@ -66,6 +66,10 @@ function checkComparison(check: PolicyCheck, t_i18n: Translate): string {
   }
   const threshold = check.threshold;
   if (threshold === undefined || threshold === null || threshold === "") return value;
+  // #7338: no CVSS anywhere: the source's severity was weighed against the band of the CVSS minimum.
+  if (check.source === "severity") {
+    return t_i18n("No CVSS read, severity {value}, minimum {threshold}", { value: severityLevelLabel(check.value, t_i18n), threshold: String(threshold) });
+  }
   const minimum = checkLevel(check, threshold, t_i18n);
   if (!value || NO_SCORE_NOTES.has(String(check.note ?? ""))) return value ? t_i18n("{value}, minimum {threshold}", { value, threshold: minimum }) : minimum;
   return check.passed ? t_i18n("{value} ≥ {threshold}", { value, threshold: minimum }) : t_i18n("{value} < {threshold}", { value, threshold: minimum });
