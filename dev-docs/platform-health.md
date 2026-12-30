@@ -244,7 +244,16 @@ migration, 2.3). `backend/tests/test_health_built_in.py` pins the built-in behav
   `snapshots.registration_restarted`, stamped `platform_health_snapshots.restarted_at`).
 - **Score.** Per module: `100 - 25 x critical - 8 x warning - 1 x info`, floored at 0,
   open findings only; overall = the lowest module score. The formula is shown on the page.
-- **History.** Daily rollup of score and counts per module, kept 90 days (7/30/90 d views).
+- **Checks behind a score (#7330).** A card carries `checks_run` of `checks_total`: of a
+  product, the verdicts of the last closed agentic round of each registration
+  (`check_reports.last_round_coverage`), else the deterministic checks
+  (`health_check_runs`, one row per check: `read`, `not_read`, `failed`, `no_subject`; a
+  check with no subject is not counted). With no check run and no open finding the score is
+  `null` ("Not checked") and the overall score leaves the module out.
+- **Product not connected (#7330).** With no `platform_registrations` row a product has no
+  card, no score, no analysis and no finding; the pass resolves the findings it left.
+- **History.** Daily rollup of score and counts per scored module, kept 90 days (7/30/90 d views).
+  A module not checked or not connected has no row that day.
 - **Existing surfaces read the engine.** Command center product pills, Dashboard notices
   (model configuration, knowledge base health, shared OAuth credentials) and
   `get_fleet_health` read the same findings; no second implementation.
@@ -252,7 +261,7 @@ migration, 2.3). `backend/tests/test_health_built_in.py` pins the built-in behav
 **Implementation (S2).** `backend/app/services/health/engine.py` holds the check registry
 (`register_check`), `record_results` (dedupe on `finding_key`, auto-resolve after
 `RESOLVE_AFTER_PASSES` = 2, dismissal with expiry), the score (`score_from_counts`,
-`module_scores`), the daily rollup (`rollup_day`, `health_score_days`, 90 days) and
+`module_states`, `overall_score`), the daily rollup (`rollup_day`, `health_score_days`, 90 days) and
 `enrolled_agent_ids` (an agent enrolled one by one, or a home member of an enrolled fleet,
 `fleets.health_enrolled`). Findings live in `health_check_findings`
 (`models/health_check.py`, migration `h122healthengine`), apart from the analysis layer's
@@ -273,7 +282,7 @@ Default thresholds are starting points, editable where marked (E).
 | Schedule silent | `missed_schedule_slots` (#2723) | a cron slot due 1 hour ago or more since the later of creation, last enable (`schedule_resumed_at`) and last recorded fire, with nothing recorded |
 | Failure spike | `signals.read_failures` | 5 % over last 20 runs |
 | Feedback drop | `signals.read_feedback` | -10 points over 3 days, 10 ratings min |
-| Cost drift | `signals.read_costs`, `is_cost_spike` | +20 % over 7 days, 10 runs min; 3x day spike, 200k tokens min |
+| Cost drift | `signals.read_costs`, `is_cost_spike` | +20 % over 7 days, 10 runs min; 3x day spike, 200k tokens min, 3 active days in the 7 before (`SPIKE_MIN_ACTIVE_DAYS`, #7330) |
 | Model change | `signals.read_models` | any change of the resolved model |
 | Owner disabled | agents, users | owner inactive |
 | Integration of the agent broken | connectivity probe result, OAuth refresh failures | last probe failed or token expires within 7 days |

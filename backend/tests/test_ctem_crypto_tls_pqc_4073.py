@@ -197,7 +197,9 @@ async def test_read_openaev_before_structured_outputs_stops_the_read(monkeypatch
 
     monkeypatch.setattr(_common, "_api", _api)
     read = await openaev_crypto.read_crypto("https://aev.example||token")
-    assert "structured output" in read.error and read.components == []
+    # The page says it in its own words, from the reason; no issue number travels in the text (#7332).
+    assert read.reason == "outdated" and read.components == []
+    assert read.error and "#" not in read.error
 
 
 def _tls_row(n: int) -> dict[str, Any]:

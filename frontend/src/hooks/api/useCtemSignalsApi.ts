@@ -593,6 +593,9 @@ export type CtemPlatformSourceReasonCode =
   | "organization_context_missing"
   | "objects_not_removed"
   | "not_provisioned_yet"
+  | "read_failed"
+  | "read_failed_ask"
+  | "read_failed_untold"
   | "provider_error";
 
 /** One platform signal source on one integration (`GET /ctem-signals/sources`, dev-docs/ctem-signals.md 4bis). */
@@ -1151,6 +1154,8 @@ export interface CtemAddedSource {
   findings_close?: "read" | "check" | "none" | "";
   /** #6858: the last hourly check of its findings; null when none ran. */
   last_check?: { finished_at: string; error: string } | null;
+  /** #7332: the last daily read of its cryptographic inventory; `reason`: why it was not made, when the page has its own words for it. Null when none ran. */
+  crypto_read?: { finished_at: string; error: string; reason?: "" | "no_account" | "outdated" | "unexpected" } | null;
 }
 
 /** #5219: a source's "Assets from findings" option. */

@@ -49,6 +49,9 @@ export const PLATFORM_SOURCE_REASON = {
   organization_context_missing: "The organization context has no {fields}: the source is not provisioned without it.",
   objects_not_removed: "The objects could not be removed from the source platform. The next check tries again: {detail}",
   not_provisioned_yet: "Not provisioned yet. The next check provisions it.",
+  read_failed: "Last read failed: {error}",
+  read_failed_ask: "Last read failed: {error}",
+  read_failed_untold: "Last read failed",
   provider_error: "The source platform refused: {detail}",
 } as const satisfies Record<CtemPlatformSourceReasonCode, string>;
 
@@ -66,6 +69,9 @@ export const PLATFORM_SOURCE_FIX = {
   organization_context_missing: "Fill the missing fields of the organization context.",
   objects_not_removed: "The next check removes them again; remove them by hand in the source platform if it keeps failing.",
   not_provisioned_yet: "Wait for the next check, or turn the source off and on again.",
+  read_failed: "Check the integration's connection and permissions. The next successful read clears this error.",
+  read_failed_ask: "Ask an administrator to check the integration's connection and permissions.",
+  read_failed_untold: "Ask an administrator to check the integration's connection and permissions.",
   provider_error: "Check the integration's connection and the run-as user's rights in the source platform.",
 } as const satisfies Record<CtemPlatformSourceReasonCode, string>;
 
@@ -132,6 +138,14 @@ export function sourceReasonLine(
   const fix = sentence(platformSourceFix(entry, t_i18n) ?? "");
   const text = [reason, fix && fix !== reason && !reason.includes(fix) ? fix : "", when ?? ""].filter(Boolean).join(" ");
   return integration ? t_i18n("{integration}: {text}", { integration, text }) : text;
+}
+
+/** The name of each integration of a source: its platform lines', and the ones the path answer names (#7331: a source read by sync has no platform line). */
+export function integrationNamesById(
+  source: Pick<CtemSignalPathSource, "integrations">,
+  own: readonly Pick<CtemPlatformSource, "integration_id" | "integration_name">[],
+): Map<string, string> {
+  return new Map([...(source.integrations ?? []).map((i) => [i.id, i.name] as const), ...own.map((s) => [s.integration_id, s.integration_name] as const)]);
 }
 
 /**

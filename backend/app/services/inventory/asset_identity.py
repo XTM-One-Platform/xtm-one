@@ -877,7 +877,9 @@ DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset(
     {"environment", "group", "description", "business_service", "asset_owner"}
 )
 #: What a record says of its own state (#6627): a replaced record's is never the thing's.
-STATE_FIELDS: frozenset[str] = frozenset({"status", "sensor_status", "sensor_active_at", "first_seen", "last_seen"})
+STATE_FIELDS: frozenset[str] = frozenset(
+    {"status", "sensor_status", "sensor_active_at", "sensor_returned_at", "first_seen", "last_seen"}
+)
 #: Values that say nothing: never shown over a value another source knows.
 _EMPTY: tuple[Any, ...] = (None, "", "unknown", [], {})
 

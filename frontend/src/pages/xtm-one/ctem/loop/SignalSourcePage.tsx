@@ -195,6 +195,44 @@ function FindingsClose({ source }: { source: CtemAddedSource }) {
   );
 }
 
+/** The last daily read of a source's cryptographic inventory (#7332): when it was made, or why it was not; an administrator also reads what to do. */
+function CryptoRead({ source, canConfigure }: { source: CtemAddedSource; canConfigure: boolean }) {
+  const { t_i18n } = useFormatter();
+  const run = source.crypto_read;
+  if (!run) return null;
+  const product = providerDisplayName(source.provider);
+  const why = () => {
+    switch (run.reason) {
+      case "no_account":
+        return canConfigure
+          ? t_i18n("Not read: this source accepts no account or credential of XTM One. Give an administrator an account there, or renew the credential of the connection. The next daily read uses it.")
+          : t_i18n("Not read: this source accepts no account or credential of XTM One. An administrator can fix it.");
+      case "outdated":
+        return canConfigure
+          ? t_i18n("Not read: this {product} version does not share the test results XTM One needs. Update {product}.", { product })
+          : t_i18n("Not read: this {product} version does not share the test results XTM One needs. An administrator can fix it.", { product });
+      case "unexpected":
+        return t_i18n("Last read failed: unexpected error");
+      default:
+        return t_i18n("Last read failed: {error}", { error: run.error });
+    }
+  };
+  return (
+    <div className="mt-4 space-y-2 content-compact text-default-secondary" data-testid="ctem-signal-source-crypto-read">
+      <p className="flex flex-wrap items-center gap-1.5">
+        <span>{run.error ? t_i18n("Last attempt to read the cryptographic inventory") : t_i18n("Last read of the cryptographic inventory")}</span>
+        <DateTimeCell value={run.finished_at} />
+      </p>
+      {run.error && (
+        <p className="flex min-w-0 items-start gap-1.5 text-feedback-error-primary" data-testid="ctem-signal-source-crypto-error">
+          <Icon name="circle-alert" size={16} className="mt-0.5 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">{why()}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * The findings reader of a source (#5219): it reads the source's findings on its own schedule, whatever inventory
  * sync is configured, then reconciles them in the inventory. Its last run (read, kept, skipped, then matched, on no
@@ -730,6 +768,7 @@ export default function SignalSourcePage() {
                 </Fact>
               </dl>
               <FindingsClose source={source} />
+              <CryptoRead source={source} canConfigure={isAdmin} />
             </CardContent>
           </Card>
 

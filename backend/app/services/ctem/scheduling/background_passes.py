@@ -45,6 +45,7 @@ from app.services.ctem.cases import case_opening as ctem_case_opening
 from app.services.ctem.cases import (
     case_publish,
     case_routing,
+    decision_due,
     exposure_settle,
     inbox_drain,
     intake_pause,
@@ -535,6 +536,9 @@ async def _case_sweep(deadline: float) -> None:
                 await db.commit()
             if not stopped and time.monotonic() < deadline:
                 counts["decisions_grouped"] = await ctem_decision_groups.consolidate(db)
+                await db.commit()
+                # #7328: a deadline moved in bulk, and a decision filed before it took the case's, are dated here.
+                counts["decisions_dated"] = await decision_due.follow_open(db)
                 await db.commit()
                 # #2816: group cards left with deleted cases by an earlier delete heal here.
                 counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)

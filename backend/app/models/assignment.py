@@ -762,6 +762,10 @@ class AssignmentRun(Base):
     # this column existed. Not a failure: the run keeps the answer it
     # produced, it is just not passed off as complete.
     stop_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Whether a tool stored the run's whole result (``run_outcome.mark_result_delivered``,
+    # e.g. a module checker's last verdict): a limit that stops the run afterwards cut
+    # nothing, so ``run_outcome`` reads it as done, not incomplete (#7330).
+    result_delivered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     # --- Degraded by integration auth failures (#1454) ---
     # ``[{integration, status, first_tool, tools}]``: the integrations whose

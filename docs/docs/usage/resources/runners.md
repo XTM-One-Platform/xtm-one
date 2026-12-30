@@ -439,10 +439,18 @@ The agent acts on one tab and
 keeps it from one command to the next: `list_tabs` shows the open tabs, the one
 the agent drives and the one you used last, and `select_tab` switches to
 another tab (the one you used last when no tab is named), for instance after
-you signed in in a new tab. Opening tabs or signing in in that browser does not
-break the connection; if the connection to a browser you started drops anyway,
-the next command reconnects to the same tab. When the browser cannot be reached because an administrator policy
-turns its remote debugging off (`RemoteDebuggingAllowed`), the error says so.
+you signed in in a new tab. `open_tab` opens a tab and drives it, or leaves it
+in the background, and `close_tab` closes one. An agent can also name a tab in
+any other action (`tab_id`): it works there while the tab it drives stays the
+same, and the named tab stays in the background unless the agent types in it or
+captures it. Commands still run one at a time. A runner too old for this
+refuses these actions and says to update it.
+
+Opening tabs or signing in in that browser does not break the connection; if
+the connection to a browser you started drops anyway, the next command
+reconnects to the same tab. When the browser cannot be reached because an
+administrator policy turns its remote debugging off (`RemoteDebuggingAllowed`),
+the error says so.
 
 `hover` moves the pointer over an element (a CSS selector, searched in the
 same-origin iframes as `click` does), so menus and tooltips that open on hover

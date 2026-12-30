@@ -135,13 +135,13 @@ export function timelineSource(run: Pick<TimelineRun, "trigger_type" | "trigger_
 }
 
 /** The badge of one run. */
-export type TimelineOutcome = "succeeded" | "failed" | "interrupted" | "cancelled" | "running" | "pending";
+export type TimelineOutcome = "succeeded" | "incomplete" | "failed" | "interrupted" | "cancelled" | "running" | "pending";
 
 const PENDING_STATUSES = new Set(["pending", "queued"]);
 
 /**
  * The badge of a run from the API's `outcome` (`run_outcome.run_outcome`: `ok`,
- * `failed`, `interrupted`, `active`, `other`) and its `status`; `null` when the
+ * `incomplete`, `failed`, `interrupted`, `active`, `other`) and its `status`; `null` when the
  * run ended in a way no badge names (skipped, dismissed...). A run read before
  * `outcome` existed falls back to its status.
  */
@@ -149,6 +149,8 @@ export function timelineOutcome(outcome: string | null | undefined, status: stri
   switch (outcome) {
     case "ok":
       return "succeeded";
+    case "incomplete":
+      return "incomplete";
     case "failed":
       return "failed";
     case "interrupted":

@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 #: Spotlight vulnerabilities asked per page.
 SPOTLIGHT_PAGE = 400
+#: #7331: the answer to a refused read, with the API scope the client needs.
+SPOTLIGHT_REFUSED = (
+    "CrowdStrike Falcon refused the read (HTTP 403): grant the API client the scope Spotlight Vulnerabilities (Read)"
+)
 #: Open, reopened and closed records: a closed one lists its host so its CVE closes.
 _SPOTLIGHT_FILTER = "status:['open','reopen','closed']"
 
@@ -94,7 +98,7 @@ def spotlight_findings(rows: Sequence[Mapping[str, Any]]) -> dict[str, list[Scan
 async def read_crowdstrike(token: str, *, client: Any = None) -> ScannerRead:
     """The open Spotlight vulnerabilities of every Falcon host (``base_url||client_id||secret``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import parse_compound_token, safe_request
+    from app.integrations.http import is_access_denied_error, parse_compound_token, safe_request
     from app.integrations.providers.crowdstrike import request_falcon_token, resolve_base_url
 
     result = ScannerRead()
@@ -132,6 +136,8 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> ScannerRead:
                 headers=headers,
                 params=params,
             )
+            if is_access_denied_error(err):
+                raise CutReadError(SPOTLIGHT_REFUSED)
             if err or resp is None:
                 raise CutReadError(err or "CrowdStrike: Spotlight vulnerabilities unread")
             body = mapping(resp.json())

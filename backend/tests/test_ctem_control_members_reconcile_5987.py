@@ -30,6 +30,8 @@ from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
 NOW = datetime(2026, 12, 16, 20, 0, tzinfo=UTC)
 HEALTH_KEY = "restore_control:control/sensor-health-nosensordata"
+#: A control whose read ends its members; the daily evaluation ends a silent sensor (#7319).
+INACTIVE_KEY = "restore_control:control/sensor-health-inactive"
 IDS = {f"mac-{n}.corp": f"{n:040x}" for n in range(8)}
 
 
@@ -195,8 +197,11 @@ async def test_a_read_cut_at_the_page_cap_closes_nobody(monkeypatch: pytest.Monk
 async def test_the_case_ends_with_exactly_the_failing_devices(monkeypatch: pytest.MonkeyPatch) -> None:
     """The acceptance test: 5 members, the read lists 3 of them and 2 new devices."""
     case = _case()
+    case.keys = [INACTIVE_KEY]
     names = [f"mac-{n}.corp" for n in range(5)]
     signals, issues = _members(names)
+    for signal in signals:
+        signal.evidence = {"health_status": "inactive"}
     answer = _read([*names[:3], "mac-5.corp", "mac-6.corp"])
     recorded: list[Any] = []
     joined: list[Any] = []
@@ -206,7 +211,7 @@ async def test_the_case_ends_with_exactly_the_failing_devices(monkeypatch: pytes
     db.answers = [[(s.evidence, s.subject_ref) for s in signals], [], signals, issues]
 
     async def read(_db: Any, key: str, **_k: Any) -> source_control_reads.SourceRead:
-        assert key == HEALTH_KEY
+        assert key == INACTIVE_KEY
         return answer
 
     async def record(_db: Any, _case: Any, finding: Any, **_k: Any) -> tuple[Any, None]:
@@ -225,7 +230,7 @@ async def test_the_case_ends_with_exactly_the_failing_devices(monkeypatch: pytes
     monkeypatch.setattr(ctem_control_members, "join_loose_control_signals", join)
     monkeypatch.setattr(ctem_control_members, "_note_source_read", nothing)
     monkeypatch.setattr(ctem_control_members, "_retitle_control_case", nothing)
-    fix = case_fix.CaseFix(key=HEALTH_KEY, kind="restore_control", title=case.title)
+    fix = case_fix.CaseFix(key=INACTIVE_KEY, kind="restore_control", title=case.title)
     moved = await ctem_control_members.record_control_members(db, case, fix, now=NOW)  # type: ignore[arg-type]
     open_members = {s.subject_ref for s, m in zip(signals, issues, strict=True) if m.open}
     assert open_members | {f.subject for f in recorded} == set(answer.devices)

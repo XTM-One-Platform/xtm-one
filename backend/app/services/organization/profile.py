@@ -536,6 +536,9 @@ class AssetEntry(BaseModel):
     sensor_status: Literal["", "active", "silent"] = ""
     #: When the sensor was last known to send activity, ISO 8601 UTC (#5617); empty when unknown.
     sensor_active_at: str = Field(default="", max_length=40)
+    #: When the source first called a silent sensor active again (#7319), ISO 8601 UTC. The record stays ``silent``
+    #: until the sensor is proven to send data (``services/sensor_activity``); empty otherwise.
+    sensor_returned_at: str = Field(default="", max_length=40)
     #: The source's activity status (OpenAEV ``asset_status`` lower-cased: ``stale`` when unseen
     #: past the tenant's threshold); empty when the source does not say.
     status: Literal["", "active", "inactive", "agentless", "stale"] = ""

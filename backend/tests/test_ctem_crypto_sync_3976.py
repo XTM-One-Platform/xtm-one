@@ -19,7 +19,7 @@ from app.integrations.providers import crowdstrike as falcon
 from app.integrations.providers.crowdstrike import crypto as falcon_crypto
 from app.integrations.providers.wiz import crypto as wiz_crypto
 from app.integrations.providers.wiz.client import _Graph
-from app.services import integration_tools
+from app.services import exposure_findings, integration_tools
 from app.services.ctem.signals import signal_sources as sources
 from app.services.ctem.sources import crypto_schedule, schedule
 from app.services.ctem.surface import crypto_store as ctem_crypto_store
@@ -163,7 +163,16 @@ class _Db:
         self.rollbacks += 1
 
 
-def _wire(monkeypatch: pytest.MonkeyPatch, ids: set[str], taken_off: dict[str, set[str]], stored: list[Any]) -> None:
+def _wire(
+    monkeypatch: pytest.MonkeyPatch, ids: set[str], taken_off: dict[str, set[str]], stored: list[Any]
+) -> dict[str, dict[str, Any]]:
+    """The connected integrations *ids*, what is stored in *stored*; the run kept per integration."""
+    runs: dict[str, dict[str, Any]] = {}
+
+    async def _record(_db: Any, integration_id: str, _provider: str, run: dict[str, Any], *, key: str) -> None:
+        assert key == ctem_crypto_sync.RUN_KEY
+        runs[integration_id] = run
+
     async def _connected(_db: Any, providers: tuple[str, ...]) -> dict[str, set[str]]:
         return {providers[0]: ids}
 
@@ -181,6 +190,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch, ids: set[str], taken_off: dict[str, s
     monkeypatch.setattr(sources, "excluded_integrations", _off)
     monkeypatch.setattr(integration_tools, "_get_token", _get_token)
     monkeypatch.setattr(ctem_crypto_store, "store_inventory", _store)
+    monkeypatch.setattr(exposure_findings, "record_run", _record)
+    return runs
 
 
 async def test_every_integration_read_stores_once_as_a_complete_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,7 +205,7 @@ async def test_every_integration_read_stores_once_as_a_complete_read(monkeypatch
     monkeypatch.setattr(wiz_crypto, "read_crypto", _reader)
     db = _Db()
     counts = await ctem_crypto_sync.sync_provider(db, "wiz", ORG)  # type: ignore[arg-type]
-    assert counts == {"read": 2, "failed": 0, "components": 2}
+    assert counts == {"read": 2, "failed": 0, "no_account": 0, "components": 2}
     assert len(stored) == 1 and stored[0][0] == "wiz" and stored[0][2] is True and db.commits == 1
 
 
@@ -227,20 +238,22 @@ async def test_a_read_cut_by_a_cap_stores_a_partial_read_that_erases_nothing(
 
     monkeypatch.setattr(wiz_crypto, "read_crypto", _reader)
     counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
-    assert counts == {"read": 1, "failed": 0, "components": 1}
+    assert counts == {"read": 1, "failed": 0, "no_account": 0, "components": 1}
     assert stored == [("wiz", components, False)]
 
 
 async def test_every_integration_unread_stores_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     stored: list[Any] = []
-    _wire(monkeypatch, {str(uuid.uuid4())}, {}, stored)
+    one = str(uuid.uuid4())
+    runs = _wire(monkeypatch, {one}, {}, stored)
 
     async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
         return ctem_crypto_sync.CryptoRead(error="Wiz: 502")
 
     monkeypatch.setattr(wiz_crypto, "read_crypto", _reader)
     counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
-    assert counts == {"read": 0, "failed": 1, "components": 0} and stored == []
+    assert counts == {"read": 0, "failed": 1, "no_account": 0, "components": 0} and stored == []
+    assert runs[one]["error"] == "Wiz: 502" and runs[one]["reason"] == ""
 
 
 async def test_an_integration_taken_off_the_source_is_never_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -253,7 +266,7 @@ async def test_an_integration_taken_off_the_source_is_never_read(monkeypatch: py
 
     monkeypatch.setattr(falcon_crypto, "read_crypto", _reader)
     counts = await ctem_crypto_sync.sync_provider(_Db(), "crowdstrike", ORG)  # type: ignore[arg-type]
-    assert counts == {"read": 0, "failed": 0, "components": 0}
+    assert counts == {"read": 0, "failed": 0, "no_account": 0, "components": 0}
     assert stored == [("crowdstrike", [], True)]
 
 

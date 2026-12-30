@@ -148,6 +148,51 @@ def tls_pqc_components(reports: list[Any]) -> list[Any]:
 
 
 async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
+    """The latest tls-pqc measure of every host the OpenAEV of *token* probed (:func:`_read`); never raises."""
+    from app.integrations.http import parse_compound_token
+    from app.integrations.providers.openaev._common import _headers
+
+    try:
+        base_url, api_token = parse_compound_token(token or "", 2)
+    except Exception:
+        return CryptoRead(error="OpenAEV: malformed credentials")
+    base_url, api_token = base_url.strip().rstrip("/"), api_token.strip()
+    if not base_url or not api_token:
+        return CryptoRead(error="OpenAEV: no URL or API token")
+    return await _read(base_url, _headers(api_token), client=client)
+
+
+async def read_integration(integration_id: str) -> CryptoRead:
+    """The read of one connected OpenAEV, made as the first identity it accepts (``openaev_events.reader_ids``, #4292).
+
+    The owner of a platform-managed row often has no account on OpenAEV (#7332). An identity OpenAEV refuses hands
+    the whole read to the next one; when none is left the read says so (reason ``no_account``). Never raises.
+    """
+    from app.services.ctem.cases import openaev_events as events
+
+    try:
+        found = await events._readers(integration_id)
+        refused = 0
+        for user_id in (found[1] if found else [])[: events.MAX_READERS]:
+            connection = await events.reader_connection(integration_id, user_id)
+            if connection is None:
+                continue
+            read = await _read(*connection)
+            if events.refused(read.error):
+                refused += 1
+                continue
+            if not read.error:
+                events._ACCEPTED_READER[integration_id] = user_id
+            return read
+    except Exception:  # reported, never guessed
+        logger.warning("OpenAEV crypto read of %s failed", integration_id, exc_info=True)
+        return CryptoRead.unexpected()
+    if refused:
+        return CryptoRead(error=f"OpenAEV refused every account tried ({refused})", reason="no_account")
+    return CryptoRead(error="no account can read OpenAEV", reason="no_account")
+
+
+async def _read(base_url: str, headers: Any, *, client: Any = None) -> CryptoRead:
     """The latest tls-pqc measure of every host the connected OpenAEV probed; never raises.
 
     Reads the atomic testings and the simulations' injects (``/api/atomic-testings/search``,
@@ -156,20 +201,9 @@ async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
     ``/api/injects/status-all-traces`` and its trace's ``execution_structured_output``. An
     OpenAEV that does not expose structured outputs stops the read (nothing erased).
     """
-    from app.integrations.http import parse_compound_token
-    from app.integrations.providers.openaev._common import _api, _headers, _search_body
+    from app.integrations.providers.openaev._common import _api, _search_body
 
     result = CryptoRead()
-    try:
-        base_url, api_token = parse_compound_token(token or "", 2)
-    except Exception:
-        result.error = "OpenAEV: malformed credentials"
-        return result
-    base_url, api_token = base_url.strip().rstrip("/"), api_token.strip()
-    if not base_url or not api_token:
-        result.error = "OpenAEV: no URL or API token"
-        return result
-    headers = _headers(api_token)
 
     async def _pages(path: str, action: str, cap: int) -> list[Any] | None:
         rows: list[Any] = []
@@ -231,13 +265,14 @@ async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
                 return result
             report, exposed = tls_pqc_report(resp.json())
             if not exposed:
-                result.error = "OpenAEV: the traces carry no structured output (OpenAEV before #10341)"
-                return result
+                # An OpenAEV before its #10341.
+                return CryptoRead(
+                    error="OpenAEV must be updated: it does not share its test results", reason="outdated"
+                )
             if report:
                 reports.append(report)
         result.components = tls_pqc_components(reports)
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("OpenAEV tls-pqc read failed: %s", type(exc).__name__)
-        result.error = f"OpenAEV: {type(exc).__name__}"
-        return result
+        return CryptoRead.unexpected()

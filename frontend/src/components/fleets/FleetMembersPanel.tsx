@@ -59,7 +59,7 @@ import {
 } from "@/hooks/api/useFleetApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
-import { healthBadge, healthReasons, staleWorkItemsHref } from "@/lib/fleet-graph";
+import { healthBadge, healthReasons, lastRunIncomplete, staleWorkItemsHref } from "@/lib/fleet-graph";
 import { canManageEntity, cn, timeAgo } from "@/lib/utils";
 import type { Agent } from "@/types";
 
@@ -332,7 +332,7 @@ export function FleetMembersPanel({
                   {h && (() => {
                     const label = healthBadge(h);
                     const badge = (
-                      <Badge variant={STATUS_VARIANT[h.status]} className="content-caption shrink-0">
+                      <Badge variant={lastRunIncomplete(h) ? "warning" : STATUS_VARIANT[h.status]} className="content-caption shrink-0">
                         {t_i18n(label.key, label.values)}
                       </Badge>
                     );

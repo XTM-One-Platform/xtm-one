@@ -46,6 +46,21 @@ A secret is kept by `secret_fingerprint` (sha256 of the name the source gives
 it), never its value. `asset_quality` is `stable` when one identity key is a
 key a scope gate resolves without a name match, else `weak`.
 
+### Only exposures are stored (#7331)
+
+OpenAEV reports notes too (a text, a port, an address). A finding is stored only when
+the scope gate would call it an exposure: `from_signal_fields` asks the class rule of
+#4557 (`scope_gate.stored_class`), on a delivery as in the hourly list. A note, a
+passive observation and a finding on nothing stay in OpenAEV; their signal is recorded
+and decided as before. One that names one CVE is keyed on that CVE, so it meets the
+same CVE of another source on the asset; the OpenAEV id stays its `external_id`.
+
+What older builds stored is put right by the same hourly check
+(`exposure_finding_states.keep_listed`), with no script: a CVE row takes its key with
+its id and first sighting, and a row that is no exposure is deleted, never marked
+fixed. A row behind a signal of a case or of an accepted risk stays as it is, so no
+case opens, closes or changes. A finding whose class could not be read stays too.
+
 ### The source issues behind a finding (#6859)
 
 A source may track one flaw under several issues (one CVE in two products of a
@@ -170,6 +185,19 @@ device its last proven sensor data (`active_at`), its last contact of any kind
 - **Repair**: a `fixed` finding last listed after the device's last contact is
   held again at the next read. This is how rows closed on silence before this
   rule come back; it is idempotent and has no script.
+
+An active status is dated by the check-in, so it proves nothing for a device that
+was silent (#7319). For a device the inventory stores silent, or one with a held
+finding, `ctem/sources/proven_activity` asks the source for the data the sensor
+sent, by the one rule of `services/sensor_activity` (`ctem-cases.md`). Every other
+device keeps the date of the read.
+
+- No data sent: its findings are held, and one marked `fixed` that was last listed
+  after the device's last data is held again (`quiet_since`). Only a finding the
+  source proves was closed too early comes back, one read at a time.
+- The read fails: its findings stay held.
+- The source refuses it (a missing permission): they settle once the device was
+  reported active for `attack_surface.stale_after_days` (`claimed_at`).
 
 `code_findings.record_findings` closes no case member of a held finding
 (`held_ids` reads the layer's own answer, so the two never disagree). Only

@@ -1514,7 +1514,7 @@ def test_the_fleet_run_seed_covers_every_trigger_source_and_outcome_on_the_fleet
     from datetime import UTC, datetime, timedelta
 
     from app.models.assignment import AssignmentRun
-    from app.services.run_outcome import run_outcome
+    from app.services.run_outcome import outcome_of
 
     module = _seed_fleet_runs_module()
     agents = {name: f"id-{name}" for name in ("Researcher", "Analyst", "Writer", "Orchestrator")}
@@ -1533,9 +1533,9 @@ def test_the_fleet_run_seed_covers_every_trigger_source_and_outcome_on_the_fleet
     events = [c for c in contexts if c["type"] == "integration_event"]
     assert {c["provider"] for c in events} == {"opencti", "openaev", "opencrq", "github"}
     assert all(c.get("event") for c in events)
-    seeded = [AssignmentRun(status=r["status"], error=r["error"]) for r in rows]
-    outcomes = {run_outcome(run.status, run.interrupted) for run in seeded}
-    assert outcomes == {"ok", "failed", "interrupted", "other", "active"}
+    seeded = [AssignmentRun(status=r["status"], error=r["error"], stop_reason=r["stop_reason"]) for r in rows]
+    outcomes = {outcome_of(run) for run in seeded}
+    assert outcomes == {"ok", "incomplete", "failed", "interrupted", "other", "active"}
     assert all(timedelta(0) < now - r["created_at"] <= timedelta(hours=1) for r in rows)
     assert all(r["completed_at"] is None for r in rows if r["status"] == "running")
     assert {r["agent_id"] for r in rows} <= set(agents.values())
