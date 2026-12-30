@@ -92,7 +92,7 @@ describe("DecisionLink", () => {
     );
     draw();
     expect(await screen.findByText("Your answer is recorded.")).toBeInTheDocument();
-    expect(screen.getByTestId("decision-link-held")).toHaveTextContent("Analyst goes on with your answer once it is.");
+    expect(screen.getByTestId("decision-link-held")).toHaveTextContent("Once AI is available on this platform, Analyst goes on with your answer.");
   });
 
   it("answers nothing and says why when the answer needs an agent and AI is off", async () => {

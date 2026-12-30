@@ -139,7 +139,7 @@ const UNAPPLIED_ANSWER_REASONS = {
   owner_read_only:
     "{agent} may only read this work item. Your answer is applied once the work item goes to a company-managed agent.",
   // The choice is on the case already; only the agent's next steps wait (#7346).
-  ai_off: "AI is not available on this platform now. {agent} goes on with your answer once it is.",
+  ai_off: "Once AI is available on this platform, {agent} goes on with your answer.",
 } as const;
 
 /**

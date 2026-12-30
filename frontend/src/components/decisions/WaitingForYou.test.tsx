@@ -235,7 +235,7 @@ describe("WaitingForYou", () => {
     fireEvent.click(await screen.findByTestId("waiting-for-you-row"));
     fireEvent.click(within(await screen.findByTestId("waiting-for-you-panel")).getByText("Go case1"));
     expect(await screen.findByText("Answer recorded")).toBeTruthy();
-    expect(screen.getByText("AI is not available on this platform now. Analyst goes on with your answer once it is.")).toBeTruthy();
+    expect(screen.getByText("Once AI is available on this platform, Analyst goes on with your answer.")).toBeTruthy();
   });
 
   it("says why on the card when AI went off after the list was read (#7346)", async () => {

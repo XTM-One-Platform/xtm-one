@@ -19,6 +19,7 @@ from sqlalchemy import select
 from app.api.v1 import decisions as decisions_api
 from app.api.v1 import work_items as work_items_api
 from app.core.config import settings
+from app.models.agent import Agent
 from app.models.assignment import AssignmentRun
 from app.models.ctem_case import CtemCase
 from app.models.decision import Decision, DecisionEvent
@@ -134,7 +135,9 @@ async def test_a_case_decision_is_answered_and_its_agent_goes_on_once_ai_is_back
         body = decisions_api.DecisionAnswer(option="B")
         said = await decisions_api.answer(f"work_item:{item['id']}", body, user=person, db=session)
     assert said["status"] == "open" and said["answer_warning"] == consumers.AI_OFF
-    assert said["answer_warning_agent"], "the screens name the agent that goes on with it"
+    async with world.sessions() as session:
+        agent = await session.get(Agent, world.agent)
+        assert agent is not None and said["answer_warning_agent"] == agent.name, "the screens name the agent"
     assert held_answer_key(said) == "card_answer_held_ai_off"
     async with world.sessions() as session:
         assert (await session.get(CtemCase, case_id)).state != "waiting_decision", "the case moved"
