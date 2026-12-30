@@ -20,11 +20,11 @@ export function CaseDeviceListStatus({ list }: { list?: CtemCaseDeviceList }) {
   if (!list?.as_of) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 content-compact text-default-secondary" data-testid="ctem-case-device-list-status">
-      <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
         <span>{t_i18n("Updated")}</span>
         <DateTimeCell value={list.as_of} testId="ctem-case-device-list-as-of" />
       </span>
-      <span role="status">
+      <span role="status" className="inline-flex items-center">
         {list.state === "updating" && (
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap" data-testid="ctem-case-device-list-updating">
             <Spinner size="sm" tone="inherit" className="text-accent" />

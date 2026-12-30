@@ -293,7 +293,11 @@ async def test_a_slow_first_read_answers_the_page_with_the_list_pending(monkeypa
         assert len(body["asset_table"]["rows"]) == 40
 
 
-async def test_a_person_sees_their_own_write_and_an_agents_write_keeps_the_list() -> None:
+async def test_a_person_sees_their_own_write_and_an_agents_write_keeps_the_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # What an open answers once its read has ended: a loaded machine must not turn it into a pending one.
+    monkeypatch.setattr(kept_devices, "FIRST_READ_BUDGET_SECONDS", 60.0)
     async with _database() as db:
         async with db.sessions() as session:
             world = await _world(session, *SHAPES["one-device"])
