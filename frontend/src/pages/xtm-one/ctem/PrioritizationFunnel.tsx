@@ -80,6 +80,7 @@ import {
   type FunnelCaseStates,
   type FunnelDisplay,
   type FunnelRow,
+  funnelRuleLabel,
 } from "./prioritization-funnel";
 import { HiddenChartValues } from "./stage-heroes";
 import { signalsHref } from "./loop/signals-route";
@@ -358,8 +359,16 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
         { primary: layer.primary_assets, supporting: layer.supporting_assets },
       );
     }
-    if (layer.key === "policy" && layer.rules && layer.rules.length > 0) {
-      return t_i18n("{count, plural, one {# policy rule applied} other {# policy rules applied}}.", { count: layer.rules.length });
+    if (layer.key === "policy") {
+      const names = (rules: readonly string[]) => rules.map((rule) => funnelRuleLabel(rule, t_i18n)).join(", ");
+      const parts: string[] = [];
+      if (layer.rules?.length) {
+        parts.push(t_i18n("{count, plural, one {# policy rule applied} other {# policy rules applied}}: {rules}.", { count: layer.rules.length, rules: names(layer.rules) }));
+      }
+      if (layer.gate_rules?.length) {
+        parts.push(t_i18n("Applied when a case opens, not in this count: {rules}.", { rules: names(layer.gate_rules) }));
+      }
+      return parts.length > 0 ? parts.join(" ") : null;
     }
     return null;
   };

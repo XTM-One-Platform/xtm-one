@@ -6054,6 +6054,8 @@ export interface CtemFunnelLayer {
   truncated?: boolean;
   /** After policy (#1980): the rules of the saved prioritization policy the layer applies. */
   rules?: string[];
+  /** After policy (#7354): the saved rules applied when a case opens, which this count cannot apply. */
+  gate_rules?: string[];
 }
 
 /** How many organization profile assets are reachable, proven unreachable or of unknown exposure. */
@@ -6207,6 +6209,9 @@ export interface CtemStageRefreshFailed {
   integration_auth_failures: CtemIntegrationAuthFailure[];
 }
 
+/** Why OpenAEV simulations give a stage no score (#7354): none finished, none with a result, none in the period read, or not read. */
+export type CtemNotMeasured = "no_simulation" | "no_result" | "no_recent_result" | "unread";
+
 export interface CtemStage {
   key: string;
   label: string;
@@ -6214,6 +6219,8 @@ export interface CtemStage {
   prev_score: number | null;
   band: CtemBand;
   covered: boolean;
+  /** The stage waits for a simulation result: no score, not covered, its other facts stay real. */
+  not_measured?: CtemNotMeasured | null;
   confidence: "high" | "medium" | "low" | "none";
   primary_products: string[];
   secondary_products: string[];
@@ -6357,6 +6364,8 @@ export interface CtemPosture {
   stages: CtemStage[];
   products: Record<string, CtemProduct>;
   trend: CtemTrendPoint[];
+  /** The day a new scoring rule moved the scores (#7354): no change is computed across it. */
+  scoring_changed_on?: string | null;
   blind_spots: CtemBlindSpot[];
   headline: CtemHeadline;
   last_sync: Record<string, string>;

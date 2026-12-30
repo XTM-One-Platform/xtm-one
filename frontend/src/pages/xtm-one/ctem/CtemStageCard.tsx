@@ -24,6 +24,7 @@ import { useCtemStageAssessment, useRefreshStageAssessment } from "@/hooks/api/u
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import type { CtemStage, CtemFact, CtemVertical } from "@/types";
 import { SeverityBars, ValidationDonut, LegendDot, MiniMeter, MiniTrend } from "./ctem-viz";
+import { notMeasuredCopy, stageHasData } from "./not-measured";
 import { stageDensity } from "./widget-density";
 import { useWidgetSize } from "@/components/dashboard-grid/widget-size-context";
 
@@ -38,7 +39,7 @@ function hasDedicatedViz(stage: CtemStage): boolean {
     // OpenAEV home which always renders its Prevention / Detection / Vulnerability
     // / Human-response donuts. Only an unconnected blind spot falls back to the
     // headline % meter / greyed sample.
-    if (stage.covered) return true;
+    if (stageHasData(stage)) return true;
     const b = stage.viz.expectation_buckets ?? {};
     return Object.values(b).some((bucket) =>
       Object.values(bucket ?? {}).some((v) => (v ?? 0) > 0),
@@ -96,7 +97,7 @@ function StageViz({ stage }: { stage: CtemStage }) {
       </div>
     );
   }
-  if (stage.key === "validation" && (stage.covered || stage.viz.expectation_buckets)) {
+  if (stage.key === "validation" && (stageHasData(stage) || stage.viz.expectation_buckets)) {
     const buckets = stage.viz.expectation_buckets ?? {};
     // Always render the canonical OpenAEV expectation donuts (Prevention,
     // Detection, Vulnerability, Human response) - the same set the OpenAEV home
@@ -253,7 +254,8 @@ function CtemStageCardInner({
   const scored = stage.score != null;
   // A covered stage (real facts) never borrows the sample score: it says it has
   // too little data to score, as the lifecycle band and the stage page do.
-  const unscored = !scored && stage.covered;
+  const hasData = stageHasData(stage);
+  const unscored = !scored && hasData;
   const scoreValue = scored ? stage.score : unscored ? null : sample?.score ?? null;
   const scoreBand = scored ? stage.band : unscored ? "unknown" : sample?.band ?? "unknown";
   const bandConf = CTEM_BAND_CONFIG[scoreBand] ?? CTEM_BAND_CONFIG.unknown;
@@ -261,7 +263,9 @@ function CtemStageCardInner({
   // Merge facts: the full expected set (the sample carries every row), overlaid
   // with the real value by label; any real fact the sample lacks is appended.
   const realByLabel = new Map(stage.facts.map((f) => [f.label, f]));
-  const sampleFacts = sample?.facts ?? [];
+  // A stage waiting for a simulation result shows its real facts alone: a sample
+  // rate beside a real "0 finished simulations" would read as a result (#7354).
+  const sampleFacts = stage.not_measured ? [] : sample?.facts ?? [];
   const sampleLabels = new Set(sampleFacts.map((f) => f.label));
   const displayFacts: DisplayFact[] = [
     ...sampleFacts.map((sf) => {
@@ -278,7 +282,7 @@ function CtemStageCardInner({
   // that would contradict the real 0 facts. Only an unconnected blind spot (not
   // covered) falls back to the sample preview.
   const realHasViz = hasDedicatedViz(stage);
-  const useSampleViz = !realHasViz && !stage.covered;
+  const useSampleViz = !realHasViz && !hasData;
   const vizStage = useSampleViz ? sample ?? stage : stage;
   const vizPlaceholder = useSampleViz;
   // Non-chart stages get a headline-% meter (from the merged facts) so every card
@@ -336,7 +340,7 @@ function CtemStageCardInner({
           </div>
           {unscored && (
             <span className="shrink-0 text-right content-compact text-default-secondary" data-testid="ctem-stage-unscored">
-              {t_i18n("Not enough data to score")}
+              {stage.not_measured ? t_i18n(notMeasuredCopy(stage.not_measured).label) : t_i18n("Not enough data to score")}
             </span>
           )}
           {scoreValue != null && (

@@ -16,7 +16,8 @@ import { Icon } from "@filigran/design-system";
  * score sparkline. A click opens `/ctem/:stage`, which holds every figure.
  *
  * Honest states (section 2): a stage with no source draws dashed ring tracks,
- * "--" and one link naming the product to connect; a stage with a measured
+ * "--" and one link naming the product to connect; a stage waiting for a
+ * simulation result says "Not measured" (`not-measured.ts`, #7354); a stage with a measured
  * score but no organization context keeps its outer arc and draws no inner arc;
  * an administrator gets the link that fills its first gap (#6843). Governance & Risk reads the
  * posture: its two scores, its delta and its sparkline; there is no posture
@@ -51,7 +52,8 @@ import { LifecycleHeader } from "./LifecycleHeader";
 import { assessmentBusy } from "./landing-refresh";
 import { RISKS_ACCEPTED_ON_CASES_PATH } from "@/lib/organization-profile-tabs";
 import { casesListHref } from "./cases-due";
-import { historyWindow, seriesChange } from "./trend-window";
+import { notMeasuredCopy, stageHasData } from "./not-measured";
+import { formatTrendDay, historyWindow, scoringChangeIndex, seriesChange } from "./trend-window";
 
 /** Days of the column sparkline and of every delta of the strip. */
 const LIFECYCLE_TREND_DAYS = 30;
@@ -72,8 +74,12 @@ export interface LifecycleBandProps {
   live: boolean;
   covered: number;
   total: number;
-  /** The posture history, oldest first. */
+  /** The posture history, oldest first, its values comparable across a scoring rule change (`comparableHistory`). */
   history: readonly LifecycleHistoryPoint[];
+  /** The day a new scoring rule moved the scores (#7354): said beside the ring key while the 30 days hold it. */
+  scoringChangedOn?: string | null;
+  /** The simulations of the connected OpenAEV: the action of a stage waiting for a result. */
+  simulationsUrl?: string;
   vertical: CtemVertical;
   aiLockReason: AiLockReason | null;
   /** OpenCRQ's active registration, when one exists. */
@@ -353,15 +359,16 @@ function RowAction({ children, onClick, href }: { children: ReactNode; onClick?:
 export function LifecycleBandCard({
   stages, live, covered, total, history, vertical, aiLockReason, opencrq,
   onExport, onConnect, onContentHeight, posture = null, now, refreshing = false, cases = null, context = null,
+  scoringChangedOn = null, simulationsUrl,
 }: LifecycleBandProps) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { isAdmin } = useAuth();
   const navigate = useNavigate();
   // Read once at mount: the render body stays pure.
   const [mountedAt] = useState(() => new Date());
   const today = now ?? mountedAt;
   const byKey = new Map(stages.map((s) => [s.key, s]));
-  const coveredKeys = CTEM_STAGE_KEYS.filter((k) => byKey.get(k)?.covered);
+  const coveredKeys = CTEM_STAGE_KEYS.filter((k) => stageHasData(byKey.get(k)));
   // The stored assessments only (no generation): the same cache entries as Act now.
   const assessments = useCtemStageAssessments(coveredKeys, vertical, aiLockReason === null);
   const pending = new Set(
@@ -429,6 +436,13 @@ export function LifecycleBandCard({
               </span>
             </Tip>
           </span>
+          {scoringChangedOn && scoringChangeIndex(window30, scoringChangedOn) !== null && (
+            <Tip content={t_i18n("A stage nobody tested no longer counts as 0: it has no score until a simulation gives a result. The changes of the posture and of these stages are read from this day on. The earlier scores stay in the history of each stage page.")}>
+              <span className="inline-flex items-center gap-1.5" tabIndex={0} data-testid="ctem-story-scoring-changed">
+                <Icon name="info" size={16} /> {t_i18n("Scoring changed on {date}", { date: formatTrendDay(intl, scoringChangedOn) })}
+              </span>
+            </Tip>
+          )}
         </div>
         <div className="relative">
           {/* The track the stages sit on: one line through the rings' row. */}
@@ -452,10 +466,13 @@ export function LifecycleBandCard({
               const recordedMetric = metricSeries.filter((v): v is number => v != null);
               const metric = isCovered && recordedMetric.length > 0 ? (recordedMetric[recordedMetric.length - 1] as number) : null;
               const metricDelta = isCovered ? seriesChange(metricSeries).change : null;
-              const connect = isCovered ? null : connectTarget(stage);
+              const notMeasured = stage?.not_measured ? notMeasuredCopy(stage.not_measured) : null;
+              const connect = isCovered || notMeasured ? null : connectTarget(stage);
               const noContext = contextRead && measured != null && qualitative == null;
               const band = bandOf(stage?.band);
-              const ringLabel = measured == null
+              const ringLabel = notMeasured
+                ? t_i18n("{stage}: {state}. {reason}", { stage: name, state: t_i18n(notMeasured.label), reason: t_i18n(notMeasured.reason) })
+                : measured == null
                 ? isCovered
                   ? t_i18n("{stage}: connected, not enough data to score", { stage: name })
                   : t_i18n("{stage}: not configured", { stage: name })
@@ -527,9 +544,23 @@ export function LifecycleBandCard({
                           {t_i18n("Connect {name}", { name: CTEM_PRODUCT_INFO[connect]?.name ?? connect })}
                         </RowAction>
                       ) : (
-                        <span className="content-caption text-default-secondary">
-                          {isCovered ? t_i18n("Not enough data to score") : t_i18n("No data")}
-                        </span>
+                        <>
+                          <span className="content-caption text-default-secondary">
+                            {notMeasured ? t_i18n(notMeasured.label) : isCovered ? t_i18n("Not enough data to score") : t_i18n("No data")}
+                          </span>
+                          {notMeasured && simulationsUrl && (
+                            <a
+                              href={simulationsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={cn("pointer-events-auto relative z-10 inline-flex min-w-0 w-fit max-w-full items-center gap-1 content-caption font-medium text-accent hover:underline", BUTTON_ROLE_FOCUS_RING)}
+                              data-testid={`ctem-lifecycle-simulate-${key}`}
+                            >
+                              <Icon name="external-link" size={16} className="shrink-0" aria-hidden />
+                              <span className="truncate">{t_i18n(notMeasured.action)}</span>
+                            </a>
+                          )}
+                        </>
                       )
                     ) : (
                       <>

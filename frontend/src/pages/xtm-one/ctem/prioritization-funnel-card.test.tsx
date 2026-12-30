@@ -218,7 +218,7 @@ describe("PrioritizationFunnel", () => {
         layer.key === "business_impact"
           ? { ...layer, count: 12, drop: 9, state: "live", category: null, primary_assets: 3, supporting_assets: 263 }
           : layer.key === "policy"
-            ? { ...layer, count: 7, drop: 5, state: "live", category: null, rules: ["cvss_min", "accepted_risks"] }
+            ? { ...layer, count: 7, drop: 5, state: "live", category: null, rules: ["cvss_min", "accepted_risks"], gate_rules: ["scope_min_criticality"] }
             : layer,
       ),
     };
@@ -230,6 +230,11 @@ describe("PrioritizationFunnel", () => {
     fireEvent.focus(screen.getByRole("group", { name: /^Business impact, 12/ }));
     expect((await screen.findByTestId("ctem-funnel-scope-business_impact")).textContent).toBe(
       "3 primary assets reached through 263 supporting assets.",
+    );
+    // #7354: every saved rule is named, the ones only the gate can apply apart.
+    fireEvent.focus(screen.getByRole("group", { name: /^After policy, 7/ }));
+    expect((await screen.findByTestId("ctem-funnel-scope-policy")).textContent).toBe(
+      "2 policy rules applied: CVSS minimum, Accepted risks. Applied when a case opens, not in this count: Scope minimum criticality.",
     );
   });
 

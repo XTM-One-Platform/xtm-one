@@ -19,7 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
-import { CTEM_BAND_CONFIG, CTEM_STAGE_CONFIG, CTEM_STAGE_KEYS } from "@/lib/constants";
+import { CTEM_BAND_CONFIG, CTEM_STAGE_CONFIG, CTEM_STAGE_KEYS, type CtemStageKey } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { CtemBand, CtemPosture } from "@/types";
 
@@ -38,8 +38,9 @@ export function PostureExplainDialog({
   onOpenChange: (open: boolean) => void;
   posture: CtemPosture | null | undefined;
 }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const byKey = new Map((posture?.stages ?? []).map((s) => [s.key, s]));
+  const notMeasured = (posture?.stages ?? []).filter((s) => s.not_measured);
   const { isAdmin } = useAuth();
   // Measured, yet nothing the scored stages read is filled (an unreadable context is never said to be empty).
   const noContextReading = posture?.posture_score != null && posture.qualitative_score == null && posture.context?.state !== "unknown";
@@ -105,6 +106,13 @@ export function PostureExplainDialog({
             <span className="font-semibold text-default-primary">{t_i18n("In your context")}</span>{" "}
             {t_i18n("is the qualitative adjustment: each measured stage score weighed by the share of the organization context it reads that you filled in (40% plus 60% of that share). Prioritization also averages in the known-exploited vulnerabilities of your software.")}
           </p>
+          {notMeasured.length > 0 && (
+            <p data-testid="ctem-posture-explain-not-measured">
+              {t_i18n("Not measured: {stages}. Without a simulation result a stage has no score and does not count in the posture.", {
+                stages: intl.formatList(notMeasured.map((s) => t_i18n(CTEM_STAGE_CONFIG[s.key as CtemStageKey]?.label ?? s.label)), { type: "conjunction" }),
+              })}
+            </p>
+          )}
           {noContextReading && (
             <div data-testid="ctem-posture-explain-no-context">
               <p>{t_i18n("There is no posture in your context yet: the organization context the scored stages read is empty.")}</p>

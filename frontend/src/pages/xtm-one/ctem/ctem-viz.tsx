@@ -597,11 +597,14 @@ export function TrendChart({
   series,
   height = 132,
   yMax = 100,
+  mark = null,
 }: {
   labels: string[];
   series: TrendSeries[];
   height?: number;
   yMax?: number;
+  /** A day the values before and after it are not comparable (a new scoring rule, #7354): a dashed line, and no line drawn across it. */
+  mark?: { index: number; label: string } | null;
 }) {
   const n = labels.length;
   const W = 600;
@@ -628,9 +631,26 @@ export function TrendChart({
             strokeWidth={1}
           />
         ))}
-        {enriched.map((s) => {
+        {mark && (
+          <line
+            x1={xAt(mark.index)}
+            x2={xAt(mark.index)}
+            y1={padY}
+            y2={height - padY}
+            stroke="currentColor"
+            className="text-default-secondary"
+            strokeWidth={1}
+            strokeDasharray="4 3"
+            vectorEffect="non-scaling-stroke"
+            data-testid="ctem-trend-mark"
+          />
+        )}
+        {enriched.flatMap((s) => {
+          const parts = mark ? [[0, mark.index], [mark.index, n]] : [[0, n]];
+          return parts.map(([from, to]) => ({ s, from, to }));
+        }).map(({ s, from, to }) => {
           const pts = s.values
-            .map((val, i) => (val == null ? null : ([xAt(i), yAt(val)] as [number, number])))
+            .map((val, i) => (val == null || i < from || i >= to ? null : ([xAt(i), yAt(val)] as [number, number])))
             .filter((p): p is [number, number] => p !== null);
           if (pts.length === 0) return null;
           if (pts.length === 1) {
@@ -639,7 +659,7 @@ export function TrendChart({
             const [px, py] = pts[0];
             return (
               <line
-                key={s.key}
+                key={`${s.key}-${from}`}
                 x1={px - 14}
                 x2={px + 14}
                 y1={py}
@@ -653,7 +673,7 @@ export function TrendChart({
           }
           return (
             <polyline
-              key={s.key}
+              key={`${s.key}-${from}`}
               points={pts.map(([px, py]) => `${px},${py}`).join(" ")}
               fill="none"
               stroke={s.color}
@@ -673,6 +693,12 @@ export function TrendChart({
               {s.label}
             </span>
           ))}
+          {mark && (
+            <span className="inline-flex items-center gap-1 content-caption text-default-secondary" data-testid="ctem-trend-mark-label">
+              <span className="h-3 border-l border-dashed border-current" aria-hidden="true" />
+              {mark.label}
+            </span>
+          )}
         </div>
         {n >= 2 && (
           <span className="text-[9px] text-default-secondary">

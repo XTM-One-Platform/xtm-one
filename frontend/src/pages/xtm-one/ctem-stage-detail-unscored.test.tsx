@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
   score: null as number | null,
   products: undefined as Record<string, { present: boolean; url?: string }> | undefined,
   missing: [] as string[],
+  notMeasured: null as string | null,
+  history: { history: [] } as Record<string, unknown>,
 }));
 
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
@@ -34,14 +36,14 @@ vi.mock("@/hooks/api/useCtemMetricsApi", async (importOriginal) => ({
       stages: [{
         qualitative_score: state.score == null ? null : 50, qualitative_band: state.score == null ? "unknown" : "at_risk", context_gaps: state.score == null ? [] : ["sector"],
         key: "discovery", label: "Discovery", score: state.score, prev_score: null,
-        band: state.score == null ? "unknown" : "fair", covered: true, confidence: "low",
+        band: state.score == null ? "unknown" : "fair", covered: state.notMeasured == null, not_measured: state.notMeasured, confidence: "low",
         primary_products: ["opencti"], secondary_products: [], missing_products: state.missing, products_present: ["opencti"],
         methodology: "", facts: [{ label: "Threat techniques", value: 0, unit: "", kind: "fact" }], viz: {},
       }],
     },
   }),
   useCtemStageAssessment: () => ({ data: { status: "none", assessment: null } }),
-  useCtemPostureHistory: () => ({ data: { history: [] } }),
+  useCtemPostureHistory: () => ({ data: state.history }),
   useRefreshStageAssessment: () => ({ isPending: false, mutate: () => undefined }),
 }));
 
@@ -74,6 +76,48 @@ describe("CtemStageDetail layout (#4492)", () => {
     const widget = screen.getByTestId("ctem-phase-metric-threat-coverage");
     expect(within(widget).getByTestId("ctem-phase-metric-action").textContent).toContain("OpenAEV");
     state.products = undefined;
+  });
+});
+
+describe("CtemStageDetail on a stage without a simulation result (#7354)", () => {
+  it.each([
+    ["no_simulation", "Not measured", "Run a first simulation"],
+    ["no_recent_result", "No result in this period", "Run a simulation"],
+  ])("says %s in place of the score, with the link to the simulations", (reason, label, action) => {
+    state.score = null;
+    state.notMeasured = reason;
+    state.products = { opencti: { present: true }, openaev: { present: true, url: "https://aev.example.com" } };
+    page();
+    expect(screen.getByTestId("ctem-stage-unscored").textContent).toBe(label);
+    const link = within(screen.getByTestId("ctem-stage-not-measured")).getByRole("link", { name: action });
+    expect(link.getAttribute("href")).toBe("https://aev.example.com/admin/simulations");
+    expect(link.getAttribute("target")).toBe("_blank");
+    // Its real facts, never a sample.
+    expect(screen.queryByText("Sample")).toBeNull();
+    expect(within(screen.getByTestId("ctem-phase-metric-threat-coverage")).getByTestId("ctem-phase-metric-unread").textContent).toContain("Not measured yet");
+    state.notMeasured = null;
+    state.products = undefined;
+  });
+
+  it("marks the day the scoring changed and reads no change across it", () => {
+    const at = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+    state.score = null;
+    state.notMeasured = "no_simulation";
+    state.history = {
+      scoring_changed_on: at(1),
+      history: [
+        { date: at(3), posture_score: 35, stage_metrics: { discovery: { score: 0 } } },
+        { date: at(2), posture_score: 35, stage_metrics: { discovery: { score: 0 } } },
+        { date: at(1), posture_score: 87, stage_metrics: { discovery: { score: null } } },
+        { date: at(0), posture_score: 87, stage_metrics: { discovery: { score: null } } },
+      ],
+    };
+    page();
+    expect(screen.getByTestId("ctem-trend-mark")).toBeTruthy();
+    expect(screen.getByTestId("ctem-trend-mark-label").textContent).toContain("Scoring changed on");
+    expect(screen.getByTestId("ctem-stage-history-change").textContent).toContain("No change to show yet");
+    state.notMeasured = null;
+    state.history = { history: [] };
   });
 });
 

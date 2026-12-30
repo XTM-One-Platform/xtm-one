@@ -101,7 +101,8 @@ import { ExposureStatsCard } from "./ctem/ExposureStatsCard";
 import { ValueBandCard } from "./ctem/ValueBandCard";
 import { ExposureFunnelCard } from "./ctem/ExposureFunnelCard";
 import { NumberTilesCard } from "./ctem/NumberTilesCard";
-import { historyWindow, periodChange } from "./ctem/trend-window";
+import { comparableHistory, historyWindow, periodChange } from "./ctem/trend-window";
+import { notMeasuredCopy, simulationsHref, stageHasData } from "./ctem/not-measured";
 import { DashboardContextBar } from "./ctem/DashboardContextBar";
 import { WidgetSettingsDialog } from "./ctem/WidgetSettingsDialog";
 import {
@@ -419,6 +420,8 @@ export default function CtemCommandCenter({
   };
   const { data: posture, isLoading: postureLoading } = useCtemPosture(vertical);
   const { data: histResp } = useCtemPostureHistory(vertical);
+  // The days every trend and change of the page reads: none is read across a scoring rule change (#7354).
+  const comparableDays = useMemo(() => comparableHistory(histResp?.history ?? [], histResp?.scoring_changed_on), [histResp]);
   const { data: briefingResp } = useCtemBriefing(vertical);
   const refreshBriefing = useRefreshMyBriefing();
   const refreshPosture = useRefreshCtemPosture();
@@ -446,7 +449,7 @@ export default function CtemCommandCenter({
   }, [vertical, wantsBriefing, posture, generateBriefing]);
   // The stage assessments behind Act now and the lifecycle band: a missing or
   // stale one is regenerated on landing too, once per stage and vertical.
-  const coveredStageKeys = (posture?.stages ?? []).filter((s) => s.covered).map((s) => s.key);
+  const coveredStageKeys = (posture?.stages ?? []).filter(stageHasData).map((s) => s.key);
   const stageAssessments = useCtemStageAssessments(coveredStageKeys, vertical, aiLockReason === null);
   const { mutate: generateAssessment } = useRefreshStageAssessment();
   const autoAssessed = useRef<Set<string>>(new Set());
@@ -668,13 +671,13 @@ export default function CtemCommandCenter({
     return map;
   }, [stageByKey, demoStages]);
   const stageScoreHistories = useMemo(() => {
-    const pts = histResp?.history ?? [];
+    const pts = comparableDays;
     const map: Record<string, (number | null)[]> = {};
     for (const key of CTEM_STAGE_KEYS) {
       map[key] = pts.map((point) => point.stage_metrics?.[key]?.score ?? null);
     }
     return map;
-  }, [histResp]);
+  }, [comparableDays]);
   const stageOpenHandlers = useMemo(() => {
     const map: Record<string, () => void> = {};
     for (const key of CTEM_STAGE_KEYS) map[key] = () => navigate(`/ctem/${key}`);
@@ -692,15 +695,15 @@ export default function CtemCommandCenter({
   const exposureStatsDays = widgetPeriod(dashboardLayout, "exposure_stats");
   const statsCoverageDays = widgetPeriod(dashboardLayout, "stats_coverage");
   const periodStats = useMemo(
-    () => exposureStats(posture?.stages ? posture : null, historyWindow(histResp?.history ?? [], exposureStatsDays, now)),
+    () => exposureStats(posture?.stages ? posture : null, historyWindow(comparableDays, exposureStatsDays, now)),
     // `now` moves every 30 s; the window only moves with the day, read again then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [posture, histResp, exposureStatsDays],
+    [posture, comparableDays, exposureStatsDays],
   );
   const coverageStats = useMemo(
-    () => exposureStats(posture?.stages ? posture : null, historyWindow(histResp?.history ?? [], statsCoverageDays, now)),
+    () => exposureStats(posture?.stages ? posture : null, historyWindow(comparableDays, statsCoverageDays, now)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [posture, histResp, statsCoverageDays],
+    [posture, comparableDays, statsCoverageDays],
   );
 
   // Posture is deliberately NOT in this gate: it can take ~20-30s to build on a
@@ -748,7 +751,7 @@ export default function CtemCommandCenter({
 
   // Discrete in-card history (one snapshot per day): the composite for the hero
   // and per-stage score series for each card's sparkline.
-  const histPoints = histResp?.history ?? [];
+  const histPoints = comparableDays;
   const compositeHistory = historyWindow(histPoints, widgetPeriod(dashboardLayout, "hero"), now).map((h) => h.posture_score);
   const valueBandHistory = historyWindow(histPoints, widgetPeriod(dashboardLayout, "value_band"), now).map((h) => h.posture_score);
   // The context bar (8.2): the frameworks the Validation data carries, the period.
@@ -759,6 +762,7 @@ export default function CtemCommandCenter({
   // The one period delta of the page: the hero badge and the value band read it (C2 V1, UX r1 B4).
   const postureChange = periodChange(posture?.posture_score ?? null, compositeHistory);
   const h = posture?.headline;
+  const simulationsUrl = simulationsHref(posture, vertical);
   const demoH = demoP.headline;
 
   // Per-user AI briefing: real artifact when this user's analyst run exists,
@@ -877,6 +881,16 @@ export default function CtemCommandCenter({
           reason: t_i18n(EXPECTATION_REASONS[a.type] ?? EXPECTATION_REASON_FALLBACK),
           cta: "Review",
           onAction: () => navigate("/ctem/validation"), priority: a.priority,
+        });
+      } else if (a.kind === "not_measured") {
+        // One action for every stage waiting for a simulation result (#7354).
+        ruleRecs.push({
+          id: "stages-not-measured", source: "module", stage: "validation", icon: Target, tone: "text-filigran-ia-primary",
+          title: t_i18n(notMeasuredCopy(a.reason).action),
+          reason: t_i18n("{stages}: no score until a simulation gives a result", {
+            stages: intl.formatList(a.stages.map((s) => t_i18n(CTEM_STAGE_CONFIG[s.key as CtemStageKey]?.label ?? s.label)), { type: "conjunction" }),
+          }),
+          cta: "Review", onAction: () => navigate("/ctem/validation"), priority: a.priority,
         });
       } else {
         ruleRecs.push({
@@ -1721,6 +1735,8 @@ export default function CtemCommandCenter({
         covered={posture?.covered_stages ?? 0}
         total={posture?.total_stages ?? CTEM_STAGE_KEYS.length}
         history={histPoints}
+        scoringChangedOn={histResp?.scoring_changed_on}
+        simulationsUrl={simulationsUrl}
         vertical={vertical}
         aiLockReason={aiLockReason}
         opencrq={regByProduct.opencrq ? { url: regByProduct.opencrq.platform_url } : null}
