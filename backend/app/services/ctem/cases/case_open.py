@@ -27,6 +27,7 @@ from app.services.ctem.cases import (
     coverage_case,
     coverage_cases,
     crypto_severity,
+    decision_due,
     decision_recheck,
     family_titles,
     first_measurement,
@@ -53,7 +54,6 @@ from app.services.ctem.scoping import (
     fix_resolution,
     opening_pause,
     pending_events,
-    person_choice,
     resolved_sighting,
     same_upgrade,
     scope_gate,
@@ -258,7 +258,6 @@ async def open_from_signal(
     vertical: str = "cyber",
     events: pending_events.PendingEvents | None = None,
     now: datetime | None = None,
-    by: person_choice.PersonChoice | None = None,
 ) -> CtemCase | None:
     """Open (or join) the case of a confirmed, in-scope signal; ``None`` when the signal opens none.
 
@@ -268,10 +267,6 @@ async def open_from_signal(
 
     A signal that already names a case opens none, unless a rollback closed its member there (#7277): it joins that
     case again while another member keeps it open, and leaves it for a new one once it is closed.
-
-    *by* (#7337): a person opens the case. Their choice wins over what holds a sighting back on a judgement: a
-    declared drift, nothing to upgrade, a fix already resolved, settled or decided, the opening budget. A pause, an
-    accepted risk and assets that do not run the case's product still open nothing: ``by.refused`` says which.
 
     The caller commits, then calls :func:`publish_pending` with *events*.
     """
@@ -283,16 +278,14 @@ async def open_from_signal(
     ):
         return None
     if not await opening_pause.is_on(db, vertical):
-        if by is not None:
-            by.refused = person_choice.PAUSED
         return None
     now = now or datetime.now(UTC)
     # #4026: a drift on a host the inventory declares by now opens no case; the signal is discarded.
 
-    if by is None and await case_drift_declared.drop_if_declared(db, signal, now=now):
+    if await case_drift_declared.drop_if_declared(db, signal, now=now):
         return None
     fix = fix_resolution.fix_of(signal)
-    if by is None and nothing_to_upgrade(signal, fix):
+    if nothing_to_upgrade(signal, fix):
         # #2047: no CVE, no affected range, no fixed version: a vendor fix made service-side leaves nothing to
         # install, so no upgrade case opens; the signal is kept and parked for a person to validate.
         signal.state = "to_validate"
@@ -315,8 +308,6 @@ async def open_from_signal(
     # that names a device no acceptance covers goes on (#6703).
 
     if await accepted_sightings.hold_on_accepted(db, signal, fix, vertical=vertical, now=now) is not None:
-        if by is not None:
-            by.refused = person_choice.ACCEPTED_RISK
         return None
     case = await ctem_open_cases.locked_case(db, signal.case_id) if signal.case_id is not None else None
     if case is not None and case.state not in OPEN_STATES:
@@ -326,8 +317,6 @@ async def open_from_signal(
         if case is not None and await case_join.upgrade_join_refused(db, signal, case):
             # #6328: an upgrade case is joined only by a signal whose assets run its product.
             park_not_running(signal, case)
-            if by is not None:
-                by.refused = person_choice.NOT_RUNNING
             return None
         # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
         # #7243: added before the join writes anything, so a case merged away or closed meanwhile is looked up again.
@@ -336,7 +325,7 @@ async def open_from_signal(
             break
     if case is None and fix.family:
         case = await _open_case_for_family(db, signal.organization_id, vertical, fix, now=now, events=events)
-    if case is None and by is None and hold_unjoined_hits(signal):
+    if case is None and hold_unjoined_hits(signal):
         # #5178: PIR desk hits join their threat's open case; they never open one of their own.
         return None
     if case is None and fix.kind == "manual":
@@ -354,7 +343,7 @@ async def open_from_signal(
         # match came first; a signal whose key names its cause, control or fix goes to that fix's case (#6828).
         held = await ctem_open_cases.read_open_cases(db, signal.organization_id, vertical)
         case = await scoped_join.scoped_case(db, signal, held)
-    if case is None and by is None:
+    if case is None:
         # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
         # the sighting recorded on the resolved case, no gate and no SLA.
         keys = (fix.key, case_keys.canonical_key(fix.key), *fix.aliases)
@@ -372,11 +361,12 @@ async def open_from_signal(
 
         if await decided_hold.hold_on_decided(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
-    if case is None and by is None and not await opening_budget.take_opening_token(vertical):
+    if case is None and not await opening_budget.take_opening_token(vertical):
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
         # with no case and opens on a next pass (the paced pass of the autonomous tick, the sweep).
         return None
     created = case is None
+    urgency: tuple[str | None, datetime | None] | None = None
     if case is None:
         case = CtemCase(
             id=uuid.uuid4(),
@@ -388,7 +378,8 @@ async def open_from_signal(
             pinned_issues=[],
             state="new",
             state_since=now,
-            trigger_path=signal.trigger_path,
+            # #7319: the case of the silent sensors is a coverage case, whichever path opened it.
+            trigger_path="blind_spot" if fix.key == case_keys.SILENT_SENSOR_KEY else signal.trigger_path,
             risk_scenario_ids=scenarios,
             severity=severity,
             sla_due_at=now + timedelta(hours=hours) if hours else None,
@@ -410,12 +401,7 @@ async def open_from_signal(
         _remember_open_case(case)
         db.add(
             case_events.case_event(
-                case.id,
-                by.user_id if by is not None else SYSTEM_ACTOR,
-                "created",
-                now,
-                to_value=fix.key,
-                reason=by.reason if by is not None else f"signal {signal.id}",
+                case.id, SYSTEM_ACTOR, "created", now, to_value=fix.key, reason=f"signal {signal.id}"
             )
         )
         # #2560: the majority asset group's owner, else a primary asset's, the default, the CTEM decider;
@@ -427,10 +413,6 @@ async def open_from_signal(
             case.owner_user_id = route.owner
             case.owner_group_id = route.team_id
             db.add(ctem_case_owner.owner_event(case.id, route, now=now, actor=SYSTEM_ACTOR))
-        elif by is not None:
-            # #7337: with nobody to route it to, the case belongs to the person who opened it.
-            case.owner_user_id = uuid.UUID(by.user_id)
-            db.add(case_events.case_event(case.id, by.user_id, "owner", now, to_value=by.user_id))
     else:
         # A second signal on the same fix: the most urgent severity and the earliest SLA win.
         urgency = case_due.urgency_of(case)
@@ -466,11 +448,12 @@ async def open_from_signal(
                 if not ctem_case_fixes.shares_one_fix(merged):
                     case.fixed_version = None
                 case.product_label = product_labels.products_label(merged, case.product_label)
-    folded = await case_join.link_signal(
-        db, signal, case, vertical=vertical, events=events, now=now, created=created, by=by
-    )
+    folded = await case_join.link_signal(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    urgency_moved = urgency is not None and urgency != case_due.urgency_of(case)
     if not created and not folded:
-        await case_join.flag_decisions_on_join(db, signal, case, events=events, now=now)
+        await case_join.flag_decisions_on_join(db, signal, case, events=events, now=now, urgency_moved=urgency_moved)
+    if urgency_moved:
+        await decision_due.follow_case(db, case, now=now)
     if not created and fix.key.startswith(control_signals.FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await first_measurement.retitle_first_measurement(db, case)
@@ -485,7 +468,7 @@ async def open_from_signal(
         # #5587, #6497: a cause roll-up counts its devices; a newer reading of one replaces the earlier member.
         # #6682: a signal of another kind that joins it changes the count and the words too.
         await coverage_cases.settle_coverage_case(db, case, now=now)
-    if created and by is None and await _resolved_on_inventory(db, case, events=events, now=now):
+    if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
         events.add(

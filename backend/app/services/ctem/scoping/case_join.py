@@ -22,9 +22,9 @@ from app.services.ctem.scoping import (
     advisory_members,
     case_relevance,
     fix_resolution,
+    join_facts,
     opening_pause,
     pending_events,
-    person_choice,
     scope_gate,
     stale_decisions,
 )
@@ -280,6 +280,7 @@ async def flag_decisions_on_join(
     *,
     events: pending_events.PendingEvents | None = None,
     now: datetime,
+    urgency_moved: bool = False,
 ) -> list[Any]:
     """Flag the open decisions of *case* a joining *signal* outdates (#5169); the flagged items.
 
@@ -289,7 +290,15 @@ async def flag_decisions_on_join(
     the case page shows it and a close answered on it is not applied. #6580: a join
     that flags one asks the loop to run at once, one ask per burst of joins; the
     callers skip a signal that folded into a member, which brings no new fact.
+
+    #7328: nor does a signal that repeats what the members already say (:mod:`join_facts`): it is on the case and in
+    its history, and the decisions stand. *urgency_moved*: the join raised the severity or moved the deadline, a new
+    fact whatever the signal says.
     """
+    if case.state not in stale_decisions.FLAGGED_STATES:
+        return []
+    if not urgency_moved and not await join_facts.brings_new_fact(db, signal, case):
+        return []
     flagged = await stale_decisions.flag_on_join(db, case, signal_id=str(signal.id), now=now)
     if flagged and events is not None:
         await stale_decisions.request_recheck(db, case, events, signals=[str(signal.id)], decisions=flagged, now=now)
@@ -305,34 +314,27 @@ async def link_signal(
     events: pending_events.PendingEvents | None,
     now: datetime,
     created: bool,
-    by: person_choice.PersonChoice | None = None,
 ) -> bool:
     """Attach *signal* to *case*; whether it folded into an open member. One ``signal`` member and one history row, unless an open member has its identity.
 
     #6301: one case issue per CVE x asset. A joining signal whose source, CVEs and assets an open member
     of the case already has folds into that member as a sighting (``ctem_case_issue_fold``): no new issue
     row, no new "A signal joined the case" row; the signal is still linked to the case. #6580: a finding
-    known by its GHSA id alone folds on its advisory identity. *by* (#7337): the person who added the signal and
-    their reason go on the history row, also when it folds or its member opens again.
+    known by its GHSA id alone folds on its advisory identity.
     """
-    who = by.user_id if by is not None else SYSTEM_ACTOR
     # #7277: the signal joins again the case where a rollback closed its member: the same row opens again.
     own = await advisory_members.member_of(db, signal) if signal.case_id == case.id else None
     member = None if created or own is not None else await advisory_members.open_member_like(db, signal, case.id)
     if own is not None:
         own.open = True
-        reason = by.reason if by is not None else "seen again after the rollback, confirmed by the scope gate"
+        reason = "seen again after the rollback, confirmed by the scope gate"
         issue = f"{SIGNAL_SOURCE}:{own.external_id}"
-        db.add(case_events.case_event(case.id, who, "issue_reopened", now, issue=issue, reason=reason))
+        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "issue_reopened", now, issue=issue, reason=reason))
     elif member is not None:
         advisory_members.fold_into_member(member, signal, now=now)
-        if by is not None:
-            issue = f"{SIGNAL_SOURCE}:{signal.id}"
-            db.add(case_events.case_event(case.id, who, "signal", now, issue=issue, reason=by.reason))
     else:
         db.add(CtemCaseIssue(case_id=case.id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=True))
-        issue, why = f"{SIGNAL_SOURCE}:{signal.id}", by.reason if by is not None else None
-        db.add(case_events.case_event(case.id, who, "signal", now, issue=issue, reason=why))
+        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "signal", now, issue=f"{SIGNAL_SOURCE}:{signal.id}"))
     signal.state = "case_opened"
     signal.case_id = case.id
     signal.updated_at = now
