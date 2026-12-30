@@ -25919,5 +25919,6 @@
   "Decided again once an account can read OpenCTI": "アカウントが OpenCTI を読み取れるようになると再度判定されます",
   "No account can read OpenCTI": "OpenCTI を読み取れるアカウントがありません",
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "CTEM > シグナル > 設定 > ソース を開いてください。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。待機中のシグナルはその後自動的に判定されます。",
-  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "{time} 以降: {count, plural, other {# 件のシグナル}}が「新規」で待機しています。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。"
+  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "{time} 以降: {count, plural, other {# 件のシグナル}}が「新規」で待機しています。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。",
+  "No OpenCTI account": "OpenCTI アカウントなし"
 }
