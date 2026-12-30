@@ -248,11 +248,6 @@ async def respond_flow_run(
       shared visibility — otherwise a read-only viewer could inject
       ``{{ask.response}}`` into a run nobody asked them about.
     """
-    from app.services.decision_ai_gate import refuse_if_blocked
-
-    # The answer resumes the walker: a graph that needs a model waits until AI is back (#7346).
-    visible = await get_visible_run(db, user, run_id)
-    await refuse_if_blocked(db, "flow_run", visible.id, user.id)
     run = await answer_flow_park(db, user, run_id, str(body.get("response") or ""))
     return _run_summary(run)
 

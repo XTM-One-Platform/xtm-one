@@ -1847,6 +1847,8 @@ async def test_the_extension_endpoint_is_refused_on_community_edition(monkeypatc
 _TICK_STEPS_GATED = {
     "scheduled_assignments": "app.services.autonomous._process_scheduled_assignments",
     "work_item_assignments": "app.services.autonomous._process_work_item_assignments",
+    # The case decisions a person answered while AI was off (#7346).
+    "held_answers": "app.services.work_item_answer_consumers.apply_answers_held_while_ai_off",
     "integration_events": "app.services.event_poller.poll_integration_events",
     "kb_syncs": "app.services.kb_sync_scheduler.process_scheduled_kb_syncs",
     "nova_syncs": "app.services.nova_rule_sync.process_scheduled_nova_syncs",

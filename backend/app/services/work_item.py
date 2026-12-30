@@ -7162,7 +7162,7 @@ async def answer_work_item(
     return _with_waiting_reason(view, waits or ai_waits)
 
 
-def _with_waiting_reason(view: dict | None, waits: tuple[str, str] | None) -> dict | None:
+def _with_waiting_reason(view: dict[str, Any] | None, waits: tuple[str, str] | None) -> dict[str, Any] | None:
     """*view* with why the recorded answer is not applied yet, its code and the agent's name (#5996, #7346)."""
     if waits is None or view is None:
         return view

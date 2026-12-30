@@ -263,10 +263,10 @@ async def owner_unavailable(db: Any, item: Any) -> tuple[str, str] | None:
 async def held_while_ai_off(db: Any, item: Any) -> tuple[str, str] | None:
     """``(AI_OFF, agent name)`` when agentic AI may not run now and an agent owns *item* (#7346), else ``None``."""
     from app.models.agent import Agent
-    from app.services.agentic_gate import agentic_refusal
+    from app.services import decision_ai_gate
 
     owner = getattr(item, "owner_agent_id", None)
-    if owner is None or await agentic_refusal(db) is None:
+    if owner is None or await decision_ai_gate.platform_refusal(db) is None:
         return None
     agent = await db.get(Agent, owner)
     return AI_OFF, str(getattr(agent, "name", None) or "the owner agent")
@@ -588,7 +588,7 @@ async def apply_unapplied_answers(
     from app.core.database import async_session
     from app.models.agent import Agent
     from app.models.work_item import WorkItem
-    from app.services.agentic_gate import agentic_refusal
+    from app.services import decision_ai_gate
     from app.services.work_item import publish_transition, stamped_note
 
     out: dict[str, list[uuid.UUID]] = {"replayed": [], "started": [], "waiting": [], "failed": []}
@@ -597,7 +597,7 @@ async def apply_unapplied_answers(
     to_start: list[tuple[uuid.UUID, uuid.UUID, str, dict[str, Any]]] = []
     try:
         async with async_session() as db:
-            if await agentic_refusal(db) is not None:
+            if await decision_ai_gate.platform_refusal(db) is not None:
                 return out
             query = select(WorkItem.id, WorkItem.payload).where(
                 WorkItem.status == "open",

@@ -175,7 +175,7 @@ async def test_link_card_answers_once_for_its_recipient_and_is_edited_to_decided
         # A forwarded link answers nothing and is audited.
         for call in (
             decisions_api.read_answer_link(ship, user=person, db=session),
-            decisions_api.answer_by_link(ship, decisions_api.LinkAnswer(), user=person, db=session, _agentic_gate=None),
+            decisions_api.answer_by_link(ship, decisions_api.LinkAnswer(), user=person, db=session),
         ):
             with pytest.raises(HTTPException) as refused:
                 await call
@@ -186,7 +186,7 @@ async def test_link_card_answers_once_for_its_recipient_and_is_edited_to_decided
         view = await decisions_api.read_answer_link(ship, user=person, db=session)
         assert (view["status"], view["option_label"], view["decided"]) == ("open", "Ship", None)
         first = await decisions_api.answer_by_link(
-            ship, decisions_api.LinkAnswer(), user=person, db=session, _agentic_gate=None
+            ship, decisions_api.LinkAnswer(), user=person, db=session
         )
         assert first["answered_now"] is True
         assert (first["decided"]["status"], first["decided"]["option"]) == ("answered", "A")
@@ -196,7 +196,7 @@ async def test_link_card_answers_once_for_its_recipient_and_is_edited_to_decided
         # A second click, on the same or another option, shows the decided state and answers nothing.
         hold = _token(links["Hold"])
         second = await decisions_api.answer_by_link(
-            hold, decisions_api.LinkAnswer(), user=person, db=session, _agentic_gate=None
+            hold, decisions_api.LinkAnswer(), user=person, db=session
         )
         assert second["answered_now"] is False
         assert second["decided"]["option"] == "A"
@@ -248,7 +248,7 @@ async def test_a_refused_edit_leaves_the_decided_page_and_an_expired_link_answer
         person = await session.get(User, alice.id)
         with pytest.raises(HTTPException) as gone:
             await decisions_api.answer_by_link(
-                expired, decisions_api.LinkAnswer(), user=person, db=session, _agentic_gate=None
+                expired, decisions_api.LinkAnswer(), user=person, db=session
             )
         assert gone.value.status_code == 410
         assert (await session.get(Decision, decision.id)).status == "open"
@@ -257,7 +257,7 @@ async def test_a_refused_edit_leaves_the_decided_page_and_an_expired_link_answer
     async with sessions() as session:
         person = await session.get(User, alice.id)
         answered = await decisions_api.answer_by_link(
-            _token(links["Hold"]), decisions_api.LinkAnswer(), user=person, db=session, _agentic_gate=None
+            _token(links["Hold"]), decisions_api.LinkAnswer(), user=person, db=session
         )
         assert answered["answered_now"] is True
 
@@ -287,7 +287,7 @@ async def test_an_email_target_gets_the_links_as_text_and_answers_with_the_email
     async with sessions() as session:
         person = await session.get(User, alice.id)
         answered = await decisions_api.answer_by_link(
-            _token(ship.removeprefix("Ship: ")), decisions_api.LinkAnswer(), user=person, db=session, _agentic_gate=None
+            _token(ship.removeprefix("Ship: ")), decisions_api.LinkAnswer(), user=person, db=session
         )
         assert answered["answered_now"] is True
         row = await session.get(Decision, decision.id)
@@ -314,14 +314,14 @@ async def test_the_text_link_page_answers_an_option_and_an_option_link_answers_i
         person = await session.get(User, alice.id)
         with pytest.raises(HTTPException) as other:
             await decisions_api.answer_by_link(
-                ship, decisions_api.LinkAnswer(option="B"), user=person, db=session, _agentic_gate=None
+                ship, decisions_api.LinkAnswer(option="B"), user=person, db=session
             )
         assert other.value.status_code == 400
         assert (await session.get(Decision, decision.id)).status == "open"
     async with sessions() as session:
         person = await session.get(User, alice.id)
         answered = await decisions_api.answer_by_link(
-            text, decisions_api.LinkAnswer(option="B"), user=person, db=session, _agentic_gate=None
+            text, decisions_api.LinkAnswer(option="B"), user=person, db=session
         )
         assert answered["answered_now"] is True
         assert answered["decided"]["option"] == "B"

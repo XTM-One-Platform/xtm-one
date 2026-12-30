@@ -53,9 +53,18 @@ class AnswerBlock:
         agentic_gate.refuse_ai_disabled()
 
 
+async def platform_refusal(db: AsyncSession) -> str | None:
+    """Why no agent may run on this platform now (``agentic_gate.agentic_refusal``), or ``None``.
+
+    The one read the decisions ask it through: whether an answer is refused,
+    recorded and kept, or applied now never differ.
+    """
+    return await agentic_gate.agentic_refusal(db)
+
+
 async def current_block(db: AsyncSession, user_id: object) -> AnswerBlock | None:
     """What stops an agent from running for *user_id* now, or ``None`` when AI is on for them."""
-    code = await agentic_gate.agentic_refusal(db)
+    code = await platform_refusal(db)
     if code is not None:
         return AnswerBlock(code)
     personal = (await agentic_gate.group_verdict(db, user_id)).refusal
