@@ -127,7 +127,7 @@ export function criticalLeaves(graph: { nodes: WorkItemGraphNode[]; edges: WorkI
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
   const out = new Set<string>();
   for (const node of graph.nodes) {
-    if (node.kind !== "item" || !node.needs_human || isTerminal(node)) continue;
+    if (node.kind !== "item" || !node.needs_human || node.answer_recorded || isTerminal(node)) continue;
     const pending = graph.edges.filter((edge) => {
       if (edge.source !== node.id || edge.kind === "person" || !WAIT_KINDS.has(edge.kind)) return false;
       const target = byId.get(edge.target);

@@ -21,7 +21,7 @@ guard (``providers/github/scope.py``):
   allowed types. ``contacts``, ``contact`` and ``0-1`` are the same type
   (likewise for every standard object); a custom object is named by its
   ``objectTypeId`` (``2-...``), as the Scope(s) picker keys it;
-* marketing email campaigns and the file manager (file search and upload)
+* marketing emails and the file manager (file search and upload)
   are not a CRM object type and are withdrawn; a file is downloaded through
   the record of an allowed type it is attached to (``download_hubspot_file``
   checks the attachment itself);
@@ -93,6 +93,10 @@ TOOL_OBJECT_TYPE = {
     "create_hubspot_ticket": "ticket",
     "update_hubspot_ticket": "ticket",
     "list_hubspot_forms": "contact",
+    "get_hubspot_form": "contact",
+    "create_hubspot_form": "contact",
+    "update_hubspot_form": "contact",
+    "delete_hubspot_form": "contact",
     "list_hubspot_form_submissions": "contact",
     "get_hubspot_contact_form_submissions": "contact",
     "list_hubspot_sequences": "contact",
@@ -105,6 +109,10 @@ DROPPED_WHEN_SCOPED = frozenset(
     {
         "list_hubspot_campaigns",
         "get_hubspot_campaign",
+        "get_hubspot_marketing_email",
+        "copy_hubspot_marketing_email",
+        "update_hubspot_marketing_email",
+        "publish_hubspot_marketing_email",
         "search_hubspot_files",
         "upload_hubspot_file",
         "list_hubspot_workflows",

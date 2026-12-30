@@ -13,6 +13,10 @@ import { describe, it, expect } from "vitest";
  * `dark` or `light` class of its own (the deck stage, the flow canvas), and corrects the dark step
  * of Copilot mode. This test reads the steps index.css chose and the library's own tokens, then
  * computes the link on the elevation surfaces and the button's label on the hovered fill.
+ *
+ * The icon of a tertiary button is held beside it, on a dark subtree of a light page: its token,
+ * `--icon-highlight`, is declared by the library on `:root` only and inherited as a value. The
+ * `--text-input-*` family, which paints menu rows and fields, has the same shape.
  */
 
 const FRONTEND = path.resolve(__dirname, "..");
@@ -127,6 +131,65 @@ describe("the hover step of links and primary buttons", () => {
       }
       const label = resolve("var(--text-negative-primary)", scope);
       expect(contrast(label, hover), "label of the hovered primary button").toBeGreaterThanOrEqual(4.5);
+    });
+  }
+});
+
+describe("the highlight icon on a dark subtree of a light page", () => {
+  const ICON = "icon-highlight";
+  const FORCED_DARK = '[data-mode="dark"]';
+  const PRODUCTS = [
+    { name: "Copilot", page: [".light"], subtree: [".dark", FORCED_DARK] },
+    {
+      name: "XTM One",
+      page: [".light", '[data-theme="xtm-one"]', PAGE_LIGHT],
+      subtree: [".dark", FORCED_DARK, `:where([data-theme="xtm-one"]) ${FORCED_DARK}`, STAGE_DARK],
+    },
+  ];
+
+  for (const { name, page, subtree } of PRODUCTS) {
+    it(`is the subtree's own brand colour, at 3:1 or more (${name})`, async () => {
+      const { library, app } = await sheets();
+      // The page resolves the token; the subtree inherits that colour unless it declares the token itself.
+      const onPage = await scopeOf("light", page);
+      const inherited = resolve(`var(--${ICON})`, onPage);
+      const own = Object.assign({}, declared(library, ".dark"), ...subtree.map((selector) => declared(app, selector)))[ICON];
+      const scope = await scopeOf("dark", subtree);
+      const icon = own ? resolve(own, scope) : inherited;
+
+      expect(icon).toEqual(resolve("var(--color-filigran-brand-primary)", scope));
+      for (const surface of ["#000000", ...SURFACES]) {
+        expect(contrast(icon, resolve(surface, scope)), `icon on ${surface}`).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
+
+  it("has the menu rows and field text of its own mode", async () => {
+    const { library, app } = await sheets();
+    const own = declared(app, FORCED_DARK);
+    const scope = await scopeOf("dark", [".dark", FORCED_DARK]);
+    const root = declared(library, ":root");
+    for (const role of ["label", "value", "placeholder", "helper", "disabled"]) {
+      const token = `text-input-${role}`;
+      expect(own[token], `--${token} follows the library's own alias`).toBe(root[token]);
+    }
+    const row = resolve(own["text-input-value"], scope);
+    for (const layer of [0, 1, 2, 3]) {
+      const panel = resolve(`var(--bg-elevation-highlight-layer-${layer})`, scope);
+      expect(contrast(row, panel), `menu row on layer ${layer}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  // The library resolves `--bg-elevation-highlight`, the panel under a menu row, on a `layer-*` class.
+  // Without one, the panel keeps the light page's surface under the dark set's near-white text.
+  for (const [file, host] of [
+    ["components/presentation/DeckStage.tsx", /"dark layer-0"/],
+    ["pages/PresentationAudience.tsx", /deck-audience dark layer-0\b/],
+    ["components/video-studio/CinemaPlayer.tsx", /cinema-player dark layer-0\b/],
+    ["components/custom-dashboard/CustomDashboardView.tsx", /theme && \[theme, "layer-0 /],
+  ] as const) {
+    it(`resolves its surfaces on the host itself (${file})`, async () => {
+      expect(await readFile(path.join(FRONTEND, "src", file), "utf8")).toMatch(host);
     });
   }
 });

@@ -1687,6 +1687,14 @@ def _refuse_scheduled(item: WorkItem, verb: str) -> None:
         )
 
 
+async def readable_workspaces_of(user_id: str | None) -> list[uuid.UUID]:
+    """The workspace ids *user_id* reads, for several :func:`list_work_items` of one read (#6303)."""
+    from app.core.database import async_session
+
+    async with async_session() as db:
+        return (await _workspace_tiers(db, user_id))[0]
+
+
 async def _workspace_tiers(db, user_id: str | None) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
     """``(readable, writable)`` workspace ids for this caller.
 
@@ -1750,6 +1758,7 @@ def _filter_clauses(
     blocked_on: str | None = None,
     correlation_key_prefix: str | None = None,
     waiting_for: uuid.UUID | None = None,
+    held_waits: bool = False,
     program_key: str | None = None,
     correlation_keys: Iterable[str] | None = None,
 ) -> list:
@@ -1761,7 +1770,8 @@ def _filter_clauses(
     ``waiting_for`` (a person's id) keeps the non-terminal items that wait
     for that person (:func:`_waits_for_person_clause`): the same population
     the dashboard notice counts, so its count, its Review list and the
-    Operations "Waiting for me" view never disagree.
+    Operations "Waiting for me" view never disagree. ``held_waits`` is that
+    clause's own (:func:`_held_waits` reads it).
 
     ``blocked_on`` (a work item id) keeps the items whose ``blocked_on`` list
     carries it; a value that is not a UUID matches nothing, never an error.
@@ -1823,7 +1833,7 @@ def _filter_clauses(
         clauses.append(_blocked_on_clause(blocked_on))
     if waiting_for is not None:
         clauses.append(WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES))
-        clauses.append(_waits_for_person_clause(waiting_for, now))
+        clauses.append(_waits_for_person_clause(waiting_for, now, held_waits=held_waits))
     if program_key is not None:
         clauses.append(_program_children_clause(program_key))
     return clauses
@@ -1843,6 +1853,17 @@ def _program_children_clause(program_key: str):
         WorkItem.correlation_key.like(f"{_like_literal(key)}/%", escape="\\"),
         when_json_parseable(WorkItem.payload, cast(WorkItem.payload, JSONB)["program_key"].astext == key),
     )
+
+
+async def _held_waits(waiting_for_me: bool) -> bool:
+    """Whether a held answer still waits for its person (#7417); read only when *waiting_for_me* asks."""
+    if not waiting_for_me:
+        return False
+    from app.core.database import async_session
+    from app.services.work_item_held_answer import held_answers_wait
+
+    async with async_session() as db:
+        return await held_answers_wait(db)
 
 
 def _waiting_for(waiting_for_me: bool, uid: uuid.UUID | None) -> uuid.UUID | None:
@@ -6509,11 +6530,19 @@ def _repeats_held_answer(payload: object, reason: str, key: str | None, words: s
     return same_option and (stored.get("text") or "") == (words or "")
 
 
-def _with_held_warning(view: dict[str, Any] | None, reason: str, joined: int = 0) -> dict[str, Any] | None:
-    """The answered item's view saying its answer is recorded, not applied (#6580): why, and how many signals joined."""
+async def _with_held_warning(view: dict[str, Any] | None, reason: str, joined: int = 0) -> dict[str, Any] | None:
+    """The answered item's view saying its answer is recorded, not applied (#6580): why, and how many signals joined.
+
+    ``answer_warning_ai_off`` when no agent may run to settle it (#7417).
+    """
     if view is None:
         return None
-    return {**view, "answer_warning": reason, **({"answer_warning_count": joined} if joined else {})}
+    from app.services.work_item_held_answer import HELD_REASONS
+
+    out = {**view, "answer_warning": reason, **({"answer_warning_count": joined} if joined else {})}
+    if reason in HELD_REASONS and await _held_waits(True):
+        out["answer_warning_ai_off"] = True
+    return out
 
 
 async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
@@ -6813,7 +6842,7 @@ async def answer_work_item(
             await _audit_answer(db, uid, writer, item, by_recipient=by_recipient, said=f"{said} (not applied)")
             await db.commit()
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
-            return _with_held_warning(held_view, scope_card.NOT_APPLIED_RESCOPE)
+            return await _with_held_warning(held_view, scope_card.NOT_APPLIED_RESCOPE)
         joined = None if grouped else stale_evidence_answer(item, key, label, words)
         from app.services.ctem.cases import decision_notes
         from app.services.ctem.decisions import held_close as ctem_held_close
@@ -6828,7 +6857,7 @@ async def answer_work_item(
             # The same close is already held (#6580): nothing new to record, the case is already asked to run.
             await db.rollback()
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
-            return _with_held_warning(held_view, NOT_APPLIED_EVIDENCE, len(joined))
+            return await _with_held_warning(held_view, NOT_APPLIED_EVIDENCE, len(joined))
         if joined is not None:
             # A close asked before a signal joined the case (#5169): recorded, never applied; the item keeps
             # waiting with its ask, the case goes back to analysis and its loop runs to file it anew.
@@ -6854,7 +6883,7 @@ async def answer_work_item(
 
                 await publish_pending(rerun)
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
-            return _with_held_warning(held_view, NOT_APPLIED_EVIDENCE, len(joined))
+            return await _with_held_warning(held_view, NOT_APPLIED_EVIDENCE, len(joined))
         stale = None if grouped else await stale_retarget(db, item)
         if stale is not None:
             # Filed for a version the case left (#3496): the answer is recorded, never applied; the item
@@ -6870,7 +6899,7 @@ async def answer_work_item(
             await _audit_answer(db, uid, writer, item, by_recipient=by_recipient, said=f"{said} (not applied)")
             await db.commit()
             held_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
-            return _with_held_warning(held_view, NOT_APPLIED_STALE)
+            return await _with_held_warning(held_view, NOT_APPLIED_STALE)
         if keeps_waiting(chosen) and _repeats_kept_answer(item.payload, key, words):
             # The card already shows this answer (#2500): nothing new to record.
             await db.rollback()
@@ -7934,8 +7963,12 @@ async def list_work_items(
     direction: str | None = None,
     correlation_keys: Iterable[str] | None = None,
     oversight: bool | None = None,
+    readable_workspaces: list[uuid.UUID] | None = None,
 ) -> list[dict]:
     """List visible work items with EXACT-match filters (plus free-text search).
+
+    ``readable_workspaces`` is what :func:`readable_workspaces_of` answered for the same *user_id*: a caller
+    listing several times in one read resolves it once (#6303). Omitted, it is resolved here.
 
     ``correlation_keys`` keeps the items whose key is one of them (one
     indexed read for a known set of keys, #3164).
@@ -7998,6 +8031,7 @@ async def list_work_items(
         blocked_on=blocked_on,
         correlation_key_prefix=correlation_key_prefix,
         waiting_for=_waiting_for(waiting_for_me, uid),
+        held_waits=await _held_waits(waiting_for_me),
         program_key=program_key,
         correlation_keys=correlation_keys,
     )
@@ -8015,7 +8049,9 @@ async def list_work_items(
         # staleness path — `_filter_clauses` already resolved the stale
         # predicate, and a disabled staleness window yields no clause rather
         # than an early return.
-        readable, _ = await _workspace_tiers(db, user_id)
+        readable = readable_workspaces
+        if readable is None:
+            readable, _ = await _workspace_tiers(db, user_id)
         # An agent's listing reads what its get_work_item reads (#2902): the
         # items handed to it (#858), filed in its fleets' workspaces (#2381)
         # and the company-managed hand-offs it owns, claims or created (#12120).
@@ -8132,6 +8168,7 @@ async def count_work_items(
         blocked_on=blocked_on,
         correlation_key_prefix=correlation_key_prefix,
         waiting_for=_waiting_for(waiting_for_me, uid),
+        held_waits=await _held_waits(waiting_for_me),
     )
     count_clauses.extend(_ownership_clauses(ownership, uid))
     if scope is not None:
@@ -8241,6 +8278,7 @@ async def count_work_items_by_status(
         now=datetime.now(UTC),
         scheduled_only=scheduled_only,
         waiting_for=_waiting_for(waiting_for_me, uid),
+        held_waits=await _held_waits(waiting_for_me),
     )
     clauses.extend(_ownership_clauses(ownership, uid))
     if scope is not None:
@@ -8295,6 +8333,7 @@ async def count_work_items_by_owner(
         now=datetime.now(UTC),
         scheduled_only=scheduled_only,
         waiting_for=_waiting_for(waiting_for_me, uid),
+        held_waits=await _held_waits(waiting_for_me),
     )
     clauses.extend(_ownership_clauses(ownership, uid))
     if scope is not None:
@@ -8627,7 +8666,7 @@ def answered_keeps_waiting_clause() -> ColumnElement[bool]:
     return func.coalesce(guarded, false())
 
 
-def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
+def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime, *, held_waits: bool = False) -> ColumnElement[bool]:
     """SQL: a non-terminal item of *user_uuid* that waits for that person.
 
     Two cases only: it is flagged ``needs_human`` (blocked on the person's
@@ -8640,10 +8679,13 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
     else its user, else every administrator when it names nobody (#11893,
     :func:`app.services.work_item_recipient.recipient_clause`). One the
     person already answered with a ``keeps_waiting`` option waits for its
-    agent, not for them (#2500, :func:`answered_keeps_waiting_clause`; the
-    decisions inbox applies the same clause, ``decision_inbox.waiting_for``).
+    agent, not for them (#2500), and so does one whose answer is held unless
+    *held_waits*, no agent running to settle it (#7417). Both are
+    :func:`app.services.work_item_held_answer.answer_recorded_clause`, which
+    the decisions inbox applies too (``decision_inbox.waiting_for``).
     """
     from app.services.work_item_case_decision_fold import unowned_dated_clause
+    from app.services.work_item_held_answer import answer_recorded_clause
     from app.services.work_item_recipient import recipient_clause
 
     return and_(
@@ -8653,7 +8695,7 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
         or_(
             and_(
                 WorkItem.needs_human.is_(True),
-                not_(answered_keeps_waiting_clause()),
+                not_(answer_recorded_clause(held_waits=held_waits)),
                 recipient_clause(user_uuid),
             ),
             # The unowned dated branch is the one the #4388 fold and its repair read (#4424).
@@ -8690,16 +8732,18 @@ async def work_items_waiting_for_person(*, user_id: str | None) -> dict:
     """
     from app.core.database import async_session
     from app.models.agent import Agent
+    from app.services.work_item_held_answer import held_answers_wait
     from app.services.work_item_plain_label import waiting_item_label
 
     uid = safe_uuid(user_id) if user_id else None
     if uid is None:
         return {"count": 0, "items": [], "oldest": None}
     now = datetime.now(UTC)
-    scope = (WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES), _waits_for_person_clause(uid, now))
     since = func.coalesce(WorkItem.last_activity_at, WorkItem.created_at)
     items: list[dict] = []
     async with async_session() as db:
+        waits = _waits_for_person_clause(uid, now, held_waits=await held_answers_wait(db))
+        scope = (WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES), waits)
         count = (await db.execute(select(func.count()).select_from(WorkItem).where(*scope))).scalar_one()
         oldest = None
         if count:
@@ -8760,6 +8804,7 @@ async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int,
     so its bell entry clears with it.
     """
     from app.core.database import async_session
+    from app.services.work_item_held_answer import held_answers_wait
 
     uid = safe_uuid(user_id) if user_id else None
     if uid is None or limit <= 0:
@@ -8767,6 +8812,7 @@ async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int,
     now = datetime.now(UTC)
     since = func.coalesce(WorkItem.last_activity_at, WorkItem.created_at)
     async with async_session() as db:
+        held_waits = await held_answers_wait(db)
         # Only items the person can open: a bell entry whose link answers
         # "no longer available" is never listed (#901).
         readable, _ = await _workspace_tiers(db, str(uid))
@@ -8775,7 +8821,7 @@ async def list_work_items_waiting_for_person(*, user_id: str | None, limit: int,
                 select(WorkItem.id, WorkItem.title, WorkItem.ask, since, WorkItem.due_at)
                 .where(
                     WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                    _waits_for_person_clause(uid, now),
+                    _waits_for_person_clause(uid, now, held_waits=held_waits),
                     _visible_clause(uid, readable),
                 )
                 .order_by(since.desc(), WorkItem.id.desc())

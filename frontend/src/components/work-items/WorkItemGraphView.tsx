@@ -64,7 +64,7 @@ import { useFitToViewport } from "@/hooks/useFitToViewport";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING, buttonRoleProps } from "@/lib/button-role";
 import { cn } from "@/lib/utils";
-import { PRIORITY_LABELS, STATUS_LABELS, waitsForReader } from "@/lib/work-item-context";
+import { PRIORITY_LABELS, STATUS_LABELS } from "@/lib/work-item-context";
 import type { AgentFlowFocusMode } from "@/lib/agent-flow-focus";
 import { criticalLeaves, drawnCounts, focusChains, shownGraph } from "@/lib/work-item-graph";
 import { anchoredViewport, graphFitKey, type GraphPoint } from "@/lib/work-item-graph-viewport";
@@ -470,13 +470,10 @@ export function WorkItemGraphView({
   graph,
   isLoading,
   onOpenItem,
-  readerId,
 }: {
   graph: WorkItemGraph | undefined;
   isLoading: boolean;
   onOpenItem: (id: string) => void;
-  /** The signed-in reader: the nodes that wait for them carry the Waiting for you marker. */
-  readerId?: string;
 }) {
   const { t_i18n } = useFormatter();
   const colorMode = useColorMode();
@@ -573,14 +570,14 @@ export function WorkItemGraphView({
         focus,
         vertical,
         critical: critical.has(node.id),
-        waitingForYou: node.kind === "item" && !node.outside_filter && waitsForReader(node, readerId),
+        waitingForYou: node.kind === "item" && !node.outside_filter && node.waits_for_you,
         onOpen: node.kind === "item" ? onOpenItem : undefined,
         onSelect: selectNode,
       };
       return [{ id: node.id, type: node.kind, position, width: size.width, height: size.height, data, ...fixed }];
     });
     return [...zones, ...collapsed, ...drawn];
-  }, [visible, laid, chains, selected, critical, onOpenItem, readerId, vertical, groupName, itemCount, toggleGroup]);
+  }, [visible, laid, chains, selected, critical, onOpenItem, vertical, groupName, itemCount, toggleGroup]);
 
   const edges = useMemo<Edge[]>(() => {
     if (!visible || !laid) return [];

@@ -51,6 +51,8 @@ from app.integrations.providers.hubspot_activity import (
     search_shown_note,
     search_total,
 )
+from app.integrations.providers.hubspot_emails import HubSpotEmails, email_definitions
+from app.integrations.providers.hubspot_forms import HubSpotForms, form_definitions
 from app.integrations.providers.hubspot_line_items import HubSpotLineItems, line_item_definitions
 from app.integrations.providers.hubspot_notes import HubSpotNotes, note_definitions
 from app.integrations.providers.hubspot_records import (
@@ -2371,7 +2373,15 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     for name, handler in HubSpotNotes(_throttled, headers=headers).handlers().items():
         _register(name, handler)
     workflows = HubSpotWorkflows(_throttled, headers=headers, activity=activity, persist_file_fn=persist_file_fn)
-    for name, handler in workflows.handlers().items():
+    # Workflows are outside an object-type selection: so are their names.
+    stored: dict[str, Any] = {
+        "headers": headers,
+        "used_by": workflows.used_by if object_type_scope is None else None,
+        "persist_file_fn": persist_file_fn,
+    }
+    forms = HubSpotForms(_throttled, changed=activity.forget_forms, **stored)
+    emails = HubSpotEmails(_throttled, **stored)
+    for name, handler in (workflows.handlers() | forms.handlers() | emails.handlers()).items():
         _register(name, handler)
 
     # ── Tool definitions ─────────────────────────────────────────────────
@@ -3450,6 +3460,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         *line_item_definitions(src),
         *note_definitions(src),
         *workflow_definitions(src),
+        *form_definitions(src),
+        *email_definitions(src),
     ]
     definitions = [replace(d, description=d.description + scopes_sentence(d.name)) for d in definitions]
     if object_type_scope is not None:

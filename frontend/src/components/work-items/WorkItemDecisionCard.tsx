@@ -190,6 +190,7 @@ export function keptAnswer(item: WorkItem, t_i18n: Translate): DecisionAnswered 
       answered_by: typeof by === "string" && by ? by : null,
       answered_at: at,
       joined: Array.isArray(joined) ? joined.length : 0,
+      ai_off: item.context?.ai_off,
     });
   }
   const kept = typeof option === "string" ? keepsWaitingOption(item, option) : null;

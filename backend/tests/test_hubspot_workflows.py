@@ -14,8 +14,8 @@ import pytest
 
 from app.integrations.providers import hubspot
 from app.integrations.providers.hubspot_activity import TOOL_SCOPES
+from app.integrations.providers.hubspot_definition import DefinitionChangeError
 from app.integrations.providers.hubspot_workflow_model import (
-    WorkflowChangeError,
     apply_operations,
     connection_warnings,
     flow_problems,
@@ -747,7 +747,7 @@ def test_a_removed_or_moved_action_leaves_its_neighbours_connected() -> None:
 
 
 def test_removing_a_branching_action_or_a_branch_never_drops_actions_unasked() -> None:
-    with pytest.raises(WorkflowChangeError, match="remove_actions"):
+    with pytest.raises(DefinitionChangeError, match="remove_actions"):
         apply_operations(_flow(), [{"op": "remove_branch", "action_id": "2", "branch": "Leads"}])
     dropped = apply_operations(
         _flow(), [{"op": "remove_branch", "action_id": "2", "branch": "Leads", "remove_actions": True}]
@@ -810,7 +810,7 @@ def test_a_new_branching_action_says_where_the_rest_goes() -> None:
 )
 def test_an_operation_that_cannot_be_applied_says_why(operation: dict[str, Any], problem: str) -> None:
     before = _flow()
-    with pytest.raises(WorkflowChangeError, match=problem):
+    with pytest.raises(DefinitionChangeError, match=problem):
         apply_operations(before, [operation])
     assert before == _flow()
 
@@ -819,13 +819,13 @@ def test_list_positions_are_settable_and_bounded() -> None:
     window = {"day": "MONDAY"}
     flow = apply_operations(_flow(), [{"op": "change_settings", "set": {"timeWindows/-": window}}])
     assert flow["timeWindows"] == [window]
-    with pytest.raises(WorkflowChangeError, match="not a position"):
+    with pytest.raises(DefinitionChangeError, match="not a position"):
         apply_operations(_flow(), [{"op": "change_settings", "set": {"suppressionListIds/4": 1}}])
 
 
 def test_a_definition_whose_actions_branch_needs_ids() -> None:
     actions = [{"listBranches": []}, {"actionTypeId": "0-4"}]
-    with pytest.raises(WorkflowChangeError, match="only the last can branch"):
+    with pytest.raises(DefinitionChangeError, match="only the last can branch"):
         new_flow({"actions": actions}, name="A", object_type_id="", enabled=False)
 
 
