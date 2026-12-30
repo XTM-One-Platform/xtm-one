@@ -79,6 +79,7 @@ from app.services.ctem.cases import (
     first_measurement,
     gate_answers,
     gate_keys,
+    gate_pairs,
     remediation_preconditions,
 )
 from app.services.ctem.cases import case_routing as ctem_case_routing
@@ -520,9 +521,10 @@ def validation_pending(events: Iterable[Any], validations: Any) -> bool:
     work (``gate_answers.starts_work``), and no validation entry of the case is as new as
     that answer: the approved check is owed, its result decides the case.
     """
-    gates = [
+    # The ended wait of a merged case never hides the approval of this one (#7441).
+    gates = gate_pairs.without_item_ends(
         e for e in events if getattr(e, "kind", None) == "gate" and getattr(e, "from_value", None) in VALIDATION_GATES
-    ]
+    )
     if not gates:
         return False
     newest = max(gates, key=lambda e: _aware_at(getattr(e, "at", None)) or datetime.min.replace(tzinfo=UTC))

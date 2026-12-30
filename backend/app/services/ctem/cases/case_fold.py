@@ -13,7 +13,15 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import case_due, case_merge, case_scoping_origin, case_severity, decision_due
+from app.services.ctem.cases import (
+    case_due,
+    case_merge,
+    case_scoping_origin,
+    case_severity,
+    decision_due,
+    gate_answers,
+    merged_gates,
+)
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
@@ -108,10 +116,14 @@ async def supersede_after_fold(
     and one ``loop_requested`` row asks the loop to file one decision naming every member device. A card
     a person answered is no longer open and is never touched; a card a run holds is left to it. A note on
     the survivor names what was folded (*note* replaces it). Answers how many cards were superseded; never raises.
+
+    #7441: the gate of each card cancelled ends with it, so the decision filed next is recorded. A case that gate
+    parked, left with no open decision, goes back to ``analyzing`` until then.
     """
     from app.services.work_item_case_decision_fold import platform_cancel
 
     superseded = 0
+    ended: list[Any] = []
     try:
         async with db.begin_nested():
             for item in await stale_decisions.open_decisions(db, str(survivor.id)):
@@ -123,6 +135,7 @@ async def supersede_after_fold(
                 ):
                     continue
                 platform_cancel(item, SUPERSEDED_DECISION_RESULT, now)
+                ended.append(item)
                 superseded += 1
             db.add(
                 case_events.case_event(
@@ -139,6 +152,12 @@ async def supersede_after_fold(
                 )
             )
             history = (await case_history.events_of(db, [survivor.id])).get(survivor.id, [])
+            for item in ended:
+                merged_gates.end_card_waits(
+                    db, survivor, item, history, now=now, evidence=gate_answers.DECISION_WITHDRAWN
+                )
+            if ended:
+                await merged_gates.hand_back(db, survivor, history, now=now)
             asked = loop_requests.request_loop(
                 db, events, survivor, actor=SYSTEM_ACTOR, reason=FOLD_REFILE_REASON, history=history, now=now
             )

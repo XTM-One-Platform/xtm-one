@@ -1110,9 +1110,12 @@ def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
     waits of the other items are left out too (#7249): the wait of the next decision never makes the answer
     of this one new again. A ``waited`` write is decided by :func:`_gate_unchanged`.
     """
+    from app.services.ctem.cases.gate_pairs import without_item_ends
+
     key = str(gate.get("key") or "").strip()
     item_id = str(gate.get("work_item_id") or "").strip()
-    of_gate = [e for e in events if e.kind == "gate" and e.from_value == key]
+    # The wait of a merged case the platform ended is no decision of this one (#7441).
+    of_gate = without_item_ends(e for e in events if e.kind == "gate" and e.from_value == key)
     if item_id:
         named = any(getattr(e, "work_item_id", None) == item_id for e in of_gate)
         of_gate = [

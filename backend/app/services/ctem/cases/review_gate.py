@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 
 from app.models.ctem_case import CtemCaseEvent
 from app.services.ctem.cases import cases as rules
+from app.services.ctem.cases import gate_pairs
 
 #: The review gate of the CTEM loop: its answer decides whether the package may be published (#1573).
 REVIEW_GATE = "ctem.analyst_review"
@@ -76,6 +77,8 @@ def review_outcome(events: list[CtemCaseEvent]) -> str | None:
 
 def newest_review_gate(events: list[CtemCaseEvent]) -> CtemCaseEvent | None:
     gates = [row for row in events if row.kind == "gate" and row.from_value == REVIEW_GATE and row.at is not None]
+    # The ended review of a merged case says nothing of this one's (#7441), unless it is all there is.
+    gates = gate_pairs.without_item_ends(gates) or gates
     return max(gates, key=lambda row: row.at) if gates else None
 
 

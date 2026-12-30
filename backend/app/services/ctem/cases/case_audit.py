@@ -32,6 +32,7 @@ from typing import Any
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 from app.models.ctem_case import CLOSED_STATES
 from app.services.ctem.cases.case_status import EVIDENCE_WAIT_LEAD
+from app.services.ctem.cases.gate_pairs import CANCELLED, pair_gates
 from app.services.ctem.core.scoring import (
     STAGE_DISCOVERY,
     STAGE_KEYS,
@@ -279,7 +280,8 @@ def own_phase(event: Mapping[str, Any]) -> str | None:
     """
     kind = event.get("kind") or ""
     if kind == "gate":
-        return GATE_PHASE.get(event.get("from") or "")
+        # A wait that ended with no answer is no work of its gate's phase: the case stays where it is (#7441).
+        return None if event.get("to") == CANCELLED else GATE_PHASE.get(event.get("from") or "")
     if kind == "note":
         return note_phase(event.get("reason"))
     if kind == "state" and event.get("to") == "mitigated_watching":
@@ -564,26 +566,6 @@ def refs(event: Mapping[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def pair_gates(gates: Iterable[tuple[int, str, str | None]]) -> tuple[dict[int, list[int]], list[int]]:
-    """Pair each gate answer with every ask of its gate it answers (#4839), read in history order.
-
-    *gates* are ``(index, key, outcome)`` of the gate events, in the order the history is read.
-    An ``answered`` (or ``passed_automatically``) event answers EVERY earlier unanswered
-    ``waited`` of its key, not only the latest: a gate asked twice before its answer (the loop,
-    then the SLA breach path) is answered once. Returns ``({answer index: its asks, oldest
-    first}, the asks left unanswered, in index order)``. The one derivation ``annotate`` and
-    ``position`` share, so the served history and the Cases list never disagree.
-    """
-    open_asks: dict[str, list[int]] = {}
-    answers: dict[int, list[int]] = {}
-    for index, key, outcome in gates:
-        if outcome == "waited":
-            open_asks.setdefault(key, []).append(index)
-        elif key in open_asks:
-            answers[index] = open_asks.pop(key)
-    return answers, sorted(index for asks in open_asks.values() for index in asks)
-
-
 def annotate(
     events: list[dict[str, Any]],
     *,
@@ -621,7 +603,7 @@ def annotate(
             gates.append((i, event.get("from") or "", event.get("to")))
             if event.get("to") == "waited":
                 event["answer"] = None
-    answers, _ = pair_gates(gates)
+    answers, _ = pair_gates(gates, {i: out[i].get("work_item_id") for i, _key, _outcome in gates})
     for i, asks in answers.items():
         event = out[i]
         answer = {
@@ -823,8 +805,8 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
 
     ``phase``, ``waiting_on`` and ``stalled_since``: what :func:`current_phase`, :func:`open_wait`
     and :func:`stalled_since` answer for the same history, without building the served events.
-    Each of *events* carries ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and
-    ``at`` (an event row, or those columns alone), in the order the history is read. The three
+    Each of *events* carries ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor``, ``at`` and
+    ``work_item_id`` (an event row, or those columns alone), in the order the history is read. The three
     functions annotate every event twice per case (a copy, its headline, its references): on the
     Cases list and the overview that was 0.1 s of the web event loop a page, and seconds for the
     overview of every visible case.
@@ -871,7 +853,7 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
         at = rows[index].at
         return at.isoformat() if at else None
 
-    _, unanswered = pair_gates(gates)
+    _, unanswered = pair_gates(gates, {i: getattr(rows[i], "work_item_id", None) for i, _key, _outcome in gates})
     asked_at = _first_newest(unanswered, dates) if unanswered else None
     if asked_at is not None:
         # Only an evidence park newer than the newest open gate outranks it (#4839).

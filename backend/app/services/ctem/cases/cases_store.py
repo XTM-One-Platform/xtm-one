@@ -1852,7 +1852,7 @@ POSITION_NOTE_CHARS = 400
 async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
     """The history a case's position and origin are read from (#4152), oldest first.
 
-    ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and ``at`` per event, as rows: what
+    ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor``, ``at`` and ``work_item_id`` per event, as rows: what
     ``cases_view.case_position`` and ``case_delete.origin`` read. :func:`~app.services.ctem.scoping.case_history.events_of` loads
     whole rows: for every case of a list page and of the overview that was each note's body, each
     evidence and every device snapshot of the ``versions`` records, materialised on the web event
@@ -1872,7 +1872,17 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     ).label("reason")
     asked_on = sql_case((event.kind == "evidence_request", event.evidence), else_=None).label("asked_on")
     rows = await db.execute(
-        select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at, asked_on)
+        select(
+            event.case_id,
+            event.kind,
+            event.from_value,
+            event.to_value,
+            reason,
+            event.actor,
+            event.at,
+            event.work_item_id,
+            asked_on,
+        )
         .where(
             event.case_id.in_(case_ids),
             event.kind.not_in((version_history.KIND, case_link.COVERED_KIND, accepted_presence.KIND)),
