@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
-import { keyTables, literalKeys, sourceFiles, sourceKeys } from "./i18n-source-keys.mjs";
+import { commaJoinedArguments, keyTables, literalKeys, sourceFiles, sourceKeys } from "./i18n-source-keys.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const keys = (items) => items.map(({ key }) => key);
@@ -38,6 +38,31 @@ test("a literal passed to t_i18n is a key, in every quote style and across lines
     "In an attribute",
     "As a child",
   ]);
+});
+
+test("the literal header of a data table column is a key, in a file with no t_i18n call too", () => {
+  const source = [
+    "const columns: DataTableColumn<Row>[] = [",
+    '  { key: "seen", header: "Last refreshed", cell: (row) => row.seen },',
+    '  { key: "actions", header: "", cell: () => null },',
+    '  { key: "dynamic", header: title, cell: () => null },',
+    "];",
+    'const request = { header: "X-Token" };',
+  ].join("\n");
+  assert.deepEqual(sourceKeys(source).keys, [{ key: "Last refreshed", line: 2 }]);
+});
+
+test("a list joined by a literal comma in a translated sentence is found by line, a formatted one is not", () => {
+  const source = [
+    'const a = t_i18n("Files: {names}", { names: files.map((f) => f.name).join(", ") });',
+    'const b = t_i18n("Files: {names}", { names: formatList(names, intl.locale) });',
+    'const csv = names.join(", ");',
+    'const c = t_i18n("Path: {path}", { path: parts.join("/") });',
+    'const d = t_i18n("{names}", {',
+    '  names: names.join(", "),',
+    "});",
+  ].join("\n");
+  assert.deepEqual(commaJoinedArguments(source), [1, 6]);
 });
 
 test("a key is decoded like JavaScript does it, whatever its escapes", () => {
@@ -233,7 +258,7 @@ test("the two dynamically keyed sites are readable tables", () => {
 });
 
 test("the gate runs: validate-i18n scans the source, CI and yarn check run it", () => {
-  assert.match(read("../validate-i18n.mjs"), /scanSource\(sourceFiles\(/);
+  assert.match(read("../validate-i18n.mjs"), /const files = sourceFiles\([\s\S]*scanSource\(files, /);
   const pkg = JSON.parse(read("../../package.json"));
   assert.match(pkg.scripts["validate:i18n"], /node scripts\/validate-i18n\.mjs/);
   assert.match(pkg.scripts.check, /node scripts\/validate-i18n\.mjs/);

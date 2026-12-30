@@ -39,6 +39,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { FILIGRAN_CONTACT_URL } from "@/lib/constants";
+import { formatList } from "@/lib/format-list";
 import { pirDetailProblem, REFERENCE_BOUNDS, REVIEW_CADENCE_LABELS, REVIEW_CADENCES, type ReviewCadence } from "@/lib/organization-reference";
 
 const NO_CADENCE = "__none__";
@@ -124,7 +125,7 @@ interface Props {
 }
 
 export function OrganizationIntelligencePolicyCard({ id: anchorId, fold }: Props) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const { isAdmin } = useAuth();
   const policy = useIntelligencePolicy();
@@ -205,7 +206,7 @@ export function OrganizationIntelligencePolicyCard({ id: anchorId, fold }: Props
     {
       key: "primary_assets",
       header: "Primary assets served",
-      cell: (pir) => textCell(pir.primary_assets.join(", ")),
+      cell: (pir) => textCell(formatList(pir.primary_assets, intl.locale)),
       csv: (pir) => pir.primary_assets.join(", "),
       hideBelow: "7xl",
       hideable: true,
@@ -317,7 +318,7 @@ export function OrganizationIntelligencePolicyCard({ id: anchorId, fold }: Props
               >
                 {t_i18n(
                   "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}",
-                  { count: communityEditions.length, integrations: communityEditions.map((entry) => entry.integration).join(", ") },
+                  { count: communityEditions.length, integrations: formatList(communityEditions.map((entry) => entry.integration), intl.locale) },
                 )}
               </DashboardNotice>
             </div>
@@ -389,7 +390,7 @@ function PirPolicyDialog({ pir, canEdit, onOpenChange }: { pir: IntelligencePoli
 }
 
 function PirPolicyBody({ pir, canEdit, onClose }: { pir: IntelligencePolicyPir; canEdit: boolean; onClose: () => void }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const { data } = useOrganizationContext();
   const save = usePatchIntelligencePolicyPir();
@@ -423,7 +424,7 @@ function PirPolicyBody({ pir, canEdit, onClose }: { pir: IntelligencePolicyPir; 
             <SettingsReadField label={t_i18n("Question")} value={pir.question} wide />
             <SettingsReadField label={t_i18n("Owner")} value={pir.owner} />
             <SettingsReadField label={t_i18n("Review cadence")} value={cadenceText(draft.review_cadence)} />
-            <SettingsReadField label={t_i18n("Primary assets served")} value={pir.primary_assets.join(", ")} wide />
+            <SettingsReadField label={t_i18n("Primary assets served")} value={formatList(pir.primary_assets, intl.locale)} wide />
             <SettingsReadField label={t_i18n("Minimum score")} value={String(pir.min_score)} mono />
             <SettingsReadField label={t_i18n("Enabled in signals")} value={pir.enabled ? t_i18n("Yes") : t_i18n("No")} />
             {pir.criteria_summary && <SettingsReadField label={t_i18n("OpenCTI criteria")} value={pir.criteria_summary} wide />}

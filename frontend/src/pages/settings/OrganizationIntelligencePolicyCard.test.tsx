@@ -112,6 +112,26 @@ describe("OrganizationIntelligencePolicyCard", () => {
     expect(screen.getByTestId("settings.organization.intelligence-policy.community-edition")).toBeTruthy();
   });
 
+  it.each([
+    ["en", "OpenCTI - Paris, OpenCTI - SOC, and OpenCTI - Tokyo run Community Edition."],
+    ["fr", "OpenCTI - Paris, OpenCTI - SOC et OpenCTI - Tokyo"],
+    ["es", "OpenCTI - Paris, OpenCTI - SOC y OpenCTI - Tokyo"],
+    ["ja", "OpenCTI - Paris、OpenCTI - SOC、OpenCTI - Tokyo"],
+  ])("names several Community Edition OpenCTIs the way %s joins a list", async (locale, names) => {
+    const editions = ["OpenCTI - Paris", "OpenCTI - SOC", "OpenCTI - Tokyo"].map((integration, i) => ({ integration_id: `i-${i}`, integration }));
+    get.mockResolvedValue({ pirs: [], total: 0, community_editions: editions });
+    renderWithProviders(<MemoryRouter><OrganizationIntelligencePolicyCard id="ip" /></MemoryRouter>, { locale });
+    const notice = await screen.findByTestId("settings.organization.intelligence-policy.community-edition");
+    expect(notice.textContent).toContain(names);
+  });
+
+  it("translates the header of the last refresh", async () => {
+    renderWithProviders(<MemoryRouter><OrganizationIntelligencePolicyCard id="ip" /></MemoryRouter>, { locale: "fr" });
+    await screen.findByText("Ransomware on energy");
+    expect(screen.getAllByText("Dernière actualisation").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Last refreshed")).toBeNull();
+  });
+
   it("tells a reader why there is no PIR, without the action only an administrator can take", async () => {
     admin = false;
     get.mockResolvedValue({ pirs: [], total: 0, community_editions: [{ integration_id: "i-1", integration: "OpenCTI - SOC" }] });
