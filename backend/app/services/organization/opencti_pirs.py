@@ -4,8 +4,9 @@
 and the Intelligence policy (#2435: :func:`policy_integrations`, :func:`read_policy_pirs`).
 
 Read with a token minted for the person asking. OpenCTI's PIRs are an
-Enterprise Edition feature: an OpenCTI without them, or one that cannot be
-read, answers an empty list with the reason, never an error to the page.
+Enterprise Edition feature: an OpenCTI Community Edition is asked its edition
+and no PIR (#7347). That one, or one that cannot be read, answers an empty
+list with the reason, never an error to the page.
 Split out of the former platform draft (#5187), which was removed.
 """
 
@@ -35,6 +36,9 @@ query XtmOrganizationPirs($first: Int, $after: ID) {
 """
 #: Pages of :data:`PAGE_SIZE` PIRs read at most (#11589): 5,000 PIRs, far past any real OpenCTI.
 MAX_PIR_PAGES = 50
+
+#: What :func:`read_policy_pirs` answers for an OpenCTI Community Edition: it has no PIRs, nothing failed (#7347).
+COMMUNITY_EDITION = "community_edition"
 
 #: What the Intelligence policy (``organization/pirs.py``) stores of a PIR.
 _POLICY_PIRS = """
@@ -82,19 +86,24 @@ async def policy_integrations(db: AsyncSession) -> list[Any]:
 
 
 async def read_policy_pirs(db: AsyncSession, integration: Any, user_id: Any) -> list[dict[str, Any]] | str:
-    """Every PIR one OpenCTI integration answers to *user_id*, or why it could not be read."""
+    """Every PIR one OpenCTI integration answers to *user_id*, or why it could not be read.
+
+    :data:`COMMUNITY_EDITION` when that OpenCTI has no PIRs to read: they are not asked for.
+    """
+    from app.integrations.providers.opencti.edition import is_community_edition
     from app.services.opencti_trigger_provisioning import integration_gql
 
     connection = await integration_gql(db, integration, user_id, timeout=30)
     if isinstance(connection, str):
         return connection
     gql = connection[0]
+    if await is_community_edition(gql):
+        return COMMUNITY_EDITION
     nodes: list[dict[str, Any]] = []
     after: str | None = None
     for _ in range(MAX_PIR_PAGES):
         data, err = await gql(_POLICY_PIRS, {"first": PAGE_SIZE, "after": after})
         if err:
-            # PIRs are Enterprise Edition: an OpenCTI without them answers an error here.
             return f"PIRs unreadable: {str(err)[:200]}"
         nodes += pir_nodes(data)
         info = ((data or {}).get("pirs") or {}).get("pageInfo") or {}
@@ -146,7 +155,8 @@ async def list_pirs(db: AsyncSession, *, user_id: uuid.UUID) -> tuple[list[dict[
     The base URL (empty when not connected) lets the page link each PIR to
     OpenCTI, also when the list itself could not be read (#9615).
     """
-    from app.integrations.providers.opencti._common import _client
+    from app.integrations.providers.opencti._common import _client, _graphql
+    from app.integrations.providers.opencti.edition import is_community_edition
     from app.services.ctem.core.product_credentials import user_creds
 
     creds = await user_creds(db, str(user_id), "opencti")
@@ -156,12 +166,17 @@ async def list_pirs(db: AsyncSession, *, user_id: uuid.UUID) -> tuple[list[dict[
     link_base = str(base_url).rstrip("/")
     try:
         async with _client(headers, timeout=30) as client:
+
+            async def gql(query: str, variables: dict[str, Any]) -> tuple[Any, str | None]:
+                return await _graphql(client, base_url, headers, query, variables)
+
+            if await is_community_edition(gql):
+                return [], COMMUNITY_EDITION, link_base
             data, err = await read_all_pirs(client, base_url, headers)
     except Exception as exc:  # the picker falls back to the saved names, never fails the page
         logger.warning("Organization PIR list: OpenCTI unreadable: %s", format_exception_message(exc))
         return [], "unreadable", link_base
     if err:
-        # PIRs are Enterprise Edition: an OpenCTI without them answers an error here.
         return [], "unreadable", link_base
     return opencti_pirs(data), None, link_base
 

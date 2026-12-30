@@ -24,6 +24,12 @@ and the ``relevant`` it decided, and logs the correction. An answer already righ
 one it cannot read (another shape, a caller's own schema), is returned unchanged,
 byte for byte.
 
+A verdict whose factors are empty, missing or unreadable was not scored (#7397), which is not a
+score of 0: its ``score`` and ``relevant`` stay as submitted and ``reason`` says it was not scored
+and must be scored again. The checks that need no score still run (the web check, the exposure
+reads, the exploitation floor), and a threat not relevant is never settled: ``below_bar_settled``
+is false, so no agent closes its case on it.
+
 The bar is the prioritization policy's ``relevance_min_score_threat`` (#2798), read live
 at each finalize, ``CTEM_RELEVANCE_MIN_SCORE`` when the profile cannot be read.
 
@@ -137,15 +143,15 @@ def _weights() -> tuple[dict[str, int], int]:
 def weighted_score(factors: Any, weights: dict[str, int] | None = None) -> int | None:
     """The weighted total of *factors* (``[{name, score, applicable?}]``), rounded half up, or ``None``.
 
-    ``None`` when the factors cannot be read as the fixed set: not a list, a name outside
-    the set or named twice, a score that is not an integer from 0 to 100, an ``applicable``
-    that is not a boolean. A factor of the set left out scores 0, as the persona says of a
-    factor with no evidence. A factor with ``applicable`` false is left out of the sum and
+    ``None`` when the factors cannot be read as the fixed set: not a list, an empty one (nothing was
+    scored, #7397), a name outside the set or named twice, a score that is not an integer from 0 to
+    100, an ``applicable`` that is not a boolean. A factor of the set left out scores 0, as the
+    persona says of a factor with no evidence. A factor with ``applicable`` false is left out of the sum and
     of the weights it is divided by, so the total is renormalised over the applicable
     factors (#3948); 0 when no factor applies.
     """
     weights = weights if weights is not None else _weights()[0]
-    if not isinstance(factors, list):
+    if not isinstance(factors, list) or not factors:
         return None
     seen: dict[str, int] = {}
     not_applicable: set[str] = set()
@@ -225,12 +231,17 @@ def _unconfirmed_why() -> str:
     )
 
 
-def override_reason(score: int, bar: int) -> str:
-    """The ``relevance_override`` the finalize step records on a threat kept relevant by the exploitation floor."""
-    return (
-        f"Relevant by the exploitation floor: known exploited with a confirmed exposure, "
-        f"score {score} under the bar {bar}."
-    )
+#: What the finalize step writes in ``reason`` on a threat whose factors it cannot read (#7397).
+NOT_SCORED = (
+    "this threat was not scored (its factors are empty, missing or unreadable), so its score was not checked; "
+    "score it again before acting on this verdict."
+)
+
+
+def override_reason(score: int | None, bar: int) -> str:
+    """The ``relevance_override`` of a threat kept relevant by the exploitation floor; *score* ``None``: not scored."""
+    figures = "not scored" if score is None else f"score {score} under the bar {bar}"
+    return f"Relevant by the exploitation floor: known exploited with a confirmed exposure, {figures}."
 
 
 #: The ``source`` of an exposure read (#5297): the inventory read of one exploited product
@@ -379,10 +390,12 @@ def settled_below_bar(threat: dict[str, Any], weights: dict[str, int], bar: int)
     return ceiling is not None and ceiling < bar
 
 
-def _settled_why(threat: dict[str, Any], settled: bool | None, bar: int) -> str:
-    """Why the finalize step wrote *settled* as the ``below_bar_settled`` of *threat*."""
+def _settled_why(threat: dict[str, Any], settled: bool | None, score: int | None, bar: int) -> str:
+    """Why the finalize step wrote *settled* as the ``below_bar_settled`` of *threat* (*score* ``None``: not scored)."""
     if settled is None:
         return "below_bar_settled cleared: a relevant threat is never settled below the bar."
+    if score is None:
+        return "below_bar_settled set to false: a threat that was not scored is never settled below the bar."
     if settled and threat.get("known_exploited") is True:
         return (
             "below_bar_settled set to true: known exploited, but every recorded inventory and discovery "
@@ -879,9 +892,9 @@ def _unbacked_why(contradiction: str) -> str:
     )
 
 
-def _relevant_why(threat: dict[str, Any], relevant: bool, score: int, bar: int) -> str:
-    """Why the finalize step wrote *relevant* on *threat*."""
-    if relevant and exploitation_floor(threat) and score < bar:
+def _relevant_why(threat: dict[str, Any], relevant: bool, score: int | None, bar: int) -> str:
+    """Why the finalize step wrote *relevant* on *threat*: only the floor changes one not scored (*score* ``None``)."""
+    if score is None or (relevant and exploitation_floor(threat) and score < bar):
         why = "known exploited with a confirmed exposure, the exploitation floor"
     elif score >= bar:
         why = f"score {score} at or over the bar {bar}"
@@ -890,9 +903,12 @@ def _relevant_why(threat: dict[str, Any], relevant: bool, score: int, bar: int) 
     return f"relevant set to {str(relevant).lower()}: {why}."
 
 
-def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any]], bar: int) -> None:
+def _state_corrections(
+    threat: dict[str, Any], changes: dict[str, tuple[Any, Any]], score: int | None, bar: int
+) -> None:
     """Append to ``reason`` the corrections a reader of the verdict would otherwise see contradicted (#5252).
 
+    *score* is the computed one, ``None`` on a threat not scored, which is always stated (#7397).
     ``relevant`` flipped is always stated. A ``below_bar_settled`` is the platform's field: writing
     it over a null is the normal finalize and is stated only when the analyst's ``reason`` names
     it (or says "settled"); rewriting a value the analyst asserted is always stated.
@@ -900,6 +916,8 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
     reason = threat.get("reason")
     prose = reason if isinstance(reason, str) else ""
     sentences: list[str] = []
+    if "not_scored" in changes:
+        sentences.append(NOT_SCORED)
     if "known_exploited_unconfirmed" in changes:
         sentences.append(_unconfirmed_why())
     if "exposure_reads_not_run" in changes:
@@ -917,11 +935,11 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
     if "pir" in changes:
         sentences.append(f"PIR factor not counted: {changes['pir'][1]}.")
     if "relevant" in changes:
-        sentences.append(_relevant_why(threat, changes["relevant"][1], threat["score"], bar))
+        sentences.append(_relevant_why(threat, changes["relevant"][1], score, bar))
     if "below_bar_settled" in changes:
         old, new = changes["below_bar_settled"]
         if isinstance(old, bool) or "settled" in prose.lower():
-            sentences.append(_settled_why(threat, new, bar))
+            sentences.append(_settled_why(threat, new, score, bar))
     if "unread_kinds" in changes:
         # Not a correction: the coverage gap of a settled known-exploited threat, always named (#5297).
         coverage = unread_kinds_why(changes["unread_kinds"][1])
@@ -1008,14 +1026,24 @@ def _correct_threat(
     budget of the run's tool calls the answer's threats share, which backs the exposure reads (#5381);
     ``None`` when unknown. *results*: what the run's read calls searched and returned (#6164). *threats*:
     every threat of the answer (#6587). *active*: the organization's active PIRs (#7328), ``None`` when unread.
+
+    A verdict whose factors cannot be read was not scored (#7397): its ``score`` is kept, only the
+    exploitation floor changes its ``relevant``, and it is never settled. An entry with no ``score``,
+    or with neither readable factors nor a boolean ``relevant``, is not a verdict and is left as written.
     """
     submitted = threat.get("score")
-    if weighted_score(threat.get("factors"), weights) is None or "score" not in threat:
+    claimed = threat.get("relevant")
+    computed = weighted_score(threat.get("factors"), weights)
+    if "score" not in threat or (computed is None and not isinstance(claimed, bool)):
         return None
     changes: dict[str, tuple[Any, Any]] = {}
-    if why := _uncounted_pir(threat, active):
+    if computed is None:
+        reason = threat.get("reason")
+        if NOT_SCORED not in (reason if isinstance(reason, str) else ""):
+            changes["not_scored"] = (None, True)
+    elif why := _uncounted_pir(threat, active):
         changes["pir"] = (threat.get("pir_id"), why)
-    computed = weighted_score(threat.get("factors"), weights) or 0
+        computed = weighted_score(threat.get("factors"), weights)
     pir_counts = active is None or active_pirs.pir_key(threat.get("pir_id")) in active
     if (
         search
@@ -1026,10 +1054,9 @@ def _correct_threat(
         changes["known_exploited_unconfirmed"] = (threat.get("known_exploited_unconfirmed"), True)
         threat["known_exploited_unconfirmed"] = True
     _check_exposure_reads(threat, calls, changes, results, threats)
-    if submitted != computed:
+    if computed is not None and submitted != computed:
         changes["score"] = (submitted, computed)
         threat["score"] = computed
-    claimed = threat.get("relevant")
     if isinstance(claimed, bool):
         # Relevant by the PIR floor: the analyst said relevant with its own score under the bar.
         by_pir_floor = (
@@ -1039,17 +1066,18 @@ def _correct_threat(
             and not isinstance(submitted, bool)
             and submitted < bar
         )
-        relevant = computed >= bar or by_pir_floor or exploitation_floor(threat)
+        kept = claimed if computed is None else computed >= bar or by_pir_floor
+        relevant = kept or exploitation_floor(threat)
         if relevant != claimed:
             changes["relevant"] = (claimed, relevant)
             threat["relevant"] = relevant
-    if exploitation_floor(threat) and computed < bar:
+    if exploitation_floor(threat) and (computed is None or computed < bar):
         reason = override_reason(computed, bar)
         if threat.get("relevance_override") != reason:
             changes["relevance_override"] = (threat.get("relevance_override"), reason)
             threat["relevance_override"] = reason
     if threat.get("relevant") is False:
-        settled = settled_below_bar(threat, weights, bar)
+        settled = False if computed is None else settled_below_bar(threat, weights, bar)
         if settled is not None and threat.get("below_bar_settled") is not settled:
             changes["below_bar_settled"] = (threat.get("below_bar_settled"), settled)
             threat["below_bar_settled"] = settled
@@ -1063,7 +1091,7 @@ def _correct_threat(
         if kinds and unread_kinds_why(kinds) not in (reason if isinstance(reason, str) else ""):
             changes["unread_kinds"] = (None, kinds)
     if changes:
-        _state_corrections(threat, changes, bar)
+        _state_corrections(threat, changes, computed, bar)
     return changes or None
 
 
@@ -1104,7 +1132,7 @@ def correct_relevance_answer(
     results: Sequence[FinalizeTurnCall] | None = None,
     active: frozenset[str] | None = None,
 ) -> str:
-    """*content* with every readable threat's ``score`` and ``relevant`` recomputed.
+    """*content* with every scored threat's ``score`` and ``relevant`` recomputed, and the others said not scored.
 
     *bar* is the live relevance bar of the policy (:func:`live_relevance_bar`), the
     default when ``None``. *search*: a search integration is bound to the analyst

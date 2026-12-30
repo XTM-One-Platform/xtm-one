@@ -41,6 +41,7 @@ import {
   CheckCircle2,
   ChevronDown,
   CircleHelp,
+  CirclePlus,
   EyeOff,
   Mail,
   Plug,
@@ -295,6 +296,7 @@ function manualNote(line: FleetLivePrerequisite, t: Translate, formatDate: (iso:
 function StateIcon({ state }: { state: FleetLivePrerequisite["state"] }) {
   if (state === "met") return <CheckCircle2 className="h-5 w-5 shrink-0 text-feedback-success-primary" aria-hidden />;
   if (state === "not_met") return <XCircle className="h-5 w-5 shrink-0 text-feedback-warning-tertiary" aria-hidden />;
+  if (state === "optional") return <CirclePlus className="h-5 w-5 shrink-0 text-default-secondary" aria-hidden />;
   if (state === "unreadable") return <EyeOff className="h-5 w-5 shrink-0 text-default-secondary" aria-hidden />;
   return <CircleHelp className="h-5 w-5 shrink-0 text-default-secondary" aria-hidden />;
 }
@@ -333,9 +335,12 @@ function Line({
     not_met: t_i18n("Not met"),
     unreadable: t_i18n("Not shared with you"),
     to_confirm: t_i18n("To confirm"),
+    optional: t_i18n("Optional"),
   }[line.state];
   // Platform Health off is fixed in Settings even on its read-only fleet (UX r1 B3 on #980): the one line with a way out.
   const settingsFix = line.reason_code === "platform_health_off";
+  // A module nobody connected (#7339): an invitation to connect it, never a fix.
+  const connectable = !readOnly && line.state === "optional" && line.can_fix && line.fix_route;
   const fixable = (!readOnly || settingsFix) && line.state === "not_met" && line.can_fix && line.fix_route;
   return (
     <li className="flex items-center gap-3 p-4 content-compact" data-testid="about-prerequisite" data-state={line.state}>
@@ -347,7 +352,11 @@ function Line({
           <span className="sr-only"> {stateText}</span>
         </span>
         {members.length > 0 && (
-          <span className="block text-default-secondary">{t_i18n("Needed by {members}", { members: members.join(", ") })}</span>
+          <span className="block text-default-secondary">
+            {line.state === "optional"
+              ? t_i18n("Used by {members}", { members: members.join(", ") })
+              : t_i18n("Needed by {members}", { members: members.join(", ") })}
+          </span>
         )}
         {reason && <span className="block text-default-secondary">{reason}</span>}
         {line.state === "not_met" && !fixable && (
@@ -362,6 +371,11 @@ function Line({
       {fixable && (
         <Link to={line.fix_route} className="shrink-0 text-accent underline-offset-2 hover:underline" data-testid="about-prerequisite-fix">
           {t_i18n("Fix it")}
+        </Link>
+      )}
+      {connectable && (
+        <Link to={line.fix_route} className="shrink-0 text-accent underline-offset-2 hover:underline" data-testid="about-prerequisite-connect">
+          {t_i18n("Connect")}
         </Link>
       )}
       {manual && !readOnly && <ManualLineActions fleetId={fleetId} line={line} confirm={confirm} />}

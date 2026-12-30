@@ -64,6 +64,11 @@ async def complete_gate_ask(
     # #6101: a step re-test or a build-only gate keeps the agent's card; only the links and the line are added.
     scoped = not atomic and ctem_validation_scenario.keeps_agent_card(ask, payload)
     if found is None and not atomic and not scoped and package and package.get("coverage_id"):
+        # #7339: without OpenAEV nothing builds one: the case is validated by a person, or closed on evidence.
+        if await missing_scenario.validation_module_absent(db):
+            return ctem_validation_scenario.complete_ask(
+                missing_scenario.manual_validation_ask(ask), None, package, package.get("name")
+            )
         # #4964: the coverage built no scenario yet: never a launch card on a test nobody can open.
         return ctem_validation_scenario.complete_ask(
             missing_scenario.scenario_missing_ask(ask, package), None, package, package.get("name")

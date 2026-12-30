@@ -1,13 +1,23 @@
-"""Why ``merge_github_pr`` was refused, read from GitHub, with the one fix.
+"""What ``merge_github_pr`` does before GitHub's merge call, and why GitHub refused it.
 
-GitHub's merge endpoint answers a 405 with a short message ("Pull Request is
-not mergeable", "Repository rule violations found") that does not say which
-rule refused it, and a 409 "Head branch was modified" that does not name the
-new head. The caller then guessed: a branch update on a clean PR, or on a PR
-already in a merge queue, costs a CI round and gains nothing.
+**Before the call** (:func:`before_merge`, #7386). An account that can bypass the
+rules of a branch merges straight past its merge queue and its required review:
+GitHub accepts the call and says nothing. So the pull request and its base are
+read first, and a base with a merge queue gets the PR queued, with no merge call
+at all. A queue that cannot be read is never taken for no queue: the branch rules
+are read over REST, and when they cannot be read either nothing is merged. Only
+the tool's explicit ``direct_merge`` goes past the queue, and the merged answer
+then names what was skipped.
 
-On such a refusal the tool reads the pull request and its base once over
-GraphQL (draft, head, merge state, review decision, merge queue) and:
+**After a refusal** (:func:`refusal_answer`). GitHub's merge endpoint answers a
+405 with a short message ("Pull Request is not mergeable", "Repository rule
+violations found") that does not say which rule refused it, and a 409 "Head
+branch was modified" that does not name the new head. The caller then guessed: a
+branch update on a clean PR, or on a PR already in a merge queue, costs a CI
+round and gains nothing.
+
+The tool then reads the pull request and its base once over GraphQL (draft,
+head, merge state, review decision, merge queue). Both paths share the rules:
 
 - enqueues the PR when its base is protected by a merge queue (GitHub's
   ``enqueuePullRequest``, pinned to the head read before the merge), and
@@ -17,7 +27,9 @@ GraphQL (draft, head, merge state, review decision, merge queue) and:
   the enqueue (GitHub then refuses the mutation; #2018);
 - refuses to enqueue a head the merge queue ejected for failing checks with
   no commit since: the queue would run the same tree and fail it again,
-  locking the branch for the fix meanwhile (#2010);
+  locking the branch for the fix meanwhile (#2010). A head removed only
+  because a check was cancelled has nothing to fix and is queued again, a
+  bounded number of times (:mod:`.merge_ejections`);
 - says a queue entry will NOT merge only when GitHub reads it UNMERGEABLE,
   with the cause; a missing review alone is never read as a refusal: the
   review decision says a rule is not met, not that the queue refuses the
@@ -36,7 +48,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from . import _common
+from . import _common, merge_ejections
+from ._common import _BASE_URL, _PROVIDER, _enc
 
 _FACTS_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $base: String!) {"
@@ -47,7 +60,7 @@ _FACTS_QUERY = (
     " mergeQueueEntry { position state }"
     " timelineItems(last: 10, itemTypes: [PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT,"
     " REMOVED_FROM_MERGE_QUEUE_EVENT]) {"
-    " nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason } } } } } }"
+    " nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { id } } } } } } }"
 )
 
 _ENQUEUE_MUTATION = (
@@ -59,7 +72,7 @@ _ENQUEUE_MUTATION = (
 
 @dataclass(frozen=True)
 class MergeFacts:
-    """What GitHub says of a pull request and its base right after a refused merge."""
+    """What GitHub says of a pull request and its base."""
 
     pr_id: str
     is_draft: bool
@@ -70,31 +83,12 @@ class MergeFacts:
     in_queue: bool
     queue_position: int | None
     queue_state: str
-    #: When the queue last ejected this head for failing checks with no commit
-    #: or force-push since ('' otherwise).
-    ejected_unchanged_at: str = ""
+    #: The queue's removals of this head for its checks, with no commit or
+    #: force-push since (None otherwise).
+    ejection: merge_ejections.Ejection | None = None
     #: GitHub's ``viewerCanMergeAsAdmin``: whether this account may bypass the
     #: base's requirements (a missing review included); None when not returned.
     viewer_can_bypass: bool | None = None
-
-
-def _ejected_unchanged_at(pr: dict[str, Any]) -> str:
-    """The time of a failed-checks ejection that is the PR's latest head event, else ''.
-
-    The timeline holds commits, force-pushes and queue removals; when its last
-    node is a removal for failed checks, the head the queue failed is still the
-    head, and enqueueing it again re-runs the same failing tree.
-    """
-    timeline = pr.get("timelineItems")
-    nodes = timeline.get("nodes") if isinstance(timeline, dict) else None
-    if not isinstance(nodes, list) or not nodes:
-        return ""
-    last = nodes[-1]
-    if not isinstance(last, dict) or last.get("__typename") != "RemovedFromMergeQueueEvent":
-        return ""
-    if str(last.get("reason") or "").lower() != "failed_checks":
-        return ""
-    return str(last.get("createdAt") or "unknown time")
 
 
 async def read_facts(
@@ -108,7 +102,7 @@ async def read_facts(
         headers,
         _FACTS_QUERY,
         {"owner": owner, "name": name, "number": int(number), "base": base},
-        action=f"read why PR #{number} in {owner}/{name} was not merged",
+        action=f"read the merge state of PR #{number} in {owner}/{name}",
     )
     if err or not isinstance(data, dict):
         return None
@@ -132,7 +126,7 @@ async def read_facts(
         in_queue=bool(pr.get("isInMergeQueue")) or bool(entry),
         queue_position=position if isinstance(position, int) else None,
         queue_state=str(entry.get("state") or ""),
-        ejected_unchanged_at=_ejected_unchanged_at(pr),
+        ejection=merge_ejections.unchanged_ejection(pr),
         viewer_can_bypass=bypass if isinstance(bypass, bool) else None,
     )
 
@@ -174,6 +168,82 @@ def head_moved_line(repo: str, number: int, expected: str, current: str) -> str:
     )
 
 
+async def _rules_name_a_queue(client: Any, headers: dict[str, str], owner: str, name: str, base: str) -> bool | None:
+    """Whether the base's rules hold a merge queue, over REST; None when they cannot be read."""
+    resp, err = await _common.safe_request(
+        client,
+        "get",
+        f"{_BASE_URL}/repos/{owner}/{name}/rules/branches/{_enc(base)}",
+        _PROVIDER,
+        f"read the rules of {base} in {owner}/{name} before a merge",
+        headers=headers,
+        params={"per_page": 100},
+    )
+    if err or resp is None:
+        return None
+    try:
+        rules = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(rules, list):
+        return None
+    return any(isinstance(rule, dict) and rule.get("type") == "merge_queue" for rule in rules)
+
+
+def _skipped_line(facts: MergeFacts | None, base: str, *, direct_merge: bool) -> str:
+    """What a merge that GitHub accepts now skips, '' when nothing (#7386)."""
+    if facts is None:
+        what = "a merge queue or a required review" if direct_merge else "a required review"
+        return f" Whether this merge skipped {what} could not be read."
+    skipped: list[str] = []
+    if facts.base_has_queue or facts.in_queue:
+        skipped.append(f"the merge queue of {base or 'its base'}")
+    if facts.review_decision in ("REVIEW_REQUIRED", "CHANGES_REQUESTED"):
+        decision = facts.review_decision.lower().replace("_", " ")
+        skipped.append(f"the required review (review decision before the merge: {decision})")
+    return f" This merge skipped {' and '.join(skipped)}." if skipped else ""
+
+
+async def before_merge(
+    client: Any,
+    headers: dict[str, str],
+    owner: str,
+    name: str,
+    number: int,
+    base: str,
+    expected_head: str,
+    *,
+    direct_merge: bool,
+) -> tuple[str | None, str]:
+    """``(answer, skipped)``: the answer that replaces the merge call, else what the merge skips.
+
+    An answer (the PR queued, already queued, or why neither) means no merge
+    call may be sent. None lets it go: the base has no merge queue, or the
+    caller asked for a *direct_merge*; ``skipped`` then ends the merged answer.
+    """
+    facts = await read_facts(client, headers, owner, name, number, base)
+    if direct_merge:
+        return None, _skipped_line(facts, base, direct_merge=True)
+    if facts is None:
+        queue = await _rules_name_a_queue(client, headers, owner, name, base) if base else None
+        if queue is False:
+            return None, _skipped_line(None, base, direct_merge=False)
+        lead = f"Error: PR #{number} in {owner}/{name} is NOT merged and was NOT added to a merge queue: "
+        if queue:
+            return (
+                f"{lead}{base} is protected by a merge queue and the state of the PR in it could not be read. "
+                f"Nothing was written. Call `merge_github_pr` again in a few minutes."
+            ), ""
+        return (
+            f"{lead}whether {base or 'its base'} is protected by a merge queue could not be read, neither from "
+            f"the PR nor from the branch rules, and a direct merge could skip it. Nothing was written. Call "
+            f"`merge_github_pr` again in a few minutes."
+        ), ""
+    if facts.base_has_queue or facts.in_queue:
+        return await _facts_answer(client, headers, owner, name, number, base, expected_head, facts, ""), ""
+    return None, _skipped_line(facts, base, direct_merge=False)
+
+
 async def refusal_answer(
     client: Any,
     headers: dict[str, str],
@@ -183,25 +253,32 @@ async def refusal_answer(
     base: str,
     expected_head: str,
     github_msg: str,
-    *,
-    queue_only: bool = False,
 ) -> str | None:
     """The answer to a 405 merge refusal, or None to keep the generic one.
 
     Enqueues the PR when its base has a merge queue; otherwise names the
-    cause GitHub reports and the one fix. With ``queue_only`` (a 'Base branch
-    was modified' refusal) a base without a merge queue answers None, so the
-    caller keeps its own wait-and-retry: on a queue-protected base the queue
-    takes the PR whatever the base did meanwhile, and no branch update or
-    second PUT is needed.
+    cause GitHub reports and the one fix.
     """
-    repo = f"{owner}/{name}"
     facts = await read_facts(client, headers, owner, name, number, base)
     if facts is None:
         return None
-    if queue_only and not (facts.base_has_queue or facts.in_queue):
-        return None
     said = f" GitHub answered: {github_msg}" if github_msg else ""
+    return await _facts_answer(client, headers, owner, name, number, base, expected_head, facts, said)
+
+
+async def _facts_answer(
+    client: Any,
+    headers: dict[str, str],
+    owner: str,
+    name: str,
+    number: int,
+    base: str,
+    expected_head: str,
+    facts: MergeFacts,
+    said: str,
+) -> str | None:
+    """Queue the PR when its base has a merge queue, else name the cause and the one fix."""
+    repo = f"{owner}/{name}"
     if expected_head and facts.head and facts.head != expected_head:
         return head_moved_line(repo, number, expected_head, facts.head) + said
     if facts.in_queue:
@@ -222,10 +299,31 @@ async def refusal_answer(
             f"Error: Cannot merge PR #{number} in {repo}: it is a draft. Call `manage_github_pr` with "
             f"action='ready_for_review', then merge again.{said}"
         )
-    if facts.base_has_queue and facts.ejected_unchanged_at:
+    if facts.base_has_queue and facts.merge_state == "DIRTY":
+        return _cause_line(repo, number, facts, said)
+    again_note = ""
+    if facts.base_has_queue and facts.ejection:
+        cancelled = await merge_ejections.cancelled_removals(
+            client, headers, facts.ejection, f"read why the merge queue removed PR #{number} in {repo}"
+        )
+        if cancelled and cancelled.in_a_row >= merge_ejections.MAX_CANCELLED_REMOVALS:
+            return (
+                f"Error: PR #{number} in {repo} is NOT merged and was NOT added to the merge queue: the queue "
+                f"removed head {facts.head[:12]} {cancelled.in_a_row} times in a row (last at {facts.ejection.at}) "
+                f"because a check was cancelled, not failed: {cancelled.names}. Queueing the same head again would "
+                f"loop. Find what cancels it in the merge_group runs (`list_github_workflow_runs` "
+                f"event='merge_group'), fix that, then merge again on a new head.{said}"
+            )
+        if cancelled:
+            again_note = (
+                f" The queue had removed this head at {facts.ejection.at} only because a check was cancelled, none "
+                f"failed: {cancelled.names}. It was queued again as it is (removal {cancelled.in_a_row} of at most "
+                f"{merge_ejections.MAX_CANCELLED_REMOVALS} in a row)."
+            )
+    if facts.base_has_queue and facts.ejection and not again_note:
         return (
             f"Error: PR #{number} in {repo} is NOT merged and was NOT added to the merge queue: the queue "
-            f"ejected head {facts.head[:12]} for failing checks at {facts.ejected_unchanged_at} and no commit "
+            f"ejected head {facts.head[:12]} for failing checks at {facts.ejection.at} and no commit "
             f"was pushed since, so it would fail the same way and lock the branch meanwhile. Read the failed "
             f"merge_group run (`list_github_workflow_runs` event='merge_group'), push the fix (or merge the base "
             f"with `manage_github_pr` action='update_branch' when a sibling of its group caused it), then merge "
@@ -251,8 +349,8 @@ async def refusal_answer(
                     f"is needed."
                 )
             return (
-                f"Error: PR #{number} in {repo} is NOT merged: {base} is protected by a merge queue, so a "
-                f"direct merge is refused, and adding it to the queue failed: {err.removeprefix('Error: ')}"
+                f"Error: PR #{number} in {repo} is NOT merged: {base} is protected by a merge queue, and "
+                f"adding the PR to it failed: {err.removeprefix('Error: ')}"
             )
         entry = ((data or {}).get("enqueuePullRequest") or {}).get("mergeQueueEntry") or {}
         position = entry.get("position") if isinstance(entry, dict) else None
@@ -269,7 +367,7 @@ async def refusal_answer(
             f"PR #{number} in {repo} queued: {base} is protected by a merge queue, so the PR was added to it "
             f"({_position(position if isinstance(position, int) else None)}{', ' + state if state else ''}) "
             f"pinned to head {expected_head[:12] or facts.head[:12]}. The queue merges it with the method its "
-            f"settings name. No branch update is needed; read it back later with `get_github_pr`."
+            f"settings name. No branch update is needed; read it back later with `get_github_pr`.{again_note}"
         )
     return _cause_line(repo, number, facts, said)
 

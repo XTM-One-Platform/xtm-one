@@ -320,6 +320,14 @@ export function GateDecisionRecord({
   const reason = passed ? gateRecordReason(record.reason) : null;
   // Their directory name, else what the card knows (the History actor, the analyst's mark), else "A person": never the raw id.
   const decidedBy = record.answered_by?.name || byLabel || t_i18n("A person");
+  // Answered and still being applied (#7396): who answered and when stand beside the chip. An answer given on a
+  // person's behalf names who acted, never the person alone.
+  const answerApplying = waiting && !!applying && !!record.answered_at;
+  const actedBy = record.acted_by ? record.acted_by.name || t_i18n("an agent") : null;
+  const answeredLine =
+    actedBy && record.answered_by?.name
+      ? t_i18n("Answered by {actor} on behalf of {name}", { actor: actedBy, name: record.answered_by.name })
+      : t_i18n("Answered by {name}", { name: actedBy ?? decidedBy });
   const recipient = (who: CtemCaseGateRecipient | null) =>
     who ? who.name || t_i18n(RECIPIENT_LABEL[who.type as keyof typeof RECIPIENT_LABEL] ?? RECIPIENT_LABEL.user) : null;
   const wait =
@@ -343,7 +351,7 @@ export function GateDecisionRecord({
       : null;
   // The time of the status itself: answered, passed, or the deadline an expired gate ran out at.
   // A cancelled gate dates its withdrawal (UX round 1 on #4838, B2), as every other phase line dates its status.
-  const statusAt = answered
+  const statusAt = answered || answerApplying
     ? record.answered_at
     : passed
       ? record.passed_at
@@ -380,7 +388,9 @@ export function GateDecisionRecord({
         : t_i18n(GATE_CHIP_MEANING.passed_automatically)
       : explained && !waiting
         ? t_i18n(GATE_CHIP_MEANING[chip])
-        : null;
+        : answerApplying
+          ? answeredLine
+          : null;
   const waitingParts = stillWaits
     ? [
         askedOf ? { key: "asked-of", text: t_i18n("Asked of {who}", { who: askedOf }) } : null,
@@ -505,7 +515,7 @@ export function GateDecisionRecord({
           </ToneBadge>
         )}
         {summary && (
-          <span className="min-w-0 break-words" data-testid={answered ? `${testId}-by` : passed ? `${testId}-reason` : `${testId}-meaning`}>
+          <span className="min-w-0 break-words" data-testid={answered || answerApplying ? `${testId}-by` : passed ? `${testId}-reason` : `${testId}-meaning`}>
             {summary}
           </span>
         )}

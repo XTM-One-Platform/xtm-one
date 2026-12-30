@@ -250,7 +250,7 @@ export function FleetListCard({
                     <Tip
                       content={t_i18n("{enabled} of {total, plural, one {# automation} other {# automations}} on", {
                         enabled: fleet.automations.enabled,
-                        total: fleet.automations.total,
+                        total: fleet.automations.total - (fleet.automations.waiting ?? 0),
                       })}
                     >
                       <span className="relative z-10 shrink-0" data-testid="fleet-card-status">

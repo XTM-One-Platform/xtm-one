@@ -730,6 +730,47 @@ async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | Non
     }
 
 
+_REQUIRED_SUITES_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) {"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(last: 1) { nodes { commit {"
+    " checkSuites(first: 100) { nodes { databaseId"
+    " checkRuns(first: 50) { totalCount nodes { isRequired(pullRequestNumber: $number) } } } } } } } } } }"
+)
+
+
+async def read_required_suite(repo: str, number: int, suites: frozenset[int], token: str) -> bool | None:
+    """Whether one of the check suites *suites* carries a check the base of *number* requires (``RequiredSuiteReader``).
+
+    One query on the head commit: GitHub itself says which check runs the base
+    requires, by ruleset or by classic branch protection. ``None`` when it cannot
+    be read, or when a suite is not wholly in the answer (the head moved on, too
+    many check runs) and nothing read is required.
+    """
+    owner, name, err = parse_repo(repo)
+    if err or number <= 0 or not suites:
+        return None
+    async with egress_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        data, err = await _common.gh_graphql(
+            client,
+            _headers(token),
+            _REQUIRED_SUITES_QUERY,
+            {"owner": owner, "name": name, "number": number},
+            action=f"read the required checks of {repo}#{number}",
+        )
+    if err or not isinstance(data, dict):
+        return None
+    try:
+        [node] = data["repository"]["pullRequest"]["commits"]["nodes"]
+        listed = {s["databaseId"]: s["checkRuns"] for s in node["commit"]["checkSuites"]["nodes"]}
+        wanted = [listed[suite] for suite in suites if suite in listed]
+        if any(run["isRequired"] for runs in wanted for run in runs["nodes"]):
+            return True
+        whole = all(0 < runs["totalCount"] <= len(runs["nodes"]) for runs in wanted)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return False if whole and len(wanted) == len(suites) else None
+
+
 _IN_MERGE_QUEUE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $base: String!) {"
     " repository(owner: $owner, name: $name) { mergeQueue(branch: $base) { id }"

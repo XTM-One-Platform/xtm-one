@@ -142,6 +142,8 @@ export interface CtemCaseSummary {
   demo?: boolean;
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
+  /** #7338: products no longer connected that reported an issue of the case: their issues stay as they were. */
+  sources_disconnected?: string[];
   /** The loop (#857): how the case started, its severity and SLA, its proof. */
   trigger_path?: string;
   severity?: CtemCaseSeverity | null;
@@ -698,7 +700,8 @@ export interface CtemCaseAffectedAsset {
   name: string;
   issue_count: number;
   open_issue_count: number;
-  kev: boolean;
+  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
+  kev: boolean | null;
   max_cvss: number | null;
   /** #4442: the CVSS version of `max_cvss`, absent when unknown. */
   max_cvss_version?: string;
@@ -1019,7 +1022,8 @@ export interface CtemCaseAssetRow {
   cvss: number | null;
   cvss_version: string | null;
   epss: number | null;
-  kev: boolean;
+  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
+  kev: boolean | null;
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;
@@ -1255,6 +1259,8 @@ export interface CtemCaseGateRecord {
   deadline: string | null;
   answered_at: string | null;
   answered_by: { id: string; name: string | null } | null;
+  /** Who gave the answer on that person's behalf, on a decision card alone (#7396). */
+  acted_by?: { id: string; name: string | null } | null;
   /** The channel the answer came from (`decision_router.SURFACES`). */
   surface: string | null;
   option: { key: string; label: string | null } | null;
@@ -1294,6 +1300,12 @@ export interface CtemCaseDecisionCard {
   /** True while the card waits for a person; false once answered and not yet done or cancelled. */
   waiting: boolean;
   asked_at: string | null;
+  /** When a card that no longer waits was answered (#7396); absent on an older API. */
+  answered_at?: string | null;
+  /** The person whose answer it is; `name` null when only a raw id is known. */
+  answered_by?: { id: string; name: string | null } | null;
+  /** Who gave the answer on that person's behalf; null when the person answered. */
+  acted_by?: { id: string; name: string | null } | null;
   deadline: string | null;
   overdue?: boolean;
   /** A PIR desk card's scope (#5875): `hunt` is a decision of its hunting case; `filing` decides a filing outside cases. */

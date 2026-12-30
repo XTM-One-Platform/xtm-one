@@ -21,6 +21,13 @@ from app.services.assignment_pause import FLEET_PAUSE_REASON, PANIC_STOP_REASON
 from app.services.fleets import FleetActionRefusedError
 
 
+@pytest.fixture(autouse=True)
+def _every_module_connected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The modules are on the platform (their absence: ``test_ctem_any_modules_7339``)."""
+    connected = AsyncMock(return_value=frozenset({"opencti", "openaev", "opencrq"}))
+    monkeypatch.setattr("app.services.fleet_run_as.connected_modules", connected)
+
+
 def _assignment(name: str, *, enabled: bool, reason: str | None = None):
     return SimpleNamespace(
         id=uuid.uuid4(),

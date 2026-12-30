@@ -87,13 +87,8 @@ export function CaseSectionReason({
         <span className="flex min-w-0 flex-col">
           <span className="content-base text-default-secondary">{own}</span>
           {product && connected !== null && (
-            <span
-              className={
-                missing
-                  ? "flex items-center gap-1.5 content-compact text-feedback-warning-primary"
-                  : "flex items-center gap-1.5 content-compact text-default-secondary"
-              }
-            >
+            // Every module is optional: one nobody connected is an invitation, never a warning (#7339).
+            <span className="flex items-center gap-1.5 content-compact text-default-secondary">
               {icon && <img src={withBasePath(product.logo)} alt="" className="h-4 w-4 shrink-0" />}
               {missing
                 ? t_i18n("{product} is not connected", { product: product.name })

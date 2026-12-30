@@ -771,12 +771,14 @@ def build_fleet_tools(
 
     def _automation_lines(state) -> list[str]:
         """The badge as get_fleet states it, then one line per counted automation that is off."""
+        from app.core.suite_products import product_name
         from app.services.fleet_views import switch_on_action
 
         c = state.counts
         lines = [
             f"  • Automations: {state.label}, {c.enabled} of {c.total} on"
             + (f", {c.paused} paused ({c.fleet_paused} by Pause all)" if c.paused else "")
+            + (f", {c.waiting} waiting for a module that is not connected" if c.waiting else "")
             + " (members with no assignment count nowhere)"
         ]
         if c.dashboard_total:
@@ -785,9 +787,13 @@ def build_fleet_tools(
                 f"{c.dashboard_total} on; Pause all switches them off, Resume back on"
             )
         for off in state.off:
+            how = (
+                f"starts when {' and '.join(product_name(m) for m in off.waits_for)} is connected"
+                if off.waits_for
+                else f"reason {off.reason or 'none'}; switch on: {switch_on_action(off.reason)}"
+            )
             lines.append(
-                f"      - off: {off.assignment_name} `{off.assignment_id}` of {off.agent_name} `{off.agent_id}`, "
-                f"reason {off.reason or 'none'}; switch on: {switch_on_action(off.reason)}"
+                f"      - off: {off.assignment_name} `{off.assignment_id}` of {off.agent_name} `{off.agent_id}`, {how}"
             )
         return lines
 
@@ -1301,7 +1307,7 @@ def build_fleet_tools(
         async def _enable(db: AsyncSession, user: User, fleet: Fleet) -> str:
             # Enable fleet of the setup dialog: every automation off and not held by an emergency stop,
             # the seeded fleet automations acting in each module as the user chosen for it (#2650).
-            from app.services.fleet_control import enable_fleet, plan_fleet_enable
+            from app.services.fleet_control import enable_fleet, plan_fleet_enable, waiting_line
             from app.services.module_run_as import RunAsRefusedError, missing_choice_refusal, resolve
 
             by_module: dict[str, uuid.UUID] = {}
@@ -1313,6 +1319,10 @@ def build_fleet_tools(
                 except RunAsRefusedError as exc:
                     return f"Not applied: run_as for {module}: {exc}"
             plan = await plan_fleet_enable(db, fleet, run_as_user_id=None, run_as_by_module=by_module)
+            # Not a refusal (#7339): what waits for a module stays off, the rest switches on.
+            later = waiting_line(plan)
+            if not plan.changed and later:
+                return f"Fleet **{fleet.name}**: every automation that can start is on. {later}"
             if not plan.changed:
                 return f"Fleet **{fleet.name}**: every automation is already on, or held by an emergency stop."
             if plan.unchosen:
@@ -1324,14 +1334,14 @@ def build_fleet_tools(
             names = ", ".join(item.name for item in plan.selected)
             if not confirmed:
                 missing = (
-                    f" Refused as it stands: you have no connected {', '.join(plan.missing)} integration."
+                    f" Refused as it stands: the user chosen has no connected {', '.join(plan.missing)} integration."
                     if plan.missing
                     else ""
                 )
                 return (
                     f"Not applied. Enable fleet would switch on {plan.changed} automation(s) of fleet "
-                    f"**{fleet.name}**, acting in each module as chosen: {names}.{missing} Show this to the user "
-                    "and call again with confirm=true only once they agree."
+                    f"**{fleet.name}**, acting in each module as chosen: {names}.{missing}{f' {later}' if later else ''} "
+                    "Show this to the user and call again with confirm=true only once they agree."
                 )
             outcome = await enable_fleet(db, fleet, actor=user, run_as_user_id=None, run_as_by_module=by_module)
             await _audit(
@@ -1347,7 +1357,8 @@ def build_fleet_tools(
             state = await _automation_state(db, user, fleet)
             return "\n".join(
                 [
-                    f"Fleet **{fleet.name}**: {outcome.changed} automation(s) enabled: {', '.join(outcome.names)}.",
+                    f"Fleet **{fleet.name}**: {outcome.changed} automation(s) enabled: {', '.join(outcome.names)}."
+                    + (f" {later}" if later else ""),
                     *_automation_lines(state),
                     f"  • Page: {fleet_link(fleet.id)}",
                 ]
@@ -1894,14 +1905,14 @@ def build_fleet_tools(
     # ── regenerate_fleet_documentation ──────────────────────────────────────────
 
     async def _get_fleet_prerequisites(fleet_id: str) -> str:
-        from app.services.fleet_about import MET, TO_CONFIRM, live_prerequisites
+        from app.services.fleet_about import MET, OPTIONAL, TO_CONFIRM, live_prerequisites
 
         async def _action(db: AsyncSession, user: User) -> str:
             # Same read as the About page (#10258 S3): rows only, no model call.
             fleet = await _visible_fleet(db, user, _one_id(fleet_id, "fleet_id"))
             documented = ((fleet.documentation or {}).get("structured") or {}).get("prerequisites") or []
             lines = await live_prerequisites(db, user, fleet, documented)
-            checked = [line for line in lines if line.state != TO_CONFIRM]
+            checked = [line for line in lines if line.state not in (TO_CONFIRM, OPTIONAL)]
             met = sum(line.state == MET for line in checked)
             out = [
                 f"Fleet **{fleet.name}**: prerequisites {met}/{len(checked)} met.",
@@ -1914,7 +1925,7 @@ def build_fleet_tools(
                 if line.member_ids:
                     bits.append("members " + ", ".join(line.member_ids))
                 if line.fix_route and line.state != MET:
-                    bits.append(f"fix at {line.fix_route}")
+                    bits.append(f"{'connect' if line.state == OPTIONAL else 'fix'} at {line.fix_route}")
                 out.append("  • " + "; ".join(bits) + f" ({line.check})")
             return "\n".join(out)
 
@@ -2050,7 +2061,7 @@ def build_fleet_tools(
         from sqlalchemy import select
 
         from app.models.agent import Agent
-        from app.services.fleet_about import MET, TO_CONFIRM, live_prerequisites
+        from app.services.fleet_about import MET, OPTIONAL, TO_CONFIRM, live_prerequisites
         from app.services.fleet_practice_suggestions import working_knowledge
         from app.services.fleet_setup import FleetSetupFacts, can_consult, render_setup
         from app.services.fleet_views import home_member_ids
@@ -2103,7 +2114,7 @@ def build_fleet_tools(
                 description=fleet.description or "",
                 home_members=len(home),
                 has_orchestrator=fleet.orchestrator_agent_id is not None,
-                unmet=[line.label for line in lines if line.state not in (MET, TO_CONFIRM)],
+                unmet=[line.label for line in lines if line.state not in (MET, TO_CONFIRM, OPTIONAL)],
                 to_confirm=[line.label for line in lines if line.state == TO_CONFIRM],
                 cannot_consult_orchestrator=cannot_consult,
                 without_working_knowledge=without_knowledge,
