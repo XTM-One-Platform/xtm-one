@@ -1811,7 +1811,7 @@ async def get_asset(
     await _attach_record_ids(db, organization_id, [asset.id], detail_refs)
     return {
         **_summary(asset, names, int(soft_total)),
-        "groups": await _asset_groups(db, organization_id, asset.id),
+        "groups": await asset_groups(db, organization_id, asset.id),
         # #1591 S3: the primary assets the asset supports (directly or through a group), with role and source.
         "primary_assets": await _asset_primary_assets(db, organization_id, asset.id),
         "fields": asset.fields or {},
@@ -1853,24 +1853,31 @@ async def _asset_primary_assets(
     return await asset_primary_assets(db, organization_id, asset_id)
 
 
-async def _asset_groups(db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID) -> list[dict[str, str]]:
+async def asset_groups(db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID) -> list[dict[str, str]]:
     """The asset groups any record of *asset_id* is a member of, each once, by name (#1556)."""
     rec, member, grp = OrganizationAssetRecord, OrganizationAssetGroupMember, OrganizationAssetGroup
     rows = (
         await db.execute(
-            select(grp.id, grp.name, grp.source, grp.external_id)
+            select(grp.id, grp.name, grp.source, grp.external_id, grp.fields["criticality"].as_string())
             .join(member, member.group_id == grp.id)
             .join(rec, rec.id == member.record_id)
             .where(grp.organization_id == organization_id, rec.asset_id == asset_id)
-            .group_by(grp.id, grp.name, grp.source, grp.external_id, grp.name_key)
+            .group_by(grp.id)
             .order_by(grp.name_key, grp.id)
             .limit(MAX_PAGE)
         )
     ).all()
-    # source_id: the id the source module's own tools take, never ``id`` (#2714).
+    # source_id: the id the source module's own tools take, never ``id`` (#2714). criticality: the level a member
+    # takes when no source and no person gives it one (#7355).
     return [
-        {"id": str(gid), "name": str(name), "source": str(source), "source_id": str(external_id)}
-        for gid, name, source, external_id in rows
+        {
+            "id": str(gid),
+            "name": str(name),
+            "source": str(source),
+            "source_id": str(external_id),
+            "criticality": str(level or "unknown"),
+        }
+        for gid, name, source, external_id, level in rows
     ]
 
 

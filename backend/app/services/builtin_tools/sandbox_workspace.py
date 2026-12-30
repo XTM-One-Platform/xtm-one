@@ -3509,8 +3509,8 @@ def build_sandbox_workspace_tools(
                 checkout=checkout,
                 service=service,
                 known_images=set(settings.opensandbox_images),
-                # A lab runs each service in its own container: a dependency may run on a product image.
-                lab_images=set(settings.agentic_labs_images) if labs.labs_enabled() else frozenset(),
+                # A lab runs each service in its own container: a dependency may run on another image.
+                lab_images=labs.dependency_images() if labs.labs_enabled() else frozenset(),
             )
         except ChecksError as exc:
             metrics.operation("start_service", "refused")

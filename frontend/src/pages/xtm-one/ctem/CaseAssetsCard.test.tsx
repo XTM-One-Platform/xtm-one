@@ -376,6 +376,24 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(listed[0].textContent).toContain("Last listed");
   });
 
+  it("says Not known, on screen, in the sort and in the file, when no module read whether an asset is known exploited", async () => {
+    const saved: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => (saved.push(blob as Blob), "blob:csv"));
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    draw(table([row("fw-no", "exposed", { kev: false }), row("fw-unread", "exposed", { kev: null }), row("fw-yes", "exposed", { kev: true })]));
+    expect(within(screen.getByText("fw-unread").closest("tr")!).getByText("Not known")).toBeTruthy();
+    expect(within(screen.getByText("fw-unread").closest("tr")!).queryByText("No")).toBeNull();
+    expect(within(screen.getByText("fw-no").closest("tr")!).getByText("No")).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("columnheader", { name: /KEV/ })).getByRole("button"));
+    expect(screen.getAllByText(/^fw-/).map((n) => n.textContent)).toEqual(["fw-yes", "fw-unread", "fw-no"]);
+    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const [head, ...lines] = (await saved[0].text()).replace(/^\uFEFF/, "").trim().split(/\r?\n/).map((l) => l.split(","));
+    expect(Object.fromEntries(lines.map((l) => [l[0], l[head.indexOf("KEV")]]))).toEqual({ "fw-yes": "yes", "fw-unread": "not known", "fw-no": "no" });
+    create.mockRestore();
+    revoke.mockRestore();
+  });
+
   it("exports the last listing in its own column, never as a contact", async () => {
     const saved: Blob[] = [];
     const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => (saved.push(blob as Blob), "blob:csv"));

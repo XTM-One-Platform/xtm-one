@@ -3492,7 +3492,8 @@ class Settings(BaseSettings):
     # Extra images a lab service may run on, "key:image,..." (e.g. opencti:docker.io/opencti/platform:6.9.0):
     # the operator's allow-list for the products a lab runs next to the checkout (a search engine, a broker, a
     # product image). A lab pod runs each service of a chain in its own container, so a service naming one of
-    # these keys gets that image; the OpenSandbox path keeps one image per chain. Empty = none.
+    # these keys gets that image; the OpenSandbox path keeps one image per chain. A dependency may also name an
+    # OPENSANDBOX_IMAGES key, which needs no entry here. Empty = none.
     agentic_labs_images: Annotated[dict[str, str], NoDecode] = {}
 
     # --- Custom tool Python sandbox: extra allowed modules ---

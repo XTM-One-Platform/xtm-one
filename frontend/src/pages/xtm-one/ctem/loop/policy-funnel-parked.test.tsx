@@ -19,6 +19,17 @@ function decisionFor(reasonCode: string, outcome: string) {
   } as unknown as CtemSignal["decision"];
 }
 
+describe("Policy funnel with no CVSS read (#7338)", () => {
+  it("shows the severity weighed in place of the CVSS, never as a CVSS", async () => {
+    const decision = {
+      outcome: "case",
+      policy_checks: [{ rule: "cvss_min", value: "high", threshold: 7, passed: true, source: "severity" }],
+    } as unknown as CtemSignal["decision"];
+    renderWithProviders(<PolicyFunnel state="confirmed" decision={decision} />);
+    expect(await screen.findByText(/^No CVSS read, severity High( \(severity\))?, minimum 7$/)).toBeInTheDocument();
+  });
+});
+
 describe("Policy funnel outcome line of a signal parked after the gate (#6328 UX r2 B1)", () => {
   it.each([
     ["upgrade_asset_not_running_product", "review"],

@@ -139,6 +139,25 @@ def pull_request_ci_readers() -> dict[str, PullRequestCiReader]:
     return dict(_PULL_REQUEST_CI_READERS)
 
 
+#: ``(repo, number, suites, token)`` -> whether one of the check suites *suites* (ids, as
+#: ``PullRequestEvent.suite_id`` names them) carries a check the base branch of the pull
+#: request requires; ``None`` when it cannot be read. An advisory suite that passes after
+#: the head was called green changes what can be done only then (#7365).
+RequiredSuiteReader = Callable[[str, int, frozenset[int], str], Awaitable[bool | None]]
+
+_REQUIRED_SUITE_READERS: dict[str, RequiredSuiteReader] = {}
+
+
+def register_required_suite_reader(provider: str, reader: RequiredSuiteReader) -> None:
+    """Register *provider*'s required check suite reader. Idempotent (last wins)."""
+    _REQUIRED_SUITE_READERS[provider] = reader
+
+
+def required_suite_readers() -> dict[str, RequiredSuiteReader]:
+    """Every registered required check suite reader, by provider."""
+    return dict(_REQUIRED_SUITE_READERS)
+
+
 #: ``(repo, number, token)`` -> the ``dequeued`` event of the latest removal of an OPEN pull
 #: request that is out of its merge queue now, dated by the code host; ``None`` when it is
 #: queued, closed, was never removed, or cannot be read. A parked work item whose pull request

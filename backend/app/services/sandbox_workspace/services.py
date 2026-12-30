@@ -264,8 +264,9 @@ async def resolve(
 ) -> ResolvedService:
     """The service a call asks for, bound to *session*; :class:`ChecksError` when it cannot start.
 
-    *lab_images* (an agentic lab only, ``AGENTIC_LABS_IMAGES``) are the image keys a dependency may run on in a
-    container of its own: an OpenCTI, a search engine or a broker next to the checkout's own service.
+    *lab_images* (an agentic lab only, :func:`labs.dependency_images`) are the image keys a dependency may run on in a
+    container of its own: a product, a search engine or a broker next to the checkout's own service, or another
+    service of the checkout on another sandbox image.
     """
     root, specs = await _declared(session, checkout)
     if not service:

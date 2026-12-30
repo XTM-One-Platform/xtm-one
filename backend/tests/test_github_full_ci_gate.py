@@ -20,6 +20,7 @@ from app.integrations.providers.github import build_tools, full_ci_gate
 _HEAD = "a" * 40
 _OLD = "c" * 40
 _MERGED = "b" * 40
+_NO_QUEUE = {"data": {"repository": {"mergeQueue": None, "pullRequest": {"id": "PR_x", "headRefOid": _HEAD}}}}
 _GATE = '[merge]\nfull_ci_workflows = ["ci.yml"]\n'
 
 
@@ -157,6 +158,8 @@ class _GitHub:
             return httpx.Response(200, json={"sha": _MERGED, "commit": commit}), None
         if url.endswith("/commits") or "/commits?" in url:
             return httpx.Response(200, json=[]), None
+        if method == "post" and "mergeQueue(branch" in str((kwargs.get("json") or {}).get("query")):
+            return httpx.Response(200, json=_NO_QUEUE), None
         return httpx.Response(200, json={}), None
 
 

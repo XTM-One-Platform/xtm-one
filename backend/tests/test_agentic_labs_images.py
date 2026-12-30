@@ -118,6 +118,62 @@ async def test_starting_a_product_image_service_names_what_depends_on_it(lab_ima
         await services.resolve(workspace, checkout="co", service="search", known_images={"python-dev"})
 
 
+TWO_TOOLCHAINS = """
+[service.search]
+argv = ["/usr/share/search/bin/run"]
+port = 9200
+image = "search"
+
+[service.beside]
+argv = ["start-beside"]
+port = 3100
+image = "python-dev"
+depends_on = ["search"]
+
+[service.built]
+argv = ["start-built"]
+port = 3500
+image = "toolchain-x"
+depends_on = ["beside"]
+"""
+
+
+async def test_a_dependency_runs_on_another_sandbox_image_and_waits_for_its_own_dependencies(
+    lab_images: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two services of one checkout on two OPENSANDBOX_IMAGES keys: each on its own image in the pod (#7362)."""
+    monkeypatch.setattr(
+        settings, "opensandbox_images", {"python-dev": "registry/python-dev:2", "toolchain-x": "registry/x:3"}
+    )
+    assert labs.dependency_images() == {"search", "product", "python-dev", "toolchain-x"}
+    workspace = _workspace()
+    await workspace.put_tree([("co/.xtm-one/checks.toml", TWO_TOOLCHAINS.encode())])
+    known = set(settings.opensandbox_images)
+    # One container per chain (the OpenSandbox path): still refused.
+    with pytest.raises(checks.ChecksError, match="same image"):
+        await services.resolve(workspace, checkout="co", service="built", known_images=known)
+    resolved = await services.resolve(
+        workspace, checkout="co", service="built", known_images=known, lab_images=labs.dependency_images()
+    )
+    manifest = labs.pod_manifest(resolved, name="lab-1", image="registry/x:3", workspace_id="w")
+    containers = {c["name"]: c for c in manifest["spec"]["containers"]}
+    assert containers["svc-beside"]["image"] == "registry/python-dev:2"
+    assert containers["svc-built"]["image"] == containers["workspace"]["image"] == "registry/x:3"
+    # A sandbox image holds Python: the dependency keeps the wait for its own dependencies.
+    script = containers["svc-beside"]["command"][2]
+    assert "9200" in script and script.index("9200") < script.index("start-beside")
+    # A key neither setting configures is named, and nothing starts.
+    monkeypatch.setattr(settings, "opensandbox_images", {"toolchain-x": "registry/x:3"})
+    with pytest.raises(checks.ChecksError, match="beside runs on image key 'python-dev'"):
+        await services.resolve(
+            workspace,
+            checkout="co",
+            service="built",
+            known_images={"toolchain-x"},
+            lab_images=labs.dependency_images(),
+        )
+
+
 def test_the_setting_parses_key_image_pairs_keeping_the_tag():
     parsed = Settings(agentic_labs_images="opencti:docker.io/opencti/platform:6.9.0,search:reg:5000/os:2")
     assert parsed.agentic_labs_images == {"opencti": "docker.io/opencti/platform:6.9.0", "search": "reg:5000/os:2"}

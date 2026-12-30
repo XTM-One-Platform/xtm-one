@@ -44,7 +44,9 @@ that names the pull request:
   lease is released (#11480).
   One dispatch per (item, head commit, conclusion, set of CI runs): a delivery GitHub repeats, or a
   second completion of the same set, dispatches nothing; a run that appears
-  later re-arms it.
+  later re-arms it, except an advisory one that passes on a head already
+  dispatched green and carries no check the base branch requires (#7365). A
+  success after a dispatched failure of the same head always dispatches.
 * **New head** - a push moves ``head_sha`` and forgets the CI of the old head;
   ``draft`` follows the delivery (a draft is not yet waiting on its merge, so
   the inbox finalizer never parks an item on it, see ``settle_inbox_work_item``).
@@ -486,9 +488,7 @@ def refresh_open_from_live(
             else:
                 ci.pop("failed_at", None)
             key = f"{sha}:{conclusion}:{POLLED_RUN_KEY}"
-            dispatched = list(ci.get("dispatched") or [])
-            if key not in dispatched:
-                ci["dispatched"] = [*dispatched, key][-_MAX_DISPATCH_KEYS:]
+            ci["dispatched"] = _with_newest(ci.get("dispatched"), key)
             decided.add((binding["repo"], binding["number"]))
             changed.append(f"{label} CI on {sha[:12]} already {conclusion}")
         binding["ci"] = ci
@@ -628,6 +628,9 @@ class CiCompleted:
     run_url: str | None
     run_name: str | None
     dispatch_key: str
+    #: Set when the head was already dispatched green and only advisory runs passed since:
+    #: their check suites (``None`` for a run that names none). See :func:`late_advisory_suites`.
+    late_suites: frozenset[int | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -690,6 +693,11 @@ def _run_identity(key: str, run: dict) -> str:
     return f"{key}#{run.get('run_id') or '?'}.{run.get('attempt') or 1}"
 
 
+def _is_rerun(run: Any) -> bool:
+    """Whether a recorded run concluded on a second or later attempt. Pure."""
+    return _concluded(run) and int(run.get("attempt") or 1) > 1
+
+
 def ci_dispatch_key(ci: dict, conclusion: str) -> str:
     """The idempotency key of a decided CI verdict of a head. Pure.
 
@@ -700,17 +708,74 @@ def ci_dispatch_key(ci: dict, conclusion: str) -> str:
     new key, so a re-run that ends red again wakes the owner as one that ends
     green does. A success keeps the set of runs it was decided on: a head
     called green before a later workflow was requested is green again, once,
-    when that workflow concludes too.
+    when that workflow concludes too. Whether a new key owes a dispatch is
+    :func:`_apply_ci`'s: a late advisory success may add nothing (#7365).
     """
-    runs = ci.get("runs") if isinstance(ci.get("runs"), dict) else {}
+    recorded = ci.get("runs")
+    runs: dict[str, Any] = recorded if isinstance(recorded, dict) else {}
     sha = ci.get("head_sha") or "?"
-    reruns = sorted(_run_identity(k, r) for k, r in runs.items() if _concluded(r) and int(r.get("attempt") or 1) > 1)
+    reruns = sorted(_run_identity(k, r) for k, r in runs.items() if _is_rerun(r))
     if conclusion == "success":
         return f"{sha}:success:{','.join(sorted(runs))}" + (f"|{','.join(reruns)}" if reruns else "")
     return f"{sha}:{conclusion}:" + (f"|{','.join(reruns)}" if reruns else "")
 
 
-def _apply_ci(binding: dict, event: PullRequestEvent) -> CiCompleted | None:
+def _with_newest(dispatched: Any, key: str) -> list[str]:
+    """The dispatch keys *dispatched* with *key* as the newest one, never twice. Pure."""
+    return [*(k for k in dispatched or [] if k != key), key][-_MAX_DISPATCH_KEYS:]
+
+
+def _last_verdict(ci: dict[str, Any]) -> tuple[str | None, str]:
+    """The last CI verdict dispatched on the head *ci* records, and what its key says after it. Pure.
+
+    ``("success" | "failure", rest)``, ``(None, "")`` before the first one. A merge
+    queue removal and a conflict are no verdict of the head's CI.
+    """
+    sha = ci.get("head_sha") or "?"
+    for key in reversed(ci.get("dispatched") or []):
+        for verdict in ("success", "failure"):
+            prefix = f"{sha}:{verdict}:"
+            if str(key).startswith(prefix):
+                return verdict, str(key).removeprefix(prefix)
+    return None, ""
+
+
+def late_advisory_suites(ci: dict[str, Any], run_key: str) -> frozenset[int | None] | None:
+    """The check suites of the advisory runs that passed since the head was dispatched green. Pure.
+
+    *ci* reads green once the run *run_key* concluded. ``None`` when that says
+    something new by itself: the last verdict dispatched is not a success, the
+    run is the head's own CI, another run of the head's own CI came since, or
+    a run ended a new attempt. Otherwise the green adds nothing to the one
+    dispatched, unless one of these suites carries a check the base branch
+    requires (#7365), which only a live read tells. A run recorded without its
+    suite answers ``None`` in the set: it cannot be read.
+    """
+    recorded = ci.get("runs")
+    runs: dict[str, Any] = recorded if isinstance(recorded, dict) else {}
+    verdict, rest = _last_verdict(ci)
+    if verdict != "success" or not (runs.get(run_key) or {}).get("advisory"):
+        return None
+    names, _, attempts = rest.partition("|")
+    # A verdict the poll read is keyed with the check that decided it, after a "#".
+    known = {name.partition("#")[0] for name in names.split(",")}
+    if not {_run_identity(k, r) for k, r in runs.items() if _is_rerun(r)} <= set(attempts.split(",")):
+        return None
+    # The verdict read live over the whole head is no run of its own.
+    added = [r for k, r in runs.items() if k not in known and k != POLLED_RUN_KEY]
+    if not all(r.get("advisory") for r in added):
+        return None
+    return frozenset(r.get("suite_id") for r in added)
+
+
+def _apply_ci(
+    binding: dict[str, Any], event: PullRequestEvent, optional_suites: frozenset[int] = frozenset()
+) -> CiCompleted | None:
+    """Record the CI run *event* on *binding*, and the dispatch it owes.
+
+    *optional_suites*: the check suites read live as carrying no check the base
+    branch requires (:func:`read_optional_suites`).
+    """
     ci = dict(binding.get("ci") or {})
     sha = event.head_sha
     current = ci.get("head_sha") or binding.get("head_sha")
@@ -743,6 +808,7 @@ def _apply_ci(binding: dict, event: PullRequestEvent) -> CiCompleted | None:
         "url": event.run_url,
         **({"attempt": event.run_attempt} if event.run_attempt else {}),
         **({"advisory": True} if event.advisory else {}),
+        **({"suite_id": event.suite_id} if event.advisory and event.suite_id else {}),
     }
     ci["runs"] = runs
     binding["ci"] = ci
@@ -750,16 +816,21 @@ def _apply_ci(binding: dict, event: PullRequestEvent) -> CiCompleted | None:
     if conclusion is None:
         return None
     dispatch_key = ci_dispatch_key(ci, conclusion)
-    dispatched = list(ci.get("dispatched") or [])
-    if dispatch_key in dispatched:
+    # Told red, then green again: the owner is told, even of a set of runs that was green before (#7365).
+    recovered = conclusion == "success" and _last_verdict(ci)[0] == "failure"
+    late = late_advisory_suites(ci, key) if conclusion == "success" else None
+    if (dispatch_key in (ci.get("dispatched") or []) and not recovered) or (
+        late is not None and late <= optional_suites
+    ):
         # The same event again (a redelivery, another workflow of the same
-        # head): dropped and counted, never a second wake (#11486).
+        # head), or an advisory run that adds nothing to a green already
+        # dispatched: dropped and counted, never a second wake (#11486, #7365).
         ci["dropped"] = int(ci.get("dropped") or 0) + 1
         logger.info(
             "CI completion %s of %s#%s already dispatched: dropped", dispatch_key, binding["repo"], binding["number"]
         )
         return None
-    ci["dispatched"] = [*dispatched, dispatch_key][-_MAX_DISPATCH_KEYS:]
+    ci["dispatched"] = _with_newest(ci.get("dispatched"), dispatch_key)
     reds = [r for r in runs.values() if _concluded(r) and (r.get("conclusion") or "") not in _PASSING]
     # The red that decides is one the base requires, when there is one: an unrequired red never names the dispatch.
     failed = next((r for r in reds if not r.get("not_required")), reds[0] if reds else None)
@@ -772,6 +843,7 @@ def _apply_ci(binding: dict, event: PullRequestEvent) -> CiCompleted | None:
         run_url=deciding.get("url"),
         run_name=deciding.get("name"),
         dispatch_key=dispatch_key,
+        late_suites=late,
     )
 
 
@@ -835,10 +907,15 @@ def _apply_dequeued(binding: dict[str, Any], event: PullRequestEvent) -> CiCompl
 
 
 def apply_pull_request_event(
-    payload: dict | None, event: PullRequestEvent, now: datetime | None = None
-) -> tuple[dict, list[CiCompleted | PullRequestClosed]]:
+    payload: dict[str, Any] | None,
+    event: PullRequestEvent,
+    now: datetime | None = None,
+    optional_suites: dict[tuple[str, int], frozenset[int]] | None = None,
+) -> tuple[dict[str, Any], list[CiCompleted | PullRequestClosed]]:
     """*payload* after *event*, and what it means for the item.
 
+    *optional_suites*: per pull request, the late advisory check suites read as
+    carrying no required check (:func:`read_optional_suites`).
     Pure: the caller writes the payload back and acts on the outcomes.
     """
     now = now or _now()
@@ -854,7 +931,8 @@ def apply_pull_request_event(
         if event.kind == "ci":
             if binding.get("state", "open") != "open":
                 continue
-            done = _apply_ci(binding, event)
+            optional = (optional_suites or {}).get((binding["repo"], binding["number"]), frozenset())
+            done = _apply_ci(binding, event, optional)
             if done is not None:
                 outcomes.append(done)
             ci = binding.get("ci")
@@ -1502,6 +1580,8 @@ def record_unconfirmed_failure(payload: object, done: CiCompleted, state: dict |
                     "url": state.get("run_url"),
                 }
             }
+            # What the owner was told is that green, not the red delivered: the next one is compared with it.
+            ci["dispatched"] = _with_newest(ci.get("dispatched"), f"{done.head_sha}:success:{POLLED_RUN_KEY}")
             what = f"{label} is green on the checks its base branch requires"
         else:
             runs = dict(ci.get("runs") or {}) if isinstance(ci.get("runs"), dict) else {}
@@ -1518,6 +1598,54 @@ def record_unconfirmed_failure(payload: object, done: CiCompleted, state: dict |
         out["pull_requests"] = bindings
         return out, what
     return out, None
+
+
+async def read_optional_suites(item_id: uuid.UUID, event: PullRequestEvent) -> dict[tuple[str, int], frozenset[int]]:
+    """The late advisory suites *event* completes on *item_id* that carry no check the base branch requires (#7365).
+
+    By pull request. Read live, before the item's row is locked, and only for a
+    passing advisory run on a head already dispatched green
+    (:func:`late_advisory_suites`), through the provider's
+    :data:`~app.integrations.reference_state.RequiredSuiteReader`. A suite that
+    carries a required check, or cannot be read, is left out: the item is woken.
+    Never raises.
+    """
+    from app.core.database import async_session
+    from app.integrations.reference_state import required_suite_readers
+    from app.services.work_item_blocked_refs import reference_token
+
+    readers = required_suite_readers()
+    passed = event.status == "completed" and (event.conclusion or "") in _PASSING
+    if event.kind != "ci" or not event.advisory or not passed or not readers:
+        return {}
+    optional: dict[tuple[str, int], frozenset[int]] = {}
+    try:
+        async with async_session() as db:
+            item = (await db.execute(select(WorkItem).where(WorkItem.id == item_id))).scalar_one_or_none()
+            user_id = getattr(item, "user_id", None)
+            if item is None or item.status not in _UNFINISHED or user_id is None:
+                return {}
+            _, outcomes = apply_pull_request_event(item.payload, event)
+            late: dict[tuple[str, int], frozenset[int]] = {}
+            for done in outcomes:
+                suites = done.late_suites if isinstance(done, CiCompleted) else None
+                known = frozenset(s for s in suites or () if s is not None)
+                if known and known == suites:
+                    late[(done.repo, done.number)] = known
+            if not late:
+                return {}
+            tokens = {provider: await reference_token(db, provider, user_id) for provider in readers}
+        for (repo, number), wanted in late.items():
+            for provider, reader in readers.items():
+                token = tokens.get(provider)
+                required = await reader(repo, number, wanted, token) if token else None
+                if required is False:
+                    optional[(repo, number)] = wanted
+                if required is not None:
+                    break
+    except Exception as exc:
+        logger.info("Required checks of a late suite on %s not read: %s", event.repo, format_exception_message(exc))
+    return optional
 
 
 async def _apply_to_item(
@@ -1537,6 +1665,7 @@ async def _apply_to_item(
     actions: list[str] = []
     previous_status: str | None = None
     user_id: Any = None
+    optional_suites = await read_optional_suites(item_id, event)
     async with async_session() as db:
         # Row lock: the completions of a head's workflows arrive together, and a
         # lost update would forget a run.
@@ -1550,7 +1679,7 @@ async def _apply_to_item(
         parked = parked_without_release(item)
         if polled_removal and not (parked and removal_since_blocked(item, event.closed_at)):
             return []
-        payload, outcomes = apply_pull_request_event(item.payload, event, now)
+        payload, outcomes = apply_pull_request_event(item.payload, event, now, optional_suites)
         item.payload = payload
         notes = list(item.claim_notes or [])
         for outcome in outcomes:
@@ -1645,7 +1774,8 @@ def apply_polled_ci(
     whose delivery never came) replaces the old one and forgets its CI, as a
     ``synchronize`` delivery would. A decided verdict is recorded as the head's
     CI and owes one dispatch, unless a delivery already dispatched the same head
-    and conclusion. When *state* names the check run that decided
+    and conclusion; a green after a dispatched red the binding still records owes
+    one all the same (#7365). When *state* names the check run that decided
     (``check_id`` / ``completed_at``, :func:`~app.integrations.providers.github.reference_state.head_ci_decision`),
     a re-run that ends with a conclusion already dispatched on the same head is
     a new conclusion all the same: the binding remembers the last decider read
@@ -1693,6 +1823,8 @@ def apply_polled_ci(
         decider = polled_decider(state)
         dispatched = list(ci.get("dispatched") or [])
         seen = any(str(k).startswith(f"{sha}:{conclusion}:") for k in dispatched)
+        if conclusion == "success" and _last_verdict(ci)[0] == "failure" and _ci_conclusion(ci) != "success":
+            seen = False  # told red, green again with no delivery
         previous = ci.get("polled_decider")
         if decider is not None:
             ci["polled_decider"] = decider
@@ -1722,7 +1854,7 @@ def apply_polled_ci(
                     "url": state.get("run_url"),
                 }
             }
-            ci["dispatched"] = [*dispatched, key][-_MAX_DISPATCH_KEYS:]
+            ci["dispatched"] = _with_newest(dispatched, key)
             done = CiCompleted(
                 repo=binding["repo"],
                 number=binding["number"],

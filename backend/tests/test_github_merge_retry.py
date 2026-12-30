@@ -25,6 +25,8 @@ from app.integrations.providers.github import build_tools
 
 _HEAD = "a" * 40
 _MERGED_SHA = "b" * 40
+#: The read before the merge call: a base without a merge queue.
+_NO_QUEUE = {"data": {"repository": {"mergeQueue": None, "pullRequest": {"id": "PR_x", "headRefOid": _HEAD}}}}
 
 
 def _fn():
@@ -46,6 +48,7 @@ def _pr(merged: bool = False, state: str | None = None, head: str = _HEAD) -> di
         "title": "fix(x): y (#1)",
         "body": "Closes #1",
         "head": {"sha": head},
+        "base": {"ref": "main"},
         "merged": merged,
         "merge_commit_sha": _MERGED_SHA if merged else None,
     }
@@ -96,6 +99,8 @@ class _GitHub:
             state = self.states[min(index, len(self.states) - 1)] if self.states and index >= 0 else None
             head = self.heads[min(index, len(self.heads) - 1)] if self.heads and index >= 0 else _HEAD
             return _resp(_pr(merged=merged, state=state, head=head)), None
+        if method == "post" and "mergeQueue(branch" in str((kwargs.get("json") or {}).get("query")):
+            return _resp(_NO_QUEUE), None
         if url.endswith("/commits") or "/commits?" in url:
             return _resp([]), None
         if method == "get" and "/commits/" in url:
