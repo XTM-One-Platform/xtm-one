@@ -17797,6 +17797,8 @@ export interface HealthFinding {
   resolved_at: string | null;
   dismissal: { reason: string; by_name?: string; at?: string; until?: string | null } | null;
   can_dismiss: boolean;
+  /** A dismissed finding whose check passes now: it stays dismissed until its end date, then resolves; absent on an older backend. */
+  check_passes?: boolean;
   /** Discovered by the Module Analyst (check id `<module>.agentic.<slug>`), not by a deterministic check. */
   agentic?: boolean;
   /** The Module Analyst's newest recommendation on this finding, null when none. */
