@@ -173,8 +173,21 @@ viewer-filtered event:
 - `phase`: the CTEM phase (`scoping`, `discovery`, `prioritization`,
   `validation`, `remediation`, the last one worded Mobilization on the case
   page). A kind with its own phase (`KIND_PHASE`, a gate by `GATE_PHASE`, a
-  note by its opening words) sets it; a carry kind (state, owner, due, note,
-  SLA) takes the phase the case was in.
+  note by its opening words) sets it; a carry kind (`CARRY_KINDS`: state,
+  owner, due, note, SLA, a merge or a split) takes the phase the case was in.
+  The phase says where the work of the case stands, so (#7398):
+    - a signal or a member joining, leaving or returning (`signal`,
+      `issue_added`, `issue_closed`, `issue_reopened`) is a carry kind: it
+      never moves the case. A new case is in Discovery by its start, and a
+      case closed by its source keeps the phase it had reached;
+    - a closed case that reopens (a `state` event out of a closed state) is in
+      the phase of the state it goes to (`REOPENED_PHASE`): `new` Discovery,
+      `analyzing` Prioritization, `remediating` Remediation, `validating`
+      Validation;
+    - events of one instant are read in the order given, the reopening last: a
+      failed re-test writes its `validation` event and the reopening together,
+      and the case is in the phase of the reopening whether the history is
+      read oldest or newest first.
 - `autonomy`: `autonomous` (an agent acted, no gate), `validated_by_person`
   (gate answered), `validated_by_policy` (gate passed automatically),
   `waiting` (gate waited), `changed` (state, owner, due, ticket, validation,

@@ -16,6 +16,7 @@ import httpx
 
 from app.integrations.numbers import to_int
 from app.integrations.providers.opencti import _common
+from app.integrations.providers.opencti.edition import is_community_edition
 from app.integrations.providers.opencti.filters import filter_group
 
 logger = logging.getLogger(__name__)
@@ -344,6 +345,19 @@ async def _octi_sightings(client: httpx.AsyncClient, base_url: str, headers: dic
     if err:
         return None
     return to_int(((data or {}).get("stixSightingRelationshipsNumber") or {}).get("total"))
+
+
+async def _octi_pir_facts(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
+) -> tuple[int | None, int | None]:
+    """``(PIRs, threats flagged by them)``; neither is asked of a Community Edition, which has no PIRs (#7347)."""
+
+    async def gql(query: str, variables: dict[str, Any]) -> tuple[Any, str | None]:
+        return await _common._graphql(client, base_url, headers, query, variables)
+
+    if await is_community_edition(gql):
+        return None, None
+    return await _octi_pirs(client, base_url, headers), await _octi_pir_threats(client, base_url, headers)
 
 
 async def _octi_pirs(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> int | None:
