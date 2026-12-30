@@ -43,7 +43,7 @@ placeholder): sharing a fleet gives nothing on the agents themselves.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -729,8 +729,9 @@ class AutomationCounts:
     after they were on (a pause reason outside
     :data:`app.services.assignment_pause.EXPECTED_REASONS`); an automation
     still off as seeded or created counts in neither. ``off_names`` names the
-    automations that count in ``total`` and are not on, in a stable order (the
-    home Fleets widget's tooltip, #11996); it never takes part in equality.
+    automations that count in ``total``, are not on and could be (one in
+    ``waiting`` is not named), in a stable order (the home Fleets widget's
+    tooltip, #11996); it never takes part in equality.
     """
 
     total: int = 0
@@ -745,6 +746,31 @@ class AutomationCounts:
     #: get_fleet names them as their own group and Pause all switches them off.
     dashboard_total: int = field(default=0, compare=False)
     dashboard_enabled: int = field(default=0, compare=False)
+    #: Of the automations off, the ones that start when a module is connected (#7339): the fleet is
+    #: "on" without them, and they are offered as soon as the module is there.
+    waiting: int = 0
+
+
+def waiting_modules(
+    slug: str | None, agent_builtin: bool, name: str, connected: Collection[str] | None
+) -> tuple[str, ...]:
+    """The modules a seeded fleet automation requires outside *connected* (#7339); none when it is ``None``."""
+    from app.agents.builtin_agents import FLEET_REQUIRED_MODULES
+
+    if connected is None or not agent_builtin:
+        return ()
+    return tuple(m for m in FLEET_REQUIRED_MODULES.get((slug or "", name), ()) if m not in connected)
+
+
+async def modules_for_counts(
+    db: AsyncSession, rows: Iterable[tuple[str | None, bool, str, bool, str | None]]
+) -> frozenset[str] | None:
+    """The connected modules :func:`automation_counts` needs; ``None``, and no query, when no row off requires one."""
+    if not any(not on and waiting_modules(slug, builtin, name, ()) for slug, builtin, name, on, _reason in rows):
+        return None
+    from app.services.integration_state import connected_modules
+
+    return await connected_modules(db)
 
 
 def is_fleet_automation(slug: str | None, agent_builtin: bool, name: str, *, builtin_fleet: bool) -> bool:
@@ -777,7 +803,10 @@ def is_dashboard_schedule(slug: str | None, agent_builtin: bool, name: str, *, b
 
 
 def automation_counts(
-    rows: Iterable[tuple[str | None, bool, str, bool, str | None]], *, builtin_fleet: bool
+    rows: Iterable[tuple[str | None, bool, str, bool, str | None]],
+    *,
+    builtin_fleet: bool,
+    connected: Collection[str] | None = None,
 ) -> AutomationCounts:
     """Count ``(agent slug, agent is built-in, assignment name, enabled, paused_reason)`` rows.
 
@@ -785,10 +814,12 @@ def automation_counts(
     (:data:`app.agents.builtin_agents.FLEET_OPT_IN_ASSIGNMENTS`): the
     dashboard and decay automations its pre-existing members carry ship
     enabled and quota exempt, so they never make a fleet read as on.
+    *connected* is the modules of the platform (:func:`modules_for_counts`);
+    ``None`` counts no automation as waiting for one.
     """
     from app.services.assignment_pause import EXPECTED_REASONS, FLEET_PAUSE_REASON
 
-    total = enabled = paused = fleet_paused = dashboard_total = dashboard_enabled = 0
+    total = enabled = paused = fleet_paused = dashboard_total = dashboard_enabled = waiting = 0
     off: list[str] = []
     for slug, agent_builtin, name, is_enabled, reason in rows:
         if not is_fleet_automation(slug, agent_builtin, name, builtin_fleet=builtin_fleet):
@@ -800,7 +831,10 @@ def automation_counts(
         if is_enabled:
             enabled += 1
             continue
-        off.append(name)
+        if waiting_modules(slug, agent_builtin, name, connected):
+            waiting += 1
+        else:
+            off.append(name)
         if reason and reason not in EXPECTED_REASONS:
             paused += 1
             if reason == FLEET_PAUSE_REASON:
@@ -813,6 +847,7 @@ def automation_counts(
         off_names=tuple(sorted(off)),
         dashboard_total=dashboard_total,
         dashboard_enabled=dashboard_enabled,
+        waiting=waiting,
     )
 
 
@@ -943,7 +978,7 @@ async def platform_health_starts(db: AsyncSession) -> HealthFleetStarts:
 
 
 async def fleet_automation_counts(db: AsyncSession, fleet: Fleet) -> AutomationCounts:
-    """The opt-in state of *fleet*'s home members' automations, one query, no run.
+    """The opt-in state of *fleet*'s home members' automations, no run.
 
     The Platform Health fleet reads Platform Health itself (:func:`health_fleet_counts`).
     """
@@ -963,9 +998,11 @@ async def fleet_automation_counts(db: AsyncSession, fleet: Fleet) -> AutomationC
             .where(Assignment.agent_id.in_(ids))
         )
     ).all()
+    counted = [(slug, bool(builtin), name, bool(on), reason) for slug, builtin, name, on, reason in found]
     return automation_counts(
-        ((slug, bool(builtin), name, bool(on), reason) for slug, builtin, name, on, reason in found),
+        counted,
         builtin_fleet=bool(getattr(fleet, "is_builtin", False)),
+        connected=await modules_for_counts(db, counted),
     )
 
 
@@ -981,13 +1018,14 @@ OPT_IN_LABELS: dict[str, str] = {
 
 
 def opt_in_state(counts: AutomationCounts) -> str:
-    """The badge of *counts*: every automation on is ``on``, some on is
+    """The badge of *counts*: every automation that can start on is ``on`` (one
+    waiting for a module that is not connected does not count, #7339), some on is
     ``partial``, none on but one switched off after being on is ``paused``,
     otherwise ``not_set_up``. The same rule as ``fleetOptIn`` (pinned by
     ``tests/test_fleet_automation_state.py``), so a tool and the badge never
     disagree. A member with no assignment adds nothing to ``total``.
     """
-    if counts.total > 0 and counts.enabled >= counts.total:
+    if counts.enabled > 0 and counts.enabled >= counts.total - counts.waiting:
         return "on"
     if counts.enabled > 0:
         return "partial"
@@ -1007,6 +1045,8 @@ class OffAutomation:
     #: The assignment's ``paused_reason`` (``created_disabled``, ``fleet_pause``,
     #: ``user_toggle``, ``panic_stop``, a quarantine...); ``None`` when unstamped.
     reason: str | None
+    #: The modules it requires that are not connected (#7339): it starts when they are.
+    waits_for: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1041,6 +1081,7 @@ class FleetAutomationState:
                     "assignment_name": o.assignment_name,
                     "reason": o.reason,
                     "switch_on": switch_on_action(o.reason),
+                    "waits_for": list(o.waits_for),
                 }
                 for o in self.off
             ],
@@ -1088,10 +1129,11 @@ async def fleet_automation_state(db: AsyncSession, fleet: Fleet) -> FleetAutomat
         )
     ).all()
     builtin_fleet = bool(getattr(fleet, "is_builtin", False))
-    counts = automation_counts(
-        ((slug, bool(builtin), name, bool(on), reason) for _aid, _an, slug, builtin, _sid, name, on, reason in found),
-        builtin_fleet=builtin_fleet,
-    )
+    counted = [
+        (slug, bool(builtin), name, bool(on), reason) for _aid, _an, slug, builtin, _sid, name, on, reason in found
+    ]
+    connected = await modules_for_counts(db, counted)
+    counts = automation_counts(counted, builtin_fleet=builtin_fleet, connected=connected)
     off = sorted(
         (
             OffAutomation(
@@ -1100,6 +1142,7 @@ async def fleet_automation_state(db: AsyncSession, fleet: Fleet) -> FleetAutomat
                 assignment_id=sid,
                 assignment_name=str(name or ""),
                 reason=reason,
+                waits_for=waiting_modules(slug, bool(builtin), name, connected),
             )
             for aid, agent_name, slug, builtin, sid, name, on, reason in found
             if not on and is_fleet_automation(slug, bool(builtin), name, builtin_fleet=builtin_fleet)
@@ -1208,6 +1251,7 @@ async def fleet_card_facts(db: AsyncSession, fleets: Sequence[Fleet], *, run_sco
             )
         ).all()
     )
+    connected = await modules_for_counts(db, [row for rows in rows_by_agent.values() for row in rows])
     out: dict[uuid.UUID, FleetCardFacts] = {}
     for fid, fleet in by_id.items():
         members = homes[fid]
@@ -1217,6 +1261,7 @@ async def fleet_card_facts(db: AsyncSession, fleets: Sequence[Fleet], *, run_sco
             counts = automation_counts(
                 (row for aid in members for row in rows_by_agent.get(aid, [])),
                 builtin_fleet=bool(getattr(fleet, "is_builtin", False)),
+                connected=connected,
             )
         runs = [last_by_agent[aid] for aid in members if last_by_agent.get(aid) is not None]
         last = max(runs) if runs else None

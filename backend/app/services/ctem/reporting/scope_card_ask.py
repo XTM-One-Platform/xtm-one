@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.cases import case_asset_retire as ctem_case_asset_retire
 from app.services.ctem.reporting import validation_target_checks
-from app.services.ctem.validation import validation_scenario
+from app.services.ctem.validation import missing_scenario, validation_scenario
 from app.services.ctem.validation import validation_scope_card as ctem_validation_scope_card
 from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
 from app.services.ctem.validation import validation_targets as ctem_validation_targets
@@ -26,8 +26,8 @@ async def complete_gate_ask(
 ) -> Any:
     """*ask* of a validation gate completed with the scopes its case serves (#6272).
 
-    Never fails the write: any other key, an atomic or scoped gate, a case or profile that cannot be read
-    leaves the ask as given.
+    Never fails the write: any other key, an atomic or scoped gate, a platform without OpenAEV, a case or
+    profile that cannot be read leaves the ask as given.
     """
     if not isinstance(ask, Mapping) or not ask:
         return ask
@@ -36,6 +36,9 @@ async def complete_gate_ask(
         return ask
 
     if validation_scenario.is_atomic_gate(payload) or validation_scenario.is_scoped_gate(payload, ask):
+        return ask
+    # #7339: without OpenAEV nothing runs on any scope: no sample, no re-scope, no suggested run.
+    if await missing_scenario.validation_module_absent(db):
         return ask
     from app.models.ctem_case import CtemCase
 

@@ -252,6 +252,7 @@ describe("case gates", () => {
       facts: [{ kind: "runbook", value: "RB-1" }],
     });
     expect(parseRemediationOption("C. Isolate the host: no figures given")).toEqual({ key: "C", label: "Isolate the host", facts: [] });
+    expect(parseRemediationOption("C. Isolate the host: no details given")).toEqual({ key: "C", label: "Isolate the host", facts: [] });
     expect(parseRemediationOption("free text")).toEqual({ key: "", label: "free text", facts: [] });
   });
 

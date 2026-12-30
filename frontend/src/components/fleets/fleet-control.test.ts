@@ -48,6 +48,14 @@ describe("fleetControlState (#9769 S2)", () => {
     expect(fleetControlState(counts(3, 0, 2, 0))).toMatchObject({ optIn: "paused", canResume: false, resumable: 0, canEnable: true });
   });
 
+  it("reads On, with nothing to enable, when the rest waits for a module (#7339)", () => {
+    expect(fleetControlState({ ...counts(33, 11), waiting: 22 })).toMatchObject({ optIn: "on", canEnable: false, enableable: 0 });
+    // The module is connected later: its automations are offered.
+    expect(fleetControlState({ ...counts(33, 11), waiting: 11 })).toMatchObject({ optIn: "partial", canEnable: true, enableable: 11 });
+    // Nothing can start yet: the setup still opens and names the module.
+    expect(fleetControlState({ ...counts(5, 0), waiting: 5 })).toMatchObject({ optIn: "not_set_up", canEnable: true, enableable: 0 });
+  });
+
   it("offers Resume and Pause all when a Pause all left one automation switched on again by hand", () => {
     expect(fleetControlState(counts(3, 1, 2, 2))).toMatchObject({ optIn: "partial", canResume: true, canPause: true });
   });

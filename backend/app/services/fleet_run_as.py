@@ -23,10 +23,14 @@ no run-as would run and provision as the seed owner. Hence:
 * switching one on with no run-as stores the administrator who switches it on
   as ``run_as_user_id`` in the same write; an explicit run-as in the request
   wins (:func:`apply_fleet_run_as`);
+* every module is optional (#7339): an automation requires a module only when
+  that module's event starts it, or when its seed declares the module as its
+  subject (:func:`required_providers`). What its agent can also read is used
+  when connected (:func:`optional_providers`) and never required;
 * the switch, and a run-as change on an enabled one, is refused (400) when the
-  run-as user has no connected integration for a provider the automation
-  needs: its trigger provider and its agent's per-user template bindings
-  among OpenCTI, OpenAEV and OpenCRQ (:func:`missing_providers`);
+  run-as user has no connected integration for a module the automation requires
+  (:func:`missing_providers`), or when that module is not connected on the
+  platform at all (:func:`connected_modules`): it starts once it is;
 * the trigger provisioning never falls back to the seed owner for one
   (:func:`provisioning_user_id`): no run-as, no provisioning, the reason in
   its state.
@@ -45,6 +49,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.suite_products import PRODUCT_IDS, product_name
+from app.services.integration_state import connected_modules
 
 #: Providers whose per-user connection a fleet automation's run-as must hold.
 MODULE_PROVIDERS: tuple[str, ...] = PRODUCT_IDS
@@ -64,11 +69,25 @@ def is_fleet_automation(agent: Any, assignment: Any) -> bool:
 
 
 def required_providers(agent: Any, assignment: Any) -> list[str]:
-    """The module providers the automation acts through, in a stable order."""
+    """The modules the automation cannot start without, in a stable order (#7339).
+
+    The module of its trigger and the ones its seed declares
+    (``fleet_opt_in.REQUIRES_MODULES_KEY``), never the modules its agent can
+    read: a new automation requires none unless it says so.
+    """
+    from app.agents.builtin_agents import FLEET_REQUIRED_MODULES
+
     config = getattr(assignment, "trigger_config", None)
     wanted = {str(config.get("provider") or "")} if isinstance(config, dict) else set()
-    wanted |= {str(p) for p in (getattr(agent, "integration_template_bindings", None) or [])}
+    wanted |= set(FLEET_REQUIRED_MODULES.get((getattr(agent, "slug", None), getattr(assignment, "name", None)), ()))
     return [p for p in MODULE_PROVIDERS if p in wanted]
+
+
+def optional_providers(agent: Any, assignment: Any) -> list[str]:
+    """The modules the automation's agent also reads when they are connected, in a stable order."""
+    bound = {str(p) for p in (getattr(agent, "integration_template_bindings", None) or [])}
+    required = set(required_providers(agent, assignment))
+    return [p for p in MODULE_PROVIDERS if p in bound and p not in required]
 
 
 async def missing_providers(db: AsyncSession, user_id: uuid.UUID, providers: list[str]) -> list[str]:
@@ -100,6 +119,13 @@ def missing_refusal(missing: list[str]) -> str:
     )
 
 
+def starts_when_connected(names: list[str], waiting: list[str]) -> str:
+    """What to say of the automations *names* that wait for the modules *waiting*: an invitation, not a fault."""
+    modules = " and ".join(product_name(p) for p in waiting)
+    verb = "start" if len(names) > 1 else "starts"
+    return f"{', '.join(names)} {verb} when {modules} is connected to this platform. Connect it in Integrations."
+
+
 async def apply_fleet_run_as(
     db: AsyncSession,
     *,
@@ -125,7 +151,14 @@ async def apply_fleet_run_as(
     run_as = assignment.run_as_user_id
     if run_as is None:
         raise HTTPException(status_code=400, detail="A fleet automation needs a run-as user to be on.")
-    missing = await missing_providers(db, run_as, required_providers(agent, assignment))
+    required = required_providers(agent, assignment)
+    if not required:
+        return
+    connected = await connected_modules(db)
+    waiting = [p for p in required if p not in connected]
+    if waiting:
+        raise HTTPException(status_code=400, detail=starts_when_connected([assignment.name], waiting))
+    missing = await missing_providers(db, run_as, required)
     if missing:
         raise HTTPException(status_code=400, detail=missing_refusal(missing))
 

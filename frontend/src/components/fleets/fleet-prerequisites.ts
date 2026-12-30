@@ -36,6 +36,7 @@ export const PREREQUISITE_REASONS = {
   integration_not_connected: "Not connected: reconnect it",
   token_expired: "Token expired on {date}",
   own_account_missing: "Connect your own account",
+  module_optional: "Optional: connect it to add what it covers",
   account_switched_off: "Switched off",
   account_integration_deleted: "Its integration was deleted",
   account_paused: "Paused",
@@ -99,8 +100,8 @@ export function prerequisiteReason(line: FleetLivePrerequisite, t: Translate, fo
   return params.detail ? `${text}: ${params.detail}` : text;
 }
 
-/** Reading order: what needs an action first, then what the reader may not see, then what a person confirms. */
-const ORDER: Record<string, number> = { not_met: 0, unreadable: 1, to_confirm: 2 };
+/** Reading order: what needs an action, what the reader may not see, what a person confirms, then the optional modules. */
+const ORDER: Record<string, number> = { not_met: 0, unreadable: 1, to_confirm: 2, optional: 3 };
 
 /**
  * The lines that need a look (not met, not readable, to confirm) in reading
@@ -115,16 +116,16 @@ export function prerequisiteGroups(lines: readonly FleetLivePrerequisite[]): {
   const open = lines
     .filter((l) => l.state !== "met")
     .map((line, i) => ({ line, i }))
-    .sort((a, b) => (ORDER[a.line.state] ?? 3) - (ORDER[b.line.state] ?? 3) || a.i - b.i)
+    .sort((a, b) => (ORDER[a.line.state] ?? 4) - (ORDER[b.line.state] ?? 4) || a.i - b.i)
     .map(({ line }) => line);
   return { open, met: lines.filter((l) => l.state === "met") };
 }
 
 /**
- * The status band's count: lines met over every line, a confirmed manual line
- * counted as met (#10469). `failing` are the lines not met, `fixable` those of
- * them the reader may open the fix of (the ones Fix with AI works through),
- * and `toConfirm` the manual lines a fleet manager has still to confirm.
+ * The status band's count: lines met over every line but the optional modules
+ * nobody connected (#7339), a confirmed manual line counted as met (#10469).
+ * `failing` are the lines not met, `fixable` those of them the reader may open
+ * the fix of (the ones Fix with AI works through), and `toConfirm` the manual lines a fleet manager has still to confirm.
  */
 export function prerequisiteSummary(lines: readonly FleetLivePrerequisite[]): {
   met: number;
@@ -136,7 +137,7 @@ export function prerequisiteSummary(lines: readonly FleetLivePrerequisite[]): {
   const failing = lines.filter((l) => l.state === "not_met");
   return {
     met: lines.filter((l) => l.state === "met").length,
-    total: lines.length,
+    total: lines.filter((l) => l.state !== "optional").length,
     failing,
     fixable: failing.filter((l) => l.can_fix && l.fix_route),
     toConfirm: lines.filter((l) => l.state === "to_confirm"),
