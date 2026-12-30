@@ -68,6 +68,7 @@ const SOURCE_LABELS = {
  */
 const OUTCOME_LABELS = {
   succeeded: "Run outcome: succeeded",
+  incomplete: "Run outcome: incomplete",
   failed: "Run outcome: failed",
   running: "Run outcome: running",
   pending: "Run outcome: pending",
@@ -77,6 +78,7 @@ const OUTCOME_LABELS = {
 
 const OUTCOME_VARIANTS: Partial<Record<TimelineOutcome, "success" | "warning" | "destructive" | "secondary">> = {
   succeeded: "success",
+  incomplete: "warning",
   failed: "destructive",
   interrupted: "warning",
 };

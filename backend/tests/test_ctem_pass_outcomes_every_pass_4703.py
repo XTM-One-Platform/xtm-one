@@ -122,6 +122,7 @@ def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     """``_case_sweep`` with its collaborators stubbed; ``world['sweep']`` is the counts the sweep answers."""
     from app.services.ctem.cases import case_routing as ctem_case_routing
     from app.services.ctem.cases import cases_store as ctem_cases_store
+    from app.services.ctem.cases import decision_due
     from app.services.ctem.decisions import decision_groups as ctem_decision_groups
     from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
@@ -152,6 +153,7 @@ def sweep(monkeypatch: pytest.MonkeyPatch, redis: _Redis) -> dict[str, Any]:
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", zero)
     monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", zero)
     monkeypatch.setattr(ctem_decision_groups, "consolidate", zero)
+    monkeypatch.setattr(decision_due, "follow_open", zero)
     monkeypatch.setattr(ctem_decision_groups, "prune_open_groups", zero)
     monkeypatch.setattr(ctem_retest_launches, "fold_open_launches", zero)
     return world

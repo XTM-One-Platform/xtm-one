@@ -43,11 +43,13 @@ take.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 import math
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import quote
 
 from app.services.country_codes import ISO_3166_ALPHA2, ISO_3166_ALPHA3_TO_ALPHA2
@@ -1220,8 +1222,11 @@ def open_url(client, native: dict) -> str | None:
 # does not show this person) is kept as it is.
 
 STIX_ID_RE = re.compile(r"^[a-z][a-z0-9-]*--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-#: Ids resolved by one query.
-IDS_PER_QUERY = 100
+#: Ids resolved by one query: OpenCTI refuses a request with more than two calls of one query (its
+#: ``batching_protection`` default), aliases included (#7332).
+IDS_PER_QUERY = 2
+#: Resolution queries sent together.
+RESOLUTIONS_AT_ONCE = 8
 
 
 def _walk_values(group: object, visit) -> object:
@@ -1274,26 +1279,45 @@ def replace_ids(native: dict, mapping: dict[str, str]) -> dict:
     return _map_native(native, lambda value: mapping.get(value, value) if isinstance(value, str) else value)
 
 
+async def _resolve_batch(client: Any, ids: list[str]) -> dict[str, str]:
+    query, variables = resolution_query(ids)
+    answer = await request_json(
+        "POST", f"{client.base_url}/graphql", client.headers,
+        json_body={"query": query, "variables": variables}, what="OpenCTI",
+    )  # fmt: skip
+    data = answer.get("data") if isinstance(answer, dict) else None
+    mapping: dict[str, str] = {}
+    if not isinstance(data, dict):
+        return mapping
+    for alias, sid in variables.items():
+        node = data.get(alias)
+        internal = node.get("id") if isinstance(node, dict) else None
+        if isinstance(internal, str) and 0 < len(internal) <= 100:
+            mapping[sid] = internal
+    return mapping
+
+
 async def resolve_standard_ids(client, natives: list[dict]) -> dict[str, str]:
     """``{standard_id: internal_id}`` for the ids the platform shows this person; what it cannot say is left out."""
     ids = standard_ids(natives)
+    batches = [ids[start : start + IDS_PER_QUERY] for start in range(0, len(ids), IDS_PER_QUERY)]
     mapping: dict[str, str] = {}
-    for start in range(0, len(ids), IDS_PER_QUERY):
-        query, variables = resolution_query(ids[start : start + IDS_PER_QUERY])
-        try:
-            answer = await request_json(
-                "POST", f"{client.base_url}/graphql", client.headers,
-                json_body={"query": query, "variables": variables}, what="OpenCTI",
-            )  # fmt: skip
-        except LiveError as exc:
-            logger.info("OpenCTI standard ids not resolved (%s): kept as exported", exc.code)
+    for start in range(0, len(batches), RESOLUTIONS_AT_ONCE):
+        answers = await asyncio.gather(
+            *(_resolve_batch(client, batch) for batch in batches[start : start + RESOLUTIONS_AT_ONCE]),
+            return_exceptions=True,
+        )
+        failed: LiveError | None = None
+        for answer in answers:
+            if isinstance(answer, LiveError):
+                failed = answer
+            elif isinstance(answer, BaseException):
+                raise answer
+            else:
+                mapping.update(answer)
+        if failed is not None:
+            logger.info("OpenCTI standard ids not resolved (%s): kept as exported", failed.code)
             return mapping
-        data = answer.get("data") if isinstance(answer, dict) and isinstance(answer.get("data"), dict) else {}
-        for alias, sid in variables.items():
-            node = data.get(alias)
-            internal = node.get("id") if isinstance(node, dict) else None
-            if isinstance(internal, str) and 0 < len(internal) <= 100:
-                mapping[sid] = internal
     return mapping
 
 

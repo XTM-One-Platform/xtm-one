@@ -1413,6 +1413,7 @@ def _make_run_detail_fixtures(*, run_user_id, attachment_source="agent_download"
         failure_cause=None,
         failure_determination=None,
         stop_reason=None,
+        result_delivered=False,
         human_input_question=None,
         human_input_response=None,
         human_input_history=None,

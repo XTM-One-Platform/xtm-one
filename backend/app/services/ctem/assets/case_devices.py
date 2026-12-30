@@ -50,7 +50,7 @@ SIGNAL_SOURCE = "signal"
 #: The evidence a case's signals are read with: what names a coverage cause and the source's own asset ids, then
 #: what tells a source's own ids from the hosts of a finding (``finding_subject.subject_of``, #6672), then the
 #: record an inventory pass raised it on (``case_signal_devices.record_ref``, #6854), last the repository of a
-#: code finding, where its ticket may be filed (#6983).
+#: code finding, where its ticket may be filed (#6983), and the sensor health state of a control reading (#7319).
 _EVIDENCE_KEYS: tuple[str, ...] = (
     "event",
     "state",
@@ -67,6 +67,11 @@ _EVIDENCE_KEYS: tuple[str, ...] = (
     "source",
     "external_id",
     "repository",
+    "health_status",
+    "healthStatus",
+    "sensor_health",
+    "health",
+    "summary",
 )
 #: The product members that name no asset: an OpenCTI issue is a vulnerability of a software.
 NAMES_NO_ASSET = frozenset({"opencti"})

@@ -190,7 +190,8 @@ export const STATUS_CONFIG: Record<string, StatusConfig> = {
   // which would read as "still queued" and recreate the "the scheduler stopped
   // working" misreading the skipped status exists to prevent.
   skipped:         { icon: SkipForward,  color: "text-feedback-warning-primary",   badge: "outline", label: "Skipped" },
-  // Sub-agent run ended without finishing (wait-budget death with live children).
+  // Sub-agent run ended without finishing (wait-budget death with live children), and the
+  // outcome of a completed run a limit stopped before its work was done (#7330).
   incomplete:      { icon: Hourglass,    color: "text-feedback-warning-primary",   badge: "outline", label: "Incomplete" },
   // Not a status: the outcome of a failed run the platform ended (a rollout
   // cut, a restart). Neutral, never the error red: the agent did not fail.
@@ -202,6 +203,8 @@ export const STATUS_CONFIG: Record<string, StatusConfig> = {
 
 /** How a run reads: its status, except a failed run the platform interrupted
  *  (server `outcome`, `run_outcome.run_outcome`), which reads "Interrupted",
+ *  a completed run a limit stopped before its work was done, which reads
+ *  "Incomplete" (#7330),
  *  and an external run whose task waits on its caller's answer, which reads
  *  "Waiting on caller" rather than a "Completed" with no result. */
 export function runStatusConfig(run: {
@@ -210,6 +213,7 @@ export function runStatusConfig(run: {
   a2a_exchange?: A2AExchange | null;
 }): StatusConfig {
   if (run.outcome === "interrupted") return STATUS_CONFIG.interrupted;
+  if (run.outcome === "incomplete") return STATUS_CONFIG.incomplete;
   if (run.a2a_exchange?.asked?.state === "waiting") return STATUS_CONFIG.waiting_on_caller;
   return STATUS_CONFIG[run.status] || STATUS_CONFIG.pending;
 }

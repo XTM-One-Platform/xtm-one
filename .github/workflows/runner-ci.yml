@@ -102,6 +102,27 @@ jobs:
       - name: Unit tests (GUI app)
         run: cargo test --locked --bins
 
+      # A tab in the background is hidden only in a browser with a window: a
+      # real Chrome on a virtual display, the one the runner launches, then one
+      # started with a DevTools port.
+      - name: Browser tabs (real Chrome, launched and attached)
+        timeout-minutes: 10
+        env:
+          XTM_RUNNER_E2E_CDP_URL: http://127.0.0.1:9222
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb
+          google-chrome --version
+          # Xvfb writes its display number once it accepts connections: Chrome exits
+          # when it starts before that.
+          read -r -t 30 display < <(Xvfb -displayfd 1 -screen 0 1440x900x24 -nolisten tcp)
+          export DISPLAY=":$display"
+          google-chrome --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/attached" \
+            --no-first-run --no-default-browser-check about:blank > "$RUNNER_TEMP/chrome.log" 2>&1 &
+          curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-all-errors \
+            "$XTM_RUNNER_E2E_CDP_URL/json/version" || { cat "$RUNNER_TEMP/chrome.log"; exit 1; }
+          cargo test --locked --bins tabs_are_opened_named_and_closed -- \
+            --ignored --nocapture --test-threads=1
+
       # Bounded, and never the reason this job fails.
       - name: Save cargo cache
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'

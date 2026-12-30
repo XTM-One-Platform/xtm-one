@@ -1174,6 +1174,7 @@ async def runner_heartbeat(
 async def poll_commands(
     runner: Runner = Depends(get_current_runner),
     version: str | None = Query(None),
+    process: str | None = Query(None, description="The runner process, named by a runner that confirms its commands"),
 ):
     """HTTP long-poll fallback: block until a command is available or timeout.
 
@@ -1181,6 +1182,10 @@ async def poll_commands(
     channel and claims the moment a command is enqueued, so latency matches the
     WebSocket fast-path. Returns ``{"command": null}`` on timeout so the runner
     immediately re-polls.
+
+    Each poll is a connection of its own: it takes over from the runner's
+    socket or its previous poll, wherever they are served, and is handed what
+    they were sent and the runner never confirmed.
     """
     _require_enabled()
     import asyncio
@@ -1197,10 +1202,11 @@ async def poll_commands(
             "min_version": settings.runner_min_supported_version,
         }
 
-    await runner_transport.touch_runner(runner.id, transport="long_poll")
+    link = runner_transport.RunnerLink(process_id=runner_transport.runner_process_id(process))
+    await runner_transport.touch_runner(runner.id, transport="long_poll", connection_id=link.id)
 
     async with async_session() as db:
-        cmd = await runner_transport.claim_next_command(db, runner.id)
+        cmd = await runner_transport.claim_next_command(db, runner.id, link)
     if cmd is not None:
         return {"command": cmd}
 
@@ -1213,12 +1219,27 @@ async def poll_commands(
             with contextlib.suppress(Exception):
                 await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
             async with async_session() as db:
-                cmd = await runner_transport.claim_next_command(db, runner.id)
+                cmd = await runner_transport.claim_next_command(db, runner.id, link)
             if cmd is not None:
                 return {"command": cmd}
         return {"command": None}
     finally:
         await close_pubsub(pubsub, pubsub_client)
+
+
+@router.post("/commands/{command_id}/received")
+async def confirm_command_received(
+    command_id: str,
+    runner: Runner = Depends(get_current_runner),
+) -> dict[str, bool]:
+    """A polling runner confirms that a command reached it (the ``received`` frame of the socket).
+
+    ``recorded`` is false for a command already confirmed or finished, or one
+    that was never sent to this runner: there is nothing for the runner to do.
+    """
+    _require_enabled()
+    cid = parse_path_id(command_id, not_found_detail="Command not found")
+    return {"ok": True, "recorded": await runner_transport.record_receipt(runner.id, cid)}
 
 
 #: What Starlette's form parser says of a text field over ``max_part_size``
@@ -1583,7 +1604,11 @@ async def runner_websocket(websocket: WebSocket):
         return
 
     try:
-        await runner_transport.serve_runner_websocket(websocket, runner)
+        await runner_transport.serve_runner_websocket(
+            websocket,
+            runner,
+            runner_transport.runner_process_id(websocket.query_params.get("process")),
+        )
     except WebSocketDisconnect:
         pass
     except Exception:

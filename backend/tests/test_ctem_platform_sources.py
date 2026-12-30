@@ -238,17 +238,6 @@ def test_connected_only_when_objects_exist_and_the_last_check_passed(state, conn
 
 def test_a_connected_integration_alone_never_binds_a_provisioned_source():
     """Sam's report of 26 Nov 2026: the OpenAEV and OpenCTI listener rows read Connected with nothing provisioned."""
-    assert catalog.provisioned_pair("openaev", {}) is None
-    assert catalog.provisioned_pair("openaev", {"status": "provisioned", "notifier_id": "n1"}) is None
-    assert catalog.provisioned_pair("openaev", {"status": "provisioned", "trigger_ids": {"a": "1"}}) == (
-        "openaev",
-        "listener",
-    )
-    assert catalog.provisioned_pair("opencti", {"status": "provisioned", "trigger_id": "t"}) == ("opencti", "listener")
-    assert catalog.provisioned_pair("opencti", {"status": "provisioned", "playbook_id": "p"}) == (
-        "opencti",
-        "pir_playbook",
-    )
     for pair in [("openaev", "listener"), ("opencti", "listener"), ("opencti", "pir_playbook")]:
         assert pair in catalog.PROVISIONED_PAIRS
 

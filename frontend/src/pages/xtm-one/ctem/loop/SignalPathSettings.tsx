@@ -51,7 +51,7 @@ import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
-import { sourceErrorLines, sourceReasonLine } from "./platform-sources";
+import { integrationNamesById, sourceErrorLines, sourceReasonLine } from "./platform-sources";
 import { SourceConfig } from "./SourceConfigPanel";
 import { WebhookSourceDialog } from "./WebhookSourceDialog";
 import {
@@ -142,7 +142,7 @@ function useReasonLines(row: SourceTableRow, platformSources: readonly CtemPlatf
   const { t_i18n, intl } = useFormatter();
   const formatTime = (iso: string) => intl.formatDate(iso, { dateStyle: "medium", timeStyle: "short" });
   const own = ownLines(row.source, platformSources);
-  const names = new Map(own.map((s) => [s.integration_id, s.integration_name]));
+  const names = integrationNamesById(row.source, own);
   if (row.source.last_error) return [row.source.last_error];
   const fromPath = row.state === "error" ? sourceErrorLines(row.source, names, t_i18n, formatTime) : [];
   if (fromPath.length > 0) return fromPath;

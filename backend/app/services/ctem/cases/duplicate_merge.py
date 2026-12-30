@@ -13,7 +13,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
-from app.services.ctem.cases import case_fold, control_cases, decision_titles, patch_case_title, text_cut
+from app.services.ctem.cases import (
+    case_fold,
+    control_cases,
+    decision_titles,
+    patch_case_title,
+    silent_sensor_cases,
+    text_cut,
+)
 from app.services.ctem.cases import device_patch_folds as ctem_device_patch_folds
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.risks import case_events, case_keys
@@ -86,7 +93,10 @@ async def merge_open_duplicates(
                 # #4094: the groups left wait for the next sweep.
                 text_cut.mark_cut(run)
                 return merged
-            survivor, others = group[0], group[1:]
+            # #7319: the case of the silent sensors is the one with the approved repair or the ticket, else the oldest.
+            silent = case_keys.is_silent_sensor_case(group[0])
+            survivor, *others = silent_sensor_cases.survivor_first(group) if silent else group
+            before = await silent_sensor_cases.open_devices(db, survivor) if silent else set()
             # #6408: read before the fold removes them: a merged case waiting for a decision has its card
             # cancelled by the merge, so the survivor's loop is asked to decide again for the moved members.
             waiting = [c for c in others if getattr(c, "state", None) == "waiting_decision"]
@@ -97,10 +107,24 @@ async def merge_open_duplicates(
             gone.update(c.id for c in others)
             merged += len(others)
             logger.info("CTEM case %s took %s duplicate open case(s) of its fix", survivor.id, len(others))
+            if silent:
+                await silent_sensor_cases.adopt(db, survivor, now=now)
+                if await silent_sensor_cases.open_devices(db, survivor) <= before:
+                    waiting = []  # the fold adds no device: nothing to decide again
             if waiting:
                 await case_fold.supersede_after_fold(
                     db, survivor, len(others), events, now, fold_counts, note=case_fold.duplicate_refile_note(waiting)
                 )
+            if events is not None:
+                events.verticals.add(vertical)
+                events.frame(survivor, "merge", now)
+        for case in [c for c in cases if c.id not in gone and case_keys.is_silent_sensor_case(c)]:
+            await silent_sensor_cases.adopt_alone(db, case, now=now)
+        for survivor, others in await silent_sensor_cases.fold_sensor_states(
+            db, organization_id, vertical, [c for c in cases if c.id not in gone], now=now
+        ):
+            gone.update(c.id for c in others)
+            merged += len(others)
             if events is not None:
                 events.verticals.add(vertical)
                 events.frame(survivor, "merge", now)

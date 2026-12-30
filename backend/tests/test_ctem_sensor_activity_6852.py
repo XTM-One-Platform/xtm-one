@@ -260,7 +260,8 @@ async def test_two_organizations_apply_their_own_threshold_to_one_read(monkeypat
     fix = case_fix.CaseFix(key=NO_DATA_KEY, kind="restore_control", title="t")
     for case in (strict, lenient, strict):
         await ctem_control_members.record_control_members(_Db(), case, fix, now=NOW)  # type: ignore[arg-type]
-    assert reads == 1
+    # One read per control of the case (#7319), shared by both organizations.
+    assert reads == 2
     members = [subject for case, subject in recorded if case is strict]
     assert members == ["mac-0", "mac-2", "mac-0", "mac-2"]
     assert [subject for case, subject in recorded if case is lenient] == ["mac-2"]

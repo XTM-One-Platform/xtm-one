@@ -192,6 +192,7 @@ def _fake_run(
         result_summary=result_summary,
         error=error,
         stop_reason=stop_reason,
+        result_delivered=False,
         retry_count=0,
         actions_taken=[],
         human_input_question=None,

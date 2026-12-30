@@ -80,7 +80,8 @@ was read from, so one read tells a fleet orchestrator everything the seeded
 * ``handover_not_allowed``: a handover into a non-exposed member
   (:func:`app.services.fleets.fleet_boundary_violations`).
 * ``cost_spike``: a member whose tokens of the last day are over
-  :data:`SPIKE_FACTOR` times its own daily average of the week before.
+  :data:`SPIKE_FACTOR` times its own daily average of the week before, once it
+  was active on :data:`SPIKE_MIN_ACTIVE_DAYS` days of that week (#7330).
 * ``shared_agent_without_lending``: a member shared with groups or people and
   bound to its owner's personal integrations (not company-managed, not
   per-user) it does not lend and that are not already shared with every group
@@ -149,6 +150,9 @@ SILENT_DELETE_HINT_SLOTS = 3
 SPIKE_FACTOR = 3.0
 #: Below this many tokens in the day no spike is reported, whatever the ratio.
 SPIKE_MIN_TOKENS = 200_000
+#: Active days of the week before from which a day can be a spike (#7330). The average is over 7 days, so
+#: with fewer (7 / SPIKE_FACTOR = 2.3) a member using the same tokens every day would read as a spike.
+SPIKE_MIN_ACTIVE_DAYS = 3
 #: Evidence ids kept per finding (the count is always whole).
 MAX_EVIDENCE = 20
 #: How far back runs ended without a start are read (#4347).
@@ -347,12 +351,12 @@ def _finding(kind: str, summary: str, ids: Sequence[object], *, severity: str = 
 # ── Pure rules (unit-tested without a database) ─────────────────────────────
 
 
-def assignment_is_failing(runs: Sequence[tuple[str | None, bool]]) -> bool:
+def assignment_is_failing(runs: Sequence[Sequence[Any]]) -> bool:
     """Whether the newest :data:`FAILING_RUNS` judged runs, newest first, all failed.
 
-    *runs* are ``(status, interrupted)`` pairs.
+    *runs* are the arguments of :func:`~app.services.run_outcome.run_outcome`, from ``(status, interrupted)`` on.
     """
-    judged = [o for o in (run_outcome(s, cut) for s, cut in runs) if o in (OUTCOME_OK, OUTCOME_FAILED)]
+    judged = [o for o in (run_outcome(*run) for run in runs) if o in (OUTCOME_OK, OUTCOME_FAILED)]
     return len(judged) >= FAILING_RUNS and all(o == OUTCOME_FAILED for o in judged[:FAILING_RUNS])
 
 
@@ -502,14 +506,25 @@ def silent_summary(missed: Sequence[int]) -> str:
     return summary
 
 
-def is_cost_spike(*, today_tokens: int, week_tokens: int, week_days: int = 7) -> bool:
-    """Whether a day's tokens spike over the member's own daily average of the week before."""
-    if today_tokens < SPIKE_MIN_TOKENS:
+@dataclass(frozen=True)
+class DailyTokens:
+    """An agent's tokens of the last 24 hours and of the 7 days before them."""
+
+    today: int = 0
+    week: int = 0
+    #: How many of those 7 days used tokens.
+    active_days: int = 0
+
+
+def is_cost_spike(usage: DailyTokens) -> bool:
+    """Whether a day's tokens spike over the member's own daily average of the week before.
+
+    With fewer than :data:`SPIKE_MIN_ACTIVE_DAYS` active days before there is no usual activity to
+    compare with: no spike (#7330). A very large first day stays bounded by the budget limits.
+    """
+    if usage.today < SPIKE_MIN_TOKENS or usage.active_days < SPIKE_MIN_ACTIVE_DAYS:
         return False
-    average = week_tokens / max(week_days, 1)
-    if average <= 0:
-        return True
-    return today_tokens > SPIKE_FACTOR * average
+    return usage.today > SPIKE_FACTOR * usage.week / 7
 
 
 def blocked_without_blocker(
@@ -684,21 +699,34 @@ async def _assignment_findings(
         .label("rank")
     )
     ranked = (
-        select(AssignmentRun.assignment_id, AssignmentRun.status, AssignmentRun.interrupted, rank)
+        select(
+            AssignmentRun.assignment_id,
+            AssignmentRun.status,
+            AssignmentRun.interrupted,
+            AssignmentRun.stop_reason,
+            AssignmentRun.result_delivered,
+            rank,
+        )
         .where(AssignmentRun.assignment_id.in_([r[0] for r in rows]), run_scope)
         .subquery()
     )
     # A window wide enough to find FAILING_RUNS judged runs among interruptions.
-    run_rows = (
+    run_rows: Sequence[Any] = (
         await db.execute(
-            select(ranked.c.assignment_id, ranked.c.status, ranked.c.interrupted)
+            select(
+                ranked.c.assignment_id,
+                ranked.c.status,
+                ranked.c.interrupted,
+                ranked.c.stop_reason,
+                ranked.c.result_delivered,
+            )
             .where(ranked.c.rank <= FAILING_RUNS * 3)
             .order_by(ranked.c.assignment_id, ranked.c.rank)
         )
     ).all()
-    by_assignment: dict[uuid.UUID, list[tuple[str | None, bool]]] = {}
-    for aid, status, interrupted in run_rows:
-        by_assignment.setdefault(aid, []).append((status, interrupted))
+    by_assignment: dict[uuid.UUID, list[Sequence[Any]]] = {}
+    for aid, *ending in run_rows:
+        by_assignment.setdefault(aid, []).append(ending)
     failing = [aid for aid, runs in by_assignment.items() if assignment_is_failing(runs)]
     out: list[FleetFinding] = []
     if failing:
@@ -1585,30 +1613,41 @@ async def _handover_lines(db: AsyncSession, violations: Sequence[Any]) -> str:
     return "; ".join(lines) + (f"; +{more} more" if more > 0 else "")
 
 
-async def _cost_findings(
-    db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, run_scope: Any, now: datetime
-) -> list[FleetFinding]:
+async def read_daily_tokens(
+    db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, now: datetime, run_scope: Any = None
+) -> dict[uuid.UUID, DailyTokens]:
+    """Per agent, what :func:`is_cost_spike` compares; an agent with no run in the 8 days is absent."""
+    from sqlalchemy import distinct, extract
+
     from app.models.assignment import AssignmentRun
 
-    if not agent_ids:
-        return []
     day = now - timedelta(days=1)
     week = now - timedelta(days=8)
     tokens = func.coalesce(AssignmentRun.total_input_tokens, 0) + func.coalesce(AssignmentRun.total_output_tokens, 0)
-    rows = (
-        await db.execute(
-            select(
-                AssignmentRun.agent_id,
-                func.sum(tokens).filter(AssignmentRun.created_at >= day),
-                func.sum(tokens).filter(AssignmentRun.created_at < day),
-            )
-            .where(AssignmentRun.agent_id.in_(list(agent_ids)), AssignmentRun.created_at >= week, run_scope)
-            .group_by(AssignmentRun.agent_id)
-        )
-    ).all()
-    spikes = [
-        aid for aid, today, before in rows if is_cost_spike(today_tokens=int(today or 0), week_tokens=int(before or 0))
-    ]
+    # The 24-hour slice before *day* the run falls in, 0 to 6: calendar days would split one night's work in two.
+    slice_before = func.floor(extract("epoch", day - AssignmentRun.created_at) / 86_400)
+    query = select(
+        AssignmentRun.agent_id,
+        func.sum(tokens).filter(AssignmentRun.created_at >= day),
+        func.sum(tokens).filter(AssignmentRun.created_at < day),
+        func.count(distinct(slice_before)).filter(AssignmentRun.created_at < day, tokens > 0),
+    ).where(AssignmentRun.agent_id.in_(list(agent_ids)), AssignmentRun.created_at >= week)
+    if run_scope is not None:
+        query = query.where(run_scope)
+    rows = (await db.execute(query.group_by(AssignmentRun.agent_id))).all()
+    return {
+        aid: DailyTokens(today=int(today or 0), week=int(before or 0), active_days=int(active or 0))
+        for aid, today, before, active in rows
+    }
+
+
+async def _cost_findings(
+    db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, run_scope: Any, now: datetime
+) -> list[FleetFinding]:
+    if not agent_ids:
+        return []
+    usage = await read_daily_tokens(db, agent_ids, now=now, run_scope=run_scope)
+    spikes = [aid for aid, tokens in usage.items() if is_cost_spike(tokens)]
     if not spikes:
         return []
     return [
