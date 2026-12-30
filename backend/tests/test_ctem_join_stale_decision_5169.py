@@ -153,7 +153,12 @@ async def test_join_case_flags_through_the_loop(
     item = _decision(case.id)
     decisions[str(case.id)] = [item]
     signal = SimpleNamespace(
-        id=uuid.uuid4(), state="confirmed", decision={"outcome": "case"}, case_id=None, updated_at=None
+        id=uuid.uuid4(),
+        trigger_path="new_vulnerability",
+        state="confirmed",
+        decision={"outcome": "case"},
+        case_id=None,
+        updated_at=None,
     )
     added: list[Any] = []
     db = SimpleNamespace(add=added.append)
