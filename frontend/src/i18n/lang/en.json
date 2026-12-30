@@ -24581,6 +24581,7 @@
   "Connect a signal source": "Connect a signal source",
   "Connect OpenCRQ": "Connect OpenCRQ",
   "Waiting for AI": "Waiting for AI",
+  "The answer is recorded. Once AI is available on this platform, {agent} goes on with it: nothing to do.": "The answer is recorded. Once AI is available on this platform, {agent} goes on with it: nothing to do.",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.",
   "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ",
   "Ticket behaviour": "Ticket behaviour",
@@ -26016,5 +26017,16 @@
   "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}": "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}",
   "{level}, set by a person, does not apply": "{level}, set by a person, does not apply",
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} sends no criticality. The one you set is kept at each sync.",
-  "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply"
+  "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply",
+  "Once AI is available on this platform, {agent} goes on with your answer.": "Once AI is available on this platform, {agent} goes on with your answer.",
+  "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.": "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.",
+  "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.": "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.",
+  "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.": "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.",
+  "Could not dismiss the decision": "Could not dismiss the decision",
+  "Decision dismissed": "Decision dismissed",
+  "Dismissing cancels the flow run.": "Dismissing cancels the flow run.",
+  "Dismissing cancels the work item.": "Dismissing cancels the work item.",
+  "Dismissing ends the run with no action taken.": "Dismissing ends the run with no action taken.",
+  "Try again, or reload the page if it changed.": "Try again, or reload the page if it changed.",
+  "Dismiss decision": "Dismiss decision"
 }
