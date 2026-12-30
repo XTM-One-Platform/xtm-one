@@ -308,7 +308,7 @@ def modules_ctem_posture(environ: dict) -> bool:
     async def collect(db, user_id: str, vertical: str = ctem_sample.VERTICAL):
         if vertical != ctem_sample.VERTICAL:
             return await live(db, user_id, vertical)
-        return modules_posture(state, await profile_reachability(db), await funnel_scope(db))
+        return modules_posture(state, await profile_reachability(db))
 
     # The posture route calls the collector by the name it imported, so the route module's attribute is the one used.
     ctem_metrics.build_posture_for_user = collect
@@ -329,32 +329,16 @@ async def profile_reachability(db) -> dict[str, int] | None:
     return ctem_metrics_collector._profile_reachability(await ctem_metrics_collector._profile_asset_rows(db))
 
 
-async def funnel_scope(db) -> dict | None:
-    """The business impact and policy scope of the saved profile, as the live collector reads it (#7354).
-
-    A policy saved in the lab makes the After policy layer live, its rules named, on ``ctem_sample.SCOPE_COUNTS``.
-    """
-    from app.services.ctem.cases import stack_matcher
-    from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
-
-    if db is None:
-        return None
-    return await ctem_metrics_collector._funnel_scope(db, await stack_matcher.organization_software(db))
-
-
-def modules_posture(
-    state: str, reachability: dict[str, int] | None = None, scope: dict | None = None
-) -> tuple[dict, set[str]]:
+def modules_posture(state: str, reachability: dict[str, int] | None = None) -> tuple[dict, set[str]]:
     """The cyber facts and present products of one ``LAB_CTEM_MODULES`` state, through the collector's steps."""
     from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
 
     facts, present = ctem_sample.modules_facts(state)
-    if "openaev" in present and state != "cti-aev-untested":
+    if "openaev" in present:
         rows = [dict(row) for row in ctem_sample.OUTCOME_ROWS]
         phases = [dict(phase) for phase in ctem_sample.OUTCOME_PHASES]
         facts["validation"]["outcome_matrix"] = ctem_metrics_collector._outcome_matrix(rows, phases)
-    counts = dict(ctem_sample.SCOPE_COUNTS) if scope else None
-    ctem_metrics_collector._attach_funnel(facts, present, reachability, None, scope, counts)
+    ctem_metrics_collector._attach_funnel(facts, present, reachability)
     return facts, present
 
 
@@ -562,10 +546,14 @@ def screens_ctem_cases(environ: dict) -> bool:
     The stub takes every keyword argument of the real read (the recompute passes ``remap=True``): a missing one
     made the recompute answer 500 and the lab start with no case (#2081). The sample has no OpenAEV member
     gone at source, so *remap* reads the same issues.
+
+    A module deleted from the lab's integrations is absent, as in the real read (#7338): its issues are not read
+    and it is named in ``absent``, so a case shows its disconnected source.
     """
     if environ.get("LAB_CTEM_SCREENS", "").strip().lower() != "on":
         return False
     from app.services.ctem.cases import cases_source as ctem_cases_source
+    from app.services.ctem.core import module_account
 
     async def read_open_issues(db, user_id, vertical, *, now=None, members=None, remap=False):  # noqa: ARG001
         out = ctem_cases_source.SourceRead()
@@ -573,7 +561,9 @@ def screens_ctem_cases(environ: dict) -> bool:
             return out
         email = await screens_viewer_email(db, user_id)
         hidden = ctem_sample.SCREENS_RESTRICTED.get((email or "").lower(), ())
-        out.issues = screens_source_issues(now or datetime.now(UTC), hidden)
+        if db is not None:
+            out.absent = [p for p in ("opencti", "openaev") if not await module_account.module_connected(db, p)]
+        out.issues = [i for i in screens_source_issues(now or datetime.now(UTC), hidden) if i.source not in out.absent]
         return out
 
     ctem_cases_source.read_open_issues = read_open_issues

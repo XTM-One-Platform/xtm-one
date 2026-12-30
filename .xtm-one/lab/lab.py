@@ -424,6 +424,9 @@ _RESTART: dict = {"lock": threading.Lock(), "stopped_at": "", "back_at": "", "pe
 #: Set once the lab logged ``lab up`` (every row seeded): a restart before it would stop the backend mid-seed, and
 #: the lab's watch then stops the whole lab.
 LAB_UP = threading.Event()
+#: Where the stub model's port says it: 200 once ``LAB_UP`` is set, 503 before. A service of the same pod that depends
+#: on this lab waits for the end of the seed there (``xtm_one.wait_seeded``): the preview answers before it.
+LAB_UP_PATH = "/lab/up"
 #: The answer of a ``lab:restart-mid-turn`` turn sent before ``lab up``: nothing is stopped.
 RESTART_BEFORE_UP_TEXT = "Lab script: the lab is still starting, nothing was restarted; send it again after lab up."
 
@@ -1375,6 +1378,9 @@ class StubModel(http.server.BaseHTTPRequestHandler):
             pass
 
     def do_GET(self) -> None:
+        if self.path == LAB_UP_PATH:
+            self._send({"up": LAB_UP.is_set()}, 200 if LAB_UP.is_set() else 503)
+            return
         self._send({"object": "list", "data": [{"id": "lab-model", "object": "model", "owned_by": "lab"}]})
 
     def do_POST(self) -> None:
@@ -6096,7 +6102,7 @@ def ctem_sample_unregistered() -> tuple[str, ...]:
     """
     if lab_switch("LAB_CTEM_SAMPLE_STATE", LAB_CTEM_SAMPLE_STATES) == "on":
         return ("opencrq",)
-    if os.environ.get("LAB_CTEM_MODULES", "").strip().lower() in ("cti", "cti-aev", "cti-unscored", "cti-aev-untested", "none"):
+    if os.environ.get("LAB_CTEM_MODULES", "").strip().lower() in ("cti", "cti-aev", "cti-unscored", "none"):
         # ``LAB_CTEM_MODULES`` (#11998, #12220): OpenCRQ's ``present`` is registration-driven, absent in these states.
         return ("opencrq",)
     return ("openaev",) if os.environ.get("LAB_CTEM_SAMPLE") == "1" else ()
