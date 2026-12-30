@@ -48,6 +48,9 @@ Gated behind the ``generate_presentation`` built-in tool id:
   administrator also a company-managed one), gone for good with its history,
   comments, grants and public link. The description says it is irreversible
   and runs only on the user's explicit request; there is no trash.
+* ``save_presentation_preference`` - the user's usual template and theme,
+  saved when they say so and used by every new deck of theirs in a chat
+  (``services/presentation_preference.py``).
 * ``list_presentation_comments`` / ``add_presentation_comment`` /
   ``resolve_presentation_comment`` — the review loop: read the
   reviewers' notes with their ids, leave a note or a reply as the user, and
@@ -166,6 +169,7 @@ from app.services.presentation_pictures import (
     slide_file_ids,
     slide_file_references,
 )
+from app.services.presentation_preference import TEMPLATE_CHOICES
 from app.services.presentation_spec import (
     DASHBOARD_TILE_SIZES,
     DEFAULT_SLIDE_CAP,
@@ -1361,9 +1365,17 @@ def build_presentation_tools(
         presentation_id: str | None = None,
         chrome: object = None,
         change_summary: str | None = None,
+        template_choice: object = None,
         **_kw: object,
     ) -> ToolResult:
         from app.core.database import async_session
+        from app.services.presentation_preference import (
+            PresentationPreference,
+            apply_saved_theme,
+            choose_without_asking,
+            load_preference,
+            preference_problem,
+        )
         from app.services.presentations import (
             DECK_SLIDE_DEFAULT_KEYS,
             TemplateChoiceError,
@@ -1482,9 +1494,11 @@ def build_presentation_tools(
                 # The template of a NEW deck is the user's choice. In a
                 # chat where the user can pick from several templates, the deck
                 # is only created once the choice is demonstrably theirs: their
-                # request names the template, or the question was already
+                # request names the template, the question was already
                 # put to them in this conversation and the
-                # call relays their answer. Anything else - a blank template_id,
+                # call relays their answer, they saved a usual template, or
+                # they told the agent to choose (template_choice, declared by
+                # the call). Anything else - a blank template_id,
                 # or one the model picked on its own after a search_templates -
                 # creates nothing and returns the list for the agent to ask
                 # with. A single available template needs no question and is
@@ -1492,25 +1506,55 @@ def build_presentation_tools(
                 # and keeps taking the platform default.
                 template_note: str | None = None
                 template_named = template_id is not None and str(template_id).strip() != ""
+                usual = PresentationPreference()
+                saved_choice_note = ""
                 if existing is None and interactive:
                     options = await list_template_options(own_db, user_id=user_uuid)
+                    usual = await load_preference(own_db, user_uuid)
                     if len(options) > 1:
-                        settled = template_named and (
-                            template_choice_settled(request_text, str(template_id), options)
+                        proposed = str(template_id).strip() if template_named else None
+                        settled = proposed is not None and (
+                            template_choice_settled(request_text, proposed, options)
                             or await template_choice_asked(conversation_id)
                         )
                         if not settled:
-                            await mark_template_choice_asked(conversation_id)
-                            return ToolResult(
-                                tool_call_id="",
-                                content=format_template_choice(
-                                    options,
-                                    proposed=str(template_id) if template_named else None,
+                            choice = next((c for c in TEMPLATE_CHOICES if c == template_choice), None)
+                            # A message naming one template is a request for it:
+                            # the saved one never replaces it.
+                            asked_for = next(
+                                (
+                                    str(o.id)
+                                    for o in options
+                                    if template_choice_settled(request_text, str(o.id), options)
                                 ),
+                                None,
                             )
-                    elif len(options) == 1 and not template_named:
-                        template_id = str(options[0].id)
-                        template_note = "the only template available to this user, so it was used without asking"
+                            picked = await choose_without_asking(
+                                own_db,
+                                usual,
+                                options,
+                                user_id=user_uuid,
+                                proposed=proposed,
+                                theme=spec_payload.get("theme"),
+                                choice=choice,
+                                asked_for=asked_for,
+                            )
+                            if picked.template_id is None:
+                                await mark_template_choice_asked(conversation_id)
+                                return ToolResult(
+                                    tool_call_id="",
+                                    content=format_template_choice(options, proposed=proposed, problem=picked.note),
+                                )
+                            template_id, template_note = picked.template_id, picked.note
+                    else:
+                        problem = await preference_problem(
+                            own_db, usual, user_id=user_uuid, theme=spec_payload.get("theme")
+                        )
+                        if problem:
+                            saved_choice_note = f"Tell the user: {problem}. They can save another one."
+                        if options and not template_named:
+                            template_id = str(options[0].id)
+                            template_note = "the only template available to this user, so it was used without asking"
                 elif existing is None and not template_named:
                     template_note = "platform default: no template was named"
 
@@ -1549,6 +1593,10 @@ def build_presentation_tools(
                         f"{facts.kind or 'unknown'}), so it cannot dress a deck. Pick a "
                         "presentation template from search_templates (kind=presentation)."
                     )
+                # Before the template's own defaults: a person's usual theme is
+                # their choice, the template's is a fallback.
+                theme_choice_note = apply_saved_theme(spec_payload, usual, facts)
+                saved_choice_note = "\n".join(note for note in (saved_choice_note, theme_choice_note) if note)
                 deck_defaults = dict(facts.deck_defaults) if facts else {}
                 if existing is not None:
                     # A revision keeps the covers as the agent re-emits them:
@@ -1595,6 +1643,9 @@ def build_presentation_tools(
                 )
                 if hero_note:
                     theme_note = f"{theme_note}\n{hero_note}" if theme_note else hero_note
+
+                if saved_choice_note:
+                    theme_note = f"{saved_choice_note}\n{theme_note}" if theme_note else saved_choice_note
 
                 # The acting user id, for the file-reference check: every file
                 # id the slides name must exist and be readable by them
@@ -2653,6 +2704,74 @@ def build_presentation_tools(
                 f"or word at a time, by the {noun} ids above (the same as the original's); the "
                 f"other {unit_noun(spec, 2)} stay byte-identical.\n"
                 f"[[PRESENTATION:{deck_uuid}]]"
+            ),
+        )
+
+    async def _save_presentation_preference(
+        template_id: object = None, theme: object = None, **_kw: object
+    ) -> ToolResult:
+        """Save the calling user's usual template and theme (``presentation_preference.save_preference``)."""
+        from app.core.database import async_session
+        from app.services.audit import log_audit
+        from app.services.presentation_preference import (
+            PresentationPreference,
+            PresentationPreferenceError,
+            save_preference,
+        )
+        from app.services.presentations import TEMPLATE_NONE
+
+        user_uuid = safe_uuid(user_id)
+        if user_uuid is None:
+            return _refusal("A usual template can only be saved for a signed-in user.")
+        wanted_template = str(template_id or "").strip()
+        wanted_theme = str(theme or "").strip().lower()
+        if not wanted_template and not wanted_theme:
+            return _refusal("Pass template_id, theme, or both.")
+        new_template = safe_uuid(wanted_template)
+        if wanted_template and new_template is None and wanted_template.lower() != TEMPLATE_NONE:
+            return _refusal("template_id must be the UUID of a presentation template (search_templates), or 'none'.")
+        try:
+            async with async_session() as own_db:
+                actor = await _actor(own_db, user_uuid)
+                if actor is None:
+                    return _refusal("A usual template can only be saved for a signed-in user.")
+                usual = PresentationPreference(
+                    template_id=new_template if wanted_template else actor.preferred_presentation_template_id,
+                    theme=(
+                        (None if wanted_theme == TEMPLATE_NONE else wanted_theme)
+                        if wanted_theme
+                        else actor.preferred_presentation_theme
+                    ),
+                )
+                try:
+                    facts = await save_preference(own_db, actor, usual)
+                except PresentationPreferenceError as exc:
+                    return _refusal(f"{exc} Nothing was saved.")
+                await log_audit(
+                    own_db,
+                    user=actor,
+                    action="update",
+                    entity_type="preferences",
+                    entity_name="User Preferences",
+                    summary="Saved the usual presentation template and theme through an agent",
+                    details={
+                        "preferred_presentation_template_id": str(usual.template_id) if usual.template_id else None,
+                        "preferred_presentation_theme": usual.theme,
+                        "via": "agent",
+                    },
+                )
+                await own_db.commit()
+        except Exception as exc:
+            logger.error("save_presentation_preference failed: %s", format_exception_message(exc), exc_info=True)
+            return ToolResult(
+                tool_call_id="", content="Error: failed to save the preference. Please try again.", is_error=True
+            )
+        template_text = f"**{facts.name}**" if facts is not None else "none (asked for each new deck)"
+        return ToolResult(
+            tool_call_id="",
+            content=(
+                f"Saved. Usual template: {template_text}; usual theme: {usual.theme or 'the template default'}. "
+                "New decks this user asks for in a chat use it; they can change it in their profile."
             ),
         )
 
@@ -3871,6 +3990,7 @@ def build_presentation_tools(
     executor.register("search_presentation_text", _search_presentation_text)
     executor.register("duplicate_presentation", _duplicate_presentation)
     executor.register("delete_presentation", _delete_presentation)
+    executor.register("save_presentation_preference", _save_presentation_preference)
     executor.register("list_presentation_comments", _list_presentation_comments)
     executor.register("add_presentation_comment", _add_presentation_comment)
     executor.register("resolve_presentation_comment", _resolve_presentation_comment)
@@ -4222,11 +4342,9 @@ def build_presentation_tools(
                         "type": "string",
                         "enum": list(PRESENTATION_THEMES),
                         "description": (
-                            "Colour scheme of the deck: 'dark' or 'light'. The "
-                            "brand (palette, fonts, logos) comes from the template, "
-                            "and a template only supports the schemes its palette "
-                            "covers (search_templates lists them). Omit to inherit "
-                            "the template's default scheme; falls back to 'dark'. "
+                            "Colour scheme of the deck, one its template supports "
+                            "(search_templates lists them). Set it only when the user asks; omit for their "
+                            "saved theme, else the template's default, else 'dark'. "
                             "A slide with its own 'theme' keeps it whatever this says."
                         ),
                     },
@@ -4264,21 +4382,24 @@ def build_presentation_tools(
                     "template_id": {
                         "type": "string",
                         "description": (
-                            "The deck's TEMPLATE - its design: palette, fonts, logos "
-                            "and predefined assets, and the themes (dark / light) it "
-                            "allows. The UUID of a presentation template from "
+                            "The deck's TEMPLATE - its design: palette, fonts, logos, "
+                            "assets and the themes it allows. A UUID from "
                             "search_templates(kind=\"presentation\"), or 'none' for "
-                            "the plain built-in look. The template is the USER'S "
-                            "choice, never yours: settle it BEFORE writing the "
-                            "slides. In a chat where the user can pick from several "
-                            "templates, a new deck is created only when the user "
-                            "named the template (or asked for none) or answered "
-                            "your question about it; otherwise - omitted, or picked "
-                            "by you - the tool creates NO deck and returns the list "
-                            "for you to ask the user with. A single available "
-                            "template is used without a question. In an automation, "
-                            "omitting it takes the platform default. On an edit, "
-                            "omitting it keeps the deck's template."
+                            "the plain look. The USER'S choice, settled BEFORE the "
+                            "slides. In a chat, the one they name wins; else omit it "
+                            "and their saved template and theme are used; with none "
+                            "saved and several available, the tool creates NO deck and "
+                            "returns the list to ask the user with. An automation that "
+                            "omits it takes the platform default, an edit keeps the deck's."
+                        ),
+                    },
+                    "template_choice": {
+                        "type": "string",
+                        "enum": list(TEMPLATE_CHOICES),
+                        "description": (
+                            "New deck in a chat. 'requested': the user asked for this "
+                            "template_id ('none' too) over their usual one. 'delegated': "
+                            "they told you to choose. Else omit."
                         ),
                     },
                     "presentation_id": {
@@ -4427,16 +4548,13 @@ def build_presentation_tools(
             name="duplicate_presentation",
             effects=Effects.ADDS,
             description=(
-                "Copy an existing deck into a NEW deck the user owns, under a new title, in one "
-                "call. The copy keeps the template, theme, aspect ratio, header / footer settings "
+                "Copy an existing deck into a NEW deck the user owns, under a new title. The copy keeps "
+                "the template, theme, aspect ratio, header / footer settings "
                 "and every slide exactly - layouts, text, speaker notes, slide ids; it is shared "
                 "with nobody and carries no review comments. Use it to start a recurring deck "
-                "(next quarter's update, this month's report) from the previous edition instead "
-                "of generating it again, then change what differs with edit_presentation on the "
-                "presentation_id it returns. Any deck the user can read can be copied, one shared "
-                "read-only or published to the company included. A footer that reads the deck "
-                "title shows the new title. A copy the user no longer wants is removed with "
-                "delete_presentation, and only once they ask for it."
+                "(next quarter's update) from the previous edition, then change what differs with "
+                "edit_presentation. Any deck the user can read can be copied. Remove a copy with "
+                "delete_presentation, only once they ask for it."
             ),
             input_schema={
                 "type": "object",
@@ -4465,15 +4583,13 @@ def build_presentation_tools(
             name="delete_presentation",
             effects=Effects.DELETES,
             description=(
-                "Delete a deck the user OWNS. IRREVERSIBLE from here: there is no trash and no "
-                "restore - the deck, its version history, review comments, sharing and public link "
-                "are gone for everyone, and its card in conversations reads 'no longer available'. "
-                "Call it ONLY when the user explicitly asks to delete that deck (for example the "
-                "copy made with duplicate_presentation, once they say it is no longer needed); "
-                "never on your own initiative to tidy up, and never to start over - edit the deck "
-                "with edit_presentation or rewrite it with generate_presentation instead. Only the "
-                "owner can delete a deck (an administrator also a deck published to the company): "
-                "one shared with the user, even for editing, is refused and left as it is."
+                "Delete a deck the user OWNS. IRREVERSIBLE: no trash, no restore - the deck, its "
+                "history, comments, sharing and public link are gone for everyone. "
+                "Call it ONLY when the user explicitly asks to delete that deck (a copy made with "
+                "duplicate_presentation included); never to tidy up or to start over - edit it with "
+                "edit_presentation or rewrite it with generate_presentation instead. Only the "
+                "owner can delete a deck (an administrator also one published to the company): "
+                "one shared with the user, even for editing, is refused."
             ),
             input_schema={
                 "type": "object",
@@ -4487,6 +4603,30 @@ def build_presentation_tools(
                     },
                 },
                 "required": ["presentation_id"],
+            },
+            source="builtin:generate_presentation",
+        ),
+        ToolDefinition(
+            name="save_presentation_preference",
+            effects=Effects.MARKS,
+            description=(
+                "Save the user's USUAL template and theme, used by their new decks in a chat without "
+                "a question. ONLY when they say so ('always use X, light'), never from one deck."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "template_id": {
+                        "type": "string",
+                        "description": "UUID from search_templates; 'none' forgets it; omit to keep it.",
+                    },
+                    "theme": {
+                        "type": "string",
+                        "enum": [*PRESENTATION_THEMES, "none"],
+                        "description": "One the template supports; 'none' forgets it; omit to keep it.",
+                    },
+                },
+                "required": [],
             },
             source="builtin:generate_presentation",
         ),

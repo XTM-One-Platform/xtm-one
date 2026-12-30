@@ -2049,7 +2049,7 @@ async def list_template_options(db: AsyncSession, *, user_id: uuid.UUID) -> list
     return options
 
 
-def format_template_choice(options: Sequence[TemplateOption], *, proposed: str | None = None) -> str:
+def format_template_choice(options: Sequence[TemplateOption], *, proposed: str | None = None, problem: str = "") -> str:
     """The ``generate_presentation`` result when the template is still the user's call.
 
     Returned INSTEAD of a deck when a chat user has several presentation
@@ -2060,6 +2060,9 @@ def format_template_choice(options: Sequence[TemplateOption], *, proposed: str |
     Tool-result grounding, deliberately: no system prompt text asks the agent to
     remember this - the tool simply does not create the deck until the choice
     is settled (:func:`template_choice_settled`).
+
+    *problem* says why the template the user saved as their usual one cannot be
+    used (``services/presentation_preference.py``), for the agent to tell them.
     """
     wanted = (proposed or "").strip().lower()
     proposed_name = next((o.name for o in options if str(o.id) == wanted), None)
@@ -2087,6 +2090,8 @@ def format_template_choice(options: Sequence[TemplateOption], *, proposed: str |
             "choice. Available:"
         )
     lines = [opening]
+    if problem:
+        lines.insert(0, f"Tell the user first: {problem}. They can save another one.")
     for option in options:
         schemes = " / ".join(option.supported_schemes) if option.supported_schemes else "dark / light"
         flags = []
@@ -2109,7 +2114,8 @@ def format_template_choice(options: Sequence[TemplateOption], *, proposed: str |
         "names one of these is accepted as the answer. "
         "Settle this BEFORE writing the slides next time: the choice never depends "
         "on the content. The user can change the template and the theme later from "
-        "the deck's Design panel."
+        "the deck's Design panel. When they say it is what they always use, save it "
+        "with save_presentation_preference: they are not asked again."
     )
     return "\n".join(lines)
 

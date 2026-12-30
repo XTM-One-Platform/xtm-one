@@ -47,6 +47,7 @@ import { TwoFactorRow } from "@/pages/profile/TwoFactorRow";
 import { ToolApprovalsRow } from "@/pages/profile/ToolApprovalsRow";
 import { HealthCompanionCard } from "@/pages/profile/HealthCompanionCard";
 import { ReplySuggestionsCard } from "@/pages/profile/ReplySuggestionsCard";
+import { UsualPresentationCard } from "@/pages/profile/UsualPresentationCard";
 import { WaitingWorkItemsNotifyCard } from "@/pages/profile/WaitingWorkItemsNotifyCard";
 import { HealthOptOutRow } from "@/pages/profile/HealthOptOutRow";
 import { PersonalApiKeys } from "@/pages/profile/PersonalApiKeys";
@@ -409,6 +410,9 @@ export default function Profile() {
 
           {/* The composer's reply suggestion after a chat turn: on by default. */}
           <ReplySuggestionsCard />
+
+          {/* The template and theme a new deck takes without asking. */}
+          <UsualPresentationCard />
 
           {/* The Health companion (#8261): off by default. */}
           <HealthCompanionCard />

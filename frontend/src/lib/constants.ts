@@ -1501,6 +1501,7 @@ const TOOL_DISPLAY_NAMES = {
   search_presentation_text: "Searching presentation",
   duplicate_presentation: "Copying presentation",
   delete_presentation: "Deleting presentation",
+  save_presentation_preference: "Saving usual template",
   export_presentation: "Exporting presentation",
   // Review comments on a presentation
   list_presentation_comments: "Reading review comments",
