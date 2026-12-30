@@ -613,6 +613,7 @@ column existed carry no path, so the copy reads unread until the next sync.
   follow it (#7338, `case_versions.fold_kev`): yes when an issue naming the
   asset is known exploited, else `null` when one was not read ("Not known" on
   screen, in the file and in the filter), "No" only when every one was read.
+  An OpenAEV finding reads no KEV: it takes the reading of its CVE, else `null`.
 - CVSS version and source (#4442): one effective CVSS everywhere, v4, then
   v3, then v2, a score of 0 read as none
   (`app/integrations/providers/opencti/cvss.py`: `effective_cvss`,

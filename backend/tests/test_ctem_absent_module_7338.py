@@ -371,6 +371,21 @@ def test_with_opencti_absent_a_signal_leaves_the_kev_of_its_asset_unknown() -> N
     assert issue.kev is None and affected["assets"][0]["kev"] is None
 
 
+@pytest.mark.parametrize(("read", "shown"), [(None, None), (False, False), (True, True), ("no other issue", None)])
+def test_an_openaev_finding_takes_the_reading_of_its_cve_and_never_says_no_itself(
+    read: Any, shown: bool | None
+) -> None:
+    finding = {**_member(CVE, False, "fw-02"), "source": "openaev"}
+    others = [] if read == "no other issue" else [_member(CVE, read, "fw-01")]
+    rows = {a["name"]: a["kev"] for a in case_versions.affected_assets([finding, *others])["assets"]}
+    assert rows["fw-02"] is shown
+
+
+def test_an_issue_without_its_details_leaves_the_kev_of_its_asset_unknown() -> None:
+    issue = {"source": "opencti", "external_id": "v-1", "open": True, "details_unavailable": True, "assets": ["fw-01"]}
+    assert case_versions.affected_assets([issue])["assets"][0]["kev"] is None
+
+
 def test_known_exploited_comes_first_then_unknown_then_no() -> None:
     issues = [_member("CVE-1", False, "a"), _member("CVE-2", None, "b"), _member("CVE-3", True, "c")]
     affected = case_versions.affected_assets(issues)

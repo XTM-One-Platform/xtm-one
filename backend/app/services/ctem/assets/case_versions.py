@@ -2173,6 +2173,18 @@ def fold_kev(held: bool | None, read: bool | None) -> bool | None:
     return None if held is None or read is None else False
 
 
+def _issue_kev(issue: Mapping[str, Any]) -> bool | None:
+    """Whether *issue* itself says known exploited (pure): ``None`` when it was not read.
+
+    An issue shown without its details was not read, and an OpenAEV finding of a CVE never says it.
+    """
+    if issue.get("kev"):
+        return True
+    if issue.get("details_unavailable") or (issue.get("source") == "openaev" and issue.get("cve")):
+        return None
+    return None if issue.get("kev", False) is None else False
+
+
 def kev_rank(kev: bool | None) -> int:
     """The order of a known exploited reading: yes, then unknown, then no (pure)."""
     return 0 if kev else 1 if kev is None else 2
@@ -2189,7 +2201,8 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     are the facts of the issue's CVE folded across every visible source: an
     asset named by an OpenAEV finding of a CVE that OpenCTI marks known
     exploited reads KEV yes (UX r1 B3 on #1324). #7338: with no issue known exploited and one whose ``kev`` is
-    ``None`` (OpenCTI not read for it), the row's KEV is ``None``: unknown, never a no.
+    ``None`` (OpenCTI not read for it), the row's KEV is ``None``: unknown, never a no. An OpenAEV finding takes
+    the reading the other issues of its CVE give.
 
     #6724: a list filled from the inventory (:func:`attribute_assets`) says where the product runs, not what the case
     is about: once an issue names a device itself, the filled lists add no row and raise no count.
@@ -2200,7 +2213,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     issues = list(issues)
     hidden = any(issue.get("restricted") or issue.get("details_unavailable") for issue in issues)
     visible = [issue for issue in issues if not issue.get("restricted")]
-    cve_kev: dict[str, bool] = {}
+    cve_kev: dict[str, bool | None] = {}
     cve_cvss: dict[str, float] = {}
     #: #4442: the CVSS version of the score kept per CVE, when the issue giving it names one.
     cve_version: dict[str, str | None] = {}
@@ -2208,7 +2221,8 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         cve = str(issue.get("cve") or "").strip().upper()
         if not cve:
             continue
-        cve_kev[cve] = cve_kev.get(cve, False) or bool(issue.get("kev"))
+        if issue.get("source") != "openaev" or issue.get("kev"):
+            cve_kev[cve] = fold_kev(cve_kev.get(cve, False), _issue_kev(issue))
         cvss = issue.get("cvss")
         if isinstance(cvss, int | float) and cvss > cve_cvss.get(cve, -1.0):
             cve_cvss[cve] = float(cvss)
@@ -2216,7 +2230,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     rows: dict[str, dict[str, Any]] = {}
     for issue in naming_issues(issues):
         cve = str(issue.get("cve") or "").strip().upper()
-        kev = fold_kev(cve_kev.get(cve, False), issue.get("kev", False))
+        kev = cve_kev[cve] if cve in cve_kev else _issue_kev(issue)
         cvss = cve_cvss.get(cve, issue.get("cvss")) if cve else issue.get("cvss")
         version = cve_version.get(cve) if cve in cve_cvss else (issue.get("cvss_version") or None)
         for name in dict.fromkeys(str(a).strip() for a in issue.get("assets") or () if str(a).strip()):
