@@ -61,10 +61,12 @@ from typing import Any
 from app.services.inventory.source_catalog import BARE_REPOSITORY_HOST, BY_KEY, INVENTORY_SOURCES
 from app.services.organization.profile import (
     ASSET_CRITICALITIES,
+    ASSET_SUBCATEGORIES,
     CRITICALITY_DERIVED,
     HAND_SOURCES,
     PLATFORM_SOURCES,
     SET_BY_PERSON,
+    SUBCATEGORY_GUESSED,
     stated_criticality,
 )
 
@@ -1004,6 +1006,20 @@ def _person_apart(records: Sequence[SourceRecord]) -> list[SourceRecord]:
     return out
 
 
+def _without_guesses(records: Sequence[SourceRecord]) -> list[SourceRecord]:
+    """*records* without the subcategories guessed from a platform that another record states otherwise (#7380).
+
+    A guess ("Windows" read as a workstation, a Windows Server included) only gives way to a subcategory of its
+    own category, so the category and the subcategory shown still fit together.
+    """
+
+    def category(record: SourceRecord) -> str | None:
+        return ASSET_SUBCATEGORIES.get(str(record.fields["subcategory"] or "").strip().lower())
+
+    stated = {category(r) for r in records if not r.fields.get(SUBCATEGORY_GUESSED)}
+    return [r for r in records if not r.fields.get(SUBCATEGORY_GUESSED) or category(r) not in stated]
+
+
 def resolve_fields(
     records: Sequence[SourceRecord],
     *,
@@ -1026,6 +1042,9 @@ def resolve_fields(
     A derived criticality (#7321) is no statement of its source: the stated levels are settled first, then the
     derived one is shown over them when it is higher and a person's level did not settle it
     (:func:`_raising_record`). An order *precedence* gives for the criticality is followed as it is, derived or not.
+
+    A subcategory guessed from the platform (#7380) gives way to one another source states
+    (:func:`_without_guesses`), unless *precedence* orders the subcategory.
     """
     replaced = replaced_refs(records)
     records = _person_apart(records)
@@ -1035,8 +1054,8 @@ def resolve_fields(
     names = sorted({name for r in records for name in r.fields}, key=lambda n: (n != "subcategory", n))
     resolved: dict[str, FieldValue] = {}
     for name in names:
-        if name == CRITICALITY_DERIVED:
-            continue  # said on the criticality it explains
+        if name in (CRITICALITY_DERIVED, SUBCATEGORY_GUESSED):
+            continue  # says how the value it goes with was found, never shown by itself
         if name != "subcategory" and "subcategory" in resolved:
             kind = str(resolved["subcategory"].value or "").strip().lower()
             table = {**DEFAULT_PRECEDENCE, **SUBCATEGORY_PRECEDENCE.get(kind, {}), **(precedence or {})}
@@ -1055,6 +1074,8 @@ def resolve_fields(
         if name in STATE_FIELDS:
             offers = [r for r in offers if r.ref not in replaced]
         known = [r for r in offers if said[r.ref] not in _EMPTY]
+        if name == "subcategory" and name not in (precedence or {}):
+            known = _without_guesses(known)
         pool = known or offers
         if not pool:
             continue

@@ -156,7 +156,7 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
     """
     from pydantic import ValidationError
 
-    from app.services.organization.profile import CRITICALITY_DERIVED, SET_BY_PERSON, AssetEntry
+    from app.services.organization.profile import CRITICALITY_DERIVED, SET_BY_PERSON, SUBCATEGORY_GUESSED, AssetEntry
 
     data = dict(row)
     software = data.pop("software", None)
@@ -169,8 +169,8 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
         first = exc.errors()[0]
         where = ".".join(str(p) for p in first.get("loc", ())) or "asset"
         raise RecordError(f"{where}: {first.get('msg', 'invalid value')}") from None
-    # Left out when empty: a record stored before #7321 or #7355 is no changed row at its next sync.
-    for name in (CRITICALITY_DERIVED, SET_BY_PERSON, "description"):
+    # Left out when empty: a record stored before #7321, #7355 or #7380 is no changed row at its next sync.
+    for name in (CRITICALITY_DERIVED, SET_BY_PERSON, SUBCATEGORY_GUESSED, "description"):
         if not value[name]:
             del value[name]
     if isinstance(software, list):
@@ -993,13 +993,13 @@ def _hand_delete(origin: str) -> bool:
 def _synced_change(record: OrganizationAssetRecord, after: Mapping[str, Any]) -> list[str]:
     """The fields a hand write changes on a synced record that the #1367 lock keeps (empty: allowed)."""
     from app.services.inventory.platform_import import person_fields
-    from app.services.organization.profile import CRITICALITY_DERIVED, SET_BY_PERSON
+    from app.services.organization.profile import CRITICALITY_DERIVED, SET_BY_PERSON, SUBCATEGORY_GUESSED
 
     if not _is_synced_row(record.source, record.external_id):
         return []
     before = record_row(record)
-    # The last two are written with the level (``person_values``), never taken from the caller.
-    free = {*person_fields("assets"), *_PROVENANCE, CRITICALITY_DERIVED, SET_BY_PERSON}
+    # The last three say how a value was found, never taken from the caller.
+    free = {*person_fields("assets"), *_PROVENANCE, CRITICALITY_DERIVED, SET_BY_PERSON, SUBCATEGORY_GUESSED}
     # A field a later release added is absent of an older record: its empty default changes nothing (#6627).
     return sorted(
         k
@@ -1018,7 +1018,11 @@ def _changed_row(
 
     What a person types on a synced row is kept beside what its source sends (#7355); a restore puts the row back.
     """
+    from app.services.organization.profile import SUBCATEGORY_GUESSED
+
     row = {**before, **{k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}}
+    if row.get("subcategory") != before.get("subcategory") and SUBCATEGORY_GUESSED not in changes:
+        row.pop(SUBCATEGORY_GUESSED, None)  # a type somebody writes is no guess (#7380)
     if not _is_hand(origin):
         return person_values.keep(before, row, precedence)
     if origin == "restore":
