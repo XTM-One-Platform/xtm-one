@@ -25993,5 +25993,7 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Join # case} other {Join # cases}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Joins # open case} other {Joins # open cases}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Open # case} other {Open # cases}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Opens # case} other {Opens # cases}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Opens # case} other {Opens # cases}}",
+  "PIRs need OpenCTI Enterprise Edition": "PIRs need OpenCTI Enterprise Edition",
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}"
 }
