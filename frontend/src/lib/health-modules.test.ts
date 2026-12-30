@@ -67,6 +67,10 @@ describe("Platform Health overview cards (#101 S8)", () => {
     expect(moduleCardValue(card({ score: 0 }), t)).toBe("0");
   });
 
+  it("never says no check ran beside an open finding", () => {
+    expect(moduleCardSubtitle(card({ checks_run: 0, checks_total: 0 }), t)).toBe("1 critical, 0 warning, 2 info");
+  });
+
   it("says the checks run, the open counts by severity and nothing about a week with no score", () => {
     expect(moduleCardSubtitle(card(), t)).toBe("1 of 8 checks run · 1 critical, 0 warning, 2 info");
   });
