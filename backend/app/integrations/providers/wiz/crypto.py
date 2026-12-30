@@ -160,5 +160,5 @@ async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
         result.components = unique(result.components)
     except Exception as exc:  # reported, never guessed
         logger.warning("Wiz crypto read failed: %s", type(exc).__name__)
-        result.error = f"Wiz: {type(exc).__name__}"
+        return CryptoRead.unexpected()
     return result
