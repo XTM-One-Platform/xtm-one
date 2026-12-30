@@ -11,7 +11,7 @@ import es from "@/i18n/lang/es.json";
 import fr from "@/i18n/lang/fr.json";
 import ja from "@/i18n/lang/ja.json";
 
-import { derivedCriticalityLine } from "./AssetOverview";
+import { derivedCriticalityLine } from "./criticality-origin";
 
 const CATALOGS = { "en-us": en, "fr-fr": fr, "es-es": es, "ja-jp": ja } as const;
 type Locale = keyof typeof CATALOGS;

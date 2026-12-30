@@ -41,7 +41,7 @@ def test_the_ports_never_meet_another_lab():
     module = _module()
     ours = {module.PORT, module.VITE_PORT, module.BACKEND_PORT, module.OPENCTI_STUB_PORT}
     assert len(ours) == 4
-    others = {spec["port"] for name, spec in _services().items() if name != "lab-openaev"}
+    others = {spec["port"] for name, spec in _services().items() if name not in ("lab-openaev", "lab-openaev-xtmone")}
     assert not ours & others
 
 

@@ -26,6 +26,9 @@ against its own backend, its own Flyway migrations and seeded data, not a stub (
    assets, an attack pattern, a vulnerability; ``lab-mac-01`` stays not found) and every other query empty;
    ``/dashboard/id/<id>`` is the page a found pivot opens. ``LAB_OPENAEV_OPENCTI=off`` leaves OpenCTI not
    connected, the teaser state.
+7. XTM One: not connected by default. ``LAB_XTM_ONE=live`` (``[service.lab-openaev-xtmone]``, which starts ``lab``
+   first) connects OpenAEV to the XTM One of the same pod (``xtm_one.py``) and accepts the Filigran AI terms; the
+   OpenCTI stub stays connected beside it.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lab  # noqa: E402 - .xtm-one/lab/lab.py: the pinned downloads, the stores and the process helpers
 import opencti_ask_ariane as proxy  # noqa: E402 - the preview Front: forward and websocket tunnel to Vite
+import xtm_one  # noqa: E402 - the link to the XTM One of the same pod
 
 PORT = 3700
 VITE_PORT = 3701
@@ -358,6 +362,22 @@ def start_opencti_stub() -> None:
             f"({len(OPENCTI_COUNTERPARTS)} counterparts)")
 
 
+def xtm_one_env() -> dict[str, str]:
+    """``openaev.xtm.one.*`` (``XtmOneConfig``) onto the XTM One of the same pod, nothing when it is not connected."""
+    return {"OPENAEV_XTM_ONE_URL": xtm_one.URL, "OPENAEV_XTM_ONE_TOKEN": xtm_one.TOKEN} if xtm_one.connected() else {}
+
+
+def accept_ai_terms() -> None:
+    """Accept the Filigran AI terms, so Ask Ariane opens the panel instead of the terms dialog. The route needs the
+    Enterprise Edition, which the registration with XTM One brings: called once the chat route answers."""
+    try:
+        api("PUT", "/api/settings/chatbot-ai-cgu", {"status": "enabled"})
+        lab.log("openaev: Filigran AI terms accepted")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read()[:300].decode("utf-8", "replace")
+        lab.log(f"openaev: WARNING the Filigran AI terms were not accepted (HTTP {exc.code}: {detail}): accept them in the page")
+
+
 def backend_env() -> dict[str, str]:
     """Spring's relaxed binding of application.properties onto the lab's stores, as OpenAEV's CI sets them."""
     return {
@@ -389,6 +409,7 @@ def backend_env() -> dict[str, str]:
         # pull request behind a preview flag renders its screens in the lab instead of the flag-off fallback.
         "OPENAEV_ENABLED_DEV_FEATURES": PREVIEW_FEATURES,
         **opencti_env(),
+        **xtm_one_env(),
     }
 
 
@@ -676,6 +697,8 @@ class Front(proxy.Front):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+            elif xtm_one.serve_keys(self, BACKEND_PORT):
+                return
             elif path == "/lab/sign-in":
                 self._redirect(sign_in_cookie(), xsrf_cookie())
             elif path in ("/lab/theme/dark", "/lab/theme/light"):
@@ -693,8 +716,7 @@ def main() -> None:
     root = openaev_checkout()
     front = root / "openaev-front"
     node, yarn, env = toolchain()
-    lab.start_stores()
-    dest = lab.stores.STORES_DIR if lab.stores.installed(lab.stores.STORES_DIR) else lab.CACHE / "stores"
+    dest = xtm_one.stores_dir()
     # A restart in place (sync with restart, #12198) finds the database of the previous run: kept, migrations only.
     kept = not lab.stores.ensure_database(dest, DATABASE)
     if kept:
@@ -708,6 +730,7 @@ def main() -> None:
     if not jar.is_file():
         raise SystemExit(f"openaev: the build left no {jar}")
     start_opencti_stub()
+    xtm_one.wait_seeded()
     lab.spawn("openaev-back", java_argv(jar), cwd=root / "openaev-api", env={**os.environ, **backend_env()})
     digest = lab.lock_digest(front / "yarn.lock")
     if digest and (front / "node_modules").is_dir() and FRONT_INSTALLED.is_file() and FRONT_INSTALLED.read_text() == digest:
@@ -742,10 +765,15 @@ def main() -> None:
     lab.wait_http(f"http://127.0.0.1:{VITE_PORT}/", 300, "openaev-front")
     server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Front)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    if xtm_one.connected():
+        xtm_one.wait_chat("openaev", f"http://127.0.0.1:{BACKEND_PORT}/api/xtmone/chat/agents",
+                          {"Authorization": f"Bearer {ADMIN_TOKEN}"})
+        accept_ai_terms()
     lab.log(
         f"lab up: http://localhost:{PORT}/lab/sign-in signs in as {ADMIN_EMAIL} (OpenAEV built from {root.name}/, "
         + (f"seed INCOMPLETE, missing: {STATE['seed_missing']}" if "seed_missing" in STATE else "seeded")
-        + "); theme at /lab/theme/dark or /lab/theme/light"
+        + "); theme at /lab/theme/dark or /lab/theme/light; "
+        + f"xtm one: {xtm_one.URL if xtm_one.connected() else 'off'}"
     )
     while True:
         for child in lab.CHILDREN:

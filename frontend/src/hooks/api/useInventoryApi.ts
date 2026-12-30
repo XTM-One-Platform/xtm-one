@@ -14,7 +14,8 @@ import { api } from "@/lib/api";
 export interface AssetFieldOrigin {
   value: unknown;
   source?: string | null;
-  values?: Record<string, unknown>;
+  /** The value each record gives, a person's (`manual`) beside the one its source sends (#7355). */
+  candidates?: { source: string; external_id?: string; value: unknown }[];
   /** Set on a criticality its source derived instead of declaring (#7321): the security need and the primary assets behind it. */
   derived?: DerivedCriticality | null;
 }
@@ -87,7 +88,7 @@ export interface CanonicalAssetDetail extends CanonicalAssetSummary {
   possible_matches: unknown[];
   records: AssetSourceRecord[];
   /** The asset groups any of its records belongs to (#1556), by name. */
-  groups?: { id: string; name: string; source: string }[];
+  groups?: { id: string; name: string; source: string; criticality?: string }[];
   /** The stored links to the primary assets it supports (#1591, #6623), one per path and source; absent on an older API. */
   primary_assets?: AssetPrimaryAssetLink[];
   software: { items: AssetSoftware[]; total: number; offset: number; limit: number };
@@ -448,6 +449,11 @@ export interface AssetRecord {
   group: string;
   source: string;
   external_id: string;
+  criticality_derived?: DerivedCriticality | null;
+  /** What a person typed on a synced row (#7355): kept at each sync beside the level its source sends. */
+  set_by_person?: { criticality: string; source_criticality: string; tags: string[] } | null;
+  /** The asset groups of its asset, each with the criticality it gives a member that has none (#7355). */
+  groups?: CanonicalAssetDetail["groups"];
   [field: string]: unknown;
 }
 
@@ -739,12 +745,27 @@ export function useAssetRecord(id: string | undefined) {
 }
 
 /** The fields a person sets on a record or a group from the Inventory. */
-export type RowPatch = Record<string, string | { tags: string[]; categories: string[]; name_contains: string }>;
+export type RowPatch = Record<string, string | string[] | { tags: string[]; categories: string[]; name_contains: string }>;
 
 /** What a write of several rows answers: the rows written and the rows the API refused, with its reason. */
 export interface RowsOutcome {
   written: number;
   refused: { id: string; reason: string }[];
+  /** The signals held on the changed assets that will be checked again (#7355): null when they were not counted. */
+  signalsToCheck?: number | null;
+  /** The assets as written: their criticality is the one that applies, which a source may keep over the one picked (#7355). */
+  records?: Pick<AssetRecord, "source" | "criticality">[];
+}
+
+/** The fields a person may set on a synced asset or asset group (`GET /editable-fields`, #7355): the backend's one list. */
+export function useEditableFields(enabled: boolean) {
+  return useQuery<Record<"assets_exposure" | "asset_groups", string[]>>({
+    queryKey: ["inventory-editable-fields"],
+    queryFn: () => api.get("/inventory/editable-fields"),
+    enabled,
+    staleTime: Infinity,
+    throwOnError: false,
+  });
 }
 
 /** The asset lists and pages read again after a row write (never the whole profile). */
@@ -779,18 +800,20 @@ export function useUpdateAssetRecords() {
   return useMutation<RowsOutcome, Error, { ids: string[]; patch: RowPatch }, { details: [readonly unknown[], CanonicalAssetDetail | undefined][] }>({
     mutationFn: async ({ ids, patch }) => {
       if (ids.length === 1) {
-        const settled = await Promise.allSettled([api.patch(`/inventory/assets/records/${ids[0]}`, patch)]);
-        return outcome(ids, settled);
+        const settled = await Promise.allSettled([api.patch<AssetRecord & { signals_to_check?: number | null }>(`/inventory/assets/records/${ids[0]}`, patch)]);
+        const written = settled[0].status === "fulfilled" ? settled[0].value : undefined;
+        return { ...outcome(ids, settled), signalsToCheck: written ? written.signals_to_check : 0, records: written ? [written] : [] };
       }
-      const answer = await api.post<{ written: number; refused: { id: string; reason: string }[] }>("/inventory/assets/bulk-update", { ids, patch });
-      return { written: answer.written, refused: answer.refused };
+      const answer = await api.post<{ written: number; refused: { id: string; reason: string }[]; records?: AssetRecord[]; signals_to_check?: number | null }>("/inventory/assets/bulk-update", { ids, patch });
+      return { written: answer.written, refused: answer.refused, signalsToCheck: answer.signals_to_check, records: answer.records };
     },
     onMutate: async ({ ids, patch }) => {
       const detailKey = [...KEY, "detail"];
       await qc.cancelQueries({ queryKey: detailKey });
       const details = qc.getQueriesData<CanonicalAssetDetail>({ queryKey: detailKey });
       const touched = new Set(ids);
-      const text = Object.entries(patch).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+      // Not the criticality: the server picks the level that applies between a person's and a source's (#7355).
+      const text = Object.entries(patch).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[0] !== "criticality");
       qc.setQueriesData<CanonicalAssetDetail>({ queryKey: detailKey }, (asset) => {
         if (!asset || !asset.records.some((r) => r.id && touched.has(r.id))) return asset;
         const fields = { ...(asset.fields ?? {}) };
