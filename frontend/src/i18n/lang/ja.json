@@ -25948,7 +25948,7 @@
   "No OpenCTI account": "OpenCTI アカウントなし",
   "A risk scenario is required and OpenCRQ is not connected": "リスクシナリオが必須ですが、OpenCRQ が接続されていません",
   "Becomes a case once OpenCRQ is connected and a risk scenario holds it": "OpenCRQ が接続され、リスクシナリオに含まれるとケースになります",
-  "No CVSS read, severity {value}, minimum {threshold}": "CVSS 未取得、深刻度 {value}、最小値 {threshold}",
-  "Severity {value}, with no CVSS read: below the policy minimum of {minimum}": "CVSS 未取得、深刻度 {value}: ポリシーの最小値 {minimum} を下回っています",
+  "No CVSS read, severity {value}, minimum {threshold}": "CVSS 未取得、重大度 {value}、最小値 {threshold}",
+  "Severity {value}, with no CVSS read: below the policy minimum of {minimum}": "CVSS 未取得、重大度 {value}: ポリシーの最小値 {minimum} を下回っています",
   "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}": "{count, plural, other {{products} は接続されていません。報告された課題は詳細なしでそのまま残ります。}}"
 }
