@@ -138,7 +138,7 @@ export function CaseCheckResult({ c }: { c: CheckedCase }) {
   // The agent's words go through the header guard, as the next check beside them (#5284): no id, no tool name.
   const summary = headerText(last.summary, (count) => t_i18n("and {count, plural, one {# more} other {# more}}", { count }));
   const whole = headerFullText(last.summary);
-  // The platform's facts first, so the two-line clamp never hides them; the agent's words last.
+  // The platform's facts first, so the clamp never hides them; the agent's words last.
   const line = (words: string | null) => (
     <>
       {lead}
@@ -163,6 +163,7 @@ export function CaseCheckResult({ c }: { c: CheckedCase }) {
         testId="ctem-case-check-text"
         type="content-caption"
         role="status"
+        oneLineWide
         className="min-w-0"
         full={whole !== summary ? line(whole) : undefined}
       >

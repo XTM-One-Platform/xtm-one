@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A text of a page header, two lines at most (#10215): the toggle shows only when the clamp cuts the
+ * A text of a page header, two lines at most (#10215), or one from 1440 px with `oneLineWide` (a header
+ * whose facts already wrap there, #7377): the toggle shows only when the clamp cuts the
  * text, or when `full` holds more than `children`, and opens it in place (nothing lost).
  *
- * Clamped, the toggle sits on the second line only (one line tall, `1lh`), over its end on the page
+ * Clamped, the toggle sits on the last line only (one line tall, `1lh`), over its end on the page
  * background, with a fade into it so the cut word dissolves instead of being shaved; it adds no row and
  * never covers line one (UX round 2 B1). With `full` it sits beside the text instead, so it covers
  * nothing of a text that fits. Expanded, the paragraph turns inline and the toggle follows its last
@@ -23,6 +24,7 @@ export function ClampedText({
   full,
   type = "content-compact",
   role,
+  oneLineWide = false,
   className,
   textClassName,
   testId,
@@ -34,6 +36,8 @@ export function ClampedText({
   type?: "content-compact" | "content-caption";
   /** The role of the text alone, so a live region never reads the toggle. */
   role?: "status";
+  /** One line instead of two from 1440 px, the width the header height budget is set at. */
+  oneLineWide?: boolean;
   className?: string;
   textClassName?: string;
   testId: string;
@@ -63,7 +67,7 @@ export function ClampedText({
         id={id}
         ref={ref}
         role={role}
-        className={cn(type, "min-w-0 break-words", textClassName, expanded ? "inline" : "line-clamp-2")}
+        className={cn(type, "min-w-0 break-words", textClassName, expanded ? "inline" : "line-clamp-2", !expanded && oneLineWide && "min-[1440px]:line-clamp-1")}
         data-clamped={expanded ? "false" : "true"}
       >
         {expanded && shortened ? full : children}

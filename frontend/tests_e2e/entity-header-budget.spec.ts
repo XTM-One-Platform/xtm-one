@@ -159,3 +159,85 @@ test.describe.serial('Entity page header — height budget at 1440 px', () => {
     expect(await headerHeight(page)).toBeLessThanOrEqual(BUDGET_PX);
   });
 });
+
+// ---------------------------------------------------------------------------
+// The same budget on a case page (#7377): the result of the last check a person
+// asked for is a row of the header, one line from 1440 px and two below. French
+// and Spanish are the languages where the facts above it already take two rows,
+// so a second line of the result passed the budget (148 px). The case is a real
+// one, opened by hand; only the result of the check is laid over its answer,
+// since no agent runs one here.
+// ---------------------------------------------------------------------------
+
+test.describe('Case page header: a long check result', () => {
+  let caseId = '';
+  let caseSkip = '';
+
+  test.beforeAll(async () => {
+    await withAdmin(async (apiCtx, headers) => {
+      const resp = await apiCtx.post('/api/v1/ctem-cases', {
+        headers,
+        data: { title: `E2E header budget case ${Date.now()}`, severity: 'P2', reason: 'Temp case for the header budget test.' },
+      });
+      if (resp.status() === 403) {
+        caseSkip = 'CTEM cases are not licensed on this deployment (agentic AI, Enterprise Edition).';
+        return;
+      }
+      caseId = (await (await ok(resp, 'open a case')).json()).cases[0].id;
+    });
+  });
+
+  test.afterAll(async () => {
+    if (!caseId) return;
+    await withAdmin((apiCtx, headers) =>
+      apiCtx.post('/api/v1/ctem-cases/bulk-delete', { headers, data: { case_ids: [caseId], dry_run: false } }),
+    ).catch(() => undefined);
+  });
+
+  /** Opens the case in `language` with a check that read its source, and answers the lines its result takes. */
+  async function openCase(page: Page, language: string, width: number): Promise<number> {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const last = {
+      state: 'read',
+      requested_at: at,
+      read_at: at,
+      source: 'Vulnerability scanner',
+      devices_read: 1237,
+      devices_open: 1237,
+      devices_not_read: 2,
+      summary: 'The scanner answered with the state of each device of the case. '.repeat(7).trim(),
+    };
+    await page.route('**/api/v1/auth/me', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), language } });
+    });
+    await page.route(
+      (url) => url.pathname === `/api/v1/ctem-cases/${caseId}`,
+      async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...(await response.json()), check: { last, unavailable: null } } });
+      },
+    );
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/ctem/cases/${caseId}`);
+    const result = page.getByTestId('ctem-case-check-text');
+    // The toggle is drawn once the clamp was measured as cutting the text.
+    await expect(result.getByRole('button')).toBeVisible();
+    return result.getByRole('status').evaluate((el) => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)));
+  }
+
+  for (const language of ['fr-fr', 'es-es']) {
+    test(`stays within the budget at 1440 px in ${language}`, async ({ page }) => {
+      test.skip(!!caseSkip, caseSkip);
+      expect(await openCase(page, language, 1440)).toBe(1);
+      const height = await page.getByTestId('entity-page-header').evaluate((el) => Math.round(el.getBoundingClientRect().height));
+      expect(height).toBeLessThanOrEqual(BUDGET_PX);
+    });
+  }
+
+  test('takes two lines below 1440 px, where one would hide the counts', async ({ page }) => {
+    test.skip(!!caseSkip, caseSkip);
+    expect(await openCase(page, 'fr-fr', 1080)).toBe(2);
+  });
+});

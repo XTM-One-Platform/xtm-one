@@ -1352,8 +1352,9 @@ fleet that owns the case.
 - **What the page shows** (`check.last`): running, read or failed. A run that ends without a result is recorded
   failed, and one that never answers reads as failed after 30 minutes. The platform's facts come first (date,
   source, compact counts with the exact numbers on hover), then the summary of the agent through the header guard
-  (`case-header-text.ts`: no id, no tool name). Two lines at most, "Read more" opens the rest. The History shows
-  the sentence of a `case_check` row through the same guard, never its stored record.
+  (`case-header-text.ts`: no id, no tool name). Two lines at most, one from 1440 px (the header height
+  budget, `tests_e2e/entity-header-budget.spec.ts`), "Read more" opens the rest. The History shows the sentence
+  of a `case_check` row through the same guard, never its stored record.
 
 ## 5. Model (additive, reversible migration)
 
