@@ -25,7 +25,19 @@ block, not a contract field.
 
 `services/ctem/sources/evidence_health.py`, called by the autonomous tick after the
 attack surface pass, at most once per cadence window (Redis slot
-`ctem:evidence-health:pass`, kept only by a pass that reached its end).
+`ctem:evidence-health:pass`, given back by a pass cut before its end; section 4
+for one that could not read OpenCRQ).
+
+Every tenant the OpenCRQ account can read is read apart (`readers_for`, one
+reader per tenant, `risk_scenarios.tenants`), with its own cursor; the case
+budget and the deadline are the whole pass's. A signal keeps its tenant
+(`opencrq_tenant_id`). With several tenants it also keeps the tenant's name
+(`opencrq_tenant`), written after the risk scenario and the sync kind and in the
+coverage cause (`restore_coverage:cause/opencrq (<tenant>)/<state>`), so two
+tenants never share a case; a namesake asset of another tenant never covers a
+gap. With one tenant the names and the cases are the ones it always had. The
+scope gate reads the risk scenarios of every tenant too, and a signal of one
+tenant is scoped by that tenant's scenarios alone (`ScenarioIndex.for_keys`).
 
 1. Read: the risk scenarios (`riskScenarios.getRiskScenariosOverview`, 50 at
    most), then for each `riskScenarios.getEvidenceHealth` with the re-test
@@ -64,7 +76,7 @@ attack surface pass, at most once per cadence window (Redis slot
 5. Deadline and cursor (#4056): the background passes give each pass a budget
    (`pass_budget.PASS_BUDGET_SECONDS`, then a grace before a
    cancel). The evidence health pass stops between two scenarios or two gaps at
-   that deadline and keeps a cursor in Redis (`ctem:evidence-health:cursor`:
+   that deadline and keeps one cursor per tenant in Redis (`ctem:evidence-health:cursor`:
    scenario index, gap offset, the gaps handled, the counts so far), moved at
    every committed batch so a cancellation keeps it too. A cut pass gives the
    cadence slot back and keeps a partial outcome (`complete: false`, `resumed`,
@@ -79,9 +91,22 @@ attack surface pass, at most once per cadence window (Redis slot
    members (`member_close.close_first_measured`); the last member closed
    resolves the group's case. Counted as `first_measured` in the pass result.
 
-The dedupe key holds the asset, its state and the date of its last evidence
-(`never` when none): two identical passes record nothing new; evidence that
-came back and decayed again raises a new signal. An emptied source never closes
+**One signal per gap** (`services/ctem/cases/evidence_gap_signals.py`). A gap is
+an asset and a state, or a tenant and a sync that emptied. Its dedupe key is
+`<path>:opencrq:asset:<asset id>:<state>:open` while it lasts: a later evidence
+date updates the signal. A whole pass that reads the asset in another state (or
+the sync refilled, or the device covered by the inventory) ends the gap: the key
+becomes `...:closed:<time>`, and the same gap raises a new signal when it comes
+back. An asset the pass did not read ends nothing. A gap an open case or an
+accepted risk still holds keeps its key, since that case has it if it comes back.
+A gap whose case was resolved also raises again when newer evidence shows it with
+no pass having read it closed (`free_resolved`).
+
+The keys used to end with the date of the last evidence, one signal per date.
+`fold_copies`, at the start of each pass, brings them to one signal per gap: the
+newest one a case holds, else the newest. A copy no case holds is merged into it;
+one a case holds stays with that case, its member closed only when the kept
+signal's member is open in the same case. No case closes. An emptied source never closes
 the findings it used to report: it is a gap, recorded as one.
 
 ## 3. Segregation
@@ -111,6 +136,19 @@ the findings it used to report: it is a gap, recorded as one.
 
 ## 4. Failures
 
-An OpenCRQ read that fails records nothing and gives the slot back; the next
-tick retries. A missing or non-OpenCRQ integration skips the pass with its
-reason in the log.
+- No OpenCRQ connected: the pass does not run, logs nothing and keeps no outcome.
+  OpenCRQ is optional.
+- The pass cannot run or OpenCRQ refuses (no credential, no accessible tenant, a
+  4xx): nothing is recorded and the slot is kept, so it is tried again at the next
+  cadence. A change of the integration or of the run-as user is tried at the next
+  tick.
+- OpenCRQ does not answer (no response, a time-out, a throttle, a 5xx;
+  `risk_scenarios.unanswered`): tried again after an hour
+  (`UNANSWERED_RETRY_SECONDS`), or at the cadence when it is shorter.
+- One tenant of several cannot be read: the others are, and the tenants read whole
+  are not read again while it is asked again.
+
+In each of the last three the kept outcome holds the reason (`unread`) and what
+the pass read with, and the source reads Error with it on its paths
+(`evidence_pass.unread`, `bound.error_details`) until a pass reads OpenCRQ. The
+reason counts the tenants and never names them.

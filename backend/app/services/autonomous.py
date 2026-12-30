@@ -2317,7 +2317,8 @@ async def _run_autonomous_tick_inner() -> int:
             await db.rollback()
 
         _tick_clock.mark("5")
-        # --- 5. Process scheduled knowledge base syncs ---
+        # --- 5. Start the scheduled knowledge base syncs that are due ---
+        # They run in the worker, a bounded number at once (#7325).
         try:
             from app.services.kb_sync_scheduler import (
                 process_scheduled_kb_syncs,
@@ -2331,7 +2332,7 @@ async def _run_autonomous_tick_inner() -> int:
 
             synced = await process_scheduled_kb_syncs(db) if _ai_on else 0
             if synced:
-                logger.info("KB sync scheduler triggered %d sync(s)", synced)
+                logger.info("KB sync scheduler started %d sync(s)", synced)
         except Exception as e:
             logger.error("KB sync scheduler error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
@@ -2355,30 +2356,17 @@ async def _run_autonomous_tick_inner() -> int:
             await db.rollback()
 
         _tick_clock.mark("rule-syncs")
-        # --- Process scheduled Nova rule syncs (pull .nov rule repos) ---
-        try:
-            from app.services.nova_rule_sync import process_scheduled_nova_syncs
+        # --- Scheduled rule and custom tool repository syncs ---
+        # They read their repositories: beside the tick, never in it (``off_tick``, #7325).
+        from app.services import off_tick
+        from app.services.custom_tool_sources import process_scheduled_syncs
+        from app.services.nova_rule_sync import process_scheduled_nova_syncs
 
-            rule_syncs = await process_scheduled_nova_syncs(db) if _ai_on else 0
-            if rule_syncs:
-                logger.info("Rule repository sync triggered %d sync(s)", rule_syncs)
-        except Exception as e:
-            logger.error("Rule repository sync error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
-
-        _tick_clock.mark("custom-tool-syncs")
-        # --- Scheduled custom tool repository syncs ---
+        if _ai_on:
+            off_tick.start(wall_clock_schedule.RULE_SYNCS, lambda db: process_scheduled_nova_syncs(db))
         # No AI gate: a custom tool is a sandboxed script and its tests call no
         # model; the licence and the custom-tools switch are checked inside.
-        try:
-            from app.services.custom_tool_sources import process_scheduled_syncs
-
-            tool_syncs = await process_scheduled_syncs(db)
-            if tool_syncs:
-                logger.info("Custom tool source sync ran %d source(s)", tool_syncs)
-        except Exception as e:
-            logger.error("Custom tool source sync error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
+        off_tick.start(wall_clock_schedule.CUSTOM_TOOL_SYNCS, process_scheduled_syncs)
 
         _tick_clock.mark("5b-0")
         # --- 5b-0. Embedding-readiness gate for the KB recovery sweeps ---
@@ -3071,16 +3059,8 @@ async def _run_autonomous_tick_inner() -> int:
 
         _tick_clock.mark("7")
         # --- 7. Periodic skill auto-refresh (check once per hour) ---
-        _skills_claim = await wall_clock_schedule.claim(wall_clock_schedule.SKILL_REFRESH)
-        if _skills_claim is not None:
-            try:
-                refreshed = await _refresh_stale_skills(db)
-                if refreshed:
-                    logger.info("Skill auto-refresh: updated %d skill(s)", refreshed)
-            except Exception as e:
-                logger.error("Skill auto-refresh error: %s", format_exception_message(e), exc_info=True)
-                await db.rollback()
-            await wall_clock_schedule.complete(_skills_claim)
+        # Beside the tick: every skill is read from its own URL.
+        off_tick.start(wall_clock_schedule.SKILL_REFRESH, _refresh_stale_skills)
 
         _tick_clock.mark("8")
         # --- 8. Flush Redis-buffered API key usage stats (every 5 min) ---
@@ -3125,14 +3105,10 @@ async def _run_autonomous_tick_inner() -> int:
 
         _tick_clock.mark("9a'")
         # --- 9a'. The Intelligence policy's PIRs, read from every connected OpenCTI (#2435) ---
-        # No model call, no configuration: at most once an hour per process.
-        try:
-            from app.services.organization.pirs import refresh_if_due
+        # No model call, no configuration: at most once an hour per process, beside the tick.
+        from app.services.organization.pirs import refresh_if_due
 
-            await refresh_if_due(db)
-        except Exception as e:
-            logger.error("Intelligence policy refresh error: %s", format_exception_message(e), exc_info=True)
-            await db.rollback()
+        off_tick.start(wall_clock_schedule.POLICY_REFRESH, refresh_if_due)
 
         _tick_clock.mark("9b")
         # --- 9b. Settle applied improvement proposals (#1044, #8256) ---
@@ -3162,27 +3138,22 @@ async def _run_autonomous_tick_inner() -> int:
         # --- 9b9. Dashboard data sources refreshed on the server ---
         # No model call (a source that needs one is never refreshed on the server);
         # one indexed read when nothing is due, then a bounded batch, each source read
-        # as its publisher (``dashboard_refresh``).
-        try:
-            from app.core.feature_flags import is_feature_enabled
+        # as its publisher (``dashboard_refresh``), beside the tick.
+        from app.core.feature_flags import is_feature_enabled
 
-            if is_feature_enabled("DASHBOARD_STUDIO"):
-                from app.services.dashboard_refresh import refresh_due
+        if is_feature_enabled("DASHBOARD_STUDIO"):
+            from app.services.dashboard_refresh import refresh_due
 
-                await refresh_due(async_session)
-        except Exception as e:
-            logger.error("Dashboard source refresh error: %s", format_exception_message(e), exc_info=True)
+            off_tick.start(wall_clock_schedule.DASHBOARD_REFRESH, lambda _db: refresh_due(async_session))
 
         _tick_clock.mark("9c0")
         # --- 9c0. Component versions of the connected platforms ---
         # No model call; nothing is read while no assignment subscribes to
-        # integration.version.changed, one read per platform every 5 minutes.
-        try:
-            from app.services.integration_component_versions import component_versions_tick
+        # integration.version.changed, one read per platform every 5 minutes,
+        # beside the tick.
+        from app.services.integration_component_versions import component_versions_tick
 
-            await component_versions_tick()
-        except Exception as e:
-            logger.error("Component versions tick error: %s", format_exception_message(e), exc_info=True)
+        off_tick.start(wall_clock_schedule.COMPONENT_VERSIONS, lambda _db: component_versions_tick())
 
         _tick_clock.mark("9c")
         # --- 9c. Platform Health cycles, schedules and signals (#8261) ---
@@ -3208,13 +3179,12 @@ async def _run_autonomous_tick_inner() -> int:
         _tick_clock.mark("9c ter")
         # --- 9c ter. Platform Health analysis (#101 S9, dev-docs/platform-health.md 6) ---
         # One model call per module whose findings changed, at most once a day,
-        # within the analysis ceiling; nothing with AI off or analysis off.
-        try:
-            from app.services.health.analysis import analysis_tick
+        # within the analysis ceiling; nothing with AI off or analysis off. A
+        # model may take minutes to answer: beside the tick.
+        from app.services.health.analysis import analysis_tick
 
-            await analysis_tick(ai_on=_ai_on)
-        except Exception as e:
-            logger.error("Platform Health analysis error: %s", format_exception_message(e), exc_info=True)
+        off_tick.start(wall_clock_schedule.HEALTH_ANALYSIS, lambda _db: analysis_tick(ai_on=_ai_on))
+
         _tick_clock.mark("9d")
         # --- 9d. Advance flow shadows, switch-overs and their watch (#8260) ---
         # The watch and its rollback need no model and run whatever the flags,

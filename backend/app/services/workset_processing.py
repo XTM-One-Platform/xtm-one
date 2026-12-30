@@ -94,7 +94,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from app.core.cancellation import run_cleanup_to_completion
-from app.core.config import settings
+from app.core.pool_share import PoolShare
 from app.core.utils import format_exception_message
 from app.llm.cut_answers import chat_retrying_a_cut
 
@@ -1432,20 +1432,8 @@ _COULD_NOT_QUEUE_ERROR = (
 )
 
 
-#: Share of the process's connection pool the passes hold together: one transaction per this many connections.
-_POOL_SHARE_DIVISOR = 5
-
-# The slots of :func:`_pass_session` and the event loop they serve.
-_transaction_slots: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
-
-
-def _slots() -> asyncio.Semaphore:
-    global _transaction_slots
-    loop = asyncio.get_running_loop()
-    if _transaction_slots is None or _transaction_slots[0] is not loop:
-        pool = int(settings.db_pool_size) + int(settings.db_max_overflow)
-        _transaction_slots = (loop, asyncio.Semaphore(max(1, pool // _POOL_SHARE_DIVISOR)))
-    return _transaction_slots[1]
+#: The passes' share of the process's connection pool.
+_transactions = PoolShare()
 
 
 @asynccontextmanager
@@ -1461,7 +1449,7 @@ async def _pass_session() -> AsyncIterator[AsyncSession]:
     """
     from app.core.database import async_session
 
-    async with _slots(), async_session() as db:
+    async with _transactions.turn(), async_session() as db:
         yield db
 
 

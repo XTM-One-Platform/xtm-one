@@ -77,7 +77,7 @@ def test_expired_attested_and_never_measured_are_path_9() -> None:
         ("control_decay", "never_measured"),
     ]
     assert {g.event for g in gaps} == {health.EVIDENCE_EXPIRED}
-    assert gaps[2].dedupe_key.endswith(":never_measured:never")
+    assert gaps[2].dedupe_key == "control_decay:opencrq:asset:a3:never_measured:open"
 
 
 def test_no_source_and_unknown_version_are_path_12() -> None:
@@ -160,19 +160,20 @@ def test_a_marked_or_unstated_scenario_names_no_asset_but_keeps_an_emptied_sourc
     assert health.gaps_of(SCENARIO, unstated) == []
 
 
-def test_the_key_moves_only_when_the_state_or_the_last_evidence_moves() -> None:
+def test_the_key_moves_only_when_the_state_moves() -> None:
     first = health.gaps_of(SCENARIO, _health(_asset("a1", "expired")))[0].dedupe_key
     same = health.gaps_of(SCENARIO, _health(_asset("a1", "expired")))[0].dedupe_key
     later = health.gaps_of(SCENARIO, _health(_asset("a1", "expired", last="2026-10-15T00:00:00.000Z")))[0].dedupe_key
     other = health.gaps_of(SCENARIO, _health(_asset("a1", "version_unknown")))[0].dedupe_key
-    assert first == same
-    assert len({first, later, other}) == 3
+    assert first == same == later != other
 
 
 # ── the pass ────────────────────────────────────────────────────────────
 
 
 class _Reader:
+    tenant, tenant_name = "t1", ""
+
     def __init__(self, by_scenario: dict[str, dict[str, Any]]):
         self.by_scenario = by_scenario
         self.calls: list[tuple[str, int]] = []
@@ -204,12 +205,15 @@ def _patch_record(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     async def _close_first_measured(db: Any, **kw: Any) -> int:
         return 0
 
-    from app.services.ctem.cases import coverage_cases, member_close
+    from app.services.ctem.cases import coverage_cases, evidence_gap_signals, member_close
 
     monkeypatch.setattr(signal_record, "record_signal", _record)
     monkeypatch.setattr(signal_admission, "evaluate_after_record", _evaluate)
     monkeypatch.setattr(member_close, "close_first_measured", _close_first_measured)
     monkeypatch.setattr(coverage_cases, "settle_coverage_members", _close_first_measured)
+    monkeypatch.setattr(evidence_gap_signals, "free_resolved", _close_first_measured)
+    monkeypatch.setattr(evidence_gap_signals, "end_gaps", _close_first_measured)
+    monkeypatch.setattr(evidence_gap_signals, "fold_copies", _close_first_measured)
     return recorded
 
 
@@ -320,16 +324,18 @@ class _TickDb:
 
 def _patch_tick(monkeypatch: pytest.MonkeyPatch, *, enabled: bool = True) -> dict[str, int]:
     from app.services import organizations
+    from app.services.ctem.cases import evidence_gap_signals
 
-    slot = {"released": 0}
+    slot, integration = {"released": 0, "delayed": 0}, str(uuid.uuid4())
 
     async def _primary(db):
         return type("Org", (), {"id": uuid.uuid4()})()
 
     async def _version(db, organization_id):
-        return type(
-            "Row", (), {"profile": {"evidence_health": {"enabled": enabled, "integration": str(uuid.uuid4())}}}
-        )()
+        return type("Row", (), {"profile": {"evidence_health": {"enabled": enabled, "integration": integration}}})()
+
+    async def _connected(db: Any) -> list[str]:
+        return [integration]
 
     async def _due(hours):
         return True
@@ -337,10 +343,20 @@ def _patch_tick(monkeypatch: pytest.MonkeyPatch, *, enabled: bool = True) -> dic
     async def _release():
         slot["released"] += 1
 
+    async def _delay(seconds: int) -> None:
+        slot["delayed"] = seconds
+
+    async def _nothing(*_a: Any, **_kw: Any) -> None:
+        return None
+
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(oc, "current_version", _version)
     monkeypatch.setattr(health, "pass_due", _due)
     monkeypatch.setattr(health, "release_pass_slot", _release)
+    monkeypatch.setattr(health, "delay_pass_slot", _delay)
+    monkeypatch.setattr(evidence_pass, "last_outcome", _nothing)
+    monkeypatch.setattr(evidence_pass, "connected_integration_ids", _connected)
+    monkeypatch.setattr(evidence_gap_signals, "fold_copies", _nothing)
     return slot
 
 
@@ -351,33 +367,36 @@ async def test_the_pass_does_nothing_when_off(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.asyncio
-async def test_a_failed_opencrq_read_records_nothing_and_gives_the_slot_back(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_failed_opencrq_read_records_nothing_and_is_tried_again_within_the_hour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     slot = _patch_tick(monkeypatch)
 
     async def _reader(db, profile):
-        return object()
+        return [_Reader({})]
 
     async def _fail(db, **kw):
         raise health.EvidenceReadError("OpenCRQ answered 503")
 
-    monkeypatch.setattr(health, "reader_for", _reader)
+    monkeypatch.setattr(health, "readers_for", _reader)
     monkeypatch.setattr(health, "run_pass", _fail)
     db = _TickDb()
     assert await evidence_health_pass.scheduled_pass(db) == {"skipped": "OpenCRQ answered 503"}  # type: ignore[arg-type]
-    assert db.rollbacks == 1 and db.commits == 0 and slot["released"] == 1
+    assert db.rollbacks == 1 and db.commits == 0
+    assert slot == {"released": 0, "delayed": health.UNANSWERED_RETRY_SECONDS}
 
 
 @pytest.mark.asyncio
-async def test_a_skipped_pass_gives_the_slot_back(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_skipped_pass_waits_for_its_cadence(monkeypatch: pytest.MonkeyPatch) -> None:
     slot = _patch_tick(monkeypatch)
 
     async def _no_reader(db, profile):
         return "no OpenCRQ credential could be resolved for the evidence health integration"
 
-    monkeypatch.setattr(health, "reader_for", _no_reader)
+    monkeypatch.setattr(health, "readers_for", _no_reader)
     result = await evidence_health_pass.scheduled_pass(_TickDb())  # type: ignore[arg-type]
     assert result is not None and str(result["skipped"]).startswith("no OpenCRQ credential")
-    assert slot["released"] == 1
+    assert slot == {"released": 0, "delayed": 0}
 
 
 @pytest.mark.asyncio
@@ -388,7 +407,7 @@ async def test_a_committed_pass_keeps_the_slot(monkeypatch: pytest.MonkeyPatch) 
     slot = _patch_tick(monkeypatch)
 
     async def _reader(db, profile):
-        return object()
+        return [_Reader({})]
 
     async def _ok(db, **kw):
         return {"pending": pending_events.PendingEvents(), "counts": {"new": 0}}
@@ -396,7 +415,7 @@ async def test_a_committed_pass_keeps_the_slot(monkeypatch: pytest.MonkeyPatch) 
     async def _publish(pending):
         return None
 
-    monkeypatch.setattr(health, "reader_for", _reader)
+    monkeypatch.setattr(health, "readers_for", _reader)
     monkeypatch.setattr(health, "run_pass", _ok)
     monkeypatch.setattr(case_publish, "publish_pending", _publish)
     db = _TickDb()
@@ -413,7 +432,7 @@ async def test_a_non_opencrq_integration_is_refused(monkeypatch: pytest.MonkeyPa
             return integration
 
     profile = oc.parse_profile({"evidence_health": {"enabled": True, "integration": str(uuid.uuid4())}})
-    assert await health.reader_for(_Db(), profile) == "shodan is not an OpenCRQ integration"
+    assert await health.readers_for(cast(AsyncSession, _Db()), profile) == "shodan is not an OpenCRQ integration"
 
 
 # ── the run-as user of the pass (#2739) ─────────────────────────────────
@@ -448,7 +467,7 @@ def _capture_token(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     async def _token(db, integration_id, provider="", *, user_id=None, integ=None, **_kw):
         seen["user_id"] = user_id
-        return None  # no credential: reader_for stops right after the token read
+        return None  # no credential: readers_for stops right after the token read
 
     monkeypatch.setattr(integration_tools, "_get_token", _token)
     return seen
@@ -463,7 +482,9 @@ async def test_unset_run_as_reads_as_the_integration_owner(monkeypatch: pytest.M
         raise AssertionError("no run-as check without a run-as")
 
     monkeypatch.setattr(evidence_pass, "run_as_refusal", _never)
-    reason = await health.reader_for(_IntegrationDb(integration_id, owner), _run_as_profile(integration_id, None))
+    reason = await health.readers_for(
+        cast(AsyncSession, _IntegrationDb(integration_id, owner)), _run_as_profile(integration_id, None)
+    )
     assert reason == "no OpenCRQ credential could be resolved for the evidence health integration"
     assert seen["user_id"] == str(owner)
 
@@ -481,7 +502,9 @@ async def test_a_picked_run_as_reads_as_that_user(monkeypatch: pytest.MonkeyPatc
         return None
 
     monkeypatch.setattr(module_run_as, "integration_refusal", _ok)
-    await health.reader_for(_IntegrationDb(integration_id, owner), _run_as_profile(integration_id, run_as))
+    await health.readers_for(
+        cast(AsyncSession, _IntegrationDb(integration_id, owner)), _run_as_profile(integration_id, run_as)
+    )
     assert checked == [(str(run_as), str(integration_id))]
     assert seen["user_id"] == str(run_as)
 
@@ -498,7 +521,9 @@ async def test_a_refused_run_as_is_the_reason_never_another_user(monkeypatch: py
         return refusal
 
     monkeypatch.setattr(module_run_as, "integration_refusal", _refused)
-    reason = await health.reader_for(_IntegrationDb(integration_id, owner), _run_as_profile(integration_id, run_as))
+    reason = await health.readers_for(
+        cast(AsyncSession, _IntegrationDb(integration_id, owner)), _run_as_profile(integration_id, run_as)
+    )
     assert reason == refusal
     assert "user_id" not in seen  # no token read: never the owner's credential instead
 

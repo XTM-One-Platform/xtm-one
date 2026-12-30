@@ -173,7 +173,7 @@ async def test_with_cve_scores_never_raises_when_the_opencrq_read_fails(monkeypa
 async def test_read_opencrq_scores_keeps_the_highest_and_answers_without_a_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.integrations.providers.opencrq import _common
+    from app.integrations.providers.opencrq import risk_scenarios
     from app.services.inventory import opencrq_primary_assets as organization_context_opencrq
 
     rows: dict[str, dict[str, Any]] = {"CVE-1": {"cvss": 7.5, "epss": "0.2"}, "CVE-2": {"cvss": None, "epss": 0.6}}
@@ -181,8 +181,8 @@ async def test_read_opencrq_scores_keeps_the_highest_and_answers_without_a_conne
     async def connection(db: Any, user_id: str) -> tuple[str, dict[str, str]] | str:
         return "https://crq.example", {}
 
-    async def tenant(base_url: str, headers: Any, tenant_id: str, **kw: Any) -> tuple[str, None]:
-        return "t1", None
+    async def tenants(base_url: str, headers: Any, **kw: Any) -> tuple[list[dict[str, str]], None]:
+        return [{"id": "t1", "name": "T"}], None
 
     async def trpc(
         base_url: str, headers: Any, procedure: str, action: str, *, input: Any = None, tenant_id: str = "", **kw: Any
@@ -192,7 +192,7 @@ async def test_read_opencrq_scores_keeps_the_highest_and_answers_without_a_conne
         return (rows[cve], None) if cve in rows else (None, "not found")
 
     monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", connection)
-    monkeypatch.setattr(_common, "_resolve_tenant", tenant)
+    monkeypatch.setattr(risk_scenarios, "tenants", tenants)
     stub_trpc(monkeypatch, trpc)
     db: Any = object()
     found, how = await store.read_opencrq_scores(db, user_id=READER, cves=["CVE-1", "CVE-2", "CVE-3"])

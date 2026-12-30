@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.api.v1 import platform as platform_api
+from app.core.config import settings
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
 from app.services import agentic_gate, ai_state, assignment_engine, workset_processing
@@ -181,8 +182,8 @@ async def test_a_burst_of_triggers_mid_transaction_takes_no_second_connection(mo
 
 
 async def test_the_workset_passes_leave_connections_to_the_rest_of_the_process(monkeypatch):
-    monkeypatch.setattr(workset_processing.settings, "db_pool_size", POOL)
-    monkeypatch.setattr(workset_processing.settings, "db_max_overflow", 0)
+    monkeypatch.setattr(settings, "db_pool_size", POOL)
+    monkeypatch.setattr(settings, "db_max_overflow", 0)
     async with _small_pool() as (engine, sessions):
         release = asyncio.Event()
         ended = 0

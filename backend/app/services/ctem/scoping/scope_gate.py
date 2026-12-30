@@ -64,6 +64,7 @@ from app.services.ctem.assets.primary_assets import (
 from app.services.ctem.core import declared_signals, evidence_scores
 from app.services.ctem.scoping import exposure_codes, exposure_read
 from app.services.ctem.scoping import same_finding as finding_marks
+from app.services.ctem.signals import evidence_pass
 from app.services.organization.profile import (
     PROFILE_ASSET_CAP,
     AssetEntry,
@@ -356,11 +357,12 @@ class RelatedSignal:
 
 @dataclass(frozen=True)
 class RiskScenarioRef:
-    """A risk scenario that holds a supporting asset (read from OpenCRQ)."""
+    """A risk scenario that holds a supporting asset (read from OpenCRQ), with the OpenCRQ tenant it lives in."""
 
     id: str
     name: str
     criticality: str = SCENARIO_DEFAULT_CRITICALITY
+    tenant: str = ""
 
 
 @dataclass
@@ -379,13 +381,13 @@ class ScenarioIndex:
     by_asset_id: dict[str, list[RiskScenarioRef]] = field(default_factory=dict)
     by_asset_name: dict[str, list[RiskScenarioRef]] = field(default_factory=dict)
 
-    def for_keys(self, asset_ids: list[str], names: list[str]) -> list[RiskScenarioRef]:
+    def for_keys(self, asset_ids: list[str], names: list[str], *, tenant: str = "") -> list[RiskScenarioRef]:
+        """The scenarios holding one of *asset_ids* or *names*; of *tenant* alone when the signal comes from one (#7326)."""
+        refs = [ref for key in asset_ids for ref in self.by_asset_id.get(key, [])]
+        refs += [ref for name in names for ref in self.by_asset_name.get(name, [])]
         found: dict[str, RiskScenarioRef] = {}
-        for key in asset_ids:
-            for ref in self.by_asset_id.get(key, []):
-                found.setdefault(ref.id, ref)
-        for name in names:
-            for ref in self.by_asset_name.get(name, []):
+        for ref in refs:
+            if not tenant or not ref.tenant or ref.tenant == tenant:
                 found.setdefault(ref.id, ref)
         return list(found.values())
 
@@ -399,7 +401,7 @@ class HighestScenarioIndex(ScenarioIndex):
     def __init__(self) -> None:
         super().__init__(connected=True, note="")
 
-    def for_keys(self, asset_ids: list[str], names: list[str]) -> list[RiskScenarioRef]:
+    def for_keys(self, asset_ids: list[str], names: list[str], *, tenant: str = "") -> list[RiskScenarioRef]:
         return [RiskScenarioRef(id="any", name="any", criticality="critical")] if asset_ids or names else []
 
 
@@ -2806,7 +2808,10 @@ def decide(
     asset_ids = [a.external_id for a in resolution.assets if a.source == "opencrq" and a.external_id] + pa_row_ids
     # CTEM-29: the OpenCRQ supporting assets a tracked organization's services are.
     asset_ids += _evidence_list(facts.evidence, "opencrq_asset_ids")
-    held = scenarios.for_keys(asset_ids, [a.name.lower() for a in resolution.assets]) if scenarios.connected else []
+    # #7326: a signal read in one OpenCRQ tenant is scoped by that tenant's risk scenarios, never by a namesake's.
+    tenant = str(facts.evidence.get(evidence_pass.TENANT_ID) or "")
+    names = [a.name.lower() for a in resolution.assets]
+    held = scenarios.for_keys(asset_ids, names, tenant=tenant) if scenarios.connected else []
     sources += [{"from": "risk_scenario", "name": s.name, "criticality": s.criticality} for s in held]
     criticality = _highest([s["criticality"] for s in sources])
     threshold = policy.scope_min_criticality

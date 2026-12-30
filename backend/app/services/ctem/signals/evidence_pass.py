@@ -13,6 +13,11 @@ PROVIDER = "opencrq"
 #: OpenCRQ integration is connected but the pass is off or has none it can pick,
 #: or no OpenCRQ integration is connected.
 PASS_ON, PASS_OFF, PASS_NONE = "on", "off", "none"
+#: #7326: the evidence fields of the OpenCRQ tenant a signal was read in: its id always, its name only when
+#: the account reads several, so that two tenants never share a case and a single one keeps the cases it has.
+TENANT_ID, TENANT_NAME = "opencrq_tenant_id", "opencrq_tenant"
+#: The last pass's outcome, kept for the reads (:func:`last_outcome`).
+LAST_KEY = "ctem:evidence-health:last"
 
 
 def resolve_pass(settings: Any, connected: Any) -> tuple[str, str]:
@@ -50,6 +55,36 @@ async def run_as_refusal(db: AsyncSession, settings: Any, integration_id: str) -
     if not run_as or not integration_id:
         return None
     return await module_run_as.integration_refusal(db, run_as, integration_id)
+
+
+def read_with(settings: Any, integration_id: str) -> dict[str, str]:
+    """What a pass reads with: its integration and its run-as user. An outcome holds it, to tell when it changed (pure)."""
+    return {"integration": integration_id, "run_as": (getattr(settings, "run_as_user_id", None) or "").strip()}
+
+
+async def last_outcome() -> dict[str, Any] | None:
+    """The last pass's outcome (``at``, ``recorded``, ``new``, ``by_state``, or ``skipped``), or ``None``."""
+    try:
+        import json
+
+        from app.core.redis import redis_client
+
+        raw = await (await redis_client()).get(LAST_KEY)
+        value = json.loads(raw) if raw else None
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+async def unread(settings: Any, integration_id: str) -> dict[str, Any] | None:
+    """#7326: the last outcome when that pass could not read OpenCRQ, whole or in part, else ``None``.
+
+    Its reason is ``unread``. An outcome of another integration or run-as user says nothing of this one.
+    """
+    outcome = await last_outcome()
+    if outcome is None or not outcome.get("unread"):
+        return None
+    return outcome if outcome.get("read_with") == read_with(settings, integration_id) else None
 
 
 async def connected_integration_ids(db: AsyncSession) -> list[str]:
