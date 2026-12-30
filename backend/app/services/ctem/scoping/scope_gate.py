@@ -2349,12 +2349,8 @@ INFERRED_LINK_CAP = "finding_severity_inferred_link"
 INFERRED_BASIS_UNPROVEN_CAP = "inferred_basis_unproven"
 
 
-def is_openaev_finding(facts: SignalFacts) -> bool:
-    """#4557: whether the signal was recorded from an OpenAEV ``finding_created`` (pure)."""
-    return _is_openaev_finding(facts.source_provider, facts.evidence)
-
-
 def _is_openaev_finding(source_provider: str | None, evidence: Any) -> bool:
+    """#4557: whether the evidence was recorded from an OpenAEV ``finding_created`` (pure)."""
     named = str((evidence if isinstance(evidence, dict) else {}).get("resource_type") or "").strip().lower()
     return source_provider == FINDING_SOURCE and named == FINDING_RESOURCE
 
