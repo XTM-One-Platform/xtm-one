@@ -20218,6 +20218,7 @@
   "Fixed version": "修正バージョン",
   "Manifest": "マニフェスト",
   "Validate: create or launch an OpenAEV scenario or atomic test": "検証: OpenAEV のシナリオまたはアトミックテストを作成または開始",
+  "Validate: test the threat with a scenario or by hand": "検証: シナリオまたは手動で脅威をテスト",
   "Review: an analyst checks the threat package": "レビュー: アナリストが脅威パッケージを確認",
   "Decide: choose the remediation option": "決定: 修復オプションを選択",
   "Mobilize: create the tickets, notify the owners, hand over the prepared change": "動員: チケットを作成し、担当者に通知し、準備した変更を引き渡す",
