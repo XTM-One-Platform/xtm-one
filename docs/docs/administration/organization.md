@@ -121,15 +121,13 @@ Above the form, a box lists the fields not filled yet: the same list agents repo
 
 The **Priority intelligence requirements (PIRs)** are not on this page: pick them on **CTEM > Cases > Configuration > Exposure policy > Prioritization policy**, next to the two PIR score thresholds (`PIR score minimum: vulnerabilities` and `PIR score minimum: threat activity`). The list is picked from the PIRs of your connected OpenCTI: it filters the two PIR playbooks and raises the context score of a threat or a vulnerability flagged in one. Select `Edit` on the card, change the list, then `Save`.
 
-PIRs need **OpenCTI Enterprise Edition**. With an OpenCTI Community Edition, the Intelligence policy card says so and XTM One asks it for no PIR. After the upgrade of OpenCTI, its PIRs appear within an hour, or at once with **Refresh now**: there is nothing to restart.
-
 A value that is not valid (a region that is not a country code, an amount that is not a number) is refused, and the message names the field.
 
 ### Pause and resume CTEM case opening
 
 The **Case opening** switch sits in the toolbar of **CTEM > Cases**, beside **Group by** and **Views**, and on the header of **CTEM > Signals > Sources**, for administrators. It is on by default. Hover it to see how many confirmed signals are waiting while it is off.
 
-- **Off**: a confirmed signal opens no case. It stays confirmed and waits; an empty Cases list says case opening is off. Case deadlines, announcements and the stall reminder keep running, and a case can still be split by hand.
+- **Off**: a confirmed signal opens no case, and nobody can [open one by hand](../usage/ctem-signals.md#open-a-case-by-hand). It stays confirmed and waits; an empty Cases list says case opening is off. Case deadlines, announcements and the stall reminder keep running, and a case can still be split by hand.
 - **On again**: every waiting signal opens (or joins) its case at once, without waiting for the next scheduled pass, and the Cases list fills while you watch.
 
 Other users do not see the switch. Every change is in the audit log.
