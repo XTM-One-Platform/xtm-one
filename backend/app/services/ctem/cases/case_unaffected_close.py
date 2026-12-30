@@ -96,7 +96,7 @@ from app.services.ctem.core import deadline as ctem_deadline
 from app.services.ctem.core import sweep_round, system_actor
 from app.services.ctem.risks import accepted_presence as presence
 from app.services.ctem.risks import accepted_risk_fixed, case_events, close_reasons
-from app.services.ctem.scoping import acceptance_restore, case_relevance, open_cases, pending_events
+from app.services.ctem.scoping import acceptance_restore, case_relevance, open_cases, pending_events, person_choice
 from app.services.ctem.scoping import case_history as ctem_case_history
 from app.services.ctem.signals import case_link
 
@@ -874,8 +874,10 @@ async def _settle_case(
     )
     evidence = case_rescope.clip_at_word(f"{reason}; read {now:%Y-%m-%dT%H:%M:%SZ}: " + "; ".join(lines), 4000)
     held = await retire._gate_holds(db, case)
-    if held and any(v.verdict in (STALE, LEFT_ASIDE) for v in verdicts):
+    chosen = not accepted and person_choice.any_opened_by_person(signals)
+    if chosen or (held and any(v.verdict in (STALE, LEFT_ASIDE) for v in verdicts)):
         # #3802: a staleness inference never bypasses a gate that waits for a person: the close is proposed.
+        # #7337: so is every close of a case a person opened: they knew what the inventory said.
         await retire.propose_close(db, case, reason=reason, evidence=EVIDENCE, resolution=RESOLUTION, now=now)
         return False
     locked = await open_cases.locked_case(db, case.id)
