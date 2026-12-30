@@ -82,6 +82,7 @@ def test_the_assignments_are_on_the_orchestrator() -> None:
         "OpenAEV results into cases",
         "Analyst review mark",
         "Case opened or reopened",
+        "Case check requested",
         "Gate answered",
         # A case item released by a dependency is worked by its own run (#6433).
         "Work item released",

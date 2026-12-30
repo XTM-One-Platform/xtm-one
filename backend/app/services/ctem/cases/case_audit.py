@@ -131,8 +131,10 @@ CARRY_KINDS: frozenset[str] = frozenset(
         "sla_breached",
         "owner_requested",
         "stalled",
-        # loop_requested: a person or a supervising run asked the loop to run again (#4353).
+        # loop_requested: a person or a supervising run asked the loop to run again (#4353), or a check (#7377).
         "loop_requested",
+        # What that check read, whatever the phase (#7377).
+        "case_check",
         # Bookkeeping of the case's membership and target: a merge, a fold, a split or a new
         # target, dated when it was written, never moves a case past discovery back to it (#5917).
         "retargeted",

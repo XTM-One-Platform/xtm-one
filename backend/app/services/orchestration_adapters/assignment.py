@@ -488,11 +488,13 @@ class AssignmentAdapter(OrchestrationAdapter):
         await release_db_connection_before_loop(ctx.db)
         # The run binds its assignment as the author of what it posts;
         # released here too, so the next run of this worker starts unbound.
-        from app.services import chat_reply_guard
+        from app.services import chat_reply_guard, run_limits
         from app.services.agent_posts import reset_posting_assignment, set_posting_assignment
 
         posting_token = set_posting_assignment(None)
         turn_token = chat_reply_guard.bind_turn(None)
+        # And what its trigger holds it to (``execute_assignment_run`` binds it).
+        limit_token = run_limits.bind_limit(None)
         try:
             with (
                 reopened_partner_scope(trigger_payload),
@@ -517,6 +519,7 @@ class AssignmentAdapter(OrchestrationAdapter):
         finally:
             reset_posting_assignment(posting_token)
             chat_reply_guard.reset_turn(turn_token)
+            run_limits.reset_limit(limit_token)
             if chain_token is not None:
                 from app.services.memory_flow_events import (
                     reset_memory_chain_context,
@@ -581,6 +584,10 @@ class AssignmentAdapter(OrchestrationAdapter):
         if run.status in TERMINAL_RUN_STATUSES:
             # The chat that triggered the run hears how it ended.
             assignment_run_wake.schedule(run_id)
+            # A check of a case that ended without a result says so on its page (#7377).
+            from app.services.ctem.cases import case_check
+
+            await case_check.finish(run)
             context = getattr(run, "trigger_context", None)
             context = context if isinstance(context, dict) else {}
             if context.get("type") == "work_item":

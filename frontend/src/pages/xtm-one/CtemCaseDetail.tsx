@@ -62,6 +62,7 @@ import { exactCount, formatCount } from "@/lib/number-format";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
 import { CaseNextCheckLine } from "./ctem/case-next-check";
+import { CaseCheckNowButton, CaseCheckResult } from "./ctem/case-check-now";
 import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
 import { CaseWaitsOnLine } from "./ctem/case-waits-on";
 import { CaseTicketChip, CaseTicketOpenButton, CaseTicketRelinkNotice } from "./ctem/case-ticket";
@@ -937,7 +938,10 @@ export default function CtemCaseDetail() {
             )}
             <CaseEvidenceReadLine c={kase} />
             <CaseNextCheckLine c={kase} wrap />
+            {/* #7377: a person asks for a check of this case now; what it read is on its own line. */}
+            <CaseCheckNowButton c={kase} canAct={ctemRights.decide} />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
+            <CaseCheckResult c={kase} />
           </>
         }
         title={kase.title}

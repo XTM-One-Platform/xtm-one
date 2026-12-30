@@ -56,6 +56,7 @@ CASE_EVENTS: tuple[str, ...] = (
     CASE_DEADLINE_AT_RISK,
     CASE_OWNER_CHANGED,
     loop_requests.CASE_RESCOPE_REQUESTED,
+    loop_requests.CASE_CHECK_REQUESTED,
 )
 
 

@@ -175,7 +175,7 @@ def control_member_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     return kept
 
 
-def _read_keys(key: str) -> tuple[str, ...]:
+def read_keys(key: str) -> tuple[str, ...]:
     """The control keys whose source reads list the devices of a case keyed on *key* (pure)."""
     silent = case_keys.canonical_key(key) == case_keys.SILENT_SENSOR_KEY
     return case_keys.SILENT_SENSOR_CONTROLS if silent else (key,)
@@ -203,7 +203,7 @@ async def _members_held_elsewhere(
         )
     ).all()
     stored = {signal_id: (case_id, key) for signal_id, case_id, key in rows}
-    controls = [key.partition(":")[2] for key in _read_keys(fix.key)]
+    controls = [key.partition(":")[2] for key in read_keys(fix.key)]
     out: set[str] = set()
     for device, named in recorded.items():
         own_keys = {ctem_signals.control_member_key(device, control) for control in controls}
@@ -302,7 +302,7 @@ async def record_control_members(
         if not listed:
             # #5584 reopen 3: no reading lists its devices (a count alone): they are read from the source.
             answers: list[tuple[str, source_control_reads.SourceRead]] = []
-            for key in _read_keys(fix.key):
+            for key in read_keys(fix.key):
                 answer = await source_control_reads.read_source(db, key)
                 if answer is not None and answer.lookback_days:
                     # #6852: the kept answer holds the activity; the threshold is this organization's own.
@@ -317,7 +317,7 @@ async def record_control_members(
                     continue
                 await _retitle_control_case(db, case, key, answer, now=now)
                 devices = list(answer.devices)
-                if len(_read_keys(fix.key)) > 1:
+                if len(read_keys(fix.key)) > 1:
                     # #7319: the daily evaluation ends a silent sensor; the read lists the devices and brings one back.
                     devices = await _not_replaced(db, case, answer, now=now)
                     changed += await _reopen_silent_members(db, case, key, devices, answer, now=now)

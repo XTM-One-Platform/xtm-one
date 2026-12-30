@@ -836,13 +836,13 @@ async def owners_before(db: AsyncSession, fleet: Any | None = None) -> list[Case
 
 
 async def point_case_listeners(db: AsyncSession, fleet: Any, agent_ids: Iterable[uuid.UUID]) -> int:
-    """Point the "Case opened or reopened" automations of *agent_ids* at *fleet*'s owner token.
+    """Point the "Case opened or reopened" and "Case check requested" automations of *agent_ids* at *fleet*'s token.
 
     A fork's listener copied from its source would hear the source's cases;
     rewritten here, it hears only the cases routed to the fork. Answers how
     many were rewritten. The caller flushes and commits.
     """
-    from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME
+    from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME, CTEM_CASE_CHECK_ASSIGNMENT_NAME
     from app.models.assignment import Assignment
 
     ids = list(agent_ids)
@@ -853,7 +853,7 @@ async def point_case_listeners(db: AsyncSession, fleet: Any, agent_ids: Iterable
             await db.execute(
                 select(Assignment).where(
                     Assignment.agent_id.in_(ids),
-                    Assignment.name == CTEM_CASE_ASSIGNMENT_NAME,
+                    Assignment.name.in_((CTEM_CASE_ASSIGNMENT_NAME, CTEM_CASE_CHECK_ASSIGNMENT_NAME)),
                     Assignment.trigger_type == "platform_event",
                 )
             )

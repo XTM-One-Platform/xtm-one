@@ -183,6 +183,8 @@ export function CaseEventDialog({
     !(event.kind === "note" && isRecordEvidence(event.evidence)) &&
     // An edited accepted reason says its previous words once, under What happened (UX round 1 on #6132, B1).
     event.kind !== "accepted_reason" &&
+    // What a check read is a JSON record (#7377): its words are the reason and the page's result line.
+    event.kind !== "case_check" &&
     // A request the platform closed says so in the title, never its stored marker (#4352).
     evidenceRequestStep(event) !== "closed"
       ? event.evidence

@@ -187,7 +187,8 @@ Common rules:
   person or a supervising run asked the loop to run again on one open case with
   `update_ctem_case` `request_loop` and a reason; a loop request, not a re-scope despite the
   name; since #5114 the ticket sync asks it too when it detaches a ticket its owner closed without
-  the work done from an open case). A case never waits
+  the work done from an open case). A check a person asks for on one case (`ctem_case.check_requested`,
+  #7377) is heard by its own automation, "Case check requested" (ctem-cases.md section 4.3.1). A case never waits
   on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count, nor one answered with a `keeps_waiting` option and

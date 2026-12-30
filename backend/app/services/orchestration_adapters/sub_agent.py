@@ -506,6 +506,7 @@ class SubAgentAdapter(OrchestrationAdapter):
         from app.a2a.partner_scope import reopened_partner_scope
         from app.models.sub_agent_task import SubAgentTask
         from app.services.element_scope import queued_task_scope
+        from app.services.run_limits import reopened_limit
         from app.services.sub_agent import _execute_sub_agent_task
 
         payload = execution.payload or {}
@@ -608,6 +609,7 @@ class SubAgentAdapter(OrchestrationAdapter):
         # Delegated within an evaluation's run: served by the models it names.
         with (
             reopened_partner_scope(payload),
+            reopened_limit(payload),
             acting_for(user_id),
             pinned_models(queued_models_pinned(payload)),
         ):

@@ -244,21 +244,26 @@ async def _bearers(db: AsyncSession) -> list[str]:
     return out
 
 
-async def read_source(db: AsyncSession, key: str, *, now: float | None = None) -> SourceRead | None:
+async def read_source(
+    db: AsyncSession, key: str, *, now: float | None = None, fresh: bool = False
+) -> SourceRead | None:
     """What the source reports for the control of case key *key* (#5584 reopen 4). Never raises.
 
     ``None`` for a key with no source read. A read that failed answers its error in plain words (no
     connected Defender integration, the permission refused, a timeout) and is tried again after
     :data:`RETRY_SECONDS`; a read kept :data:`CACHE_SECONDS`.
+
+    *fresh* (a check a person asked for, #7377) starts a read of its own, past the kept answer and any read
+    already running, and waits for it to end; its answer is kept as any other.
     """
     found = source_control(key)
     if found is None:
         return None
     clock = time.monotonic() if now is None else now
     kept = _CACHE.get(key)
-    if kept is not None and kept[0] > clock:
+    if kept is not None and kept[0] > clock and not fresh:
         return kept[1]
-    task = _PENDING.get(key)
+    task = None if fresh else _PENDING.get(key)
     if task is None:
         try:
             bearers = await _bearers(db)
@@ -266,11 +271,14 @@ async def read_source(db: AsyncSession, key: str, *, now: float | None = None) -
             bearers = []
             logger.warning("CTEM control %s: Defender credentials not read: %s", key, type(exc).__name__)
         task = asyncio.create_task(_read_all(bearers, found))
-        _PENDING[key] = task
-    done, _running = await asyncio.wait({task}, timeout=SWEEP_WAIT_SECONDS)
+        if not fresh:
+            _PENDING[key] = task
+    # A read ends by itself: each integration is bounded by READ_TIMEOUT_SECONDS.
+    done, _running = await asyncio.wait({task}, timeout=None if fresh else SWEEP_WAIT_SECONDS)
     if not done:
         return SourceRead(pending=True)
-    _PENDING.pop(key, None)
+    if not fresh:
+        _PENDING.pop(key, None)
     try:
         answer = task.result()
     except Exception as exc:

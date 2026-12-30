@@ -4219,6 +4219,59 @@ def _released_item_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
     )
 
 
+#: The automation that runs the check a person asks for on one open case (#7377).
+CTEM_CASE_CHECK_ASSIGNMENT_NAME = "Case check requested"
+
+
+def _case_check_assignment(common: dict[str, Any], *, owner_filter: dict[str, Any]) -> dict[str, Any]:
+    """The "Case check requested" listener of a case fleet (#7377); *owner_filter* as in :func:`_case_assignment`.
+
+    What its runs may do is held by the server (``ctem/cases/case_check_limit.py``); the prompt only says it.
+    """
+    return {
+        **common,
+        "name": CTEM_CASE_CHECK_ASSIGNMENT_NAME,
+        "description": (
+            "Reads the source again for one open case when a person asks for a check from its page, and records "
+            "what it says. It launches nothing: the loop does what the case needs next."
+        ),
+        "trigger_type": "platform_event",
+        "trigger_config": {
+            "event": ["ctem_case.check_requested"],
+            "filter": {"all": [CTEM_CASE_PRESENT_FILTER, owner_filter]},
+            "scope": "all",
+            "max_concurrent_runs": CTEM_CASE_LISTENER_CONCURRENCY,
+            "ordering_key": CTEM_CASE_ORDERING_KEY,
+        },
+        # Takes the case listener's switch: a fleet already on gets it on upgrade.
+        INHERIT_SWITCH_FROM_KEY: CTEM_CASE_ASSIGNMENT_NAME,
+        "max_iterations": 40,
+        "timeout_seconds": 900,
+        "prompt": (
+            "A person asked for a check of the open CTEM case named by case_id in the trigger below. Read the source "
+            "again now and record what it says; this run launches nothing. Read the case with get_ctem_case. On a "
+            "control case the platform already read the control live: its answer is the newest case_check row of the "
+            "history. That read alone never proves a recovery. "
+            "Read every open device of the case itself, at the source that reported it, with your read tools; when "
+            "another member holds that source, delegate the read with spawn_background_task and wait for it, at most "
+            "ten minutes in all. A cached answer, the inventory's record or an earlier note is not a read. "
+            "Then record it once with update_ctem_case check_result: status read, the source's name, read_at (the "
+            "time of the read), devices (one entry per device read: name, and open true while the source still "
+            "reports the finding on it) and summary, one or two short plain sentences a person reads on the case "
+            "page, with no tool name, field name or id. A source that is not connected, refuses or does not answer "
+            "is status failed with no devices, the summary saying why: a failed read is never zero devices. "
+            "When that read shows every open device fixed, close the case by the evidence rules as the case loop "
+            "would (record_ctem_case_validation, or state resolved with its evidence). When it is not closed, leave "
+            "the state as it is. A decision already waiting stays as it is. When a fact of the case changed (the "
+            "devices, the exposure, a decision's basis) or it now needs a simulation, a ticket, a message to its "
+            "owner or a change, call update_ctem_case with request_loop true and the reason: the loop does it under "
+            "its usual approvals. When a person must decide something new that you can state now, file one decision "
+            "card on the case. Never arm or cancel a timer: the planned next check stays. End with the case id, "
+            "what was read and when, and whether the loop was asked to go on."
+        ),
+    }
+
+
 CTEM_F2_CASE_ASSIGNMENT: dict[str, Any] = _case_assignment(
     _CTEM_F2_COMMON,
     fleet_key=CTEM_F2_CASE_KEY,
@@ -4226,6 +4279,11 @@ CTEM_F2_CASE_ASSIGNMENT: dict[str, Any] = _case_assignment(
 )
 CTEM_F2_ASSIGNMENTS.append(CTEM_F2_CASE_ASSIGNMENT)
 BUILTIN_ASSIGNMENTS.append(CTEM_F2_CASE_ASSIGNMENT)
+CTEM_F2_CASE_CHECK_ASSIGNMENT: dict[str, Any] = _case_check_assignment(
+    _CTEM_F2_COMMON, owner_filter={"owner_fleet": {"eq": CTEM_VULN_CASE_FLEET}}
+)
+CTEM_F2_ASSIGNMENTS.append(CTEM_F2_CASE_CHECK_ASSIGNMENT)
+BUILTIN_ASSIGNMENTS.append(CTEM_F2_CASE_CHECK_ASSIGNMENT)
 CTEM_F2_GATE_ASSIGNMENT: dict[str, Any] = _gate_answered_assignment(_CTEM_F2_COMMON, fleet_key=CTEM_F2_CASE_KEY)
 CTEM_F2_ASSIGNMENTS.append(CTEM_F2_GATE_ASSIGNMENT)
 BUILTIN_ASSIGNMENTS.append(CTEM_F2_GATE_ASSIGNMENT)
@@ -4538,14 +4596,16 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
     },
 ]
 
+# The cases routed to the loop, and an event with no owner stamped (the routing
+# was unreadable): never a case another fleet (a fork included) owns (#1966).
+_F1_OWNER_FILTER: dict[str, Any] = {
+    "any": [{"owner_fleet": {"eq": CTEM_LOOP_CASE_FLEET}}, {"owner_fleet": {"exists": False}}]
+}
 CTEM_F1_CASE_ASSIGNMENT: dict[str, Any] = _case_assignment(
-    _F1_RUN,
-    fleet_key=CTEM_F1_CASE_KEY,
-    # The cases routed to the loop, and an event with no owner stamped (the routing
-    # was unreadable): never a case another fleet (a fork included) owns (#1966).
-    owner_filter={"any": [{"owner_fleet": {"eq": CTEM_LOOP_CASE_FLEET}}, {"owner_fleet": {"exists": False}}]},
+    _F1_RUN, fleet_key=CTEM_F1_CASE_KEY, owner_filter=_F1_OWNER_FILTER
 )
 CTEM_F1_ASSIGNMENTS.append(CTEM_F1_CASE_ASSIGNMENT)
+CTEM_F1_ASSIGNMENTS.append(_case_check_assignment(_F1_RUN, owner_filter=_F1_OWNER_FILTER))
 CTEM_F1_ASSIGNMENTS.append(_gate_answered_assignment(_F1_RUN, fleet_key=CTEM_F1_CASE_KEY))
 CTEM_F1_ASSIGNMENTS.append(_released_item_assignment(_F1_RUN, fleet_key=CTEM_F1_CASE_KEY))
 

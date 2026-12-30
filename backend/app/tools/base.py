@@ -4161,6 +4161,11 @@ class CompositeToolExecutor:
         call_refusal = self._call_refusals.get(call.name)
         if call_refusal is not None and (refused := call_refusal(call)):
             return ToolResult(tool_call_id=call.id, content=refused, is_error=True)
+        # What started the run can hold it to less than its agent may do (#7377), its delegated tasks included.
+        from app.services import run_limits
+
+        if limited := await run_limits.call_refusal(self.get_tool_definition(call.name), call):
+            return ToolResult(tool_call_id=call.id, content=limited, is_error=True)
 
         # Approval gate. Deliberately placed AFTER name resolution: a
         # reordered or aliased name must not be able to route around gating, so

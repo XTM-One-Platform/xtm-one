@@ -106,6 +106,7 @@ from app.services.run_ledger import (
     STOPPED_UNFINISHED_OUTCOME,
     with_task_ledger,
 )
+from app.services.run_limits import RUN_LIMIT_PAYLOAD_KEY, limit_payload
 from app.services.sub_agent_files import (
     CARRIED_FILE_IDS_KEY,
     RESULT_FILE_IDS_KEY,
@@ -1173,6 +1174,8 @@ async def create_sub_agent_task(
                 # And the partner it answers: the run history the task may
                 # read is that partner's own (``a2a.partner_runs``).
                 PARTNER_PRINCIPAL_PAYLOAD_KEY: partner_principal_payload(),
+                # What started the run holds it to less than its agent may do: so is the task.
+                RUN_LIMIT_PAYLOAD_KEY: limit_payload(),
                 # Delegated within an evaluation's run (a flow's agent node):
                 # the task is served by the models it names, as the run is.
                 MODELS_PINNED_KEY: models_pinned(),

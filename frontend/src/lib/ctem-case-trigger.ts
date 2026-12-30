@@ -21,6 +21,7 @@ export const CTEM_CASE_EVENTS = [
   "ctem_case.deadline_at_risk",
   "ctem_case.owner_changed",
   "ctem_case.rescope_requested",
+  "ctem_case.check_requested",
   "ctem_case.opening_changed",
   "ctem_case.validation_started",
   "ctem_case.validation_finished",

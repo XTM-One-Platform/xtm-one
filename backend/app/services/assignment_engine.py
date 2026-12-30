@@ -5276,6 +5276,11 @@ async def execute_assignment_run(
             # Refused before it executed: no ``run.failed``.
             return
         set_posting_assignment(getattr(assignment, "id", None))
+        # A check of one case reads and records, its delegated tasks included (#7377).
+        from app.services import run_limits
+        from app.services.ctem.cases import case_check
+
+        run_limits.bind_limit(case_check.limit_of_run(run, assignment))
         # The inbound chat messages this run answers: its replies in their
         # conversation claim them, a second answer is refused.
         chat_reply_guard.bind_turn(
@@ -5438,6 +5443,7 @@ async def execute_assignment_run(
         if run.started_at is None and (run.trigger_context or {}).get("ctem_cases_dropped"):
             # The rewritten batch is stored before the split reads it back under its lock.
             await db.commit()
+        await case_check.start(run)
 
         # ── May agentic AI run here at all? ───────────────
         # Defence in depth behind the trigger-time gate: a run queued or
