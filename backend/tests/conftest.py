@@ -366,14 +366,6 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import work_item_answer_consumers
 
     monkeypatch.setattr(work_item_answer_consumers, "REPLAY_AT_COMMIT_ACTIVE", False)
-    # A decision's answer reads whether AI may run (#7346): the suite's sessions are fakes or scratch
-    # databases with no licence, so it may, unless the test of the AI-off answers says otherwise.
-    from app.services import decision_ai_gate
-
-    async def _ai_on(_db: object) -> None:
-        return None
-
-    monkeypatch.setattr(decision_ai_gate, "platform_refusal", _ai_on)
     yield
 
 
@@ -468,6 +460,21 @@ def _opencti_accepts_every_reader(monkeypatch: pytest.MonkeyPatch) -> None:
         return False
 
     monkeypatch.setattr(ctem_cve_software, "_refused", accepted)
+
+
+@pytest.fixture(autouse=True)
+def _no_public_score_feed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the real CISA and FIRST feeds for a score (#7338): the live EPSS of a CVE would decide it.
+
+    They answer as on a platform with no internet access; the tests of that read put their own client back.
+    """
+    from app.services.ctem.assets import public_scores
+
+    def unreachable(**_kwargs: object) -> None:
+        raise OSError("the unit suite reads no public feed")
+
+    public_scores.forget()
+    monkeypatch.setattr(public_scores, "egress_client", unreachable)
 
 
 @pytest.fixture(autouse=True)
