@@ -12,13 +12,24 @@ The top of the page shows a summary strip: the signals of the last 30 days, the 
 
 ## Filter the list
 
-- **State**: the buttons above the table filter on the signal's place in the loop, each with its count: `All`, `New`, `Confirmed`, `Unmatched` (the signal does not match an asset in your scope yet), `Discarded`, `Watchlist` and `Case opened`.
+- **State**: the buttons above the table filter on the signal's place in the loop, each with its count: `All`, `New`, `Confirmed`, `Unmatched` (the signal does not match an asset in your scope yet), `Discarded`, `Watchlist` and `Case opened`. A vulnerability named by another catalogue than CVE (an EUVD id, for example) is read as its CVE when OpenCTI knows one; with no CVE and no affected product known yet, it stays in `Watchlist` and is decided again once OpenCTI names one.
 - **Trigger path** and **Source**: the filters of the table keep one or more trigger paths (see below) or one or more sources, for example `Shodan`.
 - **Search**: the search box looks in the subject of the signal, its trigger path and its source.
 
 Each row shows the subject, the trigger path, the source, and when the signal was first and last seen. Sort on any column; the list opens newest first. Click a row to open the signal's loop trace on the side: what the scope check decided, and the case it opened, if any. The filters and the open signal are kept in the page address, so you can share the link.
 
 Select rows to triage them in bulk (for example move them to the watchlist or discard them) or add their assets to the inventory. A signal that opened a case cannot be selected: the case owns it.
+
+## Open a case by hand
+
+XTM One opens cases by itself for the signals it confirms. You can also open one yourself, whatever the scope check decided. You need the CTEM decide right, and a reason, which is kept in the history of the case.
+
+- **From signals**: select one or more signals and choose `Open a case`, or open a signal and choose `Open a case` on its `Case opened` step. Before you confirm, the dialog says how many cases open, which open cases are joined, and which signals open none. Signals with the same fix share one case. You can select 100 signals at most.
+- **From nothing**: on `CTEM` > `Cases`, choose `Open a case` and give a title, a priority, the affected assets if any, and an owner. Use it for an exposure no source reported.
+
+A signal opens no case when its risk is already accepted, when it is already in a case, or when its assets do not run the product of the case. While an administrator has [turned case opening off](../administration/organization.md#pause-and-resume-ctem-case-opening), nobody can open one.
+
+XTM One does not close a case you opened because of its own checks: when they find that it no longer applies, it proposes the close and a person decides.
 
 ## Lenses
 

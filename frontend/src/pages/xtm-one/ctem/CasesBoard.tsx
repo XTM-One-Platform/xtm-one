@@ -145,8 +145,8 @@ export function CasesBoard() {
   );
   const { data: owners } = useUserDirectoryByIds(ownerIds);
   const ownerName = (id: string | null) => (id ? (owners?.find((o) => o.id === id)?.full_name ?? null) : null);
-  // A team owns a case alone (#5271): its name instead of a person.
-  const { data: groups } = useGroups();
+  // A team owns a case alone (#5271): its name instead of a person. A failed read never replaces the page (#7337).
+  const { data: groups } = useGroups({ throwOnError: false });
   const teamName = (id: string | null | undefined) => (id ? (groups?.find((g) => g.id === id)?.name ?? null) : null);
 
   const openCases = cases.filter((c) => isOpenCaseState(c.state));

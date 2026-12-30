@@ -172,8 +172,8 @@ BY_SOURCE = {"opencti:listener": 2, "opencti:pir": 1, "opencti": 1}
 
 async def _by_source(session: AsyncSession, org: uuid.UUID) -> dict[str, int]:
     since = datetime.now(UTC) - timedelta(days=30)
-    found = await signals.activity_by_source(session, organization_id=org, recorded_by=None, since=since)
-    return {source: row["count_30d"] for source, row in found["new_vulnerability"].items()}
+    found = await signals.path_activity(session, organization_id=org, recorded_by=None, since=since)
+    return {source: row["count_30d"] for source, row in found.by_source["new_vulnerability"].items()}
 
 
 @pytest.mark.parametrize("trigger", [False, True], ids=["not filled", "filled"])
@@ -316,6 +316,6 @@ async def test_no_filter_reads_the_records_of_a_large_table() -> None:
 
         # #6303: the activity per source, read by every CTEM screen.
         since = datetime.now(UTC) - timedelta(days=30)
-        by_source, blocks = await _blocks(db, session, lambda s: signals.activity_by_source(s, since=since, **scope))
-        assert by_source["new_vulnerability"]["opencti"]["count_30d"] == ROWS
+        seen, blocks = await _blocks(db, session, lambda s: signals.path_activity(s, since=since, **scope))
+        assert seen.by_source["new_vulnerability"]["opencti"]["count_30d"] == ROWS
         assert blocks < MAX_BLOCKS, f"by source: {blocks} blocks"

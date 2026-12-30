@@ -25,9 +25,9 @@ import re
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
-from sqlalchemy import String, and_, case, cast, exists, func, or_, select
+from sqlalchemy import String, and_, case, cast, exists, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -1675,6 +1675,7 @@ _ROW_SUMMARY: dict[str, Any] = {
     "threat_lookup": CtemSignal.decision[("reconcile", "threat_lookup")].as_string(),
     "cve_lookup": CtemSignal.decision[("reconcile", "cve_lookup")].as_string(),
     "fix_lookup": CtemSignal.decision[("reconcile", "fix_lookup")].as_string(),
+    "vulnerability_lookup": CtemSignal.decision[("reconcile", "vulnerability_lookup")].as_string(),
     "link": CtemSignal.evidence["link"].as_string(),
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
     # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
@@ -1694,7 +1695,7 @@ def _row_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
     incomplete = summary.get("incomplete")
     if incomplete is not None:
         decision["incomplete"] = str(incomplete).lower() == "true"
-    reconcile = {k: summary[k] for k in ("threat_lookup", "cve_lookup", "fix_lookup") if summary.get(k) is not None}
+    reconcile = {k: summary[k] for k in cve_software.OPENCTI_LOOKUPS if summary.get(k) is not None}
     if reconcile:
         decision["reconcile"] = reconcile
     # No reason and no outcome: the gate has not decided (the row reads "Waiting for reconcile").
@@ -1762,7 +1763,7 @@ async def signal_facets(
     ``source``: per source provider, under every filter but the source (a faceted count: picking
     a value with count N shows N rows); ``state``: per state, under the base filters alone (lens,
     case, since), never the table's path, source or search, so the state tabs keep the totals they
-    showed. Three GROUP BY queries, no row read: complete at first paint whatever the volume.
+    showed. One GROUP BY query (#7344), no row read: complete at first paint whatever the volume.
     """
     paths = _values(trigger_path)
     _check_filters(state, paths, lens)
@@ -1770,57 +1771,54 @@ async def signal_facets(
         db, organization_id=organization_id, recorded_by=recorded_by, providers=_values(source_provider)
     )
 
-    def grouped(
-        column: Any,
-        *,
-        with_paths: bool,
-        with_providers: bool,
-        with_table: bool = True,
-        with_search: bool = True,
-    ) -> Any:
-        statement = _filtered(
-            _visible(select(column, func.count()), organization_id=organization_id, recorded_by=recorded_by),
-            trigger_paths=paths if with_paths else [],
-            source_providers=providers if with_providers else [],
-            lens=lens,
-            case_id=case_id,
-            since=since,
-            reason_code=None,
-            cve=None,
-            q=q if with_table and with_search else None,
-            recorded_since=recorded_since,
-        )
-        if state and with_table:
-            statement = statement.where(_state_condition(state))
-        return statement.group_by(column)
+    wanted = SIGNAL_STAGE_VIEWS.get(state, (state,)) if state else ()
+    searched: Any = true()
+    if q and q.strip():
+        searched = search_condition(q)
+        if wanted:
+            # The search runs on the rows of the state alone; the others count for the state tabs, which ignore it.
+            stored = {"case_opened" if s == CASE_CLOSED_COUNT else s for s in wanted}
+            searched = case((CtemSignal.state.in_(sorted(stored)), searched), else_=false())
+    rows = _filtered(
+        _visible(
+            select(
+                CtemSignal.trigger_path.label("path"),
+                CtemSignal.source_provider.label("source"),
+                _counted_state_column().label("state"),
+                (provider_condition(providers) if providers else true()).label("picked"),
+                searched.label("searched"),
+            ),
+            organization_id=organization_id,
+            recorded_by=recorded_by,
+        ),
+        trigger_paths=[],
+        source_providers=[],
+        lens=lens,
+        case_id=case_id,
+        since=since,
+        reason_code=None,
+        cve=None,
+        q=None,
+        recorded_since=recorded_since,
+    ).subquery()
+    keys = [rows.c.path, rows.c.source, rows.c.state, rows.c.picked, rows.c.searched]
 
     out: dict[str, dict[str, int]] = {"trigger_path": {}, "source": {}, "state": _empty_state_counts()}
-    # Every source of the state is listed, at 0 when the path filter or the search keeps none of
-    # it, so the Filters panel dims it instead of dropping it (#2578, UX round 1 of #3165).
-    if paths or q:
-        for value, _number in (
-            await db.execute(
-                grouped(CtemSignal.source_provider, with_paths=False, with_providers=False, with_search=False)
-            )
-        ).all():
-            for key in stored_provider_keys(str(value)) or [str(value)]:
-                out["source"][key] = 0
-    for value, number in (
-        await db.execute(grouped(CtemSignal.trigger_path, with_paths=False, with_providers=True))
-    ).all():
-        out["trigger_path"][str(value)] = int(number)
-    for value, number in (
-        await db.execute(grouped(CtemSignal.source_provider, with_paths=True, with_providers=False))
-    ).all():
+    groups: Any = (await db.execute(select(*keys, func.count()).group_by(*keys))).all()
+    for path, source, counted, picked, found, number in groups:
+        out["state"][str(counted)] = out["state"].get(str(counted), 0) + int(number)
+        if wanted and counted not in wanted:
+            continue
+        if picked and found:
+            out["trigger_path"][str(path)] = out["trigger_path"].get(str(path), 0) + int(number)
+        kept = int(number) if found and (not paths or path in paths) else 0
         # A joined source counts once for each provider it names (#4013): picking Censys with
         # count N shows N rows, those Censys saw alone and those it saw with another provider.
         # A spelling stored before #5629 counts under its integration's key (UX round 1 B1 of #5638).
-        for key in stored_provider_keys(str(value)) or [str(value)]:
-            out["source"][key] = out["source"].get(key, 0) + int(number)
-    for value, number in (
-        await db.execute(grouped(_counted_state_column(), with_paths=False, with_providers=False, with_table=False))
-    ).all():
-        out["state"][str(value)] = int(number)
+        # Every source of the state is listed, at 0 when the path filter or the search keeps none of
+        # it, so the Filters panel dims it instead of dropping it (#2578, UX round 1 of #3165).
+        for key in stored_provider_keys(str(source)) or [str(source)]:
+            out["source"][key] = out["source"].get(key, 0) + kept
     return out
 
 
@@ -1958,69 +1956,33 @@ async def count_signals(
     return sum(r["count"] for r in rows), rows
 
 
-async def counts_by_path(
-    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None
-) -> dict[str, dict[str, int]]:
-    """The signals the reader may see, counted by trigger path then state (CTEM-30, #937).
-
-    Same visibility as :func:`list_signals`, so a path never counts a signal
-    the reader cannot open. Every path and state is present, zeros included; a
-    ``case_opened`` signal of a closed case counts under :data:`CASE_CLOSED_COUNT` (#4241).
-    """
-    counted_state = _counted_state_column()
-    statement = _visible(
-        select(CtemSignal.trigger_path, counted_state, func.count()),
-        organization_id=organization_id,
-        recorded_by=recorded_by,
-    ).group_by(CtemSignal.trigger_path, counted_state)
-    counts = {path: _empty_state_counts() for path in TRIGGER_PATHS}
-    for path, state, number in (await db.execute(statement)).all():
-        if path in counts and state in counts[path]:
-            counts[path][state] = int(number)
-    return counts
-
-
-async def activity_by_path(
-    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
-) -> dict[str, dict[str, Any]]:
-    """Per trigger path, the signals the reader may see last seen since *since* and the newest sighting (#1189).
-
-    Same visibility as :func:`counts_by_path`. Every path is present:
-    ``{"count_30d": 0, "last_signal_at": None}`` for a path with nothing.
-    """
-    out: dict[str, dict[str, Any]] = {p: {"count_30d": 0, "last_signal_at": None} for p in TRIGGER_PATHS}
-    recent = _visible(
-        select(CtemSignal.trigger_path, func.count()).where(CtemSignal.last_seen_at >= since),
-        organization_id=organization_id,
-        recorded_by=recorded_by,
-    ).group_by(CtemSignal.trigger_path)
-    for path, number in (await db.execute(recent)).all():
-        if path in out:
-            out[path]["count_30d"] = int(number)
-    newest = _visible(
-        select(CtemSignal.trigger_path, func.max(CtemSignal.last_seen_at)),
-        organization_id=organization_id,
-        recorded_by=recorded_by,
-    ).group_by(CtemSignal.trigger_path)
-    for path, last in (await db.execute(newest)).all():
-        if path in out:
-            out[path]["last_signal_at"] = _iso(last)
-    return out
-
-
 #: The evidence key a system recording point stamps with its source key (``source_paths.source_key``, #2436),
 #: so the signal sources view counts each source of a path apart. Stored, never reconciled by the gate.
 SOURCE_KEY_EVIDENCE = "xtm_source_key"
 
 
-async def activity_by_source(
-    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Per trigger path and source key, the signals last seen since *since* and the newest sighting (#2436).
+class PathActivity(NamedTuple):
+    """What :func:`path_activity` reads: the signals per path and state, per path, and per path and source."""
 
-    Same visibility as :func:`activity_by_path`. A signal recorded before its
-    source stamped :data:`SOURCE_KEY_EVIDENCE` counts under its ``source_provider``;
-    a signal several sources saw (``xtm_sources``, #2543) counts under each of them.
+    counts: dict[str, dict[str, int]]
+    by_path: dict[str, dict[str, Any]]
+    by_source: dict[str, dict[str, dict[str, Any]]]
+
+
+async def path_activity(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
+) -> PathActivity:
+    """The signals the reader may see per trigger path (#937, #1189, #2436), in one read of the table (#7344).
+
+    Same visibility as :func:`list_signals`, so a path never counts a signal the reader cannot open.
+
+    - ``counts``: per path then state, every path and state present; a ``case_opened`` signal of a closed case
+      counts under :data:`CASE_CLOSED_COUNT` (#4241).
+    - ``by_path``: ``count_30d``, the signals last seen since *since*, and ``last_signal_at``, the newest sighting;
+      every path present.
+    - ``by_source``: the same two per path and source key. A signal recorded before its source stamped
+      :data:`SOURCE_KEY_EVIDENCE` counts under its ``source_provider``; one several sources saw (``xtm_sources``,
+      #2543) counts under each of them.
 
     The sources are read from ``source_keys`` (#6303, ``ctem_signal_filter_keys``); the evidence record is read only
     for a row whose keys are not filled yet.
@@ -2028,11 +1990,11 @@ async def activity_by_source(
     own = func.coalesce(CtemSignal.evidence[SOURCE_KEY_EVIDENCE].as_string(), CtemSignal.source_provider)
     every = func.coalesce(CtemSignal.evidence[SOURCES_EVIDENCE], func.json_build_array(own))
     recorded = func.array(select(func.json_array_elements_text(every)).correlate(CtemSignal).scalar_subquery())
-    sources = case((CtemSignal.source_keys.is_not(None), CtemSignal.source_keys), else_=recorded)
     seen = _visible(
         select(
             CtemSignal.trigger_path.label("trigger_path"),
-            func.unnest(sources).label("source"),
+            _counted_state_column().label("state"),
+            case((CtemSignal.source_keys.is_not(None), CtemSignal.source_keys), else_=recorded).label("sources"),
             CtemSignal.last_seen_at.label("last_seen_at"),
         ),
         organization_id=organization_id,
@@ -2040,14 +2002,30 @@ async def activity_by_source(
     ).subquery()
     statement = select(
         seen.c.trigger_path,
-        seen.c.source,
+        seen.c.state,
+        seen.c.sources,
+        func.count(),
         func.count().filter(seen.c.last_seen_at >= since),
         func.max(seen.c.last_seen_at),
-    ).group_by(seen.c.trigger_path, seen.c.source)
-    out: dict[str, dict[str, dict[str, Any]]] = {}
-    for path, source, number, last in (await db.execute(statement)).all():
-        out.setdefault(path, {})[str(source)] = {"count_30d": int(number or 0), "last_signal_at": _iso(last)}
-    return out
+    ).group_by(seen.c.trigger_path, seen.c.state, seen.c.sources)
+    counts = {path: _empty_state_counts() for path in TRIGGER_PATHS}
+    by_path: dict[str, dict[str, Any]] = {p: {"count_30d": 0, "last_signal_at": None} for p in TRIGGER_PATHS}
+    by_source: dict[str, dict[str, dict[str, Any]]] = {}
+    newest: dict[int, datetime] = {}
+    groups: Any = (await db.execute(statement)).all()
+    for path, state, sources, number, recent, last in groups:
+        if path in counts and state in counts[path]:
+            counts[path][state] += int(number)
+        rows = [by_path[path]] if path in by_path else []
+        for source in sources or []:
+            empty = {"count_30d": 0, "last_signal_at": None}
+            rows.append(by_source.setdefault(path, {}).setdefault(str(source), empty))
+        for row in rows:
+            row["count_30d"] += int(recent)
+            if id(row) not in newest or last > newest[id(row)]:
+                newest[id(row)] = last
+                row["last_signal_at"] = _iso(last)
+    return PathActivity(counts, by_path, by_source)
 
 
 async def activity_by_integration(
@@ -2135,38 +2113,10 @@ def attribute_signals(
     return out
 
 
-#: How long :func:`cached_activity_by_source` keeps one reader's answer (#3158).
-SOURCE_ACTIVITY_TTL_SECONDS = 60.0
-_source_activity_cache: dict[tuple[str, str | None], tuple[float, dict[str, dict[str, dict[str, Any]]]]] = {}
-
-
-async def cached_activity_by_source(
-    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """:func:`activity_by_source`, kept :data:`SOURCE_ACTIVITY_TTL_SECONDS` per organization and reader (#3158).
-
-    That read counts every signal; the Signals page reads ``/ctem-signals/paths`` on every signal update, so with a
-    listener recording every few seconds it scanned the whole table about every 5 s. The source
-    activity it serves is a 30-day count: a minute late is never a wrong answer.
-    """
-    import time
-
-    key = (str(organization_id), recorded_by)
-    now = time.monotonic()
-    kept = _source_activity_cache.get(key)
-    if kept is not None and now - kept[0] < SOURCE_ACTIVITY_TTL_SECONDS:
-        return kept[1]
-    answer = await activity_by_source(db, organization_id=organization_id, recorded_by=recorded_by, since=since)
-    if len(_source_activity_cache) > 256:
-        _source_activity_cache.clear()
-    _source_activity_cache[key] = (now, answer)
-    return answer
-
-
 def source_activity(
     path: str, source: dict[str, Any], activity: dict[str, dict[str, dict[str, Any]]]
 ) -> dict[str, Any]:
-    """The activity of one source of *path* (:func:`activity_by_source`). Pure.
+    """The activity of one source of *path* (:func:`path_activity`). Pure.
 
     Its own key first; an unnamed source also takes the signals of its provider
     recorded before #2436, when it is the only unnamed source of that provider on the path.
@@ -2309,7 +2259,7 @@ _WAITING_FOR_OPENCTI = "opencti"
 
 def lacks_opencti_account() -> Any:
     """#7323: the clause of a decision waiting because no account could read OpenCTI for it. Never NULL."""
-    keys = ("cve_lookup", "threat_lookup", "fix_lookup")
+    keys = cve_software.OPENCTI_LOOKUPS
     lookups = (func.coalesce(CtemSignal.decision[("reconcile", key)].as_string(), "") for key in keys)
     return or_(*(lookup.in_(cve_software.ACCOUNT_LOOKUPS) for lookup in lookups))
 
@@ -2755,7 +2705,7 @@ def path_catalog(
     With *quiet* (``attack_surface.quiet_reasons``), a path with no signal in 30 days carries
     ``quiet_reason``: why its pass raised nothing, as a code and its data (#2634).
 
-    With *counts* (:func:`counts_by_path`), each path also carries its signals
+    With *counts* (:func:`path_activity`), each path also carries its signals
     by state and ``configured``: a listener feeds it or it holds a signal. A
     path that is neither reads "not configured", never 0 (CTEM-30, #937).
 
@@ -2763,8 +2713,8 @@ def path_catalog(
     (``ctem_signal_sources``), each ``bound`` per *bound*, and ``status``
     (``signal_sources.path_status``): ``error``, ``connected``,
     ``not_set_up``, ``off``, ``not_connected`` or ``agents_api`` (no source:
-    agents and the API only, never connected). With *activity* (:func:`activity_by_path`):
-    ``count_30d`` and ``last_signal_at`` (#1189). With *by_source* (:func:`activity_by_source`),
+    agents and the API only, never connected). With *activity* (:func:`path_activity`):
+    ``count_30d`` and ``last_signal_at`` (#1189). With *by_source* (:func:`path_activity`),
     each source carries its own ``count_30d`` and ``last_signal_at`` (#2436). With *webhooks*
     (``webhook_sources.path_sources_of``), each path also lists its signed webhook sources (#2506).
     Every path carries ``sources_enabled`` and ``sources_available``: its sources on, and its sources

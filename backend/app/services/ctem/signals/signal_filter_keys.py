@@ -12,13 +12,13 @@ same for one key of the evidence and held the database for the reads beside it. 
   The search reads it. It is wider than ``scope_gate.signal_cve_ids``, which the gate decides on and which leaves
   some of them out on purpose (an advisory's CVE, #4125; a display label, #3530).
 - ``source_keys`` (#6303): the sources that saw the signal: ``xtm_sources`` of the evidence, else its
-  ``xtm_source_key``, else ``source_provider``. ``signals.activity_by_source`` counts by it.
+  ``xtm_source_key``, else ``source_provider``. ``signals.path_activity`` counts by it.
 
 One ``BEFORE INSERT OR UPDATE OF`` row trigger derives them all, so they follow the evidence and the decision whoever
 writes them, SQL included. An update that sets none of these columns (a re-sighting's clock) does not run it.
 
 ``named_cves`` and ``source_keys`` are ``NULL`` only on a row written before the trigger derived them: that row is not
-filled, and the reads (``signals.reason_code_condition``, ``cve_condition``, ``activity_by_source``) use its
+filled, and the reads (``signals.reason_code_condition``, ``cve_condition``, ``path_activity``) use its
 decision and evidence as they always did, so the answer is the same for that row.
 """
 

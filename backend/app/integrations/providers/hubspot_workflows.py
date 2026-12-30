@@ -76,7 +76,8 @@ Request = Callable[..., Awaitable[tuple[httpx.Response | None, str | None]]]
 
 _LIST_PAGE = 100
 _LIST_MAX_PAGES = 30
-_BATCH = 50
+#: HubSpot refuses a read of more workflows than this in one request.
+_FLOWS_BATCH = 25
 _READ_MAX = 10
 _LISTS_BATCH = 100
 _EMAILS_MAX = 25
@@ -256,8 +257,8 @@ class HubSpotWorkflows:
 
     async def _batch(self, client: httpx.AsyncClient, ids: Sequence[str]) -> tuple[list[Flow], str]:
         flows: list[Flow] = []
-        for start in range(0, len(ids), _BATCH):
-            inputs = [{"type": "FLOW_ID", "flowId": i} for i in ids[start : start + _BATCH]]
+        for start in range(0, len(ids), _FLOWS_BATCH):
+            inputs = [{"type": "FLOW_ID", "flowId": i} for i in ids[start : start + _FLOWS_BATCH]]
             resp, err = await self._call(
                 client, "post", f"{_FLOWS}/batch/read", "read workflows", json={"inputs": inputs}
             )

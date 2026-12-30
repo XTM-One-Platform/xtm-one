@@ -386,10 +386,26 @@ def _merged_view(source: Any, target: Any) -> Any:
     return SimpleNamespace(id=source.id, demo=getattr(source, "demo", False), validations=own, attack_path=None)
 
 
+def _moment(at: datetime) -> str:
+    at = at.astimezone(UTC)
+    return f"{at.day} {at:%b %Y} at {at:%H:%M} UTC"
+
+
+def dropped_reminder_note(due: datetime, kept: datetime) -> str:
+    """The History note of a reminder a merge cancels because the survivor has its own (#7319, pure).
+
+    The History row shows the first sentence alone, cut at its width: it leads with the cancellation. No id, no key.
+    """
+    return (
+        f"The merge cancelled a reminder due on {_moment(due)}. "
+        f"This case keeps its own reminder, due on {_moment(kept)}."
+    )
+
+
 def reminders_note(due: Sequence[datetime]) -> str:
     """The History note of the reminders a merge keeps, one date per reminder (pure); a person reads it: no id, no key."""
     moments = sorted({at.astimezone(UTC).replace(second=0, microsecond=0) for at in due})
-    *first, last = [f"{at.day} {at:%b %Y} at {at:%H:%M} UTC" for at in moments]
+    *first, last = [_moment(at) for at in moments]
     dates = f"{', '.join(first)} and {last}" if first else last
     if len(due) == 1:
         return f"A reminder set on a merged case now belongs to this case. It is due on {dates}."
@@ -411,9 +427,10 @@ async def cancel_merged_work(
     reminders: list[Any] = []
     if case_keys.follows_sensors(source) and case_keys.follows_sensors(target):
         # #7319: a reminder about a device of the merged case is kept: the survivor follows the device now.
-        reminders = await case_delete.hand_timers(db, source, target.id)
-        if reminders:
-            said = reminders_note([t.due_at for t in reminders])
+        # One the survivor already has its own of ends with the merge: the History says its date.
+        reminders, dropped = await case_delete.hand_timers(db, source, target.id)
+        notes = [reminders_note([t.due_at for t in reminders])] if reminders else []
+        for said in [*notes, *(dropped_reminder_note(due, kept) for due, kept in dropped)]:
             db.add(case_event_rows.stamped_event(target.id, SYSTEM_ACTOR, "note", reason=said[:2000], at=now))
     items, timers = await case_delete.cancel_case_work(
         db,

@@ -69,7 +69,10 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   - an asset record written since the decision names the host (its name, full
     host name or host label), whoever wrote it: a sync, an import or a person;
   - a weakness, once the profile is saved, as for a parked signal.
-  The others are never decided again in bulk, so an asset sync no longer goes
+- Vulnerabilities no CVE names (#7333, section 2), in the same half: parked by a
+  build that did not read their OpenCTI record (once); watched `no_product_named`,
+  once a day, 50 records a round trip; open while a signal of their CVE exists.
+  The other watched signals are never decided again in bulk, so an asset sync no longer goes
   through the whole pile. The selection reads the reason and source indexes that
   exist: no index of its own.
 - After an inbound asset sync (#3509): an asset sync writes records, never a
@@ -383,6 +386,18 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    speaks for the product it starts from alone, so it is decided on that
    product (un-inventoried: unresolved, no case member) and `cve_lookup` is
    `not applicable`; the CVE's other software is other relationships' work.
+   **Vulnerabilities no CVE names** (#7333, `catalogue_vulnerabilities.py`): an OpenCTI
+   vulnerability whose subject is an EUVD id, an advisory id or a common name is
+   read by its OpenCTI id (the source external id, else `evidence.stix_id`, or the
+   `target_ref` of a relationship naming no software). The CVE ids among its
+   aliases join `evidence.cves`, so the signal is decided, cased and searched as
+   that CVE; the Software of the object joins that of the CVE.
+   `reconcile.vulnerability_lookup` says how the read went, with the CVE read's
+   values. With no CVE and no product known, it is watched `no_product_named`,
+   also when OpenCTI is not connected (decided again once it is); a read that
+   did not answer, or that no account could take (#7323), decides nothing. When a
+   signal of the same recorder already follows that CVE, it is discarded
+   `same_vulnerability`. No catalogue is known by name.
    The case recompute, which holds signal row
    locks (#1953), decides without this read; the bulk re-decide passes
    (`evaluate_open`, `recheck_parked`, `recheck_held`, `triage`) take it up
