@@ -90,7 +90,7 @@ export default function PresentationAudience() {
 
   return (
     <div
-      className="deck-stage deck-audience dark"
+      className="deck-stage deck-audience dark layer-0"
       data-deck-viewport=""
       data-deck-fullscreen="viewport"
       data-mode="dark"

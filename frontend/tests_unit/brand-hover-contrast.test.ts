@@ -179,4 +179,17 @@ describe("the highlight icon on a dark subtree of a light page", () => {
       expect(contrast(row, panel), `menu row on layer ${layer}`).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  // The library resolves `--bg-elevation-highlight`, the panel under a menu row, on a `layer-*` class.
+  // Without one, the panel keeps the light page's surface under the dark set's near-white text.
+  for (const [file, host] of [
+    ["components/presentation/DeckStage.tsx", /"dark layer-0"/],
+    ["pages/PresentationAudience.tsx", /deck-audience dark layer-0\b/],
+    ["components/video-studio/CinemaPlayer.tsx", /cinema-player dark layer-0\b/],
+    ["components/custom-dashboard/CustomDashboardView.tsx", /theme && \[theme, "layer-0 /],
+  ] as const) {
+    it(`resolves its surfaces on the host itself (${file})`, async () => {
+      expect(await readFile(path.join(FRONTEND, "src", file), "utf8")).toMatch(host);
+    });
+  }
 });

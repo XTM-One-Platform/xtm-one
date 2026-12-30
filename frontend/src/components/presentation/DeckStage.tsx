@@ -341,8 +341,9 @@ export function DeckStage({
       ref={setStage}
       // `dark` is the class the design system declares its dark token set on,
       // so the forced-dark subtree carries it next to the attribute the
-      // per-mode variants read.
-      className={cn("deck-stage", fullscreen.isFullscreen && "dark", className)}
+      // per-mode variants read. `layer-0` resolves the surfaces (menu panels)
+      // against that set, or they keep the light page's.
+      className={cn("deck-stage", fullscreen.isFullscreen && "dark layer-0", className)}
       data-deck-fullscreen={fullscreen.mode ?? undefined}
       data-deck-idle={idle ? "true" : undefined}
       // The overview as the app's controller holds it, not reveal's own class:

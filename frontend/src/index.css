@@ -453,7 +453,9 @@
    `--icon-highlight` is the library's tertiary button icon ("More actions" in
    the bar). The library derives it from the brand primary on `:root` only, so
    it needs the same re-declaration here. So does the `--text-input-*` family,
-   which paints the rows of the menu that button opens and every field (F51). */
+   which paints the rows of the menu that button opens and every field (F51).
+   The host carries a `layer-*` class too: the library resolves the surfaces
+   under those rows (`--bg-elevation-*`, `--bg-input-*`) on that class. */
 [data-mode="dark"] {
   --color-accent: var(--color-filigran-brand-primary);
   --icon-highlight: var(--color-filigran-brand-primary);
