@@ -141,10 +141,10 @@ const COUNTED_SIGNALS_MAX = 10_000;
 
 /** What a write says of the signals held on the changed assets (#7355); empty when none is to be checked again. */
 function recheckNote(count: number | null | undefined, t: ReturnType<typeof useFormatter>["t_i18n"]): string {
-  if (count === null) return t("The signals held on these assets will be checked again.");
+  if (count === null) return t("The signals on the watchlist for these assets will be checked again.");
   if (!count) return "";
-  if (count > COUNTED_SIGNALS_MAX) return t("More than {count, number} held signals will be checked again, a few cases at a time.", { count: COUNTED_SIGNALS_MAX });
-  return t("{count, plural, one {# held signal will be checked again.} other {# held signals will be checked again, a few cases at a time.}}", { count });
+  if (count > COUNTED_SIGNALS_MAX) return t("More than {count, number} signals on the watchlist will be checked again. Cases open a few at a time.", { count: COUNTED_SIGNALS_MAX });
+  return t("{count, plural, one {# signal on the watchlist will be checked again.} other {# signals on the watchlist will be checked again. Cases open a few at a time.}}", { count });
 }
 
 interface InventoryEntryDialogProps {

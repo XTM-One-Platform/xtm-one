@@ -170,11 +170,11 @@ The same device read from two sources (an endpoint manager and OpenAEV, for exam
 
 ### Set the criticality of a synced asset
 
-A signal on an asset whose criticality is unknown is held and opens no case. When no source sends one, set it yourself: in **CTEM > Inventory > Assets**, open the menu of the asset and pick **Update**, or select several assets and update them together. This takes an administrator. On a synced asset you can also set the environment, asset owner, asset group, description and tags; the other fields come from the source, and the form says so.
+A signal on an asset whose criticality is unknown goes on the watchlist and opens no case. When no source sends one, set it yourself: in **CTEM > Inventory > Assets**, open the menu of the asset and pick **Update**, or select several assets and update them together. This takes an administrator. On a synced asset you can also set the environment, asset owner, asset group, description and tags; the other fields come from the source, and the form says so.
 
 What you set is kept at each sync. When a source sends a criticality too, the source order above decides: by default OpenCRQ comes before a value set by a person, and a person before the other sources. The asset page says where the criticality comes from, and names the value that does not apply. To go back to the source's value, set the criticality to unknown. An asset with no criticality of its own takes the highest its asset groups give.
 
-After the change, the held signals on these assets are checked again, and the page says how many. Cases open a few at a time, so a change on many assets does not open them all at once.
+After the change, the signals on the watchlist for these assets are checked again, and the page says how many. Cases open a few at a time, so a change on many assets does not open them all at once.
 
 ## AI targets are assets
 

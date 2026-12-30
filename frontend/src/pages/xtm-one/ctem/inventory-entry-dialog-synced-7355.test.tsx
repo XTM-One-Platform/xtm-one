@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // #7355: the update form and the bulk edit take the fields the backend lists on a synced asset, the criticality one of
-// them; a locked field says why; a write says how many held signals will be checked again.
+// them; a locked field says why; a write says how many signals on the watchlist will be checked again.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
@@ -59,7 +59,7 @@ describe("the criticality of a synced asset", () => {
     const body = patch.mock.calls[0][1] as Record<string, unknown>;
     expect(body).toMatchObject({ criticality: "high", description: "Runs payments", tags: ["edr"] });
     for (const key of ["name", "category", "internet_facing"]) expect(body).not.toHaveProperty(key);
-    expect(await screen.findByText("1 held signal will be checked again.")).toBeInTheDocument();
+    expect(await screen.findByText("1 signal on the watchlist will be checked again.")).toBeInTheDocument();
   });
 
   it("a locked field says its source sent it, or is the only one that can and sent nothing", async () => {
@@ -75,7 +75,7 @@ describe("the criticality of a synced asset", () => {
     await pick(/^High/);
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/inventory/assets/bulk-update", { ids: ["r-1", "r-2"], patch: { criticality: "high" } }));
-    expect(await screen.findByText("More than 10,000 held signals will be checked again, a few cases at a time.")).toBeInTheDocument();
+    expect(await screen.findByText("More than 10,000 signals on the watchlist will be checked again. Cases open a few at a time.")).toBeInTheDocument();
   });
 
   it("a signal count that did not answer is said without a figure", async () => {
@@ -84,7 +84,7 @@ describe("the criticality of a synced asset", () => {
     await waitFor(() => expect(screen.getByTestId("ctem-entry-save")).toBeEnabled());
     await pick(/^Low/);
     fireEvent.click(screen.getByTestId("ctem-entry-save"));
-    expect(await screen.findByText("The signals held on these assets will be checked again.")).toBeInTheDocument();
+    expect(await screen.findByText("The signals on the watchlist for these assets will be checked again.")).toBeInTheDocument();
   });
 
   it("the form waits for the list of the backend and offers Retry without it", async () => {
