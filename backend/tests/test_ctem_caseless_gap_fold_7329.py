@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -162,7 +163,8 @@ def test_five_techniques_are_one_card_that_keeps_every_evidence() -> None:
     assert kept.ask["revision"] == 4
     assert [o["key"] for o in kept.ask["options"]] == ["done", "accept_unmet", "declined"]
     assert kept.ask["recommendation"] == "done"
-    assert "srv-1" in kept.title and "T1059" in kept.title
+    assert kept.title == "Detection gaps T1059 +4 on srv-1: no response"
+    assert kept.ask["options"][0]["effect"].endswith("the desk then re-tests the 5 techniques.")
     # The card decides what it decided: a sixth gap of the same fix still finds it.
     assert _decision(kept) == _decision(_card("T1486"))
 
@@ -172,6 +174,45 @@ def test_the_unknown_card_asks_to_find_the_cause_once() -> None:
     assert kept.ask["question"] == "Find out why 3 tested techniques on srv-1 were missed?"
     assert kept.payload["root_cause"] == "unknown"
     assert "cause not established" in kept.title
+    # Opened, the full context never sends the reader to itself.
+    assert "under Full context" in kept.ask["context"]
+    assert "under Full context" not in kept.ask["context_full"]
+
+
+@pytest.mark.parametrize(
+    ("root", "fix", "recommendation", "question"),
+    [
+        ("unknown", "", "done", "Find out why 2 tested techniques on srv-1 were missed?"),
+        (
+            "unknown",
+            "",
+            "accept_unmet",
+            "What should be done about 2 missed techniques on srv-1? The cause is not established.",
+        ),
+        (
+            "unknown",
+            "",
+            "declined",
+            "What should be done about 2 missed techniques on srv-1? The cause is not established.",
+        ),
+        ("no_response", FIX, "done", "Make one fix on srv-1 that closes 2 detection gaps?"),
+        ("no_response", FIX, "accept_unmet", "Accept 2 detection gaps on srv-1 as residual risk?"),
+        ("no_response", FIX, "declined", "What should be done about 2 detection gaps on srv-1 that share one fix?"),
+    ],
+)
+def test_the_question_fits_the_recommended_answer(root: str, fix: str, recommendation: str, question: str) -> None:
+    kept = _absorbed([_card(t, root=root, fix=fix, ask=_ask(t, recommendation)) for t in TECHNIQUES[:2]])
+    assert (kept.ask["recommendation"], kept.ask["question"]) == (recommendation, question)
+
+
+@pytest.mark.parametrize("has_rule", [True, False])
+def test_a_folded_card_names_the_asset_and_links_the_decision(has_rule: bool) -> None:
+    kept = _absorbed([_card(t) for t in TECHNIQUES[:2]])
+    result = fold.folded_result(kept, has_rule=has_rule)
+    assert f"[open the decision](/tasks/work-items/{kept.id})" in result
+    read = re.sub(r"\]\([^)]*\)", "]", result)
+    assert "srv-1" in read and str(kept.id) not in read and not re.search(r"#\d|[0-9a-f]{8}-", read)
+    assert ("drafted rule" in read) is has_rule
 
 
 def test_a_shared_recommendation_is_kept_and_a_mixed_one_acts() -> None:
@@ -388,6 +429,7 @@ async def test_the_open_duplicates_fold_once_and_an_answered_card_is_left() -> N
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
         same = [_row(world, _card(t, n), n) for n, t in enumerate(TECHNIQUES)]
+        same[1].description += "\n\nDrafted rule (sigma):\n```yaml\ntitle: rule\n```"
         other_asset = _row(world, _card("T1059", correlation_key=_key("T1059", asset=OTHER)), 6)
         answered = _row(world, _card("T1486"), -1, needs_human=None, status="open")
         case_key = f"{GAP_PREFIX}{uuid.uuid4()}:{ASSET}:T1059:no_response"
@@ -407,4 +449,5 @@ async def test_the_open_duplicates_fold_once_and_an_answered_card_is_left() -> N
         assert all(f"Evidence {t}: alert {n}." in keeper.description for n, t in enumerate(TECHNIQUES))
         for item in (rows[i] for i in folded_ids):
             assert item.status == "cancelled" and not item.needs_human and str(keeper_id) in item.result
+            assert ("drafted rule" in item.result) is (item.id == same[1].id)
         assert {i: (rows[i].title, rows[i].payload, rows[i].status) for i in untouched} == untouched

@@ -2585,8 +2585,11 @@ case already do (#5659). The platform folds, the desk only states the fix:
   open card, or names the card that already lists it. An answered card takes no
   new gap, and keeps the ones it lists until it ends.
 - **For the cards already open**: the `detection desk gaps` pass folds them into
-  the oldest (`fold_open_gaps`), cancels the others with a result naming it, and
-  the `open_gaps` entries follow. An answered card is never touched.
+  the oldest (`fold_open_gaps`), cancels the others with a result that names the
+  asset and links the decision, and the `open_gaps` entries follow. An answered
+  card is never touched.
+- **The question fits the advice** (`folded_ask`): it asks to act only when acting
+  is recommended, so saying yes to it never accepts a risk or sets the gaps aside.
 - **Nothing is lost**: `payload.gaps` lists every gap (key, inject, simulation, the
   card it came from), `rule_drafts` each technique's rule, the description every
   card's question, answers and evidence. The answer applies to each listed gap,

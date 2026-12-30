@@ -68,11 +68,8 @@ _DEPLOY = "deploy"
 _OPTIONS = frozenset({"done", "accept_unmet", "declined", _DEPLOY})
 #: Most open gap cards one :func:`fold_open_gaps` pass reads.
 FOLD_BATCH = 1000
-#: The result of a card folded into the oldest one of its asset and fix.
-FOLDED_RESULT = (
-    "Folded into the decision {keeper} (#7329): one card per asset and fix. The gap, its evidence and its "
-    "drafted rule are on that card, and its answer covers them."
-)
+#: The room of the techniques in a folded title: past it they are counted, so the cause stays visible in a list.
+_TITLE_TECHNIQUES_CHARS = 24
 #: What precedes the finding of each gap under the card's "Full context".
 _EACH_LEAD = "What the desk found for each technique:"
 _REMEDIATION = re.compile(r"\bremediation\s*:\s*(\S.*)$", re.IGNORECASE | re.MULTILINE)
@@ -199,7 +196,19 @@ def _named(techniques: list[str]) -> str:
 def folded_title(asset: str, techniques: list[str], root_cause: str) -> str:
     """The title of a folded card: its techniques, its asset, what is missing. Pure."""
     what = "cause not established" if root_cause == UNKNOWN else root_cause.replace("_", " ")
-    return f"Detection gaps {techniques_label(techniques)} on {asset}: {what}"[:200]
+    return f"Detection gaps {techniques_label(techniques, _TITLE_TECHNIQUES_CHARS)} on {asset}: {what}"[:200]
+
+
+def folded_result(keeper: Any, *, has_rule: bool) -> str:
+    """What a person reads on a card folded into *keeper*: the asset and a link to the decision kept. Pure."""
+    from app.services.decision_links import work_item_link
+
+    asset = _asset_name(keeper.payload or {}, keeper.title)
+    kept = "its evidence and its drafted rule" if has_rule else "its evidence"
+    return (
+        f"Merged into one decision for {asset}: [open the decision]({work_item_link(keeper.id)}). "
+        f"It lists this gap with {kept}, and its answer covers this gap too."
+    )
 
 
 def folded_ask(
@@ -207,15 +216,24 @@ def folded_ask(
 ) -> dict[str, Any]:
     """The card of a folded decision: one question for every technique it lists. Pure.
 
-    The recommendation is the one the folded cards share; when they differ, it is to act on the gaps.
+    The recommendation is the one the folded cards share; when they differ, it is to act on the gaps. The
+    question asks for that action only when it is the advice: "yes" must never mean the opposite answer.
     """
     asset = str(payload.get("asset_name") or "this asset")
     techniques = [str(t) for t in payload.get("techniques") or []]
     n = len(techniques)
     shared = ask.get("recommendation") == joining.get("recommendation")
     recommended = ask.get("recommendation") if shared else "done"
+    if recommended not in _option_keys(ask):
+        recommended = ask.get("recommendation")
+    whole_lead = ""
     if fix == FIND_CAUSE:
-        question = f"Find out why {n} tested techniques on {asset} were missed?"
+        question = (
+            f"Find out why {n} tested techniques on {asset} were missed?"
+            if recommended == "done"
+            else f"What should be done about {n} missed techniques on {asset}? The cause is not established."
+        )
+        whole_lead = "The desk did not establish the cause."
         lead = "The desk did not establish the cause; what it found for each is under Full context."
         done = f"You found the cause and fixed it; the desk then re-tests the {n} techniques."
     elif fix.partition(":")[0] == ACCEPT:
@@ -224,12 +242,17 @@ def folded_ask(
         lead = f"The desk recommends accepting them. Its note on a fix: {note}." if note else "The desk names no fix."
         done = f"You added a control yourself; the desk then re-tests the {n} techniques."
     else:
-        question = f"Make one fix on {asset} that closes {n} detection gaps?"
+        question = (
+            f"Make one fix on {asset} that closes {n} detection gaps?"
+            if recommended in ("done", _DEPLOY)
+            else f"What should be done about {n} detection gaps on {asset} that share one fix?"
+        )
         remediation = remediation_of(payload, "")
         lead = f"Fix: {fit(remediation, 280).rstrip('.')}." if remediation else "One drafted rule covers them."
         done = gap_done_effect({"techniques": techniques, "control": payload.get("control")}, remediation)
         if CUT_MARK in done:
             done = f"Confirms the fix is made; the desk then re-tests the {n} techniques."
+        done = done.replace(f"re-tests {' and '.join(techniques)}", f"re-tests the {n} techniques")
     effects = {
         "done": done,
         "accept_unmet": f"The {n} gaps stay unmet as residual risk; no re-test.",
@@ -242,9 +265,8 @@ def folded_ask(
         for o in ask.get("options") or []
         if isinstance(o, Mapping) and o.get("key") in effects
     ]
-    if recommended not in {o["key"] for o in options}:
-        recommended = ask.get("recommendation")
-    shown = fit(f"{lead} One answer covers: {_named(techniques)}.", MAX_CONTEXT_CHARS)
+    covers = f"One answer covers: {_named(techniques)}."
+    shown = fit(f"{lead} {covers}", MAX_CONTEXT_CHARS)
     out = {
         **ask,
         "question": question,
@@ -253,7 +275,7 @@ def folded_ask(
         "recommendation": recommended,
         REVISION_FIELD: card_revision(dict(ask)) + 1,
     }
-    return with_full_context(out, "\n".join([shown, "", _EACH_LEAD, *findings]))
+    return with_full_context(out, "\n".join([f"{whole_lead or lead} {covers}", "", _EACH_LEAD, *findings]))
 
 
 def _kept_findings(item: Any, gap: tuple[str, str, str]) -> list[str]:
@@ -433,6 +455,7 @@ async def fold_open_gaps(db: AsyncSession, *, now: datetime | None = None, limit
     """
     from app.a2a.partner_scope import queued_partner_task
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.decision_artifacts import decision_artifacts
     from app.services.work_item_case_decision_fold import platform_cancel
 
     now = now or datetime.now(UTC)
@@ -479,7 +502,8 @@ async def fold_open_gaps(db: AsyncSession, *, now: datetime | None = None, limit
             item_id=item.id,
             priority=item.priority,
         )
-        platform_cancel(item, FOLDED_RESULT.format(keeper=keeper.id), now)
+        has_rule = bool(decision_artifacts(item.payload, description=item.description))
+        platform_cancel(item, folded_result(keeper, has_rule=has_rule), now)
         item.waits_for_user_id = None
         item.waits_for_group_ids = None
         folded += 1
