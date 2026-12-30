@@ -137,26 +137,14 @@ async def _signal_page(
 
 def _withdraw(signal: CtemSignal, verdict: rules.Verdict, *, at: datetime, stale_days: int, version: Any) -> str:
     """Discard *signal* with its reason and re-key it; answers the key it held."""
-    old = str(signal.dedupe_key)
-    signal.dedupe_key = rules._rekeyed(old, at)
-    signal.state = "discarded"
     lead = "never stale" if verdict.reason in rules.UNLOOKED else "no longer stale under the current threshold"
-    signal.evidence = {
-        **(signal.evidence if isinstance(signal.evidence, dict) else {}),
-        "rescoped": REASON_CODE,
-        "key": old,
-    }
-    signal.decision = {
-        **(signal.decision if isinstance(signal.decision, dict) else {}),
-        "outcome": "discarded",
-        "state": "discarded",
-        "reason": f"{lead} ({verdict.reason}): {verdict.evidence}"[:300],
-        "reason_code": REASON_CODE,
-        "reason_params": {"why": verdict.reason, "stale_after_days": stale_days, "profile_version": version},
-        "decided_at": at.isoformat(),
-    }
-    signal.updated_at = at
-    return old
+    return rules.withdraw(
+        signal,
+        reason=f"{lead} ({verdict.reason}): {verdict.evidence}",
+        code=REASON_CODE,
+        params={"why": verdict.reason, "stale_after_days": stale_days, "profile_version": version},
+        at=at,
+    )
 
 
 async def rescope_signals(

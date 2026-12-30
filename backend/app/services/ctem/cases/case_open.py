@@ -33,6 +33,7 @@ from app.services.ctem.cases import (
     first_measurement,
     opening_budget,
     product_labels,
+    silence_ended,
     sweep_pace,
 )
 from app.services.ctem.cases import case_fixes as ctem_case_fixes
@@ -261,6 +262,7 @@ async def open_from_signal(
     events: pending_events.PendingEvents | None = None,
     now: datetime | None = None,
     by: person_choice.PersonChoice | None = None,
+    ended: silence_ended.Ended | None = None,
 ) -> CtemCase | None:
     """Open (or join) the case of a confirmed, in-scope signal; ``None`` when the signal opens none.
 
@@ -272,8 +274,11 @@ async def open_from_signal(
     case again while another member keeps it open, and leaves it for a new one once it is closed.
 
     *by* (#7337): a person opens the case. Their choice wins over what holds a sighting back on a judgement: a
-    declared drift, nothing to upgrade, a fix already resolved, settled or decided, the opening budget. A pause, an
-    accepted risk and assets that do not run the case's product still open nothing: ``by.refused`` says which.
+    declared drift, a silent sensor that sent data again, nothing to upgrade, a fix already resolved, settled or
+    decided, the opening budget. A pause, an accepted risk and assets that do not run the case's product still open
+    nothing: ``by.refused`` says which.
+
+    *ended* (#7436): the silent-sensor signals a pass already knows are over (:func:`silence_ended.ended`).
 
     The caller commits, then calls :func:`publish_pending` with *events*.
     """
@@ -292,6 +297,8 @@ async def open_from_signal(
     # #4026: a drift on a host the inventory declares by now opens no case; the signal is discarded.
 
     if by is None and await case_drift_declared.drop_if_declared(db, signal, now=now):
+        return None
+    if by is None and await silence_ended.opens_nothing(db, signal, now=now, known=ended):
         return None
     fix = fix_resolution.fix_of(signal)
     if by is None and nothing_to_upgrade(signal, fix):
@@ -549,13 +556,15 @@ async def join_case(
     *,
     events: pending_events.PendingEvents | None = None,
     now: datetime | None = None,
+    ended: silence_ended.Ended | None = None,
 ) -> bool:
     """Join a confirmed, in-scope signal to the case that already holds its fix, whatever the case's state (#1529).
 
     A source reader's signal about an issue a case already groups joins that
     case instead of opening a second one; ``False`` when the signal opens no case,
-    while case opening is paused for the case's vertical (#2536), and when *case* is
-    accepted as a risk for other flaws (#6726).
+    while case opening is paused for the case's vertical (#2536), when *case* is
+    accepted as a risk for other flaws (#6726), and when it reports a silent sensor
+    that sent data again (#7436, *ended* as in :func:`open_from_signal`).
     """
     decision = signal.decision or {}
     if signal.state != "confirmed" or decision.get("outcome") != "case" or signal.case_id is not None:
@@ -564,6 +573,8 @@ async def join_case(
     if not await opening_pause.is_on(db, case.vertical):
         return False
     at = now or datetime.now(UTC)
+    if await silence_ended.opens_nothing(db, signal, now=at, known=ended):
+        return False
     # #6726: an accepted case takes no flaw its entry does not cover.
     if case.state == "accepted_risk" and not await acceptance_cover.takes(db, case, signal, now=at):
         return False
@@ -626,6 +637,7 @@ async def open_waiting(
         .scalars()
         .all()
     )
+    ended: silence_ended.Ended | None = None
     for signal in waiting:
         if deadline is not None and time.monotonic() >= deadline:
             logger.info("CTEM case opening of %s: the pass reached its deadline; the rest of the batch waits", vertical)
@@ -636,6 +648,8 @@ async def open_waiting(
         if await opening_budget.budget_left(vertical) == 0:
             logger.info("CTEM case opening of %s: the per-minute budget is spent; the rest waits", vertical)
             return True
+        if ended is None:
+            ended = await silence_ended.ended(db, waiting, now=now)
         before = len(events.items) if events is not None else 0
         frames_before = len(events.frames) if events is not None else 0
         # Read before the savepoint: its rollback expires the signal, and a lazy refresh on an
@@ -644,7 +658,7 @@ async def open_waiting(
         # One savepoint per signal: a signal that cannot be opened is skipped, never the whole pass.
         try:
             async with db.begin_nested():
-                case = await open_from_signal(db, signal, vertical=vertical, events=events, now=now)
+                case = await open_from_signal(db, signal, vertical=vertical, events=events, now=now, ended=ended)
         except Exception:
             if events is not None:
                 del events.items[before:]
