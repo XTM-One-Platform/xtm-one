@@ -2325,8 +2325,13 @@ rows left unreviewed after a re-query make the verdict `verdict_scope: partial` 
 rule's hits item open. `record_ctem_signal` (tool or API) refuses a triage that is not partial
 while it or the rule's hits signal names rows not reviewed
 (`signals.triage_coverage_refusal`, `SignalCoverageRefusedError`, the counts in the
-message). A signal that names a known host raises the threat's case and lists the host on it,
-whatever its verdict says (#7180), so the desk triages a rule's rows before it records them when
+message). The triage also carries `threat_seen` (#6580), a boolean: whether a reviewed row shows the
+hunted threat. A triage is clean (`signals.clean_triage`) when `threat_seen` is false, both counts are
+there and leave no row, the verdict is not partial and no host, address or account is named; the words of
+the verdict are never read. A close held because clean triages joined then applies after the re-check
+(`held_close`, [ctem-cases.md](ctem-cases.md)); text such as `"false"`, an absent field, or the rule's
+own hits signal keeps asking the person again. A signal that names a known host raises the threat's
+case and lists the host on it, whatever its verdict says (#7180), so the desk triages a rule's rows before it records them when
 the gate runs without approval: hosts of benign rows go in the words of the verdict, never under
 those four keys. When the gate waits for a person the hits are recorded first and the case takes
 their priority. The loop puts back a priority its reading contradicts with `update_ctem_case`

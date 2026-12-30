@@ -422,10 +422,13 @@ _HITS = (
 #: #6413: a verdict over a sample was recorded as "benign: all rows" while most rows were never read.
 #: A triage verdict covers only the rows reviewed; the rest is reviewed or left open on the rule's
 #: hits item. ``record_ctem_signal`` refuses a full verdict the counts contradict
-#: (``signals.triage_coverage_refusal``).
+#: (``signals.triage_coverage_refusal``). #6580: ``threat_seen`` says in one field whether the hunt found its
+#: threat, so a close held for a clean triage can apply (``signals.clean_triage``).
 _HITS_COVERAGE = (
     " A triage verdict covers only the rows you reviewed. On the hits signal and on the triage "
-    "signal write rows_total, rows_reviewed and rows_not_reviewed. When a result was cut (a page, a "
+    "signal write rows_total, rows_reviewed and rows_not_reviewed. On the triage signal always write "
+    "threat_seen too, a JSON boolean and never text: false when no row you reviewed shows the hunted "
+    "threat, true when one does or when you cannot rule it out. When a result was cut (a page, a "
     "display cap, a summary), first review the rest: the next page, or a narrower or aggregated "
     "query (counts by file name and folder path, or each leg filtered on the hunted IOC). When rows "
     "are still not reviewed, record the triage with verdict_scope partial and those counts, then "

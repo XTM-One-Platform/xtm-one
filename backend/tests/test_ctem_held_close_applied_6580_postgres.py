@@ -130,13 +130,19 @@ class Held:
 
 @asynccontextmanager
 async def _outdated(
-    *, change: Callable[[CtemSignal], None] | None = None, entry: str = ENTRY_B, ask: dict[str, Any] | None = None
+    *,
+    change: Callable[[CtemSignal], None] | None = None,
+    entry: str = ENTRY_B,
+    ask: dict[str, Any] | None = None,
+    joining: Callable[[uuid.UUID], list[CtemSignal]] | None = None,
 ) -> AsyncIterator[Held]:
     org = uuid.uuid4()
     async with _database() as db:
         async with db.sessions() as session:
             case = await _case(session, _signal(org, "1"), _signal(org, "2", ghsa=GHSA_2))
             late = [_signal(org, "4", entry=entry), _signal(org, "5", ghsa=GHSA_2, entry=entry)]
+            if joining is not None:
+                late = joining(org)
             if change is not None:
                 change(late[0])
             for n, signal in enumerate(late):
