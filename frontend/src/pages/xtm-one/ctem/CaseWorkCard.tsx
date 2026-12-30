@@ -332,6 +332,7 @@ function AutomationsOff({ automations, loopFleetId, onStart }: { automations: Ca
 /** The badge words of the last run, the keys the case history uses. @i18n-keys */
 const LAST_RUN_OUTCOME_LABELS = {
   succeeded: "Run outcome: succeeded",
+  incomplete: "Run outcome: incomplete",
   failed: "Run outcome: failed",
   running: "Run outcome: running",
   pending: "Run outcome: pending",
@@ -486,7 +487,7 @@ function LoopState({ wait, last, unknownAgent }: { wait: CaseLoopWait; last: Cte
               when: intl.formatDate(ended!, { dateStyle: "medium", timeStyle: "short" }),
             })}
             {outcome && (
-              <Badge variant={outcome === "succeeded" ? "success" : outcome === "interrupted" ? "warning" : "secondary"} className="shrink-0">
+              <Badge variant={outcome === "succeeded" ? "success" : outcome === "interrupted" || outcome === "incomplete" ? "warning" : "secondary"} className="shrink-0">
                 {t_i18n(LAST_RUN_OUTCOME_LABELS[outcome])}
               </Badge>
             )}

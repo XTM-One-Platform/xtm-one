@@ -180,25 +180,41 @@ async def test_unenrolling_the_agent_resolves_its_findings() -> None:
             assert row.status == STATUS_RESOLVED
 
 
+def _usage(owner: User, agent: Agent, assignment: Assignment, *, hours_ago: int, tokens: int) -> AssignmentRun:
+    return AssignmentRun(
+        assignment_id=assignment.id,
+        agent_id=agent.id,
+        user_id=owner.id,
+        status="completed",
+        total_input_tokens=tokens - 10_000,
+        total_output_tokens=10_000,
+        created_at=T0 - timedelta(hours=hours_ago),
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_cost_spike_is_reported_over_three_times_the_daily_average() -> None:
     async with _temp_database("hac_cost") as sessions, sessions() as db:
-        owner, agent, assignment = await _world(db)
-        db.add(
-            AssignmentRun(
-                assignment_id=assignment.id,
-                agent_id=agent.id,
-                user_id=owner.id,
-                status="completed",
-                total_input_tokens=400_000,
-                total_output_tokens=10_000,
-                created_at=T0 - timedelta(hours=2),
-            )
-        )
+        world = await _world(db)
+        db.add_all([_usage(*world, hours_ago=2 + 24 * day, tokens=20_000) for day in (1, 2, 3)])
+        db.add(_usage(*world, hours_ago=2, tokens=410_000))
         await db.flush()
         await engine.run_pass(db, now=T0, checks=CHECKS)
         spike = (await _open(db))["agents.cost_spike"]
-        assert spike.evidence["values"] == {"tokens_last_day": 410_000, "tokens_previous_7_days": 0}
+        assert spike.evidence["values"] == {"tokens_last_day": 410_000, "tokens_previous_7_days": 60_000}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hours_before", [(), (26,), (26, 27, 28, 50)])
+async def test_an_agent_active_on_fewer_than_three_days_has_no_cost_spike(hours_before: tuple[int, ...]) -> None:
+    """#7330: a first active day was a spike. Several runs of one day are one active day."""
+    async with _temp_database("hac_first") as sessions, sessions() as db:
+        world = await _world(db)
+        db.add_all([_usage(*world, hours_ago=hours, tokens=20_000) for hours in hours_before])
+        db.add(_usage(*world, hours_ago=2, tokens=5_000_000))
+        await db.flush()
+        await engine.run_pass(db, now=T0, checks=CHECKS)
+        assert "agents.cost_spike" not in await _open(db)
 
 
 async def _daily(db: AsyncSession, owner: User, agent: Agent, days_ago: int, model: str) -> None:

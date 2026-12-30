@@ -18,6 +18,7 @@ import {
   evidenceTime,
   findingTenant,
   moduleCardSubtitle,
+  moduleCardValue,
   periodLabel,
   productHealth,
   productPillTone,
@@ -25,11 +26,13 @@ import {
 import type { HealthModuleCard, HealthOverview } from "@/types";
 
 const t = (key: string, values?: Record<string, string | number>) =>
-  key.replace(/\{(\w+)\}/g, (_, name: string) => String(values?.[name] ?? `{${name}}`));
+  key.replace("{total, plural, one {# check run} other {# checks run}}", `${values?.total} checks run`).replace(/\{(\w+)\}/g, (_, name: string) => String(values?.[name] ?? `{${name}}`));
 
 const card = (over: Partial<HealthModuleCard> = {}): HealthModuleCard => ({
   module: "opencti",
   score: 75,
+  checks_run: 1,
+  checks_total: 8,
   critical: 1,
   warning: 0,
   info: 2,
@@ -56,14 +59,26 @@ describe("Duration evidence (UX round 1 B1 on #5711)", () => {
 });
 
 describe("Platform Health overview cards (#101 S8)", () => {
-  it("says the open counts by severity and nothing about a week with no score", () => {
-    expect(moduleCardSubtitle(card(), t)).toBe("1 critical, 0 warning, 2 info");
+  it("says a module not checked, with no score and no count that would read as clean (#7330)", () => {
+    const never = card({ score: null, checks_run: 0, checks_total: 0, critical: 0, info: 0, previous_score: 100 });
+    expect(moduleCardValue(never, t)).toBe("Not checked");
+    expect(moduleCardSubtitle(never, t)).toBe("No check has run yet");
+    expect(moduleCardSubtitle({ ...never, checks_total: 16 }, t)).toBe("0 of 16 checks run");
+    expect(moduleCardValue(card({ score: 0 }), t)).toBe("0");
+  });
+
+  it("never says no check ran beside an open finding", () => {
+    expect(moduleCardSubtitle(card({ checks_run: 0, checks_total: 0 }), t)).toBe("1 critical, 0 warning, 2 info");
+  });
+
+  it("says the checks run, the open counts by severity and nothing about a week with no score", () => {
+    expect(moduleCardSubtitle(card(), t)).toBe("1 of 8 checks run · 1 critical, 0 warning, 2 info");
   });
 
   it("adds the signed change over 7 days when the score of a week ago is known", () => {
-    expect(moduleCardSubtitle(card({ previous_score: 90 }), t)).toBe("1 critical, 0 warning, 2 info · -15 in 7 days");
-    expect(moduleCardSubtitle(card({ previous_score: 60 }), t)).toBe("1 critical, 0 warning, 2 info · +15 in 7 days");
-    expect(moduleCardSubtitle(card({ previous_score: 75 }), t)).toBe("1 critical, 0 warning, 2 info · unchanged in 7 days");
+    expect(moduleCardSubtitle(card({ previous_score: 90 }), t)).toBe("1 of 8 checks run · 1 critical, 0 warning, 2 info · -15 in 7 days");
+    expect(moduleCardSubtitle(card({ previous_score: 60 }), t)).toBe("1 of 8 checks run · 1 critical, 0 warning, 2 info · +15 in 7 days");
+    expect(moduleCardSubtitle(card({ previous_score: 75 }), t)).toBe("1 of 8 checks run · 1 critical, 0 warning, 2 info · unchanged in 7 days");
   });
 
   it("names every module of the engine with its product name", () => {

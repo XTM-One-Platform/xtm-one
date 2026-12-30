@@ -480,6 +480,32 @@ async def complete_report(db: AsyncSession, cycle: HealthCycle) -> None:
     await db.flush()
 
 
+async def last_round_coverage(db: AsyncSession) -> dict[str, tuple[int, int]]:
+    """``(checks with a verdict, checks)`` of each product's last closed round, over its registrations (#7330).
+
+    The reports its card counts (``GET /health/modules/{module}/checks``), of the platforms still
+    registered. A product with no report is absent.
+    """
+    from sqlalchemy import select
+
+    from app.models.health_module_analyst import HealthModuleCheckReport as Report
+    from app.models.platform_registration import PlatformRegistration
+
+    rows = await db.execute(
+        select(Report.module, Report.passed + Report.warned + Report.failed, Report.not_run)
+        .join(PlatformRegistration, PlatformRegistration.id == Report.registration_id)
+        .where(Report.cycle_id.not_in(open_cycle_ids()))
+        .order_by(Report.registration_id, Report.finished_at.desc())
+        .distinct(Report.registration_id)
+    )
+    coverage: dict[str, tuple[int, int]] = {}
+    for module, ran, not_run in rows.all():
+        done, total = coverage.get(module, (0, 0))
+        if ran + not_run:
+            coverage[module] = (done + ran, total + ran + not_run)
+    return coverage
+
+
 async def cut_registrations(db: AsyncSession, *, since: datetime) -> set[uuid.UUID]:
     """The registrations whose newest round opened from *since* on was stopped by a ceiling with checks not run."""
     from sqlalchemy import select

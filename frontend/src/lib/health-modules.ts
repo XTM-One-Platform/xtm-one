@@ -434,18 +434,32 @@ export function productPillTone(healthy: boolean | undefined, health: ProductHea
   return "success";
 }
 
-/** The card's subtitle: open counts by severity, then the week's change when known. */
+/** The card's value: the score, or "Not checked" when no check ran, never a 100 nobody measured (#7330). */
+export function moduleCardValue(card: HealthModuleCard, t: (key: string) => string): string {
+  return card.score === null ? t("Not checked") : String(card.score);
+}
+
+/**
+ * The card's subtitle: the checks behind the score, the open counts by severity, then the week's change
+ * when known. A module not checked says only that: counts of 0 would read as a clean result.
+ */
 export function moduleCardSubtitle(
   card: HealthModuleCard,
   t: (key: string, values?: Record<string, string | number>) => string,
 ): string {
+  const checks = card.checks_total
+    ? t("{run} of {total, plural, one {# check run} other {# checks run}}", { run: card.checks_run, total: card.checks_total })
+    : t("No check has run yet");
+  if (card.score === null) return checks;
+  // An open finding whose check has no stored run yet (before the first pass): the findings alone.
+  const prefix = card.checks_total ? `${checks} · ` : "";
   const counts = t("{critical} critical, {warning} warning, {info} info", {
     critical: card.critical,
     warning: card.warning,
     info: card.info,
   });
-  if (card.previous_score === null) return counts;
+  if (card.previous_score === null) return `${prefix}${counts}`;
   const delta = card.score - card.previous_score;
   const trend = delta === 0 ? t("unchanged in 7 days") : t("{delta} in 7 days", { delta: delta > 0 ? `+${delta}` : String(delta) });
-  return `${counts} · ${trend}`;
+  return `${prefix}${counts} · ${trend}`;
 }

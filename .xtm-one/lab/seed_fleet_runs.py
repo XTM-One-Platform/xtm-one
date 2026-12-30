@@ -8,14 +8,15 @@ who owns every run (the lab administrator, so ``run_visible_filter`` shows them)
 JSON object of agent name to id (the lab's seeded agents, the fleet's members among
 them), and the JSON file the run ids are written to.
 
-Fourteen runs on "Lab sample fleet", spread over the last hour (``RUNS``):
+Fifteen runs on "Lab sample fleet", spread over the last hour (``RUNS``):
 
 * ``integration_event`` from opencti, openaev, opencrq and github, each with its
   ``provider`` and ``event``;
 * ``webhook``, ``work_item``, ``chat_handover``, ``chain``, ``schedule`` and ``manual``;
 * one ``failed`` run (an error of the agent's own work), one interrupted run (failed
   with an error of kind ``INTERRUPTED``,
-  ``app/core/failures.py``), one ``cancelled`` run (outcome ``other``) and one
+  ``app/core/failures.py``), one completed run a budget stopped (outcome
+  ``incomplete``, :data:`STOP_REASONS`), one ``cancelled`` run (outcome ``other``) and one
   ``running`` run (outcome ``active``); every other run is ``completed`` (``ok``).
 
 So ``GET /api/v1/fleets/{id}/activity`` answers every trigger and every outcome, and
@@ -60,10 +61,15 @@ RUNS: tuple[tuple[str, int, str, dict, str | None], ...] = (
          "Run marked as failed by stale-assignment-run cleanup. Seeded by the lab: an interruption.",
          FailureKind.INTERRUPTED,
      )),
+    ("Analyst", 12, "completed", {"type": "schedule"}, None),
     ("Writer", 10, "cancelled", {"type": "manual"}, None),
     ("Orchestrator", 2, "running",
      {"type": "integration_event", "provider": "opencti", "event": "indicator.created"}, None),
 )
+
+
+#: Minutes before the seed of the run a limit stopped, and its ``stop_reason``.
+STOP_REASONS = {12: "budget_exhausted"}
 
 
 def plan(agents: dict[str, str], now: datetime) -> list[dict]:
@@ -73,6 +79,7 @@ def plan(agents: dict[str, str], now: datetime) -> list[dict]:
         started = now - timedelta(minutes=minutes)
         rows.append({
             "agent_id": agents[member], "status": status, "error": error,
+            "stop_reason": STOP_REASONS.get(minutes),
             "trigger_payload": SEEDED_BY, "trigger_context": {**context, **SEEDED_BY},
             "result_summary": f"Seeded by the lab: a {status} run started by {context['type']}.",
             "created_at": started, "started_at": started,

@@ -33,6 +33,7 @@ from app.services.health import module_analyst_budget as mab
 from app.services.health import module_analyst_ceiling as mac
 from app.services.health.access import Reader
 from app.services.health.identity import HealthPrincipal
+from app.services.run_outcome import outcome_of
 from tests.health_support import configure, health_database, make_agent, make_user
 
 pytestmark = pytest.mark.integration
@@ -163,6 +164,22 @@ async def test_two_calls_in_one_cycle_merge_and_the_newest_verdict_wins() -> Non
     assert second["not_reported"] == PLAYBOOK[3:]
     # The finding the first verdict opened is resolved by the later one, in the same cycle.
     assert resolved is not None and resolved.status == STATUS_RESOLVED
+
+
+@pytest.mark.parametrize(("verdicts", "expected"), [(0, "incomplete"), (1, "incomplete"), (len(PLAYBOOK), "ok")])
+async def test_the_run_of_a_round_the_budget_stops_is_ok_only_with_its_whole_report(
+    verdicts: int, expected: str
+) -> None:
+    """#7330: a round stopped before its report was a success like any other."""
+    async with health_database() as sessions:
+        round_ = await _Round(sessions).open()
+        if verdicts:
+            await round_.record(*((check, "pass") for check in PLAYBOOK[:verdicts]))
+        await round_.end(refusal=mab.REFUSED_CEILING_REACHED)
+        async with sessions() as db:
+            run = await db.get(AssignmentRun, round_.run_id)
+            assert run is not None
+            assert outcome_of(run) == expected
 
 
 @pytest.mark.parametrize("code", [mab.REFUSED_CYCLE_CEILING_REACHED, mab.REFUSED_CEILING_REACHED])

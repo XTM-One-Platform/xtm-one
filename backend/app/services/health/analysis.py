@@ -574,7 +574,7 @@ async def analysis_tick(*, ai_on: bool, now: datetime | None = None) -> list[Ana
     """The scheduler's analysis pass, after the health pass: nothing runs with AI off or analysis off."""
     if not ai_on:
         return []
-    from app.api.v1.platform_health_findings import present_modules
+    from app.api.v1.platform_health_findings import shown_modules
     from app.core.database import async_session
     from app.services.health.settings import load_health_settings
 
@@ -584,7 +584,7 @@ async def analysis_tick(*, ai_on: bool, now: datetime | None = None) -> list[Ana
         settings = (await load_health_settings(db)).analysis
         if not settings.enabled:
             return []
-        for module in present_modules():
+        for module in await shown_modules(db):
             try:
                 outcomes.append(await analyse_module(db, module, settings, now=now))
             except Exception:

@@ -8,7 +8,7 @@ This writes them through the engine's own writer (``engine.record_results``: two
 ``engine.dismiss_finding``, two passing reads resolve one) then ``engine.rollup_day``:
 
 * :func:`results`: one finding per severity on ``xtm_one`` (checks that genuinely fail in a lab), one agentic
-  finding (``<module>.agentic.<slug>``) on each of ``opencti``, ``openaev`` and ``opencrq``;
+  finding (``<module>.agentic.<slug>``) on each of ``opencti``, ``openaev`` and ``opencrq`` the lab registered;
 * the first ``info`` finding dismissed with a reason, the ``smtp`` one resolved.
 
 Arguments: the administrator who dismisses (the lab administrator) and the JSON file the answer
@@ -70,8 +70,10 @@ async def seed(admin_id: str) -> dict:
     from app.services.health.engine import CheckResult, finding_key
 
     now = datetime.now(UTC)
-    failing = [CheckResult(**row) for row in results()]
     async with async_session() as db:
+        # A product with no registration has no card and no finding (#7330).
+        connected = await engine.connected_modules(db)
+        failing = [CheckResult(**row) for row in results() if row["module"] in connected]
         for step in range(engine.OPEN_AFTER_FAILS):
             await engine.record_results(db, failing, now=now - timedelta(minutes=engine.OPEN_AFTER_FAILS - step))
         passing = [CheckResult(**row) for row in results(failing=False) if row["check_id"] == RESOLVED]

@@ -9375,6 +9375,8 @@ def build_agent_builder_tool(
                     [
                         f"Stopped by: {run.stop_reason} (the run's wall-clock bound fired)"
                         if run.status == "failed"
+                        else f"Stopped by: {run.stop_reason} (its whole result was stored before)"
+                        if run.result_delivered
                         else f"Stopped before finishing: {run.stop_reason} (partial result)"
                     ]
                     if run.stop_reason and run.stop_reason != UNREADABLE_STOP_REASON
