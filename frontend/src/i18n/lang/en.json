@@ -25762,6 +25762,7 @@
   "Last check failed: {error}": "Last check failed: {error}",
   "Last read of the cryptographic inventory": "Last read of the cryptographic inventory",
   "Last attempt to read the cryptographic inventory": "Last attempt to read the cryptographic inventory",
+  "Not read: this source accepts no account or credential of XTM One. An administrator can fix it.": "Not read: this source accepts no account or credential of XTM One. An administrator can fix it.",
   "Not read: this source accepts no account or credential of XTM One. Give an administrator an account there, or renew the credential of the connection. The next daily read uses it.": "Not read: this source accepts no account or credential of XTM One. Give an administrator an account there, or renew the credential of the connection. The next daily read uses it.",
   "The findings of this source never close by themselves: it has no closed state to read.": "The findings of this source never close by themselves: it has no closed state to read.",
   "{source} deleted the finding: nothing proves it fixed": "{source} deleted the finding: nothing proves it fixed",

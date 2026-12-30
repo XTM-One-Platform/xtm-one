@@ -450,7 +450,19 @@ describe("the findings reader of a source (#5219)", () => {
     const refused = renderSource();
     expect(await screen.findByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("this source accepts no account or credential of XTM One");
     expect(screen.getByTestId("ctem-signal-source-crypto-read")).toHaveTextContent("Last attempt to read the cryptographic inventory");
+    expect(screen.getByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("Give an administrator an account there");
     refused.unmount();
+    // A reader of the page gets the fact, not the instruction only an administrator can follow.
+    auth.isAdmin = false;
+    try {
+      const reader = renderSource();
+      const error = await screen.findByTestId("ctem-signal-source-crypto-error");
+      expect(error).toHaveTextContent("An administrator can fix it.");
+      expect(error).not.toHaveTextContent("Give an administrator an account there");
+      reader.unmount();
+    } finally {
+      auth.isAdmin = true;
+    }
     readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "HTTP 502" } }]);
     const failed = renderSource();
     expect(await screen.findByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("Last read failed: HTTP 502");

@@ -195,8 +195,8 @@ function FindingsClose({ source }: { source: CtemAddedSource }) {
   );
 }
 
-/** The last daily read of a source's cryptographic inventory (#7332): when it was made, or why it was not. */
-function CryptoRead({ source }: { source: CtemAddedSource }) {
+/** The last daily read of a source's cryptographic inventory (#7332): when it was made, or why it was not; an administrator also reads what to do. */
+function CryptoRead({ source, canConfigure }: { source: CtemAddedSource; canConfigure: boolean }) {
   const { t_i18n } = useFormatter();
   const run = source.crypto_read;
   if (!run) return null;
@@ -210,9 +210,11 @@ function CryptoRead({ source }: { source: CtemAddedSource }) {
         <p className="flex min-w-0 items-start gap-1.5 text-feedback-error-primary" data-testid="ctem-signal-source-crypto-error">
           <Icon name="circle-alert" size={16} className="mt-0.5 shrink-0" aria-hidden />
           <span className="min-w-0 break-words">
-            {run.no_account
-              ? t_i18n("Not read: this source accepts no account or credential of XTM One. Give an administrator an account there, or renew the credential of the connection. The next daily read uses it.")
-              : t_i18n("Last read failed: {error}", { error: run.error })}
+            {!run.no_account
+              ? t_i18n("Last read failed: {error}", { error: run.error })
+              : canConfigure
+                ? t_i18n("Not read: this source accepts no account or credential of XTM One. Give an administrator an account there, or renew the credential of the connection. The next daily read uses it.")
+                : t_i18n("Not read: this source accepts no account or credential of XTM One. An administrator can fix it.")}
           </span>
         </p>
       )}
@@ -755,7 +757,7 @@ export default function SignalSourcePage() {
                 </Fact>
               </dl>
               <FindingsClose source={source} />
-              <CryptoRead source={source} />
+              <CryptoRead source={source} canConfigure={isAdmin} />
             </CardContent>
           </Card>
 
