@@ -62,6 +62,7 @@ from app.services.company_managed_writes import (
     CompanyManagedWriteRefusedError,
     agent_writer,
 )
+from app.services.coordination_retention import archive_deletion_clause
 from app.services.coordination_scope import SHARED_STATE_SCOPE_SCHEMA
 from app.tools.base import (
     CallableToolExecutor,
@@ -897,13 +898,14 @@ def build_shared_state_tools(
             lines.append("    " + _cut_marker(groups, dumped, end, path=""))
         return "\n".join(lines)
 
-    def _format_write(state: dict) -> str:
+    def _format_write(state: dict[str, Any], deletion_clause: str = "") -> str:
         """The compact read-back of a write: what the entry is now, not all of it.
 
         A long-lived entry (an open-PR list, a program with dozens of long notes)
         echoed whole costs 10 to 15 KB of context per write, for text the agent
         just sent. The header, the value (whole when small, else its top-level
         keys with sizes) and the latest note are enough to confirm the write.
+        *deletion_clause* ends the line of a retention roll into an archive (#7437).
         """
         status = state.get("status") or "active"
         status_label = status + (" [STALE]" if state.get("is_stale") else "")
@@ -931,7 +933,7 @@ def build_shared_state_tools(
             where = f"to `{target.removeprefix(_prefix)}`" if target else "and dropped (no archive_key)"
             dropped = state.get("archive_dropped")
             tail = f"; the archive dropped its {dropped} oldest item(s) to fit" if dropped else ""
-            lines.append(f"  - rolled by retention {where}: {counts}{tail}")
+            lines.append(f"  - rolled by retention {where}: {counts}{tail}{deletion_clause}")
         if state.get("retention_rolled_by_age"):
             lines.append(
                 "  - RETENTION WARNING: the policy has no archive_when, so the OLDEST items rolled "
@@ -1567,7 +1569,7 @@ def build_shared_state_tools(
             "Saved shared state.\n"
             + archive_line
             + await _personal_scope_line(state)
-            + _format_write(_strip_ns(state))
+            + _format_write(_strip_ns(state), await archive_deletion_clause() if state.get("rolled_to") else "")
             + _times_after_write_line(parsed_value, parsed["append_json"])
         )
 
@@ -1746,7 +1748,7 @@ def build_shared_state_tools(
         lists = ", ".join(f"{k} {len(v)}" for k, v in dropped.items())
         return (
             f"Archived {count} item(s) whole to `{archive_key}` (lists: {lists}) before the write"
-            f"{_evicted_tail(archived)}.\n",
+            f"{_evicted_tail(archived)}{await archive_deletion_clause()}.\n",
             dropped,
         )
 
@@ -1826,7 +1828,7 @@ def build_shared_state_tools(
         size = len(json.dumps(fields, default=str))
         return (
             f"Archived {len(fields)} key(s) ({', '.join(fields)}), {size} characters, to `{archive_key}` "
-            f"(list entries) before the write{_evicted_tail(archived)}.\n"
+            f"(list entries) before the write{_evicted_tail(archived)}{await archive_deletion_clause()}.\n"
         )
 
     async def _archive_unset(
@@ -1888,7 +1890,7 @@ def build_shared_state_tools(
         size = sum(len(json.dumps(a["fields"], default=str)) for a in archived)
         return (
             f"Archived {len(archived)} item(s), {size} characters, to `{archive_key}` "
-            f"(list entries) before the write{_evicted_tail(written)}.\n"
+            f"(list entries) before the write{_evicted_tail(written)}{await archive_deletion_clause()}.\n"
         )
 
     def _is_archive(value: object) -> bool:

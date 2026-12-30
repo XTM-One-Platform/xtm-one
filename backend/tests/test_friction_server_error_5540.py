@@ -9,6 +9,7 @@ fleet's gaps register.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -18,13 +19,16 @@ from app.agents.builtin_agents import (
     CTEM_FRICTION_CLASSIFICATION_RULE,
     CTEM_GAPS_REGISTER_RULE,
     CTEM_LOOP_FRICTIONS,
+    CTEM_LOOP_GAPS_ARCHIVE_KEY,
     CTEM_LOOP_GAPS_KEY,
     CTEM_SEED_GUARDRAILS,
 )
-from app.agents.seed import SEED_DATA_DIR
+from app.agents.seed import SEED_DATA_DIR, _sync_agent_fields
+from app.core.config import settings
 from app.core.failures import kind_of
+from app.models.agent import Agent
 from app.services import frictions
-from app.services.shared_state import apply_list_ops
+from app.services.shared_state import ARCHIVE_STAMP, apply_list_ops, retention_shape, roll_lists
 from tests.test_frictions import AGENT, RUN, USER, published, store  # noqa: F401 - fixtures
 
 SERVER_500 = (
@@ -119,6 +123,47 @@ def test_the_register_rule_names_one_identity_and_never_appends_a_listed_gap() -
     assert "update_json matched on `id`" in rule and "count +1" in rule
     assert "append_json with unique_by_json on `id`" in rule
     assert "sets its `id`" in rule, "an entry with no id gets one in the same update"
+
+
+def test_the_register_rule_gives_a_gap_a_state_and_archives_closed_ones_only() -> None:
+    """#7437: with no state, open gaps were archived by age, then deleted with the archive."""
+    rule = CTEM_GAPS_REGISTER_RULE
+    assert "`state` is `open`, then `closed`" in rule and "no `state` means open" in rule
+    assert f"key `{CTEM_LOOP_GAPS_KEY}*`" in rule, "the lookup reads the archive too"
+    assert CTEM_LOOP_GAPS_ARCHIVE_KEY.startswith(CTEM_LOOP_GAPS_KEY), "the lookup's prefix reaches the archive"
+    assert "the run id, state open)" in rule, "a closed gap that comes back is open again, with its count"
+    assert "count 1, state open)" in rule
+    # Back on the list before it leaves the archive, and without the stamp the sweep deletes by.
+    back = rule.index(f"without `{ARCHIVE_STAMP}`")
+    assert back < rule.index("read it back") < rule.index("remove it from the archive")
+    assert f"archive_key `{CTEM_LOOP_GAPS_ARCHIVE_KEY}`" in rule and "Archived gaps are deleted" in rule
+
+
+def test_the_policy_of_the_register_rule_archives_closed_gaps_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The archive_when the rule names keeps an open gap and one with no state, whatever their age."""
+    monkeypatch.setattr(settings, "shared_state_value_hard_limit_chars", 0)
+    rule = CTEM_GAPS_REGISTER_RULE
+    archive_when = json.loads(rule[rule.index("{") : rule.rindex("}") + 1])
+    gaps = [
+        {"id": f"{state or 'none'}-{n}", "what": "x" * 80, **({"state": state} if state else {})}
+        for n in range(3)
+        for state in (None, "open", "closed")
+    ]
+    value = {"gaps": list(gaps)}
+    policy = retention_shape(
+        {"max_chars": 200, "archive_key": CTEM_LOOP_GAPS_ARCHIVE_KEY, "archive_when": archive_when}
+    )
+    rolled = roll_lists(value, policy)
+    assert [g["id"] for g in rolled["gaps"]] == ["closed-0", "closed-1", "closed-2"]
+    assert value["gaps"] == [g for g in gaps if g.get("state") != "closed"]
+
+
+def test_an_installed_agent_gets_the_rule_at_the_upgrade_and_keeps_its_notes() -> None:
+    data = next(a for a in BUILTIN_AGENTS if "ctem" in (a.get("tags") or []))
+    agent = Agent(slug=data["slug"], name=data["name"], guardrails="old rule", customer_notes="Our own notes")
+    _sync_agent_fields(agent, data)
+    assert CTEM_GAPS_REGISTER_RULE in (agent.guardrails or "")
+    assert agent.customer_notes == "Our own notes"
 
 
 def test_the_guardrails_the_sweep_and_the_persona_share_one_register_rule() -> None:

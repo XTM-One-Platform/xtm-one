@@ -2800,7 +2800,13 @@ the tool and what went wrong) and disposed `shared_state` with that key. How an
 entry is written is one text, `CTEM_GAPS_REGISTER_RULE` (#6837), carried by the
 guardrails of every seeded CTEM agent and by this prompt: a gap already listed
 is updated (count +1), never appended again, and an entry with no `id` gets one
-in the same update. No inbox drains the loop
+in the same update. A gap has a `state` (#7437): `open`, then `closed` once its
+fix is seen working, and an entry without one counts as open. The lookup covers
+the archive (`ctem:loop:harness-gaps:archive`) too; a gap that comes back from
+it returns to the list as open with its count, without `_archived_at`, before it
+leaves the archive. Only closed gaps are archived (`archive_when`
+`{"state": "closed"}`), because the hourly sweep deletes archived items after
+`shared_state_archive_retention_days`. No inbox drains the loop
 orchestrator's queue, so its persona never disposes a harness friction to a
 work item it owns (`dispose_friction` refuses it, see
 `dev-docs/reference/frictions.md`).
