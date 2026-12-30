@@ -202,6 +202,24 @@ describe("CaseValidation", () => {
     expect(screen.queryByTestId("ctem-case-validation-hint")).toBeNull();
   });
 
+  it("says a pass the case was reopened after no longer proves the fix, in no verdict colour (#7343)", () => {
+    const at = "2026-12-29T10:00:00Z";
+    const { unmount } = renderWithProviders(
+      <CaseValidation caseId="c1" validations={[{ ...SAFE, result: "passed", before_reopening: { at } }]} history={[]} />,
+    );
+    expect(screen.getByTestId("ctem-case-validation-result").textContent).toBe("Passed");
+    expect(screen.getByTestId("ctem-case-validation-result").getAttribute("data-tone")).toBe("neutral");
+    expect(screen.getByTestId("ctem-case-validation-before-reopening").textContent).toBe("Before the reopening");
+    expect(screen.getByTestId("ctem-case-validation-reopened-hint").textContent).toContain("A new check is needed");
+    unmount();
+    // Reopened for one device: the pass still proves the others.
+    renderWithProviders(
+      <CaseValidation caseId="c1" validations={[{ ...SAFE, result: "passed", before_reopening: { at, devices: ["lap-b"] } }]} history={[]} />,
+    );
+    expect(screen.getByTestId("ctem-case-validation-result").getAttribute("data-tone")).toBe("green");
+    expect(screen.getByTestId("ctem-case-validation-reopened-hint").textContent).toContain("some of its devices");
+  });
+
   it("renders conclusive, failed and pending rows as before, with no note or hint line", () => {
     const rows = [
       { ...SAFE, ref: "a", result: "passed" as const, conclusive: true, evidence_type: "remediation", note: null },
