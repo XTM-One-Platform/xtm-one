@@ -467,7 +467,11 @@ records several sources hold on one thing into one canonical thing; the store of
   (`DEFAULT_PRECEDENCE`: endpoint manager and EDR for OS and software, OpenCRQ for criticality, OpenAEV for
   exposure, except a `code_repository`, whose `internet_facing` and `status` come from its source control system
   first, `SUBCATEGORY_PRECEDENCE`, #2703), customisable (an organization precedence wins over both); `unknown`
-  never wins over a known value; local fields come from hand sources only. The defaults are built from the places
+  never wins over a known value; local fields come from hand sources only. A criticality OpenCRQ derives (#7321,
+  section 10) is not a statement: the declared and typed levels are settled first, then the derived one is shown
+  only when it is strictly higher and nobody typed a level, so it never lowers another source's; the field then
+  carries `derived` (`declared`, `criterion`, `primary_assets`, `primary_assets_total`). An organization precedence
+  for `criticality` is followed as written, derived or not. The defaults are built from the places
   of the classes (`CLASS_RANKS`) and the rank a source declares per field in `inventory/source_catalog.py`
   (`InventorySource.ranks`, 1 the most trusted), which also declares its class, its name, its record pages and what
   is pushed to it (#6761).
@@ -905,11 +909,23 @@ repository): an inventory asset, never a primary asset.
   `min_criticality` (empty: every asset, `unknown` included); `supportingAssets.getSupportingAsset` is read for at
   most 500 assets per run, the most critical first, for the identity keys of `properties` (typed
   `manualProperties` over the observed ones): `hostname` (and `fqdn` when dotted), `directoryDeviceId` as
-  `device_id`, `cloudResourceId`, MAC and IP. Category, subcategory and criticality are kept as OpenCRQ writes them
-  (section 1 and 3 share its taxonomy), `exposure` maps to `internet_facing`. The record (`source=opencrq`,
-  `external_id` = the supporting asset id) merges with the OpenAEV, Intune, Defender or GitHub record of the same
-  thing, and `DEFAULT_PRECEDENCE` ranks OpenCRQ first for criticality: `unknown` never wins. The primary-asset
+  `device_id`, `cloudResourceId`, MAC and IP. Category and subcategory are kept as OpenCRQ writes them
+  (section 1 and 3 share its taxonomy), criticality is the level OpenCRQ shows (next bullet), `exposure` maps to
+  `internet_facing`. The record (`source=opencrq`, `external_id` = the supporting asset id) merges with the
+  OpenAEV, Intune, Defender or GitHub record of the same thing, and `DEFAULT_PRECEDENCE` ranks OpenCRQ first for criticality: `unknown` never wins. The primary-asset
   section is unchanged; `superseded` still applies to it only.
+- Derived criticality (#7321): OpenCRQ derives a level from the needs of the primary assets an asset serves
+  (`derivedCriticality`) and shows the higher of it and the declared one, the declared one on a tie;
+  `retained_criticality` applies that rule to the import, its `min_criticality` filter and the agent tools. The
+  record's `criticality` is that level and, when it is the derived one, its `criticality_derived` says so and keeps
+  the declared level; without it the level is declared, as from an OpenCRQ that derives none. Rules:
+    - `effective_criticality` and the scope gate take the higher of the derived level and what the asset has
+      without it (its declared level, else its groups'): a derived level never lowers a scope.
+    - Nothing sends it out as declared: the OpenCTI, OpenCRQ and OpenAEV pushes and the criticality filter of a push
+      read `stated_criticality`. A System that already carries a level keeps it.
+    - Case routing ranks assets on the declared level, so a derived one never moves a case to another owner. The
+      device versions and the supporters of a primary asset read the level the merge settled.
+    - A level a person sets on the record replaces the derived one until the next sync of the source.
 - Multi-source entity (#5263): a primary asset is an inventory entity (`inventory_primary_assets`, one per name
   within an organization, its `sources`) with one record per source (`inventory_primary_asset_records`: `source`,
   `external_id`, `sync_id`, `fields`), read and written through `services/inventory/primary_asset_store.py`.

@@ -44,8 +44,11 @@ def test_recorded_list_rows_map_to_asset_entries() -> None:
     assert (first.source, first.external_id) == ("opencrq", "01a13a55-9f98-73bf-9161-d93ebadb133e")
     assert (first.category, first.subcategory, first.criticality) == ("identity", "service_account", "low")
     assert first.internet_facing == "unknown"
-    # A nameless asset takes OpenCRQ's derived name; an unknown criticality stays unknown.
-    assert (second.category, second.subcategory, second.criticality) == ("generic_asset", "", "unknown")
+    assert first.criticality_derived is None
+    # A nameless asset takes OpenCRQ's derived name; one it declares no level for reads the derived one (#7321).
+    assert (second.category, second.subcategory, second.criticality) == ("generic_asset", "", "high")
+    assert second.criticality_derived is not None
+    assert second.criticality_derived.primary_assets == ["Internet Banking Portal"]
 
 
 def test_detail_gives_identity_keys_typed_over_observed() -> None:

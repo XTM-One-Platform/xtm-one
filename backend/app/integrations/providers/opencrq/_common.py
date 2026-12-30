@@ -290,6 +290,47 @@ ASSET_SUBCATEGORIES: dict[str, tuple[str, ...]] = {
 
 ASSET_CRITICALITIES = ["unknown", "low", "medium", "high", "very_high"]
 
+
+def retained_criticality(declared: Any, derived: Any) -> tuple[str, bool]:
+    """The criticality OpenCRQ shows for an asset, and whether it is the derived one (its ``retainedCriticalityOfLevel``).
+
+    The higher of the *declared* level and the *derived* one (a level, or the ``derivedCriticality`` object holding
+    it), the declared one on a tie. An OpenCRQ that derives none answers the declared level.
+    """
+
+    def level(value: Any) -> str:
+        text = str(value or "").strip().lower()
+        return text if text in ASSET_CRITICALITIES else "unknown"
+
+    stated, found = level(declared), level(derived.get("level") if isinstance(derived, dict) else derived)
+    if ASSET_CRITICALITIES.index(found) > ASSET_CRITICALITIES.index(stated):
+        return found, True
+    return stated, False
+
+
+def derived_origin(derived: Any) -> tuple[str, list[str]]:
+    """The security criterion that gives a ``derivedCriticality`` its level, and the names of the primary assets behind it."""
+    if not isinstance(derived, dict):
+        return "", []
+    criterion = str(derived.get("criterion") or "")
+    origins = next((c.get("origins") for c in derived.get("criteria") or [] if c.get("criterion") == criterion), None)
+    # Sorted, so the order of an answer never makes a stored asset read as changed.
+    return criterion, sorted({str(o["primaryAssetName"]) for o in origins or [] if o.get("primaryAssetName")})
+
+
+def _fmt_criticality(declared: Any, derived: Any) -> str:
+    """The retained criticality in words, marked derived with what is declared and where the level comes from."""
+    level, is_derived = retained_criticality(declared, derived)
+    if not is_derived:
+        return _one_line(declared, 20)
+    criterion, names = derived_origin(derived)
+    said = f"derived; declared: {_one_line(declared, 20, 'unknown')}"
+    if criterion and names:
+        shown = ", ".join(_one_line(n, 120) for n in names[:3]) + (f" and {len(names) - 3} more" if names[3:] else "")
+        said += f"; from the {_one_line(criterion, 40)} need of {shown}"
+    return f"{level} ({said})"
+
+
 EVIDENCE_STATES = ["applicable", "dismissed"]
 
 #: OpenCRQ's ``JOB_STATUSES`` (module/src/modules/jobs/schema.ts). ``partial`` is a
@@ -1117,8 +1158,9 @@ def _fmt_supporting_asset(a: dict, base_url: str = "", tenant_id: str = "") -> s
         ("url", "URL"),
         ("linkedPerson", "Linked person"),
     ):
-        if a.get(key):
-            lines.append(f"  {label}: {_one_line(a[key], 300)}")
+        value = _fmt_criticality(a.get(key), a.get("derivedCriticality")) if key == "criticality" else a.get(key)
+        if value:
+            lines.append(f"  {label}: {_one_line(value, 600 if key == 'criticality' else 300)}")
     owner = a.get("owner") or {}
     if owner.get("name"):
         lines.append(f"  Owner: {_one_line(owner['name'], 120)}")
@@ -1208,6 +1250,7 @@ __all__ = [
     "_fmt_amount",
     "_fmt_assessment",
     "_fmt_control",
+    "_fmt_criticality",
     "_fmt_cve",
     "_fmt_empty_page",
     "_fmt_framework",

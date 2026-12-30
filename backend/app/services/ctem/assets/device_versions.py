@@ -186,6 +186,11 @@ SELECT r.asset_id, '', '', '' FROM organization_asset_records r
  WHERE r.organization_id = CAST(:org AS uuid) AND r.asset_id IS NOT NULL
    AND {_reported("os_family")} = ANY(CAST(:families AS text[]))
 """  # noqa: S608 - constants of this module, every value is bound
+#: A record's criticality; a derived one (#7321) as the merge settled it for the asset, so a typed level stands.
+_LEVEL = (
+    "CASE WHEN r.fields -> 'criticality_derived' ->> 'declared' IS NULL THEN r.criticality"
+    " ELSE a.fields -> 'criticality' ->> 'value' END"
+)
 _NEWEST = "ORDER BY r.last_seen_at DESC NULLS LAST, r.external_id DESC"
 _SAYS_VERSION = f"{_reported('os_version')} <> '' OR {_reported('os_build')} <> ''"
 #: The rows of each device, what its records say of it (the newest one that says it, as the primary asset index reads
@@ -202,9 +207,10 @@ facts AS (
                  OR lower(btrim(coalesce(r.fields ->> 'subcategory', ''))) = 'code_repository') AS repository,
          (array_agg({_reported("os_family")} {_NEWEST}) FILTER (WHERE {_reported("os_family")} <> ''))[1] AS os_family,
          {{versions}},
-         max(CASE r.criticality WHEN 'very_high' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1
+         max(CASE {_LEVEL} WHEN 'very_high' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1
              ELSE 0 END) AS rank
     FROM organization_asset_records r JOIN devices USING (asset_id)
+    LEFT JOIN organization_assets a ON a.id = r.asset_id
    WHERE r.organization_id = CAST(:org AS uuid) GROUP BY r.asset_id
 )
 SELECT d.rows, coalesce(f.repository, false), coalesce(f.os_family, ''), coalesce(f.os_version, ''),

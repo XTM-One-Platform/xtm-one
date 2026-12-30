@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.services.inventory.source_catalog import BY_KEY, INVENTORY_SOURCES
+from app.services.organization.profile import stated_criticality
 
 #: Outbound filter key -> the row attribute it reads (#1982 S1); a key the row does not carry never excludes it.
 OUTBOUND_FILTER_FIELDS: dict[str, str] = {
@@ -212,6 +213,7 @@ def outbound_row_matches(row: Any, filters: dict[str, Any] | None) -> bool:
     ``subcategory``, ``criticality``, ``internet_facing``, ``environment``, ``platform`` (the OS
     family), ``source`` (each any of, case-insensitive) and ``search`` (the name holds it). A key with
     no value, or one the row's kind does not carry (a group has no category), selects every row.
+    ``criticality`` reads the level the row states: a derived one alone never starts a push (#7321).
     """
     filters = filters or {}
     tags = set(_filter_values(filters, "tags"))
@@ -219,7 +221,10 @@ def outbound_row_matches(row: Any, filters: dict[str, Any] | None) -> bool:
         return False
     for key, attribute in OUTBOUND_FILTER_FIELDS.items():
         wanted = _filter_values(filters, key)
-        if wanted and hasattr(row, attribute) and str(getattr(row, attribute) or "").casefold() not in wanted:
+        if not wanted or not hasattr(row, attribute):
+            continue
+        held = stated_criticality(row) if attribute == "criticality" else getattr(row, attribute)
+        if str(held or "").casefold() not in wanted:
             return False
     search = str(filters.get("search") or "").strip().casefold()
     return not search or search in str(getattr(row, "name", "") or "").casefold()

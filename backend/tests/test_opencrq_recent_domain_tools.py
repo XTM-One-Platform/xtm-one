@@ -253,7 +253,8 @@ READS = {
         (
             "Findings (whole tenant; page 1, showing 3 of 37):",
             "CVE-2021-44228 (Apache Log4j2 JNDI Remote Code Execution (Log4Shell)) on Trading "
-            "Platform (Murex): score 52 (medium), applicable [unknown, criticality unknown]",
+            "Platform (Murex): score 52 (medium), applicable [unknown, criticality very_high (derived; "
+            "declared: unknown)]",
             "on Internet Banking Portal: score 43 (medium), applicable [internet_facing",
             "(finding id: 019edb28-000b-7000-8000-000000000023)",
         ),

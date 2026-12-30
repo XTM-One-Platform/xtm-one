@@ -40,6 +40,7 @@ from ._common import (
     TENANT_PROP,
     _clean_ids,
     _client,
+    _fmt_criticality,
     _fmt_cve,
     _fmt_empty_page,
     _fmt_supporting_asset,
@@ -2175,7 +2176,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             lines.append(
                 f"- {_one_line(e.get('assetName'), 200) or _one_line(e.get('assetDerivedName'), 200, 'unnamed')} "
                 f"({_one_line(e.get('assetCategoryId'), 60)}, criticality "
-                f"{_one_line(e.get('assetCriticality'), 20)}): "
+                f"{_fmt_criticality(e.get('assetCriticality'), e.get('assetDerivedCriticality'))}): "
                 f"{_one_line(e.get('currentState'), 40, 'no state')}"
                 + (f" - {_one_line(e['stateReason'], 100)}" if e.get("stateReason") else "")
                 + f" (evidence id: {e.get('evidenceId')})"
