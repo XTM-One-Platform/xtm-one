@@ -18,6 +18,7 @@ import httpx
 
 from app.core.redaction import redact_secrets
 from app.integrations.file_delivery import PersistFileFn, read_pipe_file
+from app.integrations.http import required_scopes
 from app.llm.base import FileRef
 from app.tools.base import FileContext, ToolDefinition, ToolResult
 
@@ -239,6 +240,92 @@ async def keep_definition(
     ref = stored or FileRef.from_bytes(data=data, filename=name, content_type="application/json")
     alone = "" if stored else " (for this run only: this session stores no file)"
     return ref, f"The definition before the change is kept as {name}, file_id {ref.file_id}{alone}.", ""
+
+
+#: Per item id, the workflows that name it, and an error (``HubSpotWorkflows.used_by``).
+UsedBy = Callable[[httpx.AsyncClient, Sequence[str]], Awaitable[tuple[dict[str, list[str]], str]]]
+
+
+async def workflow_lines(used_by: UsedBy | None, client: httpx.AsyncClient, item_id: str) -> list[str]:
+    """The workflows that use a form or an email, in words."""
+    if used_by is None:
+        return ["Workflows that use it: not looked up, workflows are outside this agent's object types."]
+    found, err = await used_by(client, [item_id])
+    lines = found.get(item_id) or []
+    note = f" Not all workflows were read ({' '.join(err.split())[:300]})." if err else ""
+    if not lines:
+        return [f"Workflows that use it: none found.{note}"]
+    return [f"Workflows that use it:{note}", *(f"- {line}" for line in lines)]
+
+
+class StoredObjects:
+    """The requests of the tools of one kind of stored object (``form``, ``marketing email``)."""
+
+    what = ""
+    path = ""
+    scopes = ""
+
+    def __init__(
+        self,
+        request: Request,
+        *,
+        headers: Mapping[str, str],
+        used_by: UsedBy | None,
+        persist_file_fn: PersistFileFn | None,
+    ) -> None:
+        self._request = request
+        self._headers = dict(headers)
+        self._used_by = used_by
+        self._persist = persist_file_fn
+
+    async def _call(
+        self, client: httpx.AsyncClient, method: str, path: str, action: str, **kwargs: Any
+    ) -> tuple[httpx.Response | None, str | None]:
+        """A request whose failed response is handed back, for :meth:`_explain`."""
+        kwargs.setdefault("expected_statuses", set())
+        return await self._request(
+            client, method, f"{BASE_URL}{self.path}{path}", "HubSpot", action, headers=self._headers, **kwargs
+        )
+
+    def _explain(self, resp: httpx.Response | None, err: str, item_id: str = "") -> str:
+        """*err* with HubSpot's whole answer, telling an unknown object and a missing scope apart."""
+        words = error_details(resp)
+        status = resp.status_code if resp is not None else 0
+        if status == 404 and item_id:
+            return (
+                f"Error: HubSpot has no {self.what} {item_id} in this account: it was deleted, or the id is from "
+                f"another account. HubSpot: {words or 'not found'}"
+            )
+        if status == 403 and resp is not None and not required_scopes(resp):
+            err = f"{err} The private app scope is {self.scopes}."
+        return err if not words or words in err else f"{err} HubSpot: {words}"
+
+    async def _get(self, client: httpx.AsyncClient, item_id: str, tail: str = "") -> tuple[dict[str, Any], str]:
+        resp, err = await self._call(client, "get", f"/{item_id}{tail}", f"read {self.what} {item_id}")
+        if err:
+            return {}, self._explain(resp, err, item_id)
+        data = body_of(resp)
+        if not data.get("id"):
+            return {}, f"Error: HubSpot answered {self.what} {item_id} without a definition."
+        return data, ""
+
+    async def _uses(self, client: httpx.AsyncClient, item_id: str) -> list[str]:
+        return await workflow_lines(self._used_by, client, item_id)
+
+    def _moved(self, item: Mapping[str, Any], expected: Any) -> str:
+        """The refusal when *item* is no longer as it was at *expected* (its ``updatedAt``), else ``""``."""
+        wanted = str(expected or "").strip()
+        if not wanted or wanted == str(item.get("updatedAt") or ""):
+            return ""
+        return (
+            f"Error: {self.what} {item.get('id')} changed in HubSpot: it was updated at {item.get('updatedAt')}, not "
+            f"{wanted}. Nothing was written. Read it again, then make the change on what it is now."
+        )
+
+    @staticmethod
+    def _unknown(resp: httpx.Response | None) -> bool:
+        """Whether a failed write may still have been applied."""
+        return resp is None or resp.status_code >= 500
 
 
 # ── Tool definitions ────────────────────────────────────────────────────────

@@ -234,6 +234,20 @@ class HubSpotWorkflows:
                 break
         return [], problem
 
+    async def used_by(self, client: httpx.AsyncClient, item_ids: Sequence[str]) -> tuple[dict[str, list[str]], str]:
+        """Per form or email id, the workflows that name it (those that are on first), and an error."""
+        listed, partial, err = await self._all(client)
+        flows, unread = ([], "") if err else await self._batch(client, [str(f.get("id")) for f in listed])
+        found: dict[str, list[str]] = {}
+        for flow in sorted(flows, key=lambda f: not f.get("isEnabled")):
+            for item in item_ids:
+                places = uses(flow, item)
+                if places:
+                    state = "ON" if flow.get("isEnabled") else "off"
+                    line = f"{flow.get('id')} '{flow.get('name') or ''}' ({state}): {', '.join(places)}"
+                    found.setdefault(item, []).append(line)
+        return found, err or unread or ("the account has more workflows than were read" if partial else "")
+
     # ── Names ───────────────────────────────────────────────────────────
 
     async def _list_names(self, client: httpx.AsyncClient, ids: Sequence[str]) -> tuple[dict[str, str], str]:
