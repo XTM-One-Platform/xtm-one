@@ -568,6 +568,11 @@ class UserPreferencesRequest(BaseModel):
     # The custom dashboard shown on ``/dashboard`` instead of the platform's: one
     # of the caller's own (checked by the route); an explicit null clears it.
     home_dashboard_id: uuid.UUID | None = None
+    # The usual presentation template and theme, used for a new deck in a chat
+    # without asking; an explicit null clears each. Checked together by the
+    # route: the template must be one the caller can see and dress the theme.
+    preferred_presentation_template_id: uuid.UUID | None = None
+    preferred_presentation_theme: str | None = None
     # Per-user General Assistant overrides (NULL = use platform defaults)
     ga_builtin_tool_ids: list[str] | None = None
     ga_custom_tool_ids: list[str] | None = None

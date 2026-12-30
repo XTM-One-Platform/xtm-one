@@ -169,6 +169,13 @@ class User(Base):
     preferred_llm_provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     preferred_llm_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
+    # The person's usual presentation template and theme (``dark`` / ``light``):
+    # a new deck in a chat takes them instead of asking
+    # (``services/presentation_preference.py``). No foreign key: a template
+    # deleted since must read as "saved, and gone", never as "none saved".
+    preferred_presentation_template_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    preferred_presentation_theme: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
     # Default knowledge base – always available to all user's agents (in addition to agent-specific KBs)
     default_knowledge_base_ids: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
 

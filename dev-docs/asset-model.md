@@ -108,7 +108,9 @@ An OpenAEV endpoint imported without a subcategory of its own takes the one its 
 (`PLATFORM_TAXONOMY` in `organization_context_import.py`): Windows and MacOS are `host` / `workstation` (user
 endpoints, rule 2), Linux is `host` / `server`, iOS and Android are `mobile_device` / `smartphone`, Container
 is `container_workload` / `container`; OpenAEV's own subcategory wins, and `internet_facing` keeps OpenAEV's
-value.
+value. A subcategory read this way is a guess (OpenAEV says Windows for a Windows Server too): the record says so
+(`subcategory_guessed`, #7380) and it gives way to a subcategory of the same category another source states, whatever
+the ranks. One OpenAEV states keeps its rank, and an organization precedence for `subcategory` is followed as written.
 
 The same endpoint carries its identity and OS for the asset store: `endpoint_platform` becomes `os_family`
 through the Microsoft sources' `os_family` helper (Windows, macOS, Linux: the names Intune and Defender give, so

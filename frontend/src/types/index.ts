@@ -114,6 +114,9 @@ export interface User {
   default_agent_id: string | null;
   /** The custom dashboard shown on /dashboard instead of the platform's; null = the platform's. */
   home_dashboard_id?: string | null;
+  /** The usual presentation template and theme, used for a new deck without asking; null = ask / the template's own. */
+  preferred_presentation_template_id?: string | null;
+  preferred_presentation_theme?: PresentationTheme | null;
   // Per-user General Assistant overrides (null = use platform defaults)
   ga_builtin_tool_ids: string[] | null;
   ga_custom_tool_ids: string[] | null;
@@ -17485,7 +17488,6 @@ export interface HealthOpenCTIThresholds {
 /** `HealthOpenAEVThresholds` of `services/health/settings.py`. */
 export interface HealthOpenAEVThresholds {
   integration_silent_minutes: number;
-  agents_offline_max_percent: number;
 }
 
 /** A pet of the Health companion's library (#8261). */

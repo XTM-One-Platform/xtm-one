@@ -25,7 +25,7 @@ const draft = {
     search_disk_max_percent: 85,
     ingestion_lag_minutes: 15,
   },
-  openaev: { integration_silent_minutes: 60, agents_offline_max_percent: 50 },
+  openaev: { integration_silent_minutes: 60 },
 } as unknown as HealthSettings;
 
 afterEach(() => {
@@ -42,7 +42,8 @@ describe("ModuleThresholdsBlock", () => {
     expect(cti).toHaveTextContent("85 %");
     const aev = screen.getByTestId("settings.health.thresholds.openaev");
     expect(aev).toHaveTextContent("60 minutes");
-    expect(aev).toHaveTextContent("50 %");
+    // The share of agents offline is no setting any more (#7380).
+    expect(aev).not.toHaveTextContent("%");
     expect(screen.queryByRole("spinbutton")).toBeNull();
   });
 
@@ -74,7 +75,7 @@ describe("moduleThresholdsValid", () => {
   it("accepts the defaults and refuses a value outside the server's bounds", () => {
     expect(moduleThresholdsValid(draft)).toBe(true);
     expect(moduleThresholdsValid({ ...draft, opencti: { ...draft.opencti, connector_stale_minutes: 4 } })).toBe(false);
-    expect(moduleThresholdsValid({ ...draft, openaev: { ...draft.openaev, agents_offline_max_percent: 100 } })).toBe(false);
+    expect(moduleThresholdsValid({ ...draft, openaev: { ...draft.openaev, integration_silent_minutes: 4 } })).toBe(false);
     expect(moduleThresholdsValid({ ...draft, opencti: { ...draft.opencti, queue_depth_max: Number.NaN } })).toBe(false);
   });
 });

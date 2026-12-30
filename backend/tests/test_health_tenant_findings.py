@@ -15,6 +15,7 @@ from typing import Any
 from app.api.v1.platform_health_findings import tenant_name
 from app.models.health_check import HealthCheckFinding
 from app.services.health import engine, openaev_checks, opencrq_checks
+from app.services.health.openaev_agents import OfflineAgents
 from app.services.health.snapshots import read_snapshot
 
 NOW = datetime(2026, 11, 29, 8, 0, tzinfo=UTC)
@@ -128,7 +129,7 @@ def test_a_payload_without_tenant_gives_the_subjects_of_before() -> None:
     assert job.evidence["values"] == {"job": "risk", "health": "failing"}
 
 
-def test_agents_offline_reads_each_tenant_on_its_own() -> None:
+def test_an_offline_server_is_reported_once_whatever_the_number_of_tenants() -> None:
     snapshot = _snapshot(
         {
             "agents": {
@@ -141,8 +142,18 @@ def test_agents_offline_reads_each_tenant_on_its_own() -> None:
             }
         }
     )
-    results = openaev_checks.agents_offline(REGISTRATION, snapshot, NOW)
-    assert [(r.evidence["values"]["tenant"], r.failing) for r in results] == [("Acme", True), ("Globex", False)]
+    offline = OfflineAgents(servers=(("srv-1", NOW - timedelta(days=4)),))
+    (result,) = openaev_checks.agents_offline(REGISTRATION, snapshot, NOW, offline=offline)
+    assert result.failing and result.subject == {"registration_id": str(REGISTRATION.id)}
+    values = result.evidence["values"]
+    assert (values["total"], values["offline"], values["servers_offline"]) == (20, 9, 1)
+    assert values["tenant_known"] is False and "tenant" not in values
+    assert "does not say which OpenAEV tenant" in result.recommendation
+
+    del snapshot["agents"]["tenants"][1]
+    (alone,) = openaev_checks.agents_offline(REGISTRATION, snapshot, NOW, offline=offline)
+    assert alone.subject == {"registration_id": str(REGISTRATION.id), "tenant_id": "t-a"}
+    assert alone.evidence["values"]["tenant"] == "Acme" and "tenant_known" not in alone.evidence["values"]
 
 
 def test_an_opencrq_job_failing_in_one_tenant_names_that_tenant_only() -> None:

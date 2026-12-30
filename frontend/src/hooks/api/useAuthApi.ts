@@ -120,6 +120,9 @@ export function useUpdateProfile() {
       default_agent_id?: string;
       /** One of the caller's custom dashboards for /dashboard; null = the platform's. */
       home_dashboard_id?: string | null;
+      /** The usual presentation template and theme; null = ask / the template's own. */
+      preferred_presentation_template_id?: string | null;
+      preferred_presentation_theme?: User["preferred_presentation_theme"];
       ga_builtin_tool_ids?: string[] | null;
       ga_custom_tool_ids?: string[] | null;
       ga_integration_bindings?: Record<string, string[]> | null;

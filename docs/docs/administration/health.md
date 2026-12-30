@@ -151,11 +151,18 @@ In XTM One mode, AI switched off included, every registered OpenAEV is checked e
 | Heartbeat | Critical | OpenAEV has not registered for 15 minutes |
 | Healthcheck | Warning, Critical | OpenAEV reports a failing healthcheck of a type (mail server, agent or executor, security platform collector, injector contract, ...): critical when one is in error, a warning otherwise (one finding per type) |
 | Integration silent | Warning | An injector, collector or executor has not reported for 60 minutes (one finding per integration) (E) |
-| Agents offline | Warning | Over half of the agents are offline (E) |
+| Agents offline | Warning | A server has been offline for over 24 hours (one finding, which names the servers) |
 
-The figures marked (E) are defaults, changed like the OpenCTI ones, in the same **Module thresholds** block (keys `openaev.integration_silent_minutes` and `openaev.agents_offline_max_percent`).
+The figures marked (E) are defaults, changed like the OpenCTI ones, in the same **Module thresholds** block (key `openaev.integration_silent_minutes`).
 
-When OpenAEV sends its snapshot per tenant, each finding names its tenant: an injector silent in two tenants gives two findings, the agents are counted per tenant, and the evidence shows a **Tenant** row with the tenant name. The findings list can be filtered by tenant. An OpenAEV release that does not send tenants keeps one finding per integration for the whole platform.
+The **Agents offline** check warns about machines that should stay on, never about people switching their laptops off:
+
+- **Where it reads.** It takes the type of each machine and the date OpenAEV last saw it from the XTM One inventory, so it needs an OpenAEV assets sync that repeats (**Settings > Organization**). Without one, or with a sync that runs once or is off, it raises no warning. While the sync fails or is late, a warning already open stays as it is.
+- **What warns.** A server, a hypervisor or a mainframe last seen over 24 hours before the last sync. The time since that sync does not count, so with a daily sync a server can take up to two days to be named, and its warning closes after the next sync that sees it again.
+- **What is only counted.** Laptops, workstations and phones, and the devices whose type is not known. OpenAEV says `Windows` for a Windows Server too: such a machine is a server only when another source, for example Microsoft Defender, says so.
+- **What is left out.** A machine tagged `retired`, `archived` or `decommissioned` in the inventory, and one not seen for longer than the stale asset limit, which the stale asset evaluation reports.
+
+When OpenAEV sends its snapshot per tenant, each finding names its tenant: an injector silent in two tenants gives two findings, and the evidence shows a **Tenant** row with the tenant name. The inventory does not say which tenant a machine belongs to: with several tenants, the offline servers are one finding for the whole platform, which says so. The findings list can be filtered by tenant. An OpenAEV release that does not send tenants keeps one finding per integration for the whole platform.
 
 ## OpenCRQ checks
 

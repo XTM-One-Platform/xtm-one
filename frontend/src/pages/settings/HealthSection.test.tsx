@@ -64,7 +64,7 @@ const settings = {
     search_disk_max_percent: 85,
     ingestion_lag_minutes: 15,
   },
-  openaev: { integration_silent_minutes: 60, agents_offline_max_percent: 50 },
+  openaev: { integration_silent_minutes: 60 },
   alert_emails: { enabled: false, recipients: [], min_severity: "warning", immediate: true, digest: true },
   module_run_as_user_id: "u-1",
   module_analyst: {

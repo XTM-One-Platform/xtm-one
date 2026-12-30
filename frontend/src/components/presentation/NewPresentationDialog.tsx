@@ -34,6 +34,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  *                            it writes the slides (it never asks when there is
  *                            one or none).
  *
+ * A person who saved a usual template and theme (Profile) starts on them, and
+ * is not offered "let my assistant ask": the assistant would not ask. With no
+ * theme saved, the form starts on the theme the preselected template opens in.
+ *
  * `templateId` pre-selects a template — the "Create a presentation with this
  * template" action on the Templates pages lands here with the pick made.
  *
@@ -60,6 +64,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { agentSelectOption } from "@/components/ui/entity-select-options";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { useMe } from "@/hooks/api/useAuthApi";
 import { useTemplateContainers } from "@/hooks/api/useTemplateContainerApi";
 import { useFormatter } from "@/i18n";
 import { primeChatDraft } from "@/lib/chat-launch";
@@ -68,7 +73,7 @@ import type { PresentationTheme, PresentationThemeScheme, TemplateContainer } fr
 
 import { createWithAssistantPrompt } from "./assistant-handoff";
 import { useDeckAgents } from "./deck-agents";
-import { DECK_THEMES, fitThemeToSchemes } from "./previewSpec";
+import { DECK_THEMES, fitThemeToSchemes, templateOwnTheme } from "./previewSpec";
 import { useSchemeLabel } from "./scheme-label";
 import { ThemeSchemePicker } from "./ThemeSchemePicker";
 import { Spinner } from "@filigran/design-system";
@@ -97,15 +102,27 @@ export function NewPresentationDialog({
   const { data: templates, isLoading } = useTemplateContainers(PRESENTATION_TEMPLATES_FILTER);
   const rows: TemplateContainer[] = templates ?? [];
 
-  // "Ask" is only an answer when there is a question: several templates.
-  const canAsk = rows.length > 1;
+  // The person's usual design, while it can still dress a deck.
+  const { data: user } = useMe();
+  const usualTheme = user?.preferred_presentation_theme ?? null;
+  const usual = rows.find(
+    (row) =>
+      row.id === user?.preferred_presentation_template_id &&
+      (usualTheme === null || row.supported_schemes.includes(usualTheme)),
+  );
+
+  // "Ask" is only an answer when there is a question: several templates, none saved.
+  const canAsk = rows.length > 1 && !usual;
   const initialPick = (): string => {
     if (templateId && rows.some((row) => row.id === templateId)) return templateId;
+    if (usual) return usual.id;
     if (canAsk) return ASK;
     return rows.length === 1 ? rows[0].id : NONE;
   };
+  const startTemplate = rows.find((row) => row.id === initialPick());
+  const startTheme: PresentationTheme = usualTheme ?? (startTemplate ? templateOwnTheme(startTemplate) : "dark");
   const [pick, setPick] = useState<string>(initialPick);
-  const [theme, setTheme] = useState<PresentationTheme>("dark");
+  const [theme, setTheme] = useState<PresentationTheme>(startTheme);
   const [topic, setTopic] = useState("");
 
   // Who writes it: the assistants that carry the deck tool, defaulting the way
@@ -124,11 +141,12 @@ export function NewPresentationDialog({
   useEffect(() => {
     if (!open) return;
     setPick(initialPick());
+    setTheme(startTheme);
     setTopic("");
     setWriterPick(null);
-    // `initialPick` reads `rows`/`templateId`, which are what this keys on.
+    // `initialPick` reads `rows`/`templateId`/`usual`, which are what this keys on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, templateId, rows.length]);
+  }, [open, templateId, rows.length, usual?.id, startTheme]);
 
   const picked = rows.find((row) => row.id === pick);
   const supported: readonly PresentationThemeScheme[] = picked ? picked.supported_schemes : DECK_THEMES;

@@ -4576,6 +4576,31 @@ async def update_preferences(
             if found is None:
                 raise HTTPException(status_code=404, detail="Dashboard not found")
             user.home_dashboard_id = found[0].id
+    # The usual presentation template and theme: a field not sent keeps its
+    # stored value, and the pair that results is checked as one.
+    if {"preferred_presentation_template_id", "preferred_presentation_theme"} & body.model_fields_set:
+        from app.services.presentation_preference import (
+            PresentationPreference,
+            PresentationPreferenceError,
+            save_preference,
+        )
+
+        usual = PresentationPreference(
+            template_id=(
+                body.preferred_presentation_template_id
+                if "preferred_presentation_template_id" in body.model_fields_set
+                else user.preferred_presentation_template_id
+            ),
+            theme=(
+                body.preferred_presentation_theme
+                if "preferred_presentation_theme" in body.model_fields_set
+                else user.preferred_presentation_theme
+            ),
+        )
+        try:
+            await save_preference(db, user, usual)
+        except PresentationPreferenceError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
     # Per-user General Assistant tool overrides.
     # When the key is present in the request, update the column.
     # The frontend sends the value (or null to reset to platform defaults).
