@@ -29,11 +29,8 @@ function item(id: string, extra: Partial<WorkItemGraphItemNode> = {}): WorkItemG
     ask: null,
     is_program_root: false,
     outside_filter: false,
-    user_id: null,
-    waits_for_user_id: null,
-    owner_agent_id: null,
-    due_at: null,
-    scheduled: false,
+    waits_for_you: false,
+    answer_recorded: false,
     ...extra,
   };
 }

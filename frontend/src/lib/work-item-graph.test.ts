@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { waitsForReader } from "./work-item-context.ts";
 import { criticalLeaves, focusChains, shownGraph } from "./work-item-graph.ts";
 import type { WorkItemGraph, WorkItemGraphItemNode, WorkItemGraphNode } from "../types/index.ts";
 
@@ -18,11 +17,8 @@ function item(id: string, extra: Partial<WorkItemGraphItemNode> = {}): WorkItemG
     ask: null,
     is_program_root: false,
     outside_filter: false,
-    user_id: null,
-    waits_for_user_id: null,
-    owner_agent_id: null,
-    due_at: null,
-    scheduled: false,
+    waits_for_you: false,
+    answer_recorded: false,
     ...extra,
   };
 }
@@ -107,11 +103,8 @@ test("the critical leaf is the item only a person can release", () => {
   assert.deepEqual([...criticalLeaves(withRef)], []);
 });
 
-test("a graph item node answers the Waiting for me rule as a list row does (#1001)", () => {
-  const asked = item("W", { needs_human: true, user_id: "u-1" });
-  assert.equal(waitsForReader(asked, "u-1"), true);
-  assert.equal(waitsForReader(asked, "u-2"), false);
-  assert.equal(waitsForReader({ ...asked, waits_for_user_id: "u-2" }, "u-2"), true);
-  assert.equal(waitsForReader({ ...asked, status: "done" }, "u-1"), false);
-  assert.equal(waitsForReader({ ...asked, scheduled: true }, "u-1"), false);
+test("an answered decision is no critical leaf: it waits for its agent (#7417)", () => {
+  const graph = (recorded: boolean) => ({ nodes: [item("W", { needs_human: true, answer_recorded: recorded })], edges: [] });
+  assert.deepEqual([...criticalLeaves(graph(false))], ["W"]);
+  assert.deepEqual([...criticalLeaves(graph(true))], []);
 });

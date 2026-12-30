@@ -11,7 +11,8 @@ open card, a ticket or a running loop step read "-", as a lost one does. They al
 First match wins, on an open case (a closed one waits on nothing, ``None``):
 
 1. ``decision``: a gate or an open decision card, in any open state; ``by`` the person it names, else the
-   case owner, ``gate`` the gate key when a gate is waited, ``at`` since when;
+   case owner, ``gate`` the gate key when a gate is waited, ``at`` since when. A card whose answer is held
+   (#7417) is no wait while an agent may settle it;
 2. ``read``: an agent read (``evidence_read``), ``at`` its next try;
 3. ``loop``: a loop run or a background task it spawned works the case, ``at`` since when;
 4. ``check``: the armed loop reminder (``next_check``), ``at`` its due time;
@@ -85,6 +86,8 @@ class WaitReads:
 
     #: The cases with an open decision card, and since when.
     cards: dict[str, datetime | None] = field(default_factory=dict)
+    #: The cases whose only open cards hold an answer the case's agent settles (#7417).
+    settled: set[str] = field(default_factory=set)
     #: The cases a loop run or its background task works, and since when.
     loops: dict[str, datetime] = field(default_factory=dict)
     #: The ticket behaviours of the organization, for the follow-up window.
@@ -161,6 +164,28 @@ async def _linked_cards(db: AsyncSession, wanted: set[str]) -> dict[str, datetim
     return found
 
 
+async def _held_cards(db: AsyncSession, ids: list[uuid.UUID], cards: dict[str, datetime | None]) -> set[str]:
+    """The cases of *ids* where only held answers are left (#7417); *cards* is corrected in place.
+
+    A held answer owes the person nothing while an agent may run, so its card names nobody; with no agent it is
+    the person's again (``work_item_held_answer``). A stale card nobody answered is still theirs.
+    """
+    from app.services.work_item_held_answer import held_answers_wait
+
+    found = await stall.held_cards(db, ids)
+    if not found:
+        return set()
+    waits = await held_answers_wait(db)
+    settled: set[str] = set()
+    for case_id, (asked, others) in found.items():
+        if waits:
+            _keep_oldest(cards, case_id, asked)
+        elif not others:
+            settled.add(case_id)
+            cards.pop(case_id, None)
+    return settled
+
+
 def _keep_oldest(found: dict[str, datetime | None], case_id: str, asked: datetime | None) -> None:
     known = found.get(case_id)
     if known is None or (asked is not None and asked < known):
@@ -181,6 +206,7 @@ async def read(
     try:
         async with db.begin_nested():
             cards = await stall.open_cards(db, ids)
+            settled = await _held_cards(db, ids, cards)
             for case_id, asked in (await _linked_cards(db, {str(i) for i in ids})).items():
                 _keep_oldest(cards, case_id, asked)
             loops = await stall.working_runs(db, ids, now)
@@ -190,7 +216,7 @@ async def read(
     except Exception:
         logger.warning("CTEM cases: what they wait on could not be read", exc_info=True)
         return WaitReads(unread=True)
-    return WaitReads(cards=cards, loops=loops, behaviors=behaviors)
+    return WaitReads(cards=cards, settled=settled, loops=loops, behaviors=behaviors)
 
 
 def _decision(row: Mapping[str, Any], reads: WaitReads) -> dict[str, Any] | None:
@@ -202,7 +228,7 @@ def _decision(row: Mapping[str, Any], reads: WaitReads) -> dict[str, Any] | None
     recorded = row.get("state") == "waiting_decision" or bool(wait.get("gate")) or counted
     # Every open evidence request is an agent's (#4849): no decision is owed for it.
     agent_reads = bool(row.get("evidence_read")) and row.get("state") != "waiting_decision"
-    if case_id not in reads.cards and (not recorded or agent_reads):
+    if case_id not in reads.cards and (not recorded or agent_reads or case_id in reads.settled):
         return None
     since = _iso(wait.get("since")) if recorded else None
     return {

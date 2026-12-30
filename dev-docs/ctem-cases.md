@@ -389,6 +389,29 @@ ctem.one, #6303). A case read logs its phases (`case page of`: the `Server-Timin
 what the loop waits on are read beside the other details, never after them (#6303): a new read of
 the page joins that gather, or an existing one's session, and never adds a step after it.
 
+The case page shows the device list last read, dated, and reads it again behind
+(`services/ctem/cases/kept_devices.py`, #6303). Reading the devices takes 40 to 60 statements one after the other,
+whatever their number, so its time is the distance between the pod and the database. The page asks for it with
+`GET /ctem-cases/{id}?kept_devices=true`; without the parameter the devices are read live, as every other reader does
+(the agents' case read, gates, tickets, closes, `case_consistency`): none of them may read an entry.
+
+- An entry is the whole answer of the device read (`_inventory_of`, the asset count, the assets given to the issues that
+  name none, the "version not read" outcome), in Redis for 7 days, shared by every pod.
+- Its key is the case and a digest of what the viewer's view gives the read: every field of every visible issue except
+  the scores. An issue read with the viewer's own product credentials also binds it to the viewer. The view itself, the
+  decision cards, the gates, the route and the waits are read live on each open.
+- An entry older than 60 s, or read before the case last changed, is served and read again behind, on a page open only,
+  one read per entry across the pods. An event a person wrote on the case after the read retires the entry.
+- A list read while a product did not answer never replaces the last whole list as the one a changed view starts from.
+- With no entry the page waits until 1.5 s after the request started, then answers without `asset_table`.
+- `device_list` says it: `state` (`current`, `updating`, `pending`, `failed`), `as_of`, `failed_at`. A failed read is
+  said, never shown as current, and is tried again after 30 s. The page reads the case again by itself until `current`.
+
+The log line also gives the statements and the database time of each phase (`database: case=6 stmts/127ms`); the read
+behind has its own line (`device list of`). Phases nest, and the times of concurrent sessions add up. The part of an open
+that stays live must keep few round trips: `test_ctem_case_page_round_trips_6303_postgres.py` adds 20 ms to every
+statement and bounds their number.
+
 An upgrade case counts its own assets (#4871): the totals read the assets its
 signals name and the ones their gate decision proved (`inventory_scope` `case`;
 `case_versions.case_members`, the list the page shows and the "version not
@@ -2654,7 +2677,7 @@ Open decisions of a retargeted case (#3484): a `ctem:<x>:<case id>` decision rec
 
 A flagged decision is never applied (#3496, `decision_retarget.stale_retarget`, read against the case's live `fixed_version`, the flag's `retargeted_to` when the case is unreadable): answered on its own card (`work_item.answer_work_item`), the answer is stored with `payload.answer.not_applied` = `stale_target` and a stamped note naming the retarget, the item keeps waiting with its ask and no transition is published, so the gate-answered listener never reopens the case's blocked step. At the retarget a flagged decision waiting on a group card leaves it with its own card back and a note (`decision_group_cards.release_stale_members`): a group left with no member is cancelled (`needs_human` cleared, result `RETARGETED_GROUP_RESULT`), a mixed group keeps its current members and its card is rewritten from them. `fan_out` also gives a flagged member its own card back instead of the group's answer, for a decision flagged before #3496.
 
-A signal that joins a case outdates its open decisions (#5169, #6580). `flag_decisions_on_join` marks each decision filed before the join (`payload.stale_evidence`, `joined_signals`, `joined_at`) and asks the loop to run at once (`stale_decisions.request_recheck`, `ctem_case.rescope_requested`): one request per burst (`JOIN_BURST_WINDOW`, one minute), with no state change, so every signal of the burst is named on the decision. A signal that folded into an open member brings no new fact and flags nothing. A decision filed by a run that started before a signal joined, and that does not name it, is flagged at its filing (`flag_joined_during_run`). The stall sweep reads a `stale_evidence` decision like a `stale_target` one: it does not count as waiting on a person.
+A signal that joins a case outdates its open decisions (#5169, #6580). `flag_decisions_on_join` marks each decision filed before the join (`payload.stale_evidence`, `joined_signals`, `joined_at`) and asks the loop to run at once (`stale_decisions.request_recheck`, `ctem_case.rescope_requested`): one request per burst (`JOIN_BURST_WINDOW`, one minute), with no state change, so every signal of the burst is named on the decision. Every path that joins asks: a caller that publishes no events (the scope gate joining a hunt hit or a held signal at its recording, `_decide_rows`, `triage`, a repair) leaves the request on the session (`scoping/commit_events.py`), published once by `case_publish` after the root commit and dropped with a savepoint or a transaction that rolls back. The gate gets no event list there, so none of these paths raises `ctem_signal.triaged`. A signal that folded into an open member brings no new fact and flags nothing. A decision filed by a run that started before a signal joined, and that does not name it, is flagged at its filing (`flag_joined_during_run`). The stall sweep reads a `stale_evidence` decision like a `stale_target` one: it does not count as waiting on a person.
 
 **Only a new fact outdates a decision (#7328, `scoping/join_facts.py`).** A joining signal that repeats what the members already say is attached and kept in the history; the decisions stand and no loop run is asked. New is a finding on another device or place, an affected version, a fix, a severity, a CVSS or EPSS rise (`new_facts`), a proof, a KEV or PIR match, an exposed service, a first active read, or a join that moved the case's severity or SLA. Members that cannot be read count as a new fact.
 
@@ -2668,6 +2691,8 @@ A signal that joins a case outdates its open decisions (#5169, #6580). `flag_dec
 
 A close answered on such a decision is held, never applied: `payload.answer.not_applied` = `stale_evidence`, the item keeps waiting, the case goes back to `analyzing` and its loop runs. A held answer is always said. The answer route returns `answer_warning` (`stale_evidence`, `stale_target` or `rescope_requested`) and `answer_warning_count`; `decision_router.answer_decision` passes both on, so the Teams, Slack, Google Chat and WhatsApp cards, the answer link, the inbox and `record_decision_answer` word it as recorded, not applied. The inbox and the answer link also serve `held_answer`, and the card shows that answer and why in place of the options, which stay folded behind "Change the answer". On the case page, the Decisions block, its status chip and the Worked by card read the same held state (`gate-applying.ts` `useHeldGates`, `caseLoopWait` `held`), and name another gate or decision card first when one still waits for a person; `rescope_requested` still waits for its person there. The same close sent again on a `stale_evidence` hold writes nothing. A grouped member keeps the held answer on its own card, and its case runs again.
 
+**A held answer waits for nobody while an agent can settle it (#7417, `services/work_item_held_answer.py`).** An item whose answer is held as `stale_evidence` or `stale_target` leaves the bell, the home notice, the "Waiting for me" filter and its counts, the "Waiting for you" inbox and the marks of the list and the graph; `case_waits` names the loop, not the person, unless another card of the case still waits for one (`case_stall.held_cards`). A new ask drops the stored answer, so the item comes back by itself. `rescope_requested` stays in every list: the person picks the scope. While no agent may run (AI off or no Enterprise Edition, `decision_ai_gate.platform_refusal`), nothing would settle the answer, so the item stays the person's in every list. The card, the toast and the chat notice then never say that the case is being checked again (`held_answer.ai_off`, `answer_warning_ai_off`): the card sends the person to the case, where Dismiss as not relevant closes the case and its open card. The stall sweep and the backstop of kept answers still read `answered_keeps_waiting_clause` alone.
+
 **A held not-relevant close applies when the re-check changed nothing (#6580, `services/ctem/decisions/held_close.py`).** Once `update_ctem_case` commits a relevance record, `apply_held_answers` reads each held close of the case and sends it through `work_item.answer_work_item` again as the person who gave it (`payload.answer.by_user_id`), so the access rules, the `decisions` row and the "Gate answered" run are those of any answer. All of these are required:
 
 - a person gave the answer, no component on their behalf, and the option is the not-relevant close (`is_not_relevant_close`): never an accepted risk, a resolve or a typed answer;
@@ -2676,7 +2701,9 @@ A close answered on such a decision is held, never applied: `payload.answer.not_
 - no exploitation report or CVE was recorded on the case since the first join, and its scoping did not turn to proven affected;
 - the branch is known: the signal's `source_entry` is one an earlier signal carries, or the record names its branch and the last score before the join covered it (`branches` and `signals` of both records).
 
-What is not known counts as changed. A signal naming no package version therefore always asks again, and so does one of another source entry when the last score recorded no `branches`. The applied answer keeps the time the person gave it, with `applied_after_recheck`; one case history note names the person, that time, the re-check and that the platform applied it. The tool answers `held_answers` (`applied`, else `changed` and `signals_not_counted`). A close answered after such a re-check applies directly.
+A clean hunt triage (`signals.clean_triage`, [ctem-fleets.md](ctem-fleets.md)) has no advisory, package, asset, file or branch: those checks are not asked of it, every other condition is. Any other hunt result, the rule's own hits signal included, keeps the close held when it joined or was recorded again since the decision was filed, even one that repeats a member and flagged nothing (#7328).
+
+What is not known counts as changed. Any other signal naming no package version therefore always asks again, and so does one of another source entry when the last score recorded no `branches`. The applied answer keeps the time the person gave it, with `applied_after_recheck`; one case history note names the person, that time, the re-check and that the platform applied it. The tool answers `held_answers` (`applied`, else `changed` and `signals_not_counted`). A close answered after such a re-check applies directly.
 
 Until that re-check, an agent cannot cancel a decision whose held close could still apply (`refuse_withdrawal`); a person can. When something changed, the decision filed instead opens its context with "Previous answer: ..." and what changed (`with_previous_answer`, `payload.previous_answer`).
 

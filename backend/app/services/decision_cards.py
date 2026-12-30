@@ -642,6 +642,9 @@ def held_answer_key(result: dict[str, Any] | None) -> str | None:
     reason = (result or {}).get("answer_warning")
     if not reason:
         return None
+    if (result or {}).get("answer_warning_ai_off"):
+        # No agent may run (#7417): the notice never says that the case is being checked again.
+        return "card_answer_held"
     known = ("stale_evidence", "rescope_requested", "ai_off")
     return f"card_answer_held_{reason}" if reason in known else "card_answer_held"
 

@@ -23,7 +23,6 @@ function item(id: string, title: string, overrides: Partial<WorkItem>): WorkItem
     user_id: "u1",
     owner_agent_id: "a1",
     needs_human: false,
-    waits_for_user_id: null,
     due_at: null,
     scheduled: null,
     is_stale: false,
@@ -35,7 +34,7 @@ function item(id: string, title: string, overrides: Partial<WorkItem>): WorkItem
 }
 
 const ITEMS = [
-  item("w1", "Approve the release", { needs_human: true, waits_for_user_id: "u1" }),
+  item("w1", "Approve the release", { needs_human: true, context: { waits_for_you: true, pickup: {}, origin: {}, visibility: { reason: "own", workspace: null } } as unknown as WorkItem["context"] }),
   item("w2", "Rebuild the index", {}),
 ];
 

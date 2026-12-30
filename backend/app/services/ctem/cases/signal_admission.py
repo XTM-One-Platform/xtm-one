@@ -99,6 +99,9 @@ async def _decide_and_open(
     *timings* gets what :func:`evaluate` timed, ``setup`` (its profile, primary-asset index and
     scenario reads, and a held signal's join, the time it did not name) and ``case open``.
     """
+    # #6580: the gate itself joins a hunt hit or a held signal to its case. It gets no *pending*: the re-check such a
+    # join asks for is raised at the commit (``commit_events``), so a failed attempt drops it with its savepoint and
+    # a case step that fails later does not, and a re-sighting raises no ``ctem_signal.triaged``.
     started = time.monotonic()
     # Read now: a savepoint rolled back on a database error expires the row (#6622).
     row_id = getattr(row, "id", "?")
@@ -135,6 +138,7 @@ async def _decide_and_open(
                 await case_open.open_from_signal(db, row, events=pending)
         timings["case open"] = round(timings.get("case open", 0.0) + time.monotonic() - opening, 3)
     except Exception:
+        # Only the failed step wrote there: what the gate's join asked for is not in it.
         pending.items.clear()
         logger.warning("CTEM case not opened for signal %s; the sweep retries", row_id, exc_info=True)
         await ctem_scope_gate_store._reread_expired(db, row)

@@ -534,6 +534,39 @@ async def open_cards(db: AsyncSession, case_ids: Iterable[uuid.UUID]) -> dict[st
     return {str(case_id): asked for case_id, asked in found.all()}
 
 
+async def held_cards(db: AsyncSession, case_ids: Iterable[uuid.UUID]) -> dict[str, tuple[datetime, int]]:
+    """The cases of *case_ids* with a card whose answer is held (#7417): its date, and how many other cards wait.
+
+    Another card waits when a person still owes its answer, flagged stale or not, or when the sweep waits on it
+    (:func:`_case_card`). One statement whatever the number of cases.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.work_item_held_answer import answer_held_clause, answer_recorded_clause
+
+    case_id_text = cast(CtemCase.id, String)
+    held = and_(WorkItem.needs_human.is_(True), answer_held_clause())
+    owed = and_(WorkItem.needs_human.is_(True), ~answer_recorded_clause(held_waits=False))
+    found = await db.execute(
+        select(
+            CtemCase.id,
+            func.min(WorkItem.created_at).filter(held),
+            func.count().filter(~held, or_(owed, _case_card(case_id_text))),
+        )
+        .join(
+            WorkItem,
+            and_(
+                WorkItem.correlation_key.like(f"{ctem_gate_keys.GATE_KEY_PREFIX}%"),
+                WorkItem.correlation_key.like(literal("%", String) + case_id_text),
+                WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+            ),
+        )
+        .where(CtemCase.id.in_(list(case_ids)))
+        .group_by(CtemCase.id)
+        .having(func.count().filter(held) > 0)
+    )
+    return {str(case_id): (asked, int(others)) for case_id, asked, others in found.all()}
+
+
 async def working_runs(
     db: AsyncSession, case_ids: Iterable[uuid.UUID], now: datetime | None = None
 ) -> dict[str, datetime]:

@@ -535,5 +535,7 @@ def test_every_read_serving_a_case_asks_the_same_function() -> None:
     from app.api.v1 import ctem_cases as api
     from app.services.builtin_tools import ctem_cases as tools
 
-    readers = (api.list_ctem_cases, api.get_ctem_case, api.visible_case, tools.case_read_extra)
+    # The case page derives its row in ``_assembled``, once its details are in (#6303).
+    assert "await _assembled(" in inspect.getsource(api.get_ctem_case)
+    readers = (api.list_ctem_cases, api._assembled, api.visible_case, tools.case_read_extra)
     assert all("reconcile_rows_unverified(" in inspect.getsource(reader) for reader in readers)
