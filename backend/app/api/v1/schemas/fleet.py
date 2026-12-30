@@ -703,6 +703,8 @@ class FleetAutomationsResponse(BaseModel):
     paused: int = 0
     #: Of ``paused``, the ones the fleet's "Pause all" switched off: what "Resume" switches back on.
     fleet_paused: int = 0
+    #: Of the automations off, the ones that start when a module is connected (#7339): not a fault, never in the badge.
+    waiting: int = 0
     #: The names of the counted automations that are not on, sorted (#11996): the home widget's tooltip.
     off_names: list[str] = Field(default_factory=list)
 
@@ -727,7 +729,8 @@ class FleetEnableRequest(BaseModel):
     ``unchosen``). Another user than the caller is an administrator's choice.
     ``dry_run`` answers the plan for the setup dialog without writing.
     ``assignment_ids`` picks some of the automations that are off (partial
-    enable, #9173 S5); absent, every one is picked."""
+    enable, #9173 S5); absent, every one is picked. An automation waiting for a
+    module that is not connected is left off, never a reason to refuse (#7339)."""
 
     run_as_user_id: str | None = None
     run_as_by_module: dict[str, str] | None = None
@@ -740,10 +743,15 @@ class FleetEnableItemResponse(BaseModel):
 
     id: str
     name: str
-    #: Module providers it acts through (``opencti``, ``openaev``, ``opencrq``).
+    #: Module providers it acts through (``opencti``, ``openaev``, ``opencrq``): the ones it requires, and
+    #: the connected ones its agent also reads.
     providers: list[str]
-    #: Of ``providers``, the ones the run-as user has not connected: Enable is refused until none is.
+    #: Of the modules it requires, the connected ones the run-as user has no access to: Enable is refused
+    #: until none is.
     missing: list[str]
+    #: The modules it requires that are not connected on the platform (#7339): it stays off, never
+    #: ``selected``, and starts when they are connected.
+    waiting: list[str] = []
     #: Part of this call (every automation when the request named none).
     selected: bool = True
     #: Runs a day its schedule starts (0 for a trigger that is not a schedule, #1538).
@@ -781,7 +789,8 @@ class FleetEnableResponse(BaseModel):
     unchosen: list[str] = []
     #: The automations switched on (or, on a dry run, that would be).
     changed: int
-    #: False when nothing is picked or a picked automation misses a module: the dialog's Confirm stays disabled.
+    #: False when nothing is picked or the run-as user has no access to a connected module a picked
+    #: automation requires: the dialog's Confirm stays disabled.
     ready: bool
     #: Every provider some selected automation misses, in a stable order.
     missing: list[str]

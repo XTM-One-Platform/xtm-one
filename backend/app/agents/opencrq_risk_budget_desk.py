@@ -54,7 +54,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
+from app.agents.fleet_opt_in import REQUIRES_MODULES_KEY, SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment, gate_reminder_assignment
 from app.agents.seed_renames import RENAMED_FROM_KEY
 from app.services import opencrq_job_events
@@ -295,6 +295,8 @@ RISK_BUDGET_DESK_AGENTS: list[dict[str, Any]] = [
 _COMMON = {
     "agent_slug": ORCHESTRATOR,
     **SEEDED_FLEET_OPT_IN,
+    # Every automation of this desk is about OpenCRQ (#7339).
+    REQUIRES_MODULES_KEY: ("opencrq",),
     "ai_label": False,
     "notify_on_complete": False,
     "show_in_digest": True,

@@ -6053,10 +6053,28 @@ async def run_agent_chat(
                 if p not in _resolved_providers and p not in _removed_providers
             ]
             if _missing_providers:
+                from app.agents.optional_modules import absent_modules_note
                 from app.api.v1.integration_catalog import PROVIDER_CATALOG
+                from app.core.suite_products import PRODUCT_IDS
 
-                _missing_names = [PROVIDER_CATALOG.get(p, {}).get("name", p) for p in _missing_providers]
+                # A module is optional (#7339): the agent works without it. Any other
+                # integration of the agent keeps its configuration warning.
+                _absent_modules = [
+                    PROVIDER_CATALOG.get(p, {}).get("name", p) for p in _missing_providers if p in PRODUCT_IDS
+                ]
+                _missing_names = [
+                    PROVIDER_CATALOG.get(p, {}).get("name", p) for p in _missing_providers if p not in PRODUCT_IDS
+                ]
                 _names_str = ", ".join(_missing_names)
+                _notes = [absent_modules_note(_absent_modules)] if _absent_modules else []
+                if _missing_names:
+                    _notes.append(
+                        f"\n\nIMPORTANT: The following required integrations are "
+                        f"NOT connected: {_names_str}. You do not have access to "
+                        f"their tools. Inform the user that they must configure the "
+                        f"{_names_str} integration(s) in Settings first. Do NOT "
+                        f"attempt workarounds or transfer to another agent for this."
+                    )
                 # ``system_prompt`` was already joined above — insert the
                 # warning before the safety anchor (UNTRUSTED_CONTENT_POLICY,
                 # when present, + SAFETY_SYSTEM_PROMPT — kept last) and re-join
@@ -6064,11 +6082,7 @@ async def run_agent_chat(
                 _anchor_size = 2 if _untrusted_policy_needed else 1
                 system_parts.insert(
                     len(system_parts) - _anchor_size,
-                    f"\n\nIMPORTANT: The following required integrations are "
-                    f"NOT connected: {_names_str}. You do not have access to "
-                    f"their tools. Inform the user that they must configure the "
-                    f"{_names_str} integration(s) in Settings first. Do NOT "
-                    f"attempt workarounds or transfer to another agent for this.",
+                    "".join(_notes),
                 )
                 system_prompt = "\n".join(system_parts)
 

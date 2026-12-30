@@ -30,7 +30,12 @@ from app.agents.ctem_ai_security import AI_SECURITY_AGENTS, AI_SECURITY_ASSIGNME
 from app.agents.ctem_third_party_risk import THIRD_PARTY_RISK_AGENTS, THIRD_PARTY_RISK_ASSIGNMENTS
 from app.agents.cti_skills import CTI_SKILLS
 from app.agents.fimi_skills import FIMI_SKILLS
-from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST, SEEDED_FLEET_OPT_IN
+from app.agents.fleet_opt_in import (
+    ENABLED_BY_DEFAULT_ALLOWLIST,
+    REQUIRES_MODULES_KEY,
+    SEEDED_FLEET_OPT_IN,
+    seeded_required_modules,
+)
 from app.agents.gate_answered import (
     GATE_ANSWERED,
     GATE_REMINDER_PREFIX,
@@ -42,6 +47,7 @@ from app.agents.gate_answered import (
 from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_DESK_ASSIGNMENTS
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
+from app.agents.optional_modules import OPTIONAL_MODULES_RULE
 from app.agents.output_schema import NlqOutputSchema, cti_stix_transformer_schema
 from app.agents.retest_end_of_run import (
     RETEST_END_OF_RUN_RULE,
@@ -2961,6 +2967,7 @@ CTEM_SEED_GUARDRAILS = (
     + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
     + CTEM_FRICTION_CLASSIFICATION_RULE
     + CTEM_TICKET_PATH_RULE
+    + f"\n- {OPTIONAL_MODULES_RULE}"
 )
 
 for _ctem_agent in BUILTIN_AGENTS:
@@ -4731,6 +4738,7 @@ CTEM_HUNT_ASKS = "Hunt asks"
 CTEM_HUNT_ASKS_ASSIGNMENT: dict[str, Any] = {
     "agent_slug": CTEM_HUNT_CREATOR,
     **SEEDED_FLEET_OPT_IN,
+    REQUIRES_MODULES_KEY: ("opencti",),
     "name": CTEM_HUNT_ASKS,
     "description": (
         "A hunt package an agent asked for and could not wait on (a consult cut at its caller's "
@@ -4830,6 +4838,15 @@ def builtin_assignment_write_allowed(agent: Any, assignment: Any, written: Any, 
 #: outside the 1.261102.0 allowlist, so the hourly indicator decay re-check
 #: keeps its own run-as rule (``app.services.fleet_run_as``, #9188).
 FLEET_OPT_IN_ASSIGNMENTS: frozenset[tuple[str, str]] = ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS - ENABLED_BY_DEFAULT_ALLOWLIST
+
+#: The modules each seeded fleet automation cannot start without (#7339), from its
+#: trigger and its own declaration (``REQUIRES_MODULES_KEY``), never from what its
+#: agent can read. Empty: it runs with whatever is connected, no module included.
+FLEET_REQUIRED_MODULES: dict[tuple[str, str], tuple[str, ...]] = {
+    (a["agent_slug"], a["name"]): seeded_required_modules(a)
+    for a in BUILTIN_ASSIGNMENTS
+    if (a["agent_slug"], a["name"]) in FLEET_OPT_IN_ASSIGNMENTS
+}
 
 
 def is_fleet_opt_in_assignment(agent, assignment) -> bool:

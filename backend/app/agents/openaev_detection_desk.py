@@ -50,7 +50,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
+from app.agents.fleet_opt_in import REQUIRES_MODULES_KEY, SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment, gate_reminder_assignment
 from app.agents.retest_end_of_run import (
     RETEST_CASE_GATE_RULE,
@@ -670,6 +670,8 @@ DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
 _COMMON = {
     "agent_slug": ORCHESTRATOR,
     **SEEDED_FLEET_OPT_IN,
+    # Every automation of this desk is about OpenAEV (#7339).
+    REQUIRES_MODULES_KEY: ("openaev",),
     "ai_label": False,
     "notify_on_complete": False,
     "show_in_digest": True,
