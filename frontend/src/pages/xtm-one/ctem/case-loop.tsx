@@ -106,7 +106,8 @@ export function caseLoopMarks(
   const lastCheck = checks.length ? checks[checks.length - 1] : undefined;
   const closedUnproven = c.state === "resolved" && c.resolution_kind === "closed_at_source";
   // An earlier validation did not close such a case: neither its date nor its product is shown.
-  const passing = !closedUnproven && c.state === "resolved" && (last?.result === "passed" || last?.result === "not_exposed");
+  // Neither did one recorded before the case was reopened (#7343).
+  const passing = !closedUnproven && c.state === "resolved" && !last?.before_reopening && (last?.result === "passed" || last?.result === "not_exposed");
   const closedOnRetest = passing && last?.kind === "retest";
   const rescanned = passing && last?.kind === "rescan";
   const closed = closedOnRetest || rescanned;

@@ -452,6 +452,17 @@ def _ctem_lookup_retry_estimates_fresh() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _opencti_accepts_every_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks a real OpenCTI whether it accepts a reader (#7323); the tests of that check put it back."""
+    from app.services.ctem.assets import cve_software as ctem_cve_software
+
+    async def accepted(_base_url: str, _headers: object) -> bool:
+        return False
+
+    monkeypatch.setattr(ctem_cve_software, "_refused", accepted)
+
+
+@pytest.fixture(autouse=True)
 def _gateway_rejections_forgotten() -> None:
     """A gateway 401 in one test never holds off another test's listing (#3555)."""
     from app.llm.gateway_provider import forget_listing_rejections

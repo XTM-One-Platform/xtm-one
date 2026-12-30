@@ -98,6 +98,9 @@ const REASON_SENTENCE = {
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
   finding_unlinked: "Host to review: OpenAEV linked it to no asset of your inventory",
   finding_unread: "OpenAEV finding not read yet",
+  // #7333: a vulnerability named by another catalogue than CVE, with neither a CVE nor a product known, or followed under its CVE.
+  no_product_named: "No CVE and no affected product known for this vulnerability yet",
+  same_vulnerability: "Same vulnerability as {cve}, which another signal follows",
   // #5183: the PIR desk codes (#4968, #5178) and the join of an open case (#4840, admission.py).
   pir_desk_hunt: "Threat hunted for a PIR: case opened on the threat, reach to your assets not proven yet",
   pir_desk_hits_no_case: "Hits on a threat hunted for a PIR, and no open case of that threat to join",
@@ -209,6 +212,8 @@ const NEXT_STEP = {
   finding_orphan: "Becomes a case if OpenAEV links it to an asset",
   finding_unlinked: "Becomes a case once your inventory holds this exact host",
   finding_unread: "Decided again once OpenAEV can be read",
+  no_product_named: "Decided again once OpenCTI names a CVE or an affected product for it",
+  same_vulnerability: "Decided with the signal of {cve}",
   // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
   upgrade_asset_not_running_product: "Joins the upgrade case once one of its assets is seen running the product",
@@ -266,8 +271,17 @@ const NO_END_KNOWN_EXPLOITED_STEPS: Readonly<Record<string, string>> = {
 };
 
 /** #2542: the lookups that settle a decision (`scope_gate.LOOKUP_SETTLED`); any other one is a read that did not answer. */
-const SETTLED_LOOKUPS = new Set(["read", "not needed", "not applicable"]);
+const SETTLED_LOOKUPS = new Set(["read", "not needed", "not applicable", "not connected"]);
 const FAILED_LOOKUPS = new Set(["OpenCTI did not answer", "no OpenCTI access"]);
+/** #7323: OpenCTI is connected and no account could read it (`cve_software.ACCOUNT_LOOKUPS`): not an outage. */
+const ACCOUNT_LOOKUPS = new Set(["no reader", "no OpenCTI access"]);
+
+/** #7323: whether a decision waits because no account can read OpenCTI, whatever the state of its signal. */
+function lacksOpenctiAccount(decision: CtemDecisionRecord): boolean {
+  if (decision.incomplete !== true) return false;
+  const { threat_lookup, cve_lookup, fix_lookup, vulnerability_lookup } = decision.reconcile ?? {};
+  return [threat_lookup, cve_lookup, fix_lookup, vulnerability_lookup].some((value) => typeof value === "string" && ACCOUNT_LOOKUPS.has(value));
+}
 
 /**
  * #2542: whether an unmatched decision waits for an OpenCTI software read: "scheduled" (the
@@ -448,6 +462,7 @@ export function decisionSentence(
   formatDay: (iso: string) => string = (iso) => iso,
   figures: SentenceFigures = DEFAULT_FIGURES,
 ): string {
+  if (decision && lacksOpenctiAccount(decision)) return t_i18n("No OpenCTI account");
   if (!decision || (!decision.reason_code && !decision.outcome)) return t_i18n("Waiting for reconcile");
   // #2542: an unmatched decision taken while OpenCTI did not answer is not final, and says so.
   const lookup = lookupRetry(decision);
@@ -494,6 +509,7 @@ export function nextStepSentence(
   formatDay: (iso: string) => string = (iso) => iso,
   unmatchedRetentionDays?: number | null,
 ): string | null {
+  if (decision && lacksOpenctiAccount(decision)) return t_i18n("Decided again once an account can read OpenCTI");
   if (!decision?.reason_code || decision.outcome === "case") return null;
   if (lookupRetry(decision) === "scheduled") return t_i18n("Decided again once OpenCTI answers");
   // #2726: an unmatched signal not seen for the retention window is deleted; 0 keeps the sentence above.

@@ -339,32 +339,39 @@ async def _bring_here(
         await _write(db, row.id, moved)
 
 
-async def drop_issue(
-    db: AsyncSession, *, organization_id: uuid.UUID, provider: str, issue_id: str, integration_id: str, now: datetime
+async def drop_issues(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    ids: Collection[str],
+    integration_id: str,
+    now: datetime,
 ) -> int:
-    """Take *issue_id*, no finding of its source, off the findings it stands behind; how many (#6867).
+    """Take the issues *ids*, no findings of their source, off the findings they stand behind; how many (#6867).
 
     A finding left with no issue is deleted, whatever its state: it was never one, so it is not fixed either.
     """
     from app.models.exposure_finding import ExposureFinding as F
 
+    gone = set(ids)
     found = await db.execute(
         select(*F.__table__.columns)
         .where(
             F.organization_id == organization_id,
             F.source_provider == provider,
             F.integration_id == integration_id,
-            or_(names_issue([issue_id]), F.ended_issues.has_key(issue_id)),
+            or_(names_issue(gone), F.ended_issues.has_any(bindparam(None, sorted(gone), type_=ARRAY(Text)))),
         )
         .order_by(F.id)
         .with_for_update()
     )
     rows = found.all()
     for row in rows:
-        ended = {i: state for i, state in (row.ended_issues or {}).items() if i != issue_id} or None
-        if issue_id not in issue_ids(row):
+        ended = {i: state for i, state in (row.ended_issues or {}).items() if i not in gone} or None
+        if gone.isdisjoint(issue_ids(row)):
             await _write(db, row.id, {"ended_issues": ended, "updated_at": now})
-        elif stay := [issue for issue in split(from_stored(row)) if issue.external_id != issue_id]:
+        elif stay := [issue for issue in split(from_stored(row)) if issue.external_id not in gone]:
             await _write(db, row.id, {**_columns(fold(stay)), "ended_issues": ended, "updated_at": now})
         else:
             await db.execute(delete(F).where(F.id == row.id).execution_options(synchronize_session=False))

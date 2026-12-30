@@ -95,6 +95,27 @@ GAP_KEY_SHAPE = (
 #: The work-item functions the Coverage Reporter holds (#3764): reads only, so the weekly report
 #: checks each open gap against its live remediation and re-test items and never writes one.
 REPORTER_WORK_ITEM_READS: tuple[str, ...] = ("list_work_items", "get_work_item")
+#: One decision per asset and fix outside a case (#7329): the platform folds, the desk states the fix.
+CASELESS_CARD_RULE = (
+    "The item's payload carries asset_id, asset_name (the host name a person reads), technique, inject_id, "
+    "simulation_id, root_cause, missing and, when a fix is known, remediation: the same words for every gap the "
+    "same fix closes. The platform keeps one card per asset and fix: an answer saying Joined means the gap and its "
+    "evidence were added to that open card, whose id is the gap's item_id. Several gaps with root cause unknown on "
+    "one asset are one card."
+)
+#: The answer of a card that decides several gaps (#7329).
+FOLDED_ANSWER_RULE = (
+    "A remediation item whose payload lists gaps (#7329) is one answer for each gap it lists: apply it to every "
+    "entry. Answered done, or deploy once deployed: create one re-test item per entry, keyed with that entry's "
+    "ids, and write its retest_id on the entry of the same key. Declined: every listed key moves. "
+)
+#: The gate of a finished simulation (#7329): one with no inject measured nothing, so no model reads it. A
+#: count OpenAEV does not give lets the run go ahead.
+SIMULATION_HAS_INJECTS_CHECK: dict[str, Any] = {
+    "tool": "get_openaev_exercise",
+    "arguments": {"exercise_id": "{{payload._openaev_event.resource_id}}"},
+    "condition": {"path": "$.injects", "none_in": [0]},
+}
 #: Work-item key prefix of the launch approvals the fleet files for a person (#1388).
 LAUNCH_PREFIX = "openaev:detection-desk:launch:"
 #: The lists of STATE_KEY a gap lives in (#4897): open until a re-test proves it closed; abandoned when
@@ -697,6 +718,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
                 "events": ["simulation_finished"],
             },
         },
+        "activation_check": SIMULATION_HAS_INJECTS_CHECK,
         "prompt": (
             "An OpenAEV simulation finished; the trigger information below names it.\n"
             "Run one analysis of the detection desk loop: delegate the sorting of its results to the "
@@ -716,7 +738,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "with no case: propose it the same way first (it answers accepted_residual or No case), then "
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
-            "inject and the evidence, never a second item), owned by you. "
+            f"inject and the evidence, never a second item), owned by you. {CASELESS_CARD_RULE} "
             f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {RULE_DEFECT_RULE} {NO_RESPONSE_CONTROL_RULE} "
             f"{APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
             "such gap is needs_human with an ask card: a person makes the fix, except a no_platform gap. A "
@@ -888,7 +910,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "(alert-only, read back), note the rule ids and the rollback on the item and create the re-test "
             f"item keyed {RETEST_PREFIX} followed by the same ids with rule_ids and rollback in its payload; a "
             "deploy that returns no rule id is noted on the item and the decision is filed again as the card "
-            "a person answers (done, accept_unmet, declined). "
+            f"a person answers (done, accept_unmet, declined). {FOLDED_ANSWER_RULE}"
             f"A rule change ({RULE_CHANGE_PREFIX}, #5530) answered {GAP_APPLY}: delegate to the {RULE_DEPLOYER} "
             "the response action on the rule (read back, rollback: remove the action; when the integration "
             "refuses it, note the reason on the item and record the gap without the action, never a new card "

@@ -47,7 +47,7 @@ const PHASE_METRIC_TEXT = [
   "Attack domains covered",
   "Security platforms",
   "Scope context",
-  "What the loop knows about your software and priorities",
+  "What the loop knows about your environment and priorities",
   "Scope completeness",
   "CVEs tracked",
   "Priority intel requirements",
@@ -122,7 +122,7 @@ export const PHASE_METRICS: Record<CtemStageKey, [PhaseMetricSpec, PhaseMetricSp
     {
       id: "context",
       title: "Scope context",
-      question: "What the loop knows about your software and priorities",
+      question: "What the loop knows about your environment and priorities",
       product: "opencti",
       facts: ["Scope completeness", "CVEs tracked", "Priority intel requirements", "Observables"],
       gap: { fact: "Priority intel requirements", text: "No priority intelligence requirement: choose the ones to follow", href: profileFieldHref("pir_ids"), setup: true },

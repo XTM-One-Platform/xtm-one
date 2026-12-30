@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import case_due, case_merge, case_scoping_origin, case_severity
+from app.services.ctem.cases import case_due, case_merge, case_scoping_origin, case_severity, decision_due
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
@@ -177,6 +177,7 @@ async def fold_keeping_urgency(
         case_due.move_sla(survivor, min(slas))
     if (moved := case_due.moved_event(survivor, urgency, now)) is not None:
         db.add(moved)
+    await decision_due.follow_case(db, survivor, now=now)
     return True
 
 

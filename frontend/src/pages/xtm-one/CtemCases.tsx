@@ -60,6 +60,7 @@ import {
 } from "@/hooks/api/useCtemCasesApi";
 import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
+import { CasesEmptyState } from "./ctem/CasesEmptyState";
 import { CasesFreshness } from "./ctem/CasesFreshness";
 import { ACCEPTED_RISKS_PATH, CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
 import { PageConfigurationButton, PageHeaderLinkButton } from "@/components/ui/page-configuration-button";
@@ -199,6 +200,9 @@ export default function CtemCases() {
   // #1951: while case opening is off, the empty list adds one muted line under its usual sentence.
   const { data: opening } = useCtemCaseOpening();
   const paused = opening?.on === false;
+  // #7336: a scope other than the open or every case narrows the list, so its empty state says nothing of the signals.
+  const everyOpen = scope === "open" || scope === "all";
+  const emptyLabel = empty.unread || everyOpen ? empty.label : t_i18n("No case matches these filters");
   // The chips count over every case of the caller, as the server answers them with the page.
   const countOf = (chip: CaseScopeChip | CaseToggle) => data?.chip_counts?.[chip];
   // The server orders the groups and counts each over every page (#6141); the table draws their headers.
@@ -641,8 +645,10 @@ export default function CtemCases() {
         isLoading={isLoading && !data}
         isError={isError}
         onRetry={() => void refetch()}
-        emptyLabel={empty.label}
-        emptyContent={paused ? <CaseOpeningOffEmptyState label={empty.label} /> : undefined}
+        emptyLabel={emptyLabel}
+        emptyContent={
+          paused ? <CaseOpeningOffEmptyState label={emptyLabel} /> : everyOpen && !empty.unread ? <CasesEmptyState label={emptyLabel} /> : undefined
+        }
         noResultsLabel={t_i18n("No case matches these filters")}
         rowTestId="ctem-cases-row"
       />

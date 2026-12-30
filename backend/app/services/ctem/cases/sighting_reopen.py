@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +20,9 @@ from app.services.ctem.risks.accepted_risks import person_id
 from app.services.ctem.scoping import case_history, open_cases, pending_events
 
 logger = logging.getLogger(__name__)
+
+#: The reason of such a reopening, before the devices.
+LISTED_AGAIN = "listed again since the check that closed the case, which did not name it"
 
 
 async def reopen_on_sighting(
@@ -53,8 +55,11 @@ async def reopen_on_sighting(
             ):
                 return False
             now = datetime.now(UTC)
-            why = f"listed again since the check that closed the case, which did not name it: {pass_coverage.device_list(left)}"
-            db.add(case_history.transition(case, case_status.reopen_target(case), now, reason=why[:500]))
+            said = pass_coverage.device_list(pass_coverage.left_open(left, held=False))
+            why = f"{LISTED_AGAIN}: {said}"
+            target = case_status.reopen_target(case)
+            # #7343: the devices the check names keep their proof.
+            db.add(case_history.transition(case, target, now, reason=why[:500], devices=left))
             case.resolution_kind = None
             await db.flush()
     except Exception:  # a sighting is recorded whatever happens here; the next one is read again
@@ -69,7 +74,7 @@ async def reopen_on_sighting(
     return True
 
 
-async def _listed_since_close(db: AsyncSession, case: CtemCase, signal: CtemSignal) -> dict[str, Any] | None:
+async def _listed_since_close(db: AsyncSession, case: CtemCase, signal: CtemSignal) -> list[str] | None:
     """The devices the pass that closed *case* left out and a source lists since, ``None`` when there is none."""
     if str(signal.source_provider or "").lower() in case_devices.NAMES_NO_ASSET:
         return None
@@ -95,9 +100,8 @@ async def _listed_since_close(db: AsyncSession, case: CtemCase, signal: CtemSign
     named = await case_asset_table.named_by(db, case.organization_id, devices or [], entry)
     if not named and not pass_coverage.names_a_device(entry):
         return None
-    left = [
+    return [
         d.name
         for d in devices or []
         if d.exposed and d.name not in named and case_check_evidence.is_before(since, d.seen)
     ]
-    return pass_coverage.left_open(left, held=False) if left else None

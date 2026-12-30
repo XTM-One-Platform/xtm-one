@@ -184,11 +184,18 @@ async def test_the_pass_runs_once_per_window(monkeypatch: pytest.MonkeyPatch) ->
             return None
 
     import app.core.database as database
+    from app.services.ctem.cases import caseless_gap_fold
 
+    async def _fold(_db: Any) -> int:
+        # #7329: the open cards outside a case fold before the list is read.
+        assert len(ran) == 0
+        return 2
+
+    monkeypatch.setattr(caseless_gap_fold, "fold_open_gaps", _fold)
     monkeypatch.setattr(rec, "_pass_due", _due)
     monkeypatch.setattr(rec, "reconcile_state_rows", _rows)
     monkeypatch.setattr(database, "async_session", _Session)
-    assert await rec.run_reconcile_pass() == {"rows_changed": 1}
+    assert await rec.run_reconcile_pass() == {"rows_changed": 1, "cards_folded": 2}
     assert await rec.run_reconcile_pass() == {}
     assert ran == [True]
 

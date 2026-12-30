@@ -211,6 +211,7 @@ function changeWord(kind: string, value: string): string | null {
  */
 const RUN_OUTCOME_LABELS = {
   succeeded: "Run outcome: succeeded",
+  incomplete: "Run outcome: incomplete",
   failed: "Run outcome: failed",
   running: "Run outcome: running",
   pending: "Run outcome: pending",
@@ -220,6 +221,7 @@ const RUN_OUTCOME_LABELS = {
 
 const RUN_OUTCOME_VARIANTS: Partial<Record<TimelineOutcome, "success" | "warning" | "destructive" | "secondary">> = {
   succeeded: "success",
+  incomplete: "warning",
   failed: "destructive",
   interrupted: "warning",
 };

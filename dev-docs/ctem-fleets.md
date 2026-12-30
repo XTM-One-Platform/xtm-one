@@ -2574,6 +2574,34 @@ cancelled or done without a passing re-test (`gaps_item_not_live`) and the
 gaps with no item (`gaps_without_item`). An existing tenant receives the
 scope at the next seed sync (`seed._sync_agent_fields`).
 
+Outside a CTEM case, a person gets one decision per asset and fix, not one per
+technique (#7329, `services/ctem/cases/caseless_gap_fold.py`), as the gaps of one
+case already do (#5659). The platform folds, the desk only states the fix:
+
+- **What makes one decision** (`decision_of`): the asset, the root cause, the
+  options, and the drafted rule, else the remediation (`fix_fingerprint`). A gap
+  whose cause is `unknown` asks one thing, find the cause: one card per asset. A
+  gap the desk recommends accepting is one card per asset and root cause when no
+  fix is named, one per fix when one is. Any other card that states no fix is
+  never folded.
+- **At filing**: `create_work_item` answers `Joined` when the gap was added to an
+  open card, or names the card that already lists it. An answered card takes no
+  new gap, and keeps the ones it lists until it ends.
+- **For the cards already open**: the `detection desk gaps` pass folds them into
+  the oldest (`fold_open_gaps`), cancels the others with a result that names the
+  asset and links the decision, and the `open_gaps` entries follow. An answered
+  card is never touched.
+- **The question fits the advice** (`folded_ask`): it asks to act only when acting
+  is recommended, so saying yes to it never accepts a risk or sets the gaps aside.
+- **Nothing is lost**: `payload.gaps` lists every gap (key, inject, simulation, the
+  card it came from), `rule_drafts` each technique's rule, the description every
+  card's question, answers and evidence. The answer applies to each listed gap,
+  with one re-test per gap when it is done.
+
+`Simulation finished` carries a gate check on `get_openaev_exercise`: a simulation
+with no inject ends skipped, with no model call. An execution error is still an
+inject, so it is analysed; a count OpenAEV does not give lets the run go ahead.
+
 The `open_gaps` list is held by code, not only by the prompts
 (`services/detection_desk_gap_reconcile.py`):
 
@@ -2621,7 +2649,8 @@ The `open_gaps` list is held by code, not only by the prompts
 
 Tests: `tests/test_openaev_detection_desk_fleet.py`,
 `tests/test_detection_desk_gap_reconcile_5107.py`,
-`tests/test_detection_desk_closure_counter_6449.py`.
+`tests/test_detection_desk_closure_counter_6449.py`,
+`tests/test_ctem_caseless_gap_fold_7329.py`.
 
 ### 13.3 M3: Risk budget desk (`opencrq-risk-budget-desk`, #10593)
 

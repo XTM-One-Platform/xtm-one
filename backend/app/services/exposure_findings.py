@@ -48,6 +48,7 @@ from app.services.software_names import display_software
 logger = logging.getLogger(__name__)
 
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+_CVE_IN_TEXT = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 #: Identity keys a scope gate resolves without a name match (``<host>:repository:<id>``, MACs, cloud ids).
 _STABLE_KEY = re.compile(r"^([a-z0-9.-]+:[a-z_]+:.+|([0-9a-f]{2}:){5}[0-9a-f]{2}|arn:.+|/subscriptions/.+)$", re.I)
 #: The kind of a finding by the CTEM path a reader routes it to.
@@ -433,16 +434,36 @@ class FindingRow:
         )[: _MAX["title"]]
 
 
-def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_path: str) -> FindingRow | None:
+def named_cve(title: Any, assets: Iterable[str] = ()) -> str:
+    """#7331: the one CVE the words of a finding name, its asset aside; ``""`` for none or several (pure)."""
+    found = {c.upper() for c in _CVE_IN_TEXT.findall(_without_asset(str(title or ""), assets))}
+    return found.pop() if len(found) == 1 else ""
+
+
+def from_signal_fields(
+    fields: Mapping[str, Any], *, asset_key: str, trigger_path: str, provider: str = ""
+) -> FindingRow | None:
     """The finding a reader's signal fields describe (pure); ``None`` without an asset or a finding key.
 
     *fields* is what a ``FindingSpec.fields`` or a listener's ``match`` returns (``external_id``, ``ref``,
     ``label``, ``evidence``); nothing is read that the signal does not already carry.
+
+    #7331: a finding the scope gate gives a class (``scope_gate.stored_class``, read with its *provider*) is kept
+    only when that class is an exposure: a note, a passive observation or a finding on nothing stays at its source. It
+    is keyed on the CVE its words name, so it meets the same CVE another source found; its source's id stays its
+    ``external_id``.
     """
     if trigger_path not in PATH_KINDS:
         return None  # a threat, a rating, a stale asset: not an exposure finding of an asset
+    from app.services.ctem.scoping import scope_gate
+
     evidence: Mapping[str, Any] = fields.get("evidence") or {}
-    key = finding_key(evidence, ref=str(fields.get("ref") or ""), external_id=str(fields.get("external_id") or ""))
+    ref = str(fields.get("ref") or "")
+    if found := scope_gate.stored_class(provider, evidence):
+        if found != scope_gate.EXPOSURE_CLASS:
+            return None
+        ref = named_cve(fields.get("label"), [asset_key, *(str(a) for a in evidence.get("assets") or [])]) or ref
+    key = finding_key(evidence, ref=ref, external_id=str(fields.get("external_id") or ""))
     asset = _text(asset_key, _MAX["key"])
     external = _text(fields.get("external_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
     if key and key.strip().lower() == asset.lower() and external:

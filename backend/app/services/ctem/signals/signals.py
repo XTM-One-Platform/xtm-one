@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
-from app.services.ctem.assets import stated_versions
+from app.services.ctem.assets import cve_software, stated_versions
 from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core import evidence_scores
 from app.services.ctem.signals import case_link, listed_assets, signal_listeners, signal_sources, source_paths
@@ -1674,6 +1674,8 @@ _ROW_SUMMARY: dict[str, Any] = {
     "incomplete": CtemSignal.decision["incomplete"].as_string(),
     "threat_lookup": CtemSignal.decision[("reconcile", "threat_lookup")].as_string(),
     "cve_lookup": CtemSignal.decision[("reconcile", "cve_lookup")].as_string(),
+    "fix_lookup": CtemSignal.decision[("reconcile", "fix_lookup")].as_string(),
+    "vulnerability_lookup": CtemSignal.decision[("reconcile", "vulnerability_lookup")].as_string(),
     "link": CtemSignal.evidence["link"].as_string(),
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
     # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
@@ -1693,7 +1695,7 @@ def _row_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
     incomplete = summary.get("incomplete")
     if incomplete is not None:
         decision["incomplete"] = str(incomplete).lower() == "true"
-    reconcile = {k: summary[k] for k in ("threat_lookup", "cve_lookup") if summary.get(k) is not None}
+    reconcile = {k: summary[k] for k in cve_software.OPENCTI_LOOKUPS if summary.get(k) is not None}
     if reconcile:
         decision["reconcile"] = reconcile
     # No reason and no outcome: the gate has not decided (the row reads "Waiting for reconcile").
@@ -2306,21 +2308,43 @@ async def get_signal(
 _WAITING_FOR_OPENCTI = "opencti"
 
 
+def lacks_opencti_account() -> Any:
+    """#7323: the clause of a decision waiting because no account could read OpenCTI for it. Never NULL."""
+    keys = cve_software.OPENCTI_LOOKUPS
+    lookups = (func.coalesce(CtemSignal.decision[("reconcile", key)].as_string(), "") for key in keys)
+    return or_(*(lookup.in_(cve_software.ACCOUNT_LOOKUPS) for lookup in lookups))
+
+
+async def signals_without_opencti_account(db: AsyncSession) -> int:
+    """#7323: how many ``new`` signals wait because no account could read OpenCTI, 0 while it is not connected."""
+    if not await cve_software.opencti_connected(db):
+        return 0
+    waits = CtemSignal.decision["waiting_for"].as_string() == _WAITING_FOR_OPENCTI
+    where = (CtemSignal.state == "new", waits, lacks_opencti_account())
+    return int((await db.execute(select(func.count()).select_from(CtemSignal).where(*where))).scalar_one() or 0)
+
+
 async def opencti_wait(db: AsyncSession, *, organization_id: uuid.UUID) -> dict[str, Any] | None:
     """#6237: the ``new`` signals waiting for an OpenCTI read, and since when; ``None`` when none waits.
 
-    The Signals page says it once, at the page level ("OpenCTI not answering since <time>, N signals waiting"),
-    never on each row. ``since`` is the oldest ``waiting_since`` of the waiting rows; ``last_attempt`` the newest
+    The Signals page says it once, at the page level ("OpenCTI not answering since <time>, N signals waiting").
+    ``since`` is the oldest ``waiting_since`` of the waiting rows; ``last_attempt`` the newest
     retry. A failed count answers ``None`` (the page then says nothing rather than a wrong number).
+    #7323: ``count`` and ``since`` are those OpenCTI did not answer; ``no_account`` and ``no_account_since`` those
+    no account could read. ``None`` while OpenCTI is not connected: their next check decides them without it.
     """
     decision = CtemSignal.decision
+    account = lacks_opencti_account()
+    since_text = decision["waiting_since"].as_string()
     try:
         async with db.begin_nested():
-            count, since, last = (
+            waits: Any = (
                 await db.execute(
                     select(
-                        func.count(),
-                        func.min(decision["waiting_since"].as_string()),
+                        func.count().filter(~account),
+                        func.min(since_text).filter(~account),
+                        func.count().filter(account),
+                        func.min(since_text).filter(account),
                         func.max(decision["attempted_at"].as_string()),
                     ).where(
                         CtemSignal.organization_id == organization_id,
@@ -2331,9 +2355,16 @@ async def opencti_wait(db: AsyncSession, *, organization_id: uuid.UUID) -> dict[
             ).one()
     except Exception:
         return None
-    if not count:
+    count, since, no_account, no_account_since, last = waits
+    if not (count or no_account) or not await cve_software.opencti_connected(db):
         return None
-    return {"count": int(count), "since": since, "last_attempt": last}
+    return {
+        "count": int(count),
+        "since": since,
+        "last_attempt": last,
+        "no_account": int(no_account),
+        "no_account_since": no_account_since,
+    }
 
 
 def _iso(value: datetime | None) -> str | None:

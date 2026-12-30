@@ -14,7 +14,14 @@ import pytest
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services.ctem.cases import case_open, opening_budget
 from app.services.ctem.risks import case_keys, decision_subject
-from app.services.ctem.scoping import admission, fix_resolution, open_cases, opening_pause, pending_events
+from app.services.ctem.scoping import (
+    admission,
+    fix_resolution,
+    open_cases,
+    opening_pause,
+    pending_events,
+    surface_source,
+)
 from app.services.ctem.scoping import decided_hold as decided
 from app.services.ctem.scoping import resolved_sighting as sighting
 from app.services.ctem.scoping import settled_relevance as settled
@@ -198,7 +205,7 @@ def _db(session: _Session) -> AsyncSession:
 @pytest.mark.asyncio
 async def test_an_active_member_signal_with_the_same_facts_opens_no_case(opening: dict[str, Any]) -> None:
     # The #5618 hold reads passive sightings only: this active Defender read reaches the #5961 hold.
-    assert not sighting.is_passive(_signal())
+    assert not surface_source.is_passive(_signal())
     session = _Session()
     signal = _signal()
     assert (

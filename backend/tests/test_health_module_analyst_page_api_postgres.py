@@ -180,7 +180,8 @@ async def test_the_opencti_card_shows_the_last_investigation_to_an_administrator
 
     last = cards["opencti"]["last_investigation"]
     assert (last["cycle_id"], last["status"], last["trigger"]) == (str(cycle_id), "completed", "schedule")
-    assert cards["openaev"]["last_investigation"] is None
+    # OpenAEV is not registered: no card (#7330).
+    assert "openaev" not in cards
     assert cards["agents"]["last_investigation"] is None
     assert all(card["last_investigation"] is None for card in plain_cards)
 

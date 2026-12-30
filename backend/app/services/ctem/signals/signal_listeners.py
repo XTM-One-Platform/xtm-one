@@ -305,12 +305,16 @@ def finding_asset(fields: Mapping[str, Any], subject_kind: str) -> str:
     return str(fields.get("ref") or "").strip()
 
 
-def delivered_finding(fields: Mapping[str, Any], *, trigger_path: str, subject_kind: str) -> FindingRow | None:
-    """The finding the signal fields of one delivery carry (pure), ``None`` when they name no asset or no finding."""
+def delivered_finding(
+    fields: Mapping[str, Any], *, provider: str, trigger_path: str, subject_kind: str
+) -> FindingRow | None:
+    """The finding the signal fields of one delivery carry (pure), ``None`` when they name no asset or no exposure."""
     from app.services.exposure_findings import from_signal_fields
 
     asset = finding_asset(fields, subject_kind)
-    return from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path) if asset else None
+    if not asset:
+        return None
+    return from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path, provider=provider)
 
 
 async def _keep_finding(
@@ -330,7 +334,7 @@ async def _keep_finding(
 
     A delivery carries one finding, never a whole asset: nothing is closed here. A resync replay (#3193) writes
     nothing: what a source still lists is read by its own pass (``exposure_finding_states``, #6867). ``False`` when
-    nothing was written (no asset, a replay). The caller checked the integration's intake.
+    nothing was written (no asset, no exposure, a replay). The caller checked the integration's intake.
 
     #5820, #6863: the asset is :func:`finding_asset`; a vulnerability, threat or identity signal whose evidence names
     no asset writes nothing (it stays a signal).
@@ -339,7 +343,7 @@ async def _keep_finding(
 
     if replay:
         return False
-    finding = delivered_finding(fields, trigger_path=trigger_path, subject_kind=subject_kind)
+    finding = delivered_finding(fields, provider=provider, trigger_path=trigger_path, subject_kind=subject_kind)
     if finding is None:
         return False
     done = await exposure_findings.record(

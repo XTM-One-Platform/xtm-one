@@ -13,7 +13,7 @@ import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services.ctem.cases import case_open, opening_budget
-from app.services.ctem.scoping import admission, open_cases, opening_pause, pending_events
+from app.services.ctem.scoping import admission, open_cases, opening_pause, pending_events, surface_source
 from app.services.ctem.scoping import resolved_sighting as sighting
 from app.services.organization.profile import AttackSurfacePass
 
@@ -122,10 +122,10 @@ def test_without_a_provider_date_the_recording_time_counts_past_the_window_only(
 
 
 def test_the_passive_class_is_read_from_the_pass_provenance() -> None:
-    assert sighting.is_passive(_signal())
-    assert not sighting.is_passive(_signal(passive=False))
+    assert surface_source.is_passive(_signal())
+    assert not surface_source.is_passive(_signal(passive=False))
     openaev = _signal(passive=False, finding_observation="PASSIVE")
-    assert sighting.is_passive(openaev)
+    assert surface_source.is_passive(openaev)
 
 
 # ── at opening ──────────────────────────────────────────────────────────

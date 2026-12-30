@@ -661,15 +661,18 @@ class FleetMemberHealthResponse(BaseModel):
     last_run_at: str | None
     last_run_status: str | None
     #: ``run_outcome.run_outcome`` of the last run: ``interrupted`` when the
-    #: platform ended it (a rollout cut, a restart), never counted as failing.
+    #: platform ended it (a rollout cut, a restart), ``incomplete`` when a limit
+    #: stopped it before its work was done, neither counted as failing.
     last_run_outcome: str | None = None
     runs_in_flight: int
     #: Failed runs among the judged ones of the verdict's window (``run_outcome.member_verdict``).
     failures_24h: int
-    #: Ended runs of the window the platform did not interrupt (the tooltip's "of the last N").
+    #: Ended runs of the window neither interrupted nor incomplete (the tooltip's "of the last N").
     recent_runs: int = 0
     #: Runs of the window the platform interrupted.
     recent_interruptions: int = 0
+    #: Runs of the window a limit stopped before their work was done.
+    recent_incomplete: int = 0
     open_work_items: int
     stale_work_items: int
 
