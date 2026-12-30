@@ -63,6 +63,7 @@ from app.services.ctem.cases import (
     case_due,
     case_facts,
     evidence_requests,
+    person_fix,
     relevance_record,
     review_gate,
     scoping_verdicts,
@@ -79,6 +80,7 @@ from app.services.ctem.cases.detection_platform import detection_platform
 from app.services.ctem.cases.patch_case_title import title_version_gap
 from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core import case_header_text, own_session
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.core.verticals import VERTICAL_CYBER, normalize_vertical
 from app.services.ctem.decisions.remediation_decision import checks_versions
 from app.services.ctem.risks import accepted_presence
@@ -1672,6 +1674,27 @@ def _tickets_as_read(case: CtemCase) -> list[Any]:
 VERSIONS_KIND = "versions"
 
 
+#: An issue number of this platform's repository at the end of a sentence it wrote.
+_ISSUE_NUMBER = re.compile(r" \(#\d{4,5}\)")
+#: The platform's own sentences once stored with one under a person's or an agent's name.
+_NUMBERED_SENTENCES = (
+    "taken from the merged cases (#5690)",
+    "learned after opening (#6263)",
+    "advisory id maps to (#6263)",
+)
+
+
+def plain_reason(actor: str | None, reason: str | None) -> str | None:
+    """*reason* without the issue numbers the platform wrote in it (#7345); a person's or an agent's words stay (pure)."""
+    if not reason:
+        return reason
+    if actor == SYSTEM_ACTOR:
+        return _ISSUE_NUMBER.sub("", reason)
+    for sentence in _NUMBERED_SENTENCES:
+        reason = reason.replace(sentence, _ISSUE_NUMBER.sub("", sentence))
+    return reason
+
+
 def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     # A review gate keeps the package it is bound to in ``issue`` (#4177): never a member.
     package = row.issue if row.kind == "gate" else None
@@ -1706,7 +1729,7 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
             "grouping_id": None if hidden else row.to_value,
             "coverage_id": None if hidden else row.from_value,
         }
-    reason = row.reason
+    reason = plain_reason(row.actor, row.reason)
     origin = merged_from(row)
     if origin is not None:
         # #6450: a verdict a merge brought in names the case it was written on, so no reader takes it as this one's.
@@ -2705,6 +2728,8 @@ def hydrate(
         "keys": list(case.keys or []),
         # #5606: the CVEs the duplicate sweep re-keyed the case on, which its rows may not carry.
         "recorded_cves": _recorded_cves(events),
+        # #7345: the fixed version a person recorded, the ones the sources name beside it, and whether one can be recorded.
+        "fixed_version_entry": person_fix.view(case, events, [i for i in issues if i.get("open")]),
         "issues": issues,
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395),
         # then the hosts the case's pending evidence requests ask about (#6306), and how many more past the cap (#7276).

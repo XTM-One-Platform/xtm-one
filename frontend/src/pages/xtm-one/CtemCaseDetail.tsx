@@ -72,7 +72,7 @@ import { CaseAcceptedRiskCard } from "./ctem/CaseAcceptedRiskCard";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
-import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep, isRetestFinished, retestPlatform, setApartNote, setApartNoteText } from "./ctem/case-events";
+import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep, fixedVersionSource, isRetestFinished, personReference, retestPlatform, setApartNote, setApartNoteText, validationReasonText } from "./ctem/case-events";
 import {
   PQC_DEADLINE_RISK_LABELS,
   PQC_REQUIREMENT_LABELS,
@@ -124,6 +124,8 @@ import { EntityHeaderMoreActions, EntityPageHeader } from "@/components/ui/entit
 import type { OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { caseActionDef, caseHeaderActions, primaryCaseAction, type CaseActionId } from "./ctem/case-actions";
 import { useCaseActionDialogs } from "./ctem/CasesBulkActions";
+import { useCaseByHandDialogs } from "./ctem/CaseByHandDialogs";
+import { CaseFixedVersionEntry } from "./ctem/CaseFixedVersionEntry";
 import { useCaseDelete } from "./ctem/CasesDeleteAction";
 
 /** A table row: the issue and its place, so restricted rows keep a stable key. */
@@ -353,6 +355,8 @@ export default function CtemCaseDetail() {
     mergeTargetsLoading: mergeAsked && allCases.isPending,
     onMerged: (targetId) => navigate(`/ctem/cases/${targetId}`),
   });
+  // The steps a person writes on the case by hand (#7345), with or without a fleet.
+  const byHand = useCaseByHandDialogs(kase, id);
   // Delete, administrators only, last row of More actions (#1950): the list's dry run and challenge, then back to the list.
   const caseDelete = useCaseDelete(kase ? [kase.id] : [], () => navigate("/ctem/cases"));
   const [picked, setPicked] = useState<string[]>([]);
@@ -441,7 +445,10 @@ export default function CtemCaseDetail() {
     // reads whole when the Change column is hidden (UX round 2 on #1520, B3).
     if (e.kind === "state" && e.to) {
       const target = changeWord("state", e.to);
-      return target ? `${eventLabel(e)} ${t_i18n(target)}` : eventLabel(e);
+      const label = target ? `${eventLabel(e)} ${t_i18n(target)}` : eventLabel(e);
+      // With the words the person gave for it, as the Timeline reads (#7345).
+      const why = validationReasonText(e, t_i18n) ?? personReason(e);
+      return why ? t_i18n("{label}: {detail}", { label, detail: why }) : label;
     }
     // A set-apart note reads from its content, never its stored reason (UX round 1 on #7086, B1).
     const apart = setApartNoteText(e, t_i18n);
@@ -485,6 +492,9 @@ export default function CtemCaseDetail() {
   };
   const renderEvent = (e: CtemCaseEvent) => {
     const why = e.kind === "gate" ? gateReason(e.reason, e.to) : null;
+    const known = reasonLabel(e);
+    const reasonText = validationReasonText(e, t_i18n) ?? fixedVersionSource(e, t_i18n) ?? (known ? t_i18n(known) : personReason(e));
+    const reference = personReference(e);
     return (
       <>
         <span>{eventLabel(e)}</span>
@@ -505,6 +515,7 @@ export default function CtemCaseDetail() {
         )}
         {e.to && e.kind === "state" && <span>{t_i18n(CASE_STATE_LABEL[e.to as keyof typeof CASE_STATE_LABEL] ?? e.to)}</span>}
         {e.kind === "retargeted" && keyVersion(e.to) && <span>{keyVersion(e.to)}</span>}
+        {e.kind === "fixed_version" && <span className="min-w-0 break-words font-medium">{caseEventSubject(e, t_i18n)}</span>}
         {e.to && e.kind === "validation" && <span>{t_i18n(VALIDATION_RESULT_LABEL[e.to] ?? e.to)}</span>}
         {e.to && e.kind === "source_event" && (
           <span data-testid="ctem-case-source-event">{isRetestFinished(e) ? retestPlatform(e) : t_i18n(SOURCE_EVENT_LABEL[e.to] ?? e.to)}</span>
@@ -521,9 +532,9 @@ export default function CtemCaseDetail() {
         {e.kind === "note"
           ? (e.headline ?? e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-headline">{setApartNoteText(e, t_i18n) ?? e.headline ?? e.reason}</span>
           : e.kind !== "gate" &&
-            (reasonLabel(e) || personReason(e)) && (
-              <span className="text-default-secondary" data-testid="ctem-audit-reason">
-                {reasonLabel(e) ? t_i18n(reasonLabel(e) ?? "") : personReason(e)}
+            reasonText && (
+              <span className="min-w-0 break-words text-default-secondary" data-testid="ctem-audit-reason">
+                {reasonText}
               </span>
             )}
         {/* An applied change names its kind; what was pushed and the rollback are on the Mobilization card (#2061). */}
@@ -538,7 +549,9 @@ export default function CtemCaseDetail() {
         {evidenceRequestStep(e) === "closed" && (
           <span className="text-default-secondary" data-testid="ctem-case-evidence-request-closed">{t_i18n("Case closed by the platform")}</span>
         )}
-        {e.evidence && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && !isRetestFinished(e) && (
+        {/* What a person's validation rests on, as they gave it (#7345). */}
+        {reference && <span className="min-w-0 break-words text-default-secondary">{t_i18n("Reference: {ref}", { ref: reference })}</span>}
+        {e.evidence && !reference && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && e.kind !== "fixed_version" && !isRetestFinished(e) && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>
@@ -837,13 +850,14 @@ export default function CtemCaseDetail() {
   // A CTEM viewer reads the case and chats about it, never acts on it (#5130): no Accept risk, no primary, no menu.
   // #6307: the one asset table, when the API serves it (absent before #6307 PR A).
   const assetTable = kase.asset_table;
-  const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed);
+  const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed, kase.fixed_version_entry?.refusal);
   const primaryKind = (header.buttons[header.buttons.length - 1] ?? primaryCaseAction(kase.state)) as "start" | "resolve" | "reopen";
   const primary = { label: t_i18n(caseActionDef(primaryKind).label), kind: primaryKind };
   const runAction = (action: CaseActionId) => {
     if (action === "merge") setMergeAsked(true);
     if (action === "assign" || action === "due" || action === "merge") caseActions.open(action);
-    else open(action);
+    else if (action === "start" || action === "resolve" || action === "reopen" || action === "accept") open(action);
+    else byHand.open(action);
   };
   const moreActions: OverflowMenuItem[] = header.menu.map(({ id: action, availability }) => {
     const def = caseActionDef(action);
@@ -853,7 +867,7 @@ export default function CtemCaseDetail() {
       onSelect: () => runAction(action),
       disabled: !availability.enabled,
       disabledReason: availability.reason ? t_i18n(availability.reason) : undefined,
-      separatorBefore: action === "merge",
+      separatorBefore: action === "note" || action === "merge",
     };
   });
   // #6307: with the asset table the Issues table leaves the page, so Split moves to More actions; its dialog picks the
@@ -973,6 +987,7 @@ export default function CtemCaseDetail() {
       />
 
       {caseActions.dialogs}
+      {byHand.dialog}
       {caseDelete.dialog}
 
       {/* #3174: a ticket gone from its system is relinked or recreated here, in the body, never in the header row. */}
@@ -1005,6 +1020,9 @@ export default function CtemCaseDetail() {
         <CaseAssetsCard
           table={assetTable}
           titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null}
+          onRecordFix={header.menu.some((m) => m.id === "fix" && m.availability.enabled) ? () => byHand.open("fix") : undefined}
+          fixMissing={(kase.remediation_kind === "patch" || kase.remediation_kind === "upgrade") && !kase.fixed_version && kase.fixed_version_entry?.refusal === null}
+          fixEntry={<CaseFixedVersionEntry entry={kase.fixed_version_entry} personName={personName} />}
         />
       )}
 

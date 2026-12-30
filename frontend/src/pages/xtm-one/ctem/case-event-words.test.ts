@@ -7,7 +7,8 @@ import en from "@/i18n/lang/en.json";
 import es from "@/i18n/lang/es.json";
 import fr from "@/i18n/lang/fr.json";
 import ja from "@/i18n/lang/ja.json";
-import { OBSOLETE_EVIDENCE_REQUEST, caseEventLabel, caseEventSubject, evidenceRequestStep, setApartNote, setApartNoteText } from "./case-events";
+import { OBSOLETE_EVIDENCE_REQUEST, caseEventLabel, caseEventSubject, evidenceRequestStep, personReference, setApartNote, setApartNoteText, validationReasonText } from "./case-events";
+import { caseEventIcon } from "./case-icons";
 
 const t = (key: string, values?: Record<string, string | number>) =>
   Object.entries(values ?? {}).reduce((text, [k, v]) => text.replace(`{${k}}`, String(v)), key);
@@ -45,6 +46,25 @@ describe("member events name their member (#4352)", () => {
     );
     expect(caseEventSubject(ev({ kind: "signal", issue: `signal:${ID}`, issue_label: ID, issue_path_label: null }), t)).toBeNull();
     expect(caseEventSubject(ev({ kind: "signal", issue: "Restricted" }), t)).toBeNull();
+  });
+
+  it("names the product and the version a person recorded (#7345)", () => {
+    expect(caseEventSubject(ev({ kind: "fixed_version", evidence: "nginx", to: "1.27.4" }), t)).toBe("nginx 1.27.4");
+  });
+
+  it("words what the platform wrote of a person's validation, in each language, with its reference once (UX round 1 on #7374)", () => {
+    const sent = ev({ kind: "state", to: "remediating", reason: "re-test failed: validation manual SEC-1: b: failed" });
+    const pass = ev({ kind: "validation", evidence: "manual:Report 12", reason: "a passing test does not show that the fix is installed: record evidence_type remediation" });
+    for (const catalog of [en, es, fr, ja] as Record<string, string>[]) {
+      const said = (key: string, values?: Record<string, string | number>) => t(catalog[key], values);
+      expect(validationReasonText(sent, said)).toBe(t(catalog["Still exposed, reference {ref}"], { ref: "SEC-1: b" }));
+      expect(validationReasonText(pass, said)).toBe(catalog["A passing test does not show that the fix is installed."]);
+    }
+    expect(personReference(pass)).toBe("Report 12");
+    expect(personReference(ev({ kind: "state", to: "resolved", evidence: "validation manual CHG-1: passed" }))).toBe("CHG-1");
+    expect(personReference(ev({ kind: "validation", evidence: "openaev:run-1" }))).toBeNull();
+    expect(validationReasonText(ev({ kind: "state", reason: "Fixed" }), t)).toBeNull();
+    expect(caseEventIcon("fixed_version")).not.toBe(caseEventIcon("unheard of"));
   });
 
   it("gives no subject to an event about no member", () => {

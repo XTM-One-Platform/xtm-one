@@ -20,12 +20,31 @@ from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import case_relevance
 
 
-def _one_product(left: str | None, right: str | None) -> bool:
+def one_product(left: str | None, right: str | None) -> bool:
     """Whether two labels are one product: the same name, or two names of one operating system (pure, #6694)."""
     from app.services.inventory import systems
 
     family = systems.bare(left)
     return bool(left and right) and (fold(left) == fold(right) or bool(family and family == systems.bare(right)))
+
+
+def with_fixes(
+    case: Any, mappings: list[dict[str, str]], runs: Iterable[str] = ()
+) -> tuple[dict[str, Any], str | None]:
+    """The ``fixed_versions`` and the one ``fixed_version`` of a patch *case* once *mappings* are folded in (pure)."""
+    offered = [(m["product"], m["fixed_version"]) for m in mappings if m.get("product") and m.get("fixed_version")]
+    held = dict(case.fixed_versions or {})
+    runs = [*runs, *(fixed for _product, fixed in offered)]  # what a person or an agent records is kept first
+    fixes = ctem_case_fixes.merged_product_fixes(held, {}, runs)
+    # The case's one fix when it is of a product the map does not hold: it is never replaced by another product's.
+    apart = case.fixed_version if case.fixed_version not in held.values() else None
+    if not held and apart and any(one_product(p, case.product_label) for p, _fix in offered):
+        # The fix the case keeps beside its label is a line of the same product: it stays (#6694).
+        fixes, apart = {case.product_label: apart}, None
+    for product, fixed in offered:
+        # One fold per entry (#6694): two fixes of one product in one call are two release lines, never the last one.
+        fixes = ctem_case_fixes.merged_product_fixes(fixes, {product: fixed}, runs)
+    return fixes, (apart or next(iter(fixes.values()))) if ctem_case_fixes.shares_one_fix(fixes) else None
 
 
 def record_mapped_fixes(
@@ -46,24 +65,13 @@ def record_mapped_fixes(
     """
     if getattr(case, "remediation_kind", None) != "patch":
         return False
-    offered = [(m["product"], m["fixed_version"]) for m in mappings if m.get("product") and m.get("fixed_version")]
-    if not offered:
+    if not any(m.get("product") and m.get("fixed_version") for m in mappings):
         return False
     held = dict(case.fixed_versions or {})
-    runs = [*runs, *(fixed for _product, fixed in offered)]  # what a person or an agent records is kept first
-    fixes = ctem_case_fixes.merged_product_fixes(held, {}, runs)
-    # The case's one fix when it is of a product the map does not hold: it is never replaced by another product's.
-    apart = case.fixed_version if case.fixed_version not in held.values() else None
-    if not held and apart and any(_one_product(p, case.product_label) for p, _fix in offered):
-        # The fix the case keeps beside its label is a line of the same product: it stays (#6694).
-        fixes, apart = {case.product_label: apart}, None
-    for product, fixed in offered:
-        # One fold per entry (#6694): two fixes of one product in one call are two release lines, never the last one.
-        fixes = ctem_case_fixes.merged_product_fixes(fixes, {product: fixed}, runs)
+    fixes, single = with_fixes(case, mappings, runs)
     if fixes == held:
         return False
-    case.fixed_versions = fixes
-    case.fixed_version = (apart or next(iter(fixes.values()))) if ctem_case_fixes.shares_one_fix(fixes) else None
+    case.fixed_versions, case.fixed_version = fixes, single
     before, after = ctem_case_fixes.fixes_change(held, fixes)
     db.add(
         case_events.case_event(
@@ -73,7 +81,7 @@ def record_mapped_fixes(
             now,
             from_value=before,
             to_value=after,
-            reason="fixed version of the case's advisory, learned after opening (#6263)",
+            reason="fixed version of the case's advisory, learned after opening",
         )
     )
     return True
@@ -91,7 +99,7 @@ def refused_fixes(case: Any, mappings: list[dict[str, str]]) -> list[dict[str, s
         if not product or not fixed:
             continue
         named = " ".join(product.split())[:80]
-        own = [f for p, fixes in held.items() if _one_product(p, named) for f in fixes]
+        own = [f for p, fixes in held.items() if one_product(p, named) for f in fixes]
         if any(f == fixed or fixed_version.same_version(f, fixed) for f in own):
             continue
         if getattr(case, "remediation_kind", None) != "patch":
@@ -134,7 +142,7 @@ def record_mapped_cves(
     actor: str | None,
     history: list[Any],
     now: datetime,
-    reason: str = "CVEs the case's advisory id maps to (#6263)",
+    reason: str = "CVEs the case's advisory id maps to",
 ) -> list[str]:
     """Record on *case* the CVEs its advisory maps to as one ``cve_record`` event (#6263); the CVEs written.
 

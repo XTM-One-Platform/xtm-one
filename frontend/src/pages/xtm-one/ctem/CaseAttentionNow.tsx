@@ -96,6 +96,7 @@ const WHY_NOW_REASON = {
   exposure_checked: "a check proved our exposure (why now)",
   not_detected: "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)",
   not_stopped: "a simulated attack was not stopped (why now)",
+  still_exposed: "a person recorded that it is still exposed (why now)",
   relevant: "relevant to us above the bar (why now)",
   relevant_score: "its relevance score reaches the bar, led by {factor} (why now)",
   relevant_pir: "the intelligence requirement {pir} qualifies it on its own (why now)",
