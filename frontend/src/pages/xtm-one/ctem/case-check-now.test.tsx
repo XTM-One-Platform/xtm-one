@@ -156,6 +156,12 @@ describe("CaseCheckResult (#7377)", () => {
     expect(screen.getByRole("img", { name: "Exact numbers" })).toBeInTheDocument();
   });
 
+  it("keeps the full stop of a sentence that ends on a cut list", () => {
+    const summary = "Still open on srv-a, srv-b, srv-c and srv-d. The next window is on Sunday.";
+    renderWithProviders(<CaseCheckResult c={kase(last({ source: "Scanner", read_at: AT, summary }))} />);
+    expect(result()).toHaveTextContent("srv-a, srv-b and 2 more. The next window is on Sunday.");
+  });
+
   it("says a check that ended with no result", () => {
     renderWithProviders(<CaseCheckResult c={kase(last({ state: "failed", source: null, summary: null }))} />);
     expect(result().textContent).toContain("it ended with no result");

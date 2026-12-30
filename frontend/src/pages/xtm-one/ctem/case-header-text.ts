@@ -115,7 +115,8 @@ export function shortenNameLists(text: string, more: (count: number) => string):
   return bracketed.replace(NAME_LIST, (whole) => {
     const names = whole.split(/,\s+|,?\s+and\s+/).filter((name) => name.length > 0);
     if (names.length < LIST_MIN) return whole;
-    return `${names.slice(0, 2).join(", ")} ${more(names.length - 2)}`;
+    // A full stop after the last name ends the sentence, not the name: it stays before the next one (#7377).
+    return `${names.slice(0, 2).join(", ")} ${more(names.length - 2)}${whole.endsWith(".") ? "." : ""}`;
   });
 }
 
