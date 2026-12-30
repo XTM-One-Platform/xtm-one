@@ -25762,6 +25762,7 @@
   "Last check failed: {error}": "La última comprobación falló: {error}",
   "Last read of the cryptographic inventory": "Última lectura del inventario criptográfico",
   "Last attempt to read the cryptographic inventory": "Último intento de lectura del inventario criptográfico",
+  "Not read: this source accepts no account or credential of XTM One. An administrator can fix it.": "No leído: esta fuente no acepta ninguna cuenta ni credencial de XTM One. Un administrador puede solucionarlo.",
   "Not read: this source accepts no account or credential of XTM One. Give an administrator an account there, or renew the credential of the connection. The next daily read uses it.": "No leído: esta fuente no acepta ninguna cuenta ni credencial de XTM One. Dé a un administrador una cuenta allí o renueve la credencial de la conexión. La próxima lectura diaria la usará.",
   "The findings of this source never close by themselves: it has no closed state to read.": "Los hallazgos de esta fuente nunca se cierran por sí solos: no tiene un estado cerrado que leer.",
   "{source} deleted the finding: nothing proves it fixed": "{source} eliminó el hallazgo: no hay corrección probada",
