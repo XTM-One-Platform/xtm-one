@@ -25993,5 +25993,6 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Unirse a # caso} other {Unirse a # casos}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Se une a # caso abierto} other {Se une a # casos abiertos}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Abrir # caso} other {Abrir # casos}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}",
+  "{count, plural, one {Also fixed by another update, in this open case:} other {Also fixed by other updates, in these open cases:}}": "{count, plural, one {También corregido por otra actualización, en este caso abierto:} other {También corregido por otras actualizaciones, en estos casos abiertos:}}"
 }
