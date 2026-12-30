@@ -18,6 +18,8 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from app.services.ctem.cases import case_check, open_gates
+from app.services.ctem.scoping import case_history
 from app.services.tool_classification import definition_tool_type, effects_of
 from app.tools.base import ToolCall, ToolDefinition, call_is_read_only
 
@@ -127,8 +129,6 @@ async def _validation(case_id: str, arguments: Mapping[str, Any]) -> str | None:
 async def _unproven_close(case_id: str) -> str | None:
     """A close rests on the open devices of the case, read by this check: a control read alone proves nothing."""
     from app.core.database import async_session
-    from app.services.ctem.cases import case_check
-    from app.services.ctem.scoping import case_history
 
     wanted = uuid.UUID(case_id)
     async with async_session() as db:
@@ -144,7 +144,6 @@ async def _unproven_close(case_id: str) -> str | None:
 
 async def _waiting_keys(case_id: str) -> set[str]:
     from app.core.database import async_session
-    from app.services.ctem.cases import open_gates
 
     async with async_session() as db:
         return await open_gates.open_gate_item_keys(db, case_id)
