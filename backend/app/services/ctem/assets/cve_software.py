@@ -39,6 +39,9 @@ MAX_CVES = 20
 #: Seconds the whole OpenCTI read of one signal may take; past it the gate decides without it.
 LOOKUP_TIMEOUT_SECONDS = 15.0
 
+#: #7333: the ``source_provider`` of the signals whose vulnerability :func:`vulnerability_record` reads by its id.
+RECORD_SOURCE = cve_reads.SOURCE_PROVIDER
+
 LOOKUP_READ = "read"
 LOOKUP_NO_READER = "no reader"
 LOOKUP_NO_ACCESS = "no OpenCTI access"

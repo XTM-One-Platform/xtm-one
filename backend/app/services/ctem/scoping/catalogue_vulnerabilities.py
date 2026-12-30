@@ -18,8 +18,8 @@ from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.integrations.providers.opencti.cve_reads import SOURCE_PROVIDER
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.assets.cve_software import RECORD_SOURCE
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping.lens_verdict import UNRESOLVED_REASON
 from app.services.ctem.signals import signals
@@ -37,7 +37,7 @@ def vulnerability_id(facts: gate.SignalFacts) -> str:
     A relationship naming its own software is decided on that software alone (#6301) and is none of these.
     """
     evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
-    if facts.source_provider != SOURCE_PROVIDER or gate.is_coverage_path(facts):
+    if facts.source_provider != RECORD_SOURCE or gate.is_coverage_path(facts):
         return ""
     if re.search(_CVE, facts.subject_ref or "", re.IGNORECASE) or gate.relationship_software(facts):
         return ""
@@ -76,7 +76,7 @@ def parked_unread() -> Any:
     evidence = CtemSignal.evidence
     named = (evidence[key].as_string().is_(None) for key in gate.SOFTWARE_EVIDENCE_KEYS)
     return and_(
-        CtemSignal.source_provider == SOURCE_PROVIDER,
+        CtemSignal.source_provider == RECORD_SOURCE,
         CtemSignal.state == "to_validate",
         signals.reason_code_condition(UNRESOLVED_REASON),
         _subject_names_no_cve(),
@@ -105,7 +105,7 @@ def _same_recorder(other: Any, signal: Any) -> Any:
     return and_(
         other.organization_id == signal.organization_id,
         other.recorded_by == signal.recorded_by,
-        other.source_provider == SOURCE_PROVIDER,
+        other.source_provider == RECORD_SOURCE,
         other.trigger_path == signal.trigger_path,
         other.subject_kind == signal.subject_kind,
         other.id != signal.id,
@@ -118,7 +118,7 @@ def followed_by_its_cve() -> Any:
     named = select(func.lower(func.unnest(CtemSignal.named_cves))).correlate(CtemSignal).scalar_subquery()
     listed = cast(CtemSignal.evidence["cves"], String)
     return and_(
-        CtemSignal.source_provider == SOURCE_PROVIDER,
+        CtemSignal.source_provider == RECORD_SOURCE,
         CtemSignal.state.in_(OPEN_STATES),
         CtemSignal.case_id.is_(None),
         _subject_names_no_cve(),
