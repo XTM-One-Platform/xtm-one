@@ -2,7 +2,7 @@
 // shows the evidence of that read, days old at times, and must never pass for a current one.
 
 import { describe, expect, it, vi } from "vitest";
-import { act, screen } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -80,6 +80,35 @@ describe("FindingDetail", () => {
     expect(text.indexOf("build-01")).toBeLessThan(text.indexOf("Total"));
     expect(screen.getByText("24 h")).toBeTruthy();
     expect(screen.getByText(/^Start the servers listed below/)).toBeTruthy();
+  });
+
+  it("keeps the general advice when the evidence names no server, as on a finding stored before #7380", () => {
+    for (const values of [{ total: 297, offline: 184 }, { total: 297, offline: 184, servers_offline: 0, servers: [] }]) {
+      const { unmount } = renderDetail({
+        ...FINDING,
+        check_id: "openaev.agents_offline",
+        module: "openaev",
+        evidence: { values, threshold: "50 % offline" },
+        recommendation: "backend text",
+      });
+      expect(screen.getByText("Check the endpoints and the agent service: simulations cannot run on offline agents.")).toBeTruthy();
+      expect(screen.queryByText(/listed below/)).toBeNull();
+      unmount();
+    }
+  });
+
+  it("draws the servers left out of the list compact from 1,000, the exact count on keyboard focus (#7380)", async () => {
+    renderDetail({
+      ...FINDING,
+      check_id: "openaev.agents_offline",
+      module: "openaev",
+      evidence: { values: { servers_offline: 1203, servers: [{ name: "build-01", last_seen_at: "2026-11-20T12:00:00Z" }] }, threshold: 86400 },
+      recommendation: "backend text",
+    });
+    const more = screen.getAllByRole("listitem")[1];
+    expect(more.textContent).toBe("and 1.2K more");
+    act(() => within(more).getByText("1.2K").focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe("1,202");
   });
 
   it("dates an agentic finding, whose evidence has no value to list", () => {

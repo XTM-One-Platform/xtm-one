@@ -409,11 +409,22 @@ export function checkDurationEvidenceValue(
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>
   Object.prototype.hasOwnProperty.call(HEALTH_PERIOD_LABELS, period) ? t(HEALTH_PERIOD_LABELS[period as keyof typeof HEALTH_PERIOD_LABELS]) : period;
-/** The translated recommendation of a check; a check newer than this build keeps the backend's text. */
-export const checkRecommendation = (checkId: string, fallback: string, t: (key: string) => string) =>
-  Object.prototype.hasOwnProperty.call(HEALTH_CHECK_RECOMMENDATIONS, checkId)
+/**
+ * The advice on offline agents whose evidence names no server, as on a finding stored before the check named them (#7380).
+ * @i18n-keys
+ */
+const OFFLINE_AGENTS_UNNAMED = { recommendation: "Check the endpoints and the agent service: simulations cannot run on offline agents." } as const;
+
+/**
+ * The translated recommendation of a check; a check newer than this build keeps the backend's text.
+ * `values` is the finding's evidence: the offline agents advice points at the servers listed only when it lists one.
+ */
+export function checkRecommendation(checkId: string, fallback: string, t: (key: string) => string, values: Record<string, unknown> = {}): string {
+  if (checkId === "openaev.agents_offline" && !offlineServers(checkId, "servers", values.servers)?.length) return t(OFFLINE_AGENTS_UNNAMED.recommendation);
+  return Object.prototype.hasOwnProperty.call(HEALTH_CHECK_RECOMMENDATIONS, checkId)
     ? t(HEALTH_CHECK_RECOMMENDATIONS[checkId as keyof typeof HEALTH_CHECK_RECOMMENDATIONS])
     : fallback;
+}
 /**
  * A time of the evidence (a key ending in _at) in the app language, as the Last seen column draws it;
  * a missing one "Never" (UX round 1 B2 and round 2 B1 on #2724).

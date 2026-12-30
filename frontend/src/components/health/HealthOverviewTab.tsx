@@ -136,7 +136,7 @@ function evidenceNode(value: unknown, t: Translate): ReactNode {
 }
 
 /** The servers the OpenAEV agents check names, one per line with the date each was last seen (#7380). */
-function offlineServersNode(finding: HealthFinding, key: string, value: unknown, intl: Pick<IntlShape, "formatDate">, t: Translate): ReactNode {
+function offlineServersNode(finding: HealthFinding, key: string, value: unknown, intl: Pick<IntlShape, "formatDate" | "formatMessage">, t: Translate): ReactNode {
   const servers = offlineServers(finding.check_id, key, value);
   if (!servers) return null;
   const count = ((finding.evidence?.values ?? {}) as Record<string, unknown>).servers_offline;
@@ -148,13 +148,13 @@ function offlineServersNode(finding: HealthFinding, key: string, value: unknown,
           {t("{name}, last seen {when}", { name: server.name, when: evidenceTime(server.last_seen_at, intl, t) })}
         </li>
       ))}
-      {more > 0 ? <li>{t("and {count} more", { count: more })}</li> : null}
+      {more > 0 ? <li>{intl.formatMessage({ id: "and {count} more", defaultMessage: "and {count} more" }, { count: <ExactCount value={more} /> })}</li> : null}
     </ul>
   );
 }
 
 /** The evidence as translated label and value pairs. */
-function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate">, t: Translate): [string, ReactNode][] {
+function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate" | "formatMessage">, t: Translate): [string, ReactNode][] {
   const values = (finding.evidence?.values ?? {}) as Record<string, unknown>;
   const destination = finding.check_id === "xtm_one.distribution_destination";
   const ctemSource = finding.check_id === "xtm_one.ctem_source_unresolved";
@@ -425,7 +425,9 @@ export function FindingDetail({
       {finding.recommendation ? (
         <div className="space-y-1">
           <h4 className="content-compact font-medium text-default-secondary">{t_i18n("Recommendation")}</h4>
-          <p className="content-base text-default-primary">{checkRecommendation(finding.check_id, finding.recommendation, t_i18n)}</p>
+          <p className="content-base text-default-primary">
+            {checkRecommendation(finding.check_id, finding.recommendation, t_i18n, finding.evidence?.values as Record<string, unknown> | undefined)}
+          </p>
         </div>
       ) : null}
       {finding.analyst_recommendation ? <AnalystRecommendationBlock recommendation={finding.analyst_recommendation} /> : null}
