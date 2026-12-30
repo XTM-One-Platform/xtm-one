@@ -25,6 +25,7 @@ Readers:
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections.abc import Mapping
@@ -47,6 +48,10 @@ REFRESH_INTERVAL = timedelta(hours=1)
 DEFAULT_MIN_SCORE = 75
 
 _last_refresh: datetime | None = None
+
+#: The OpenCTIs the last refresh found in Community Edition, for the page (every process reads it, any may refresh).
+_COMMUNITY_KEY = "organization:pirs:community-editions"
+_COMMUNITY_TTL_SECONDS = 3 * 3600
 
 
 def criteria_summary(criteria: object) -> str:
@@ -202,15 +207,18 @@ async def read_identities(db: AsyncSession, integration: Any, acting_user_id: uu
 async def _read_integration(
     db: AsyncSession, integration: Any, acting_user_id: uuid.UUID | None = None
 ) -> list[dict[str, Any]] | str:
-    """Every PIR one OpenCTI answers, read as the first identity it accepts, or why none could read it."""
+    """Every PIR one OpenCTI answers, read as the first identity it accepts, or why none could read it.
+
+    :data:`opencti_pirs.COMMUNITY_EDITION` for an OpenCTI that has no PIRs.
+    """
     reasons: list[str] = []
     for person in await read_identities(db, integration, acting_user_id):
         try:
             nodes = await opencti_pirs.read_policy_pirs(db, integration, person.id)
         except Exception as exc:  # one identity's failure never stops the next one
             nodes = f"unreachable: {format_exception_message(exc)[:200]}"
-        if not isinstance(nodes, str):
-            return nodes
+        if not isinstance(nodes, str) or nodes == opencti_pirs.COMMUNITY_EDITION:
+            return nodes  # the edition is the platform's, whoever asks
         reasons.append(f"{person.email}: {nodes}")
     if not reasons:
         return (
@@ -229,19 +237,25 @@ async def refresh_all(
     first (:func:`ordered_identities`). One integration that cannot be read
     never touches its rows (no PIR is marked gone on a failed read) and never
     stops the others. Answers ``{"read": n, "added": n, "errors":
-    {integration_id: reason}, "names": {integration_id: name}}``.
+    {integration_id: reason}, "names": {integration_id: name}, "community":
+    [integration_id]}``: an OpenCTI Community Edition has no PIRs, which is no
+    error (#7347).
     """
     now = now or datetime.now(UTC)
     rows = list((await db.execute(select(OrganizationPir))).scalars().all())
     read = added = 0
     errors: dict[str, str] = {}
     names: dict[str, str] = {}
+    community: list[str] = []
     for integration in await opencti_pirs.policy_integrations(db):
         names[str(integration.id)] = str(getattr(integration, "name", "") or product_name(integration.provider))
         try:
             nodes = await _read_integration(db, integration, acting_user_id)
         except Exception as exc:  # one OpenCTI never stops the refresh of another
             nodes = f"unreachable: {format_exception_message(exc)[:200]}"
+        if nodes == opencti_pirs.COMMUNITY_EDITION:
+            community.append(str(integration.id))
+            continue
         if isinstance(nodes, str):
             errors[str(integration.id)] = nodes
             continue
@@ -251,7 +265,43 @@ async def refresh_all(
         rows += created
         read += len(nodes)
         added += len(created)
-    return {"read": read, "added": added, "errors": errors, "names": names}
+    return {"read": read, "added": added, "errors": errors, "names": names, "community": community}
+
+
+async def remember_community(integration_ids: list[str]) -> None:
+    """Keep which OpenCTIs a refresh found in Community Edition, for :func:`community_editions`. Never raises."""
+    from app.core.redis import redis_client
+
+    try:
+        redis = await redis_client()
+        await redis.set(_COMMUNITY_KEY, json.dumps(integration_ids), ex=_COMMUNITY_TTL_SECONDS)
+    except Exception as exc:  # the page then shows no invitation; the refresh itself stands
+        logger.info("Intelligence policy: OpenCTI editions not kept: %s", format_exception_message(exc))
+
+
+async def community_editions(db: AsyncSession) -> list[dict[str, str]]:
+    """The connected OpenCTIs in Community Edition at the last refresh, as ``{integration_id, integration}``.
+
+    Read from what the refresh kept, never from OpenCTI: opening the page asks it nothing.
+    """
+    from app.core.redis import redis_client
+
+    try:
+        redis = await redis_client()
+        kept = json.loads(await redis.get(_COMMUNITY_KEY) or "[]")
+    except Exception as exc:  # the policy is still answered without the invitation
+        logger.info("Intelligence policy: OpenCTI editions not read: %s", format_exception_message(exc))
+        return []
+    if not kept:
+        return []
+    return [
+        {
+            "integration_id": str(integration.id),
+            "integration": str(getattr(integration, "name", "") or product_name(integration.provider)),
+        }
+        for integration in await opencti_pirs.policy_integrations(db)
+        if str(integration.id) in kept
+    ]
 
 
 async def refresh_if_due(db: AsyncSession, *, now: datetime | None = None) -> bool:
@@ -264,6 +314,7 @@ async def refresh_if_due(db: AsyncSession, *, now: datetime | None = None) -> bo
     try:
         result = await refresh_all(db, now=now)
         await db.commit()
+        await remember_community(result["community"])
         for integration_id, reason in result["errors"].items():
             logger.warning("Intelligence policy: PIRs of OpenCTI %s not read: %s", integration_id, reason)
     except Exception as exc:

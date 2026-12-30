@@ -16,7 +16,7 @@ import { CTEM_OPEN_CASE_STATES, isRestrictedIssue, type CtemCaseIssue, type Ctem
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
-import { isExposureProof } from "./case-validation";
+import { BY_PERSON, isExposureProof } from "./case-validation";
 import { CasePriorityChip } from "./cases-shared";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 
@@ -112,7 +112,8 @@ export function caseLoopMarks(
   const rescanned = passing && last?.kind === "rescan";
   const closed = closedOnRetest || rescanned;
   return {
-    reopened: open && lastCheck?.result === "failed",
+    // What a person recorded by hand is no re-test, and it reopened nothing (#7345).
+    reopened: open && lastCheck?.result === "failed" && lastCheck.provider !== BY_PERSON,
     // An unproven case's SLA is indicative (#4312): never escalated.
     escalated: open && !c.sla_provisional && Boolean(c.sla_breached_at),
     closedOnRetest,

@@ -40,7 +40,7 @@ export interface FleetControlState {
   resumable: number;
   /** "Enable fleet" is offered: some automation is off and Resume would not restore it. */
   canEnable: boolean;
-  /** The automations off, what Enable fleet switches on. */
+  /** The automations off that can start, what Enable fleet switches on (never one waiting for a module, #7339). */
   enableable: number;
 }
 
@@ -49,14 +49,16 @@ export function fleetControlState(automations: FleetAutomations | null | undefin
   const optIn = fleetOptIn(automations);
   if (!automations || !optIn) return null;
   const resumable = automations.fleet_paused ?? 0;
-  const enableable = Math.max(0, automations.total - automations.enabled);
+  const enableable = Math.max(0, automations.total - automations.enabled - (automations.waiting ?? 0));
+  // Nothing on and everything waiting for a module: the setup still opens, and says which one to connect.
+  const allWaiting = automations.enabled === 0 && (automations.waiting ?? 0) > 0;
   return {
     optIn,
     canResume: resumable > 0,
     canPause: automations.enabled > 0,
     resumable,
     // After the fleet's Pause all, Resume is the one action: Enable would switch on more than it paused.
-    canEnable: enableable > 0 && resumable === 0,
+    canEnable: (enableable > 0 || allWaiting) && resumable === 0,
     enableable,
   };
 }

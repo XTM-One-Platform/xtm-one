@@ -13,6 +13,9 @@ import type { CtemCaseScenario, CtemCaseSummary } from "@/hooks/api/useCtemCases
 /** Gate A: the decision to launch an OpenAEV validation (`builtin_fleet_docs` CTEM catalog). */
 export const VALIDATION_GATE = "ctem.validation.non_readonly";
 
+/** The provider of a validation a person records on the case page (`validationBody`, #7345). */
+export const BY_PERSON = "manual";
+
 /** The work item a waiting gate A opens (the key the CTEM orchestrator personas give it). */
 export function validationDecisionKey(caseId: string): string {
   return `ctem:validation:${caseId}`;

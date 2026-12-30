@@ -382,6 +382,11 @@ async def test_check_raises_the_queued_events_after_the_case_commit(monkeypatch:
     monkeypatch.setattr(database, "async_session", lambda: _PassSession(case, log))
     monkeypatch.setattr(case_history, "events_of", _events_of)
     monkeypatch.setattr(case_publish, "publish_pending", _publish)
+
+    async def _module_there(_db: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(missing_scenario, "validation_module_absent", _module_there)
     counts = await watchdog.check(time.monotonic() + 60, now=_NOW)
     assert counts["withdrawn"] == 1 and counts["published"] == 1 and counts["errors"] == 0
     assert log == ["commit", f"publish:{loop_requests.CASE_RESCOPE_REQUESTED}"]

@@ -241,6 +241,12 @@ export function FleetAboutShowcase({
   // One count source with the header pill and the CTEM loop setup (UX r1 B2 on #1092): the health's automations
   // (Platform Health counts itself there, #974); the members' assignments only while the health has no count.
   const automations = shownAutomationCount(health, assignments);
+  const waitingForModule = automations?.waiting ?? 0;
+  // The words of the setup dialog for the automations a module nobody connected would start (#7339).
+  const waitingLine =
+    waitingForModule > 0
+      ? t_i18n("{count, plural, one {# starts when its module is connected} other {# start when their modules are connected}}", { count: waitingForModule })
+      : null;
   // One status source with the header pill (UX r1 B2): the health's automations, as `FleetHeaderStatus` reads them.
   const status = fleetOptIn(health?.automations) ?? aboutStatus(health, automations);
   const last = lastRunAt(health);
@@ -340,6 +346,7 @@ export function FleetAboutShowcase({
                 <dd className="font-semibold">
                   {t_i18n("{count, plural, one {# to switch on} other {# to switch on}}", { count: automations?.total ?? 0 })}
                 </dd>
+                {waitingLine && <dd className="content-caption text-default-secondary">{waitingLine}</dd>}
               </div>
               <div data-testid="about-setup-quota">
                 <dt className="content-caption text-default-secondary">{t_i18n("Quota estimate")}</dt>
@@ -366,8 +373,11 @@ export function FleetAboutShowcase({
             className="flex-1"
             icon={CheckCircle2}
             label={t_i18n("Automations on")}
-            value={automations && automations.total > 0 ? t_i18n("{on} of {total}", { on: automations.on, total: automations.total }) : t_i18n("None yet")}
-            subtitle={automations && automations.total > 0 ? t_i18n("Switched-off automations start no run") : t_i18n("No automation yet: set one up to start")}
+            value={automations && automations.total + waitingForModule > 0 ? t_i18n("{on} of {total}", { on: automations.on, total: automations.total }) : t_i18n("None yet")}
+            subtitle={
+              waitingLine ??
+              (automations && automations.total > 0 ? t_i18n("Switched-off automations start no run") : t_i18n("No automation yet: set one up to start"))
+            }
           />
           <TabLink label={t_i18n("Schedule")} onClick={go("schedule")} testId="about-kpi-link-schedule" />
         </div>

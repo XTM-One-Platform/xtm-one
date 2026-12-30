@@ -6,8 +6,9 @@
 fault, a detection gap card, a rule's production change) plus the PIR desk cards linked to the case,
 with the viewer's own visibility. A PIR desk card carries ``scope`` (#5875): a hunt draft card is a
 decision of its hunting case, counted in ``pending_decisions`` and ``decisions_wait``; a filing card (or a
-legacy card with no ``draft_scope``) is neither; an answered card stays listed (``waiting`` false, "being applied") until its item is done
-or cancelled; another case's card is never listed. ``decisions_wait`` names the open cards when no
+legacy card with no ``draft_scope``) is neither; an answered card stays listed (``waiting`` false, "being applied",
+with who answered and when) until its item is done or cancelled; an open item that asked nobody and stores no
+answer is an agent's own work, never listed (#7396); another case's card is never listed. ``decisions_wait`` names the open cards when no
 gate waits, and ``case_ids_of`` links each card back to its case.
 """
 
@@ -26,8 +27,18 @@ CASE = "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
 OTHER = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 
 
-def _cards(case: str, *, answered: str | None = None) -> list[dict[str, Any]]:
-    """One open card of each of the four families for *case*; *answered* names the key answered (needs_human false)."""
+FAMILIES = ["fault", "pir", "gap", "rule"]
+ANSWER = {"answered_at": "2026-12-15T11:30:00+00:00", "option": "a", "label": "Go", "answered_by": "Jane Doe"}
+
+
+def _cards(
+    case: str, *, answered: str | None = None, answer: dict[str, Any] | None = None, unasked: str | None = None
+) -> list[dict[str, Any]]:
+    """One open card of each of the four families for *case*, each waiting for a person.
+
+    *answered* names the card a person answered (``payload.answer``, *answer* or :data:`ANSWER`, and no
+    longer waiting); *unasked* the item an agent works alone: no question, no answer.
+    """
     cards: list[dict[str, Any]] = [
         {
             "id": "fault",
@@ -59,7 +70,9 @@ def _cards(case: str, *, answered: str | None = None) -> list[dict[str, Any]]:
         },
     ]
     for card in cards:
-        card["needs_human"] = card["id"] != answered
+        card["needs_human"] = card["id"] not in (answered, unasked)
+        if card["id"] == answered:
+            card["payload"] = {**card["payload"], "answer": answer or ANSWER}
     return cards
 
 
@@ -146,12 +159,98 @@ async def test_the_case_waits_on_its_own_cards_never_on_a_filing_card(listed: di
     assert wait == {"gate": None, "by": "owner", "since": "2026-12-15T10:00:00Z", "decisions": 3}
 
 
-async def test_an_answered_card_stays_being_applied_and_leaves_pending_decisions(listed: dict[str, Any]) -> None:
-    listed["items"] = _cards(CASE, answered="rule")
+@pytest.mark.parametrize("family", FAMILIES)
+async def test_an_answered_card_stays_being_applied_and_leaves_pending_decisions(
+    listed: dict[str, Any], family: str
+) -> None:
+    listed["items"] = _cards(CASE, answered=family)
     rows = {r["work_item_id"]: r for r in await ctem_gate_order.case_decisions(CASE, user_id="viewer")}
-    assert rows["rule"]["waiting"] is False
+    assert set(rows) == set(FAMILIES)
+    row = rows.pop(family)
+    assert row["waiting"] is False
+    assert row["answered_at"] == ANSWER["answered_at"]
+    assert row["answered_by"]["name"] == "Jane Doe"
+    assert row["acted_by"] is None
+    # A card that still waits names no answer.
+    assert all(r["waiting"] and r["answered_at"] is None and r["answered_by"] is None for r in rows.values())
     pending = await ctem_gate_order.pending_decisions(CASE, user_id="viewer")
-    assert "rule" not in {p["work_item_id"] for p in pending}
+    assert family not in {p["work_item_id"] for p in pending}
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+async def test_an_open_item_that_asked_nobody_is_no_decision(listed: dict[str, Any], family: str) -> None:
+    # #7396: an agent's own open item, no question and no answer: nobody decided, nobody is waited for.
+    listed["items"] = [c for c in _cards(CASE, unasked=family) if c["id"] == family]
+    rows = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    pending = await ctem_gate_order.pending_decisions(CASE, user_id="viewer")
+    assert (rows, pending) == ([], [])
+    # What get_ctem_case answers from that list: the case waits on nobody.
+    assert ctem_gate_order.decisions_wait(None, [{**p, "waiting": True} for p in pending], "owner") is None
+
+
+@pytest.mark.parametrize(("asks", "listed_ids"), [(True, ["followup"]), (False, [])])
+async def test_a_pir_desk_follow_up_is_a_decision_only_when_it_asks(
+    listed: dict[str, Any], asks: bool, listed_ids: list[str]
+) -> None:
+    listed["items"] = [
+        {
+            "id": "followup",
+            "correlation_key": "opencti:pir-desk:followup:1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+            "title": "Follow up on APT-X",
+            "payload": {"ctem_case_id": CASE},
+            "created_at": "2026-12-15T09:00:00Z",
+            "needs_human": asks,
+        }
+    ]
+    rows = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert [r["work_item_id"] for r in rows] == listed_ids
+    assert all(r["waiting"] and r["scope"] == "hunt" for r in rows)
+    pending = await ctem_gate_order.pending_decisions(CASE, user_id="viewer")
+    assert [p["work_item_id"] for p in pending] == listed_ids
+
+
+async def test_a_fault_answered_route_keeps_waiting_while_its_repair_runs(listed: dict[str, Any]) -> None:
+    # The kept answer is stored and the card still waits (#5447): listed as waiting, with no answer to name.
+    fault = _cards(CASE)[0]
+    fault["payload"] = {**fault["payload"], "answer": {**ANSWER, "option": "route"}}
+    listed["items"] = [fault]
+    [row] = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert (row["waiting"], row["answered_at"], row["blocks"]) == (True, None, "validation")
+    [pending] = await ctem_gate_order.pending_decisions(CASE, user_id="viewer")
+    assert (pending["work_item_id"], pending["blocks"]) == ("fault", "validation")
+
+
+async def test_a_held_answer_still_waits(listed: dict[str, Any]) -> None:
+    gap = _cards(CASE)[2]
+    gap["payload"] = {**gap["payload"], "answer": {**ANSWER, "not_applied": "stale_evidence"}}
+    listed["items"] = [gap]
+    [row] = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert (row["waiting"], row["answered_at"]) == (True, None)
+
+
+@pytest.mark.parametrize(
+    ("said", "by", "acted"),
+    [
+        pytest.param({"answered_by": "Jane Doe", "actor": "agent CTEM desk"}, "Jane Doe", "CTEM desk", id="delegate"),
+        pytest.param({"answered_by": "Jane Doe", "actor": f"agent {OTHER}"}, "Jane Doe", None, id="unnamed-agent"),
+        pytest.param({"answered_by": OTHER}, None, None, id="raw-id"),
+    ],
+)
+async def test_an_answer_names_who_acted_and_never_a_raw_id(
+    listed: dict[str, Any], said: dict[str, Any], by: str | None, acted: str | None
+) -> None:
+    listed["items"] = _cards(CASE, answered="rule", answer={"answered_at": ANSWER["answered_at"], **said})[3:]
+    [row] = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert row["answered_by"]["name"] == by
+    # An answer given on a person's behalf always says so, even when the agent has no readable name.
+    assert (row["acted_by"] is not None) is ("actor" in said)
+    assert (row["acted_by"] or {}).get("name") == acted
+
+
+async def test_an_answer_with_no_name_names_nobody(listed: dict[str, Any]) -> None:
+    listed["items"] = _cards(CASE, answered="rule", answer={"answered_at": ANSWER["answered_at"]})[3:]
+    [row] = await ctem_gate_order.case_decisions(CASE, user_id="viewer")
+    assert (row["waiting"], row["answered_by"], row["answered_at"]) == (False, None, ANSWER["answered_at"])
 
 
 async def test_a_finished_card_disappears(listed: dict[str, Any]) -> None:

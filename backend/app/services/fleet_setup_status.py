@@ -99,6 +99,8 @@ class LoopFleetFacts:
     opt_in: str = "not_set_up"
     automations_total: int = 0
     automations_enabled: int = 0
+    #: Of the ones off, those that start when a module is connected (#7339): the setup never promises them.
+    automations_waiting: int = 0
     #: The gates waiting for a person at the fleet's level, by key.
     waiting_gates: tuple[str, ...] = ()
 
@@ -210,7 +212,11 @@ def setup_status(
         ),
         "preview": (
             fleet.fleet_id is not None,
-            {"fleet_id": fleet.fleet_id, "automations_total": fleet.automations_total},
+            {
+                "fleet_id": fleet.fleet_id,
+                "automations_total": fleet.automations_total,
+                "automations_waiting": fleet.automations_waiting,
+            },
         ),
         "enable": (
             fleet.opt_in == "on",
@@ -218,6 +224,7 @@ def setup_status(
                 "opt_in": fleet.opt_in,
                 "automations_enabled": fleet.automations_enabled,
                 "automations_total": fleet.automations_total,
+                "automations_waiting": fleet.automations_waiting,
             },
         ),
     }

@@ -15,9 +15,17 @@
  * page: an action the state refuses stays listed, disabled with its reason,
  * never hidden.
  */
-import type { CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseFixRefusal, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 
-export type CaseActionId = "assign" | "due" | "accept" | "merge" | "start" | "resolve" | "reopen";
+/** What a person writes on one case from its page (`CaseByHandDialogs.tsx`, #7345). */
+const BY_HAND_ACTIONS = ["note", "fix", "wait", "validating", "validation", "dismiss"] as const;
+export type ByHandAction = (typeof BY_HAND_ACTIONS)[number];
+
+export type CaseActionId = "assign" | "due" | "accept" | "merge" | "start" | "resolve" | "reopen" | ByHandAction;
+
+export function isByHandAction(id: CaseActionId): id is ByHandAction {
+  return (BY_HAND_ACTIONS as readonly string[]).includes(id);
+}
 
 type CaseActionScope = "both" | "bulk" | "single";
 
@@ -34,7 +42,13 @@ export interface CaseActionDef {
 export const CASE_ACTIONS: readonly CaseActionDef[] = [
   { id: "assign", label: "Assign CTEM owner", scope: "both" },
   { id: "due", label: "Set due date", scope: "both" },
+  { id: "note", label: "Add a note", scope: "single" },
+  { id: "fix", label: "Record the fixed version", scope: "single" },
+  { id: "wait", label: "Wait for a decision", scope: "single" },
+  { id: "validating", label: "Move to validation", scope: "single" },
+  { id: "validation", label: "Record a validation", scope: "single" },
   { id: "accept", label: "Accept risk", scope: "both" },
+  { id: "dismiss", label: "Dismiss as not relevant", scope: "single" },
   { id: "merge", label: "Merge", singleLabel: "Merge into another case", scope: "both" },
   { id: "start", label: "Start", scope: "both" },
   { id: "resolve", label: "Resolve", scope: "single" },
@@ -86,16 +100,33 @@ function closedReason(state: CtemCaseState): string {
  * Whether one case in `state` takes `action` (section 6 transitions): owner
  * and due date at any state; Start before remediation; Resolve until resolved;
  * Accept risk until accepted or resolved; Reopen from a closed or watched
- * state; Merge while the case is still worked.
+ * state; Merge while the case is still worked. A note at any state; the moves by hand while the case is
+ * worked, a validation while it is watched too. `fixRefusal` is the server's own answer on the fixed version
+ * (`fixed_version_entry.refusal`): absent on an older API, the action is then not offered.
  */
-export function caseActionAvailability(action: CaseActionId, state: CtemCaseState): CaseActionAvailability {
+export function caseActionAvailability(action: CaseActionId, state: CtemCaseState, fixRefusal?: CtemCaseFixRefusal | null): CaseActionAvailability {
   const notStarted = NOT_STARTED.includes(state);
   const inProgress = IN_PROGRESS.includes(state);
   const open = notStarted || inProgress;
   switch (action) {
     case "assign":
     case "due":
+    case "note":
       return ENABLED;
+    case "fix":
+      if (fixRefusal === undefined || fixRefusal === "not_by_version") return { enabled: false, hidden: true };
+      if (fixRefusal === "named_by_source") return { enabled: false, reason: "A source already names the fixed version" };
+      return open ? ENABLED : { enabled: false, reason: closedReason(state) };
+    case "wait":
+      if (state === "waiting_decision") return { enabled: false, reason: "Already waiting for a decision" };
+      return open ? ENABLED : { enabled: false, reason: closedReason(state) };
+    case "validating":
+      if (state === "validating") return { enabled: false, reason: "Already in validation" };
+      return open ? ENABLED : { enabled: false, reason: closedReason(state) };
+    case "validation":
+      return open || state === "mitigated_watching" ? ENABLED : { enabled: false, reason: closedReason(state) };
+    case "dismiss":
+      return open ? ENABLED : { enabled: false, reason: closedReason(state) };
     case "start":
       if (notStarted) return ENABLED;
       return { enabled: false, reason: inProgress ? "Already started" : closedReason(state) };
@@ -136,6 +167,7 @@ export function caseHeaderActions(
   state: CtemCaseState,
   canDecide = true,
   canDelete = false,
+  fixRefusal?: CtemCaseFixRefusal | null,
 ): { buttons: CaseActionId[]; menu: { id: CaseActionId; availability: CaseActionAvailability }[]; canDelete: boolean } {
   if (!canDecide) return { buttons: [], menu: [], canDelete };
   const primary = primaryCaseAction(state);
@@ -143,7 +175,7 @@ export function caseHeaderActions(
   if (caseActionAvailability("accept", state).enabled) buttons.push("accept");
   buttons.push(primary);
   const menu = SINGLE_CASE_ACTIONS.filter((id) => !buttons.includes(id))
-    .map((id) => ({ id, availability: caseActionAvailability(id, state) }))
+    .map((id) => ({ id, availability: caseActionAvailability(id, state, fixRefusal) }))
     .filter((row) => !row.availability.hidden);
   return { buttons, menu, canDelete };
 }

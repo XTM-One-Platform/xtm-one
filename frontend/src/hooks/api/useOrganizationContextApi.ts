@@ -310,7 +310,8 @@ export function usePatchOrganizationContext() {
  */
 export interface OrganizationPirsResponse {
   pirs: { id: string; name: string }[];
-  unavailable: "not_connected" | "unreadable" | null;
+  /** `community_edition`: that OpenCTI has no PIRs until it is upgraded, nothing failed. */
+  unavailable: "not_connected" | "unreadable" | "community_edition" | null;
   opencti_url?: string;
 }
 
@@ -357,6 +358,8 @@ export interface IntelligencePolicyResponse {
   total: number;
   /** Set by a refresh only. */
   errors?: IntelligencePolicyReadError[];
+  /** The OpenCTIs the last refresh found in Community Edition, which has no PIRs (#7347). */
+  community_editions?: { integration_id: string; integration: string }[];
 }
 
 export type IntelligencePolicyPatch = Partial<

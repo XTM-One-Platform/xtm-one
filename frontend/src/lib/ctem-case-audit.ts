@@ -236,6 +236,7 @@ const CHANGE_KIND: Record<string, "word" | "owner" | "date" | "raw"> = {
   sla: "date",
   // Versions are values, not keys.
   retargeted: "raw",
+  fixed_version: "raw",
 };
 
 /**
@@ -286,10 +287,17 @@ export function reasonLabel(e: Pick<CtemCaseEvent, "kind" | "reason">): string |
   return e.kind === "announced" ? REASON_LABEL.announced : null;
 }
 
-/** The words a person typed as the reason of their own change, shown as written; null for anything the platform wrote. */
+/** The reasons the platform writes on a state move under the name of who caused it (backend `case_status`), never typed. */
+const PLATFORM_REASON = /^(re-test (failed: |pending$)|triage started: |waits on .+ at gate |gate \S+ passed|remediation ticket in flight$|ticket done, re-test pending$)/;
+
+/**
+ * The words a person typed as the reason of their own change, shown as written; null for anything the platform
+ * wrote: the reason of a validation is always the platform's (#7345).
+ */
 export function personReason(e: Pick<CtemCaseEvent, "kind" | "reason" | "actor_type">): string | null {
   if (e.kind === "note" || e.kind === "gate" || e.actor_type !== "person") return null;
-  return (e.reason ?? "").trim() || null;
+  const reason = (e.reason ?? "").trim();
+  return e.kind === "validation" || PLATFORM_REASON.test(reason) ? null : reason || null;
 }
 
 export interface AuditFilter {

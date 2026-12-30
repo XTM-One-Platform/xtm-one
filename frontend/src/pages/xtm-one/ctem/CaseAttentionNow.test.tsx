@@ -487,6 +487,13 @@ describe("CaseAttentionNow: why now, by case type, never an id (#5284)", () => {
       validations: [{ provider: "openaev", kind: "simulation", ref: "s1", result: "failed", at: "2026-11-21T12:00:00Z" }],
     });
     expect(caseWhyNowReasons(simulated, NOW)).toEqual(["not_stopped"]);
+    // A person's answer on the case page is no simulation (UX round 1 on #7374, B5).
+    const said = kase({
+      ...THREAT,
+      scoping: null,
+      validations: [{ provider: "manual", kind: "manual", ref: "SEC-1", result: "failed", evidence_type: "validation", at: "2026-11-21T12:00:00Z" }],
+    });
+    expect(caseWhyNowReasons(said, NOW)).toEqual(["still_exposed"]);
     const read = kase({
       kev_count: 0,
       primary_asset_count: 0,

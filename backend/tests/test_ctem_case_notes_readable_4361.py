@@ -43,7 +43,7 @@ def test_a_waiting_outcome_note_is_a_headline_and_one_bullet_per_option_by_label
     assert bullets == [
         "- **Upgrade nginx to 1.27.4:** residual risk: low",
         "- **Defer to the next window:** time to apply 14 days",
-        "- **Accept the risk:** no figures given",
+        "- **Accept the risk:** no details given",
     ]
     for key in ("act_now.", "defer.", "accept_risk."):
         assert key not in note
