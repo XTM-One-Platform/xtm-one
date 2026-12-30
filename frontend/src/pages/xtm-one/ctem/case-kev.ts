@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /** The KEV reading of a case's asset: `null` when no module read it (#7338), said as such, never as a "No". */
 export type KevReading = boolean | null;
 
