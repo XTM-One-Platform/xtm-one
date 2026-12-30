@@ -129,15 +129,15 @@ function PathCount({ count }: { count: number }) {
 }
 
 /** A row's failed read, its error on hover: one tab stop of its own only when the row is not the target (#12070). */
-function ReadError(props: HTMLAttributes<HTMLSpanElement>) {
+function ReadError(props: HTMLAttributes<HTMLSpanElement> & { "data-testid"?: string; "data-state"?: string }) {
   const { t_i18n } = useFormatter();
   const rowIsTarget = useRowIsTarget();
   return (
     <span
+      data-testid="ctem-signals-source-read-error"
       {...props}
       tabIndex={rowIsTarget ? undefined : 0}
       className="flex items-center gap-1.5 whitespace-nowrap rounded-sm"
-      data-testid="ctem-signals-source-read-error"
     >
       <Icon name="circle-alert" size={16} className="shrink-0 text-feedback-error-primary" aria-hidden />
       {t_i18n("Error")}
@@ -355,19 +355,25 @@ function SourcesTab() {
       header: "State",
       cell: (r) => {
         const state = addedSourceState(r);
+        // #7331: a source whose last read failed says why here, the Last read column being hidden by default.
+        if (state === "error" && r.findings_reader && r.last_run?.error) {
+          return (
+            <Tip content={t_i18n("Last read failed: {error}", { error: r.last_run.error })}>
+              <ReadError data-testid="ctem-signals-source-state" data-state={state} />
+            </Tip>
+          );
+        }
         const icon = SOURCE_STATE_ICON[state];
-        const word = (
+        return (
           <span className="flex items-center gap-1.5 whitespace-nowrap" data-testid="ctem-signals-source-state" data-state={state}>
             <Icon name={icon.icon} size={16} className={cn("shrink-0", icon.className)} aria-hidden />
             {t_i18n(ADDED_SOURCE_STATE_LABEL[state])}
           </span>
         );
-        // #7331: a source whose last read failed says why here, the Last read column being hidden by default.
-        const failed = state === "error" && r.findings_reader ? r.last_run?.error : "";
-        return failed ? <Tip content={t_i18n("Last read failed: {error}", { error: failed })}>{word}</Tip> : word;
       },
       sortValue: (r) => addedSourceState(r),
       csv: (r) => addedSourceState(r),
+      interactive: true,
     },
     {
       key: "created",

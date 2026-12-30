@@ -563,4 +563,30 @@ describe("Signals configuration page (#4640)", () => {
     // UX r1 B3: no header holds a fixed px width, so the table fits the 844 px card at 1080 in ja (measured in the lab).
     for (const th of Array.from(table.querySelectorAll("th"))) expect(th.style.width).toBe("");
   });
+
+  it("says why the last read of a source failed on its State (#7331)", async () => {
+    auth.admin = true;
+    const run = { started_at: "2026-12-30T05:30:00Z", finished_at: "2026-12-30T05:30:05Z", read: 0, written: 0, skipped: 0, error: "HTTP 403" };
+    const source = { provider: "defender", integration_id: "i1", name: "Defender", status: "connected", state: "error", paused: false, origin: "person", created_by: null, created_at: null, paths: ["new_vulnerability"], findings_reader: true, last_run: run };
+    get.mockImplementation(async (url: string) => {
+      if (url.startsWith("/integrations")) return [];
+      if (url.startsWith("/ctem-signals/added-sources/catalog")) return { providers: [] };
+      if (url.startsWith("/ctem-signals/added-sources")) return { total: 1, offset: 0, limit: 25, sources: [source] };
+      if (url.startsWith("/ctem-signals/paths")) return { paths: PATHS };
+      return { total: 0, counts: {}, signals: [] };
+    });
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/signals/configuration/sources"]}>
+        <Routes>
+          <Route path="/ctem/signals/configuration/:tab" element={<SignalsConfiguration />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const word = await screen.findByTestId("ctem-signals-source-state");
+    expect(word.getAttribute("data-state")).toBe("error");
+    // The row is the tab stop here and opens the source's page, which says the error too (#12070).
+    expect(word.hasAttribute("tabindex")).toBe(false);
+    fireEvent.focus(word);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("Last read failed: HTTP 403");
+  });
 });
