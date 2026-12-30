@@ -1078,18 +1078,30 @@ async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckR
     asset (:func:`ctem_names_an_asset`) and those of them parked ``to_validate`` / ``subject_unresolved``; a
     source at :data:`UNRESOLVED_SOURCE_RATIO` or more of at least :data:`UNRESOLVED_SOURCE_MIN_SIGNALS` such
     signals fails. A CVE or threat with no asset named (OpenCTI world intelligence about products the
-    organization does not run) is never counted. One result per source read; a source with no such signal in
-    the window closes out.
+    organization does not run) is never counted. #7317: nor is, in either count, a finding its source linked to
+    no asset, nor an asset created since the last run of its source's asset sync while that sync runs well
+    (``assets_awaited_since``). One result per source read; a source with no such signal in the window closes out.
     """
-    from sqlalchemy import and_, case
+    from sqlalchemy import and_, case, or_
 
     from app.models.ctem_signal import CtemSignal
+    from app.services.ctem.scoping import watched_findings
+    from app.services.ctem.signals.listed_assets import LISTED_EVENT
+    from app.services.inventory.sync import assets_awaited_since
 
     check_id = "xtm_one.ctem_source_unresolved"
     unresolved = and_(
         CtemSignal.state == "to_validate",
-        CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+        func.coalesce(CtemSignal.decision["reason_code"].as_string(), "") == "subject_unresolved",
     )
+    counted = [ctem_names_an_asset(), ~watched_findings.unmatched_finding()]
+    awaited = [
+        and_(CtemSignal.source_provider == source, CtemSignal.created_at >= since)
+        for source, since in (await assets_awaited_since(db, now)).items()
+    ]
+    if awaited:
+        listed = func.coalesce(CtemSignal.evidence["event"].as_string(), "") == LISTED_EVENT
+        counted.append(~and_(unresolved, listed, or_(*awaited)))
     rows = (
         await db.execute(
             select(
@@ -1097,7 +1109,7 @@ async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckR
                 func.count(),
                 func.sum(case((unresolved, 1), else_=0)),
             )
-            .where(CtemSignal.created_at >= now - UNRESOLVED_SOURCE_WINDOW, ctem_names_an_asset())
+            .where(CtemSignal.created_at >= now - UNRESOLVED_SOURCE_WINDOW, *counted)
             .group_by(CtemSignal.source_provider)
         )
     ).all()

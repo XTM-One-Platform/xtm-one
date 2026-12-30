@@ -48,12 +48,14 @@ def _fields(raw: dict[str, Any]) -> dict[str, Any]:
     return found[1]
 
 
-def _decide(evidence: dict[str, Any], related: list[gate.RelatedSignal] | None = None) -> gate.Decision:
+def _decide(
+    evidence: dict[str, Any], related: list[gate.RelatedSignal] | None = None, subject: str = HOST
+) -> gate.Decision:
     facts = gate.SignalFacts(
         trigger_path="new_exposure",
         lens="outside",
         subject_kind="asset",
-        subject_ref=HOST,
+        subject_ref=subject,
         source_provider="openaev",
         evidence=evidence,
     )
@@ -141,9 +143,10 @@ def test_a_finding_linked_to_nothing_is_watched() -> None:
     meta = openaev.finding_meta(finding)
     assert meta["finding_orphan"] is True
     evidence = {"resource_type": "finding", "finding_type": "vulnerability", "finding_orphan": True}
-    decision = _decide(evidence)
-    assert decision.record["reason_code"] in ("finding_orphan", "subject_unresolved")
-    assert decision.outcome != "case"
+    # On a host of the inventory, and on one it does not hold (#7317).
+    for subject in (HOST, "unknown.example.net"):
+        decision = _decide(evidence, subject=subject)
+        assert (decision.outcome, decision.record["reason_code"]) == ("watchlist", "finding_orphan")
 
 
 def test_a_censys_finding_with_no_asset_and_a_live_inject_is_a_host_to_review() -> None:
@@ -168,7 +171,7 @@ def test_a_censys_finding_with_no_asset_and_a_live_inject_is_a_host_to_review() 
     )
     assert gate.finding_class(facts) == "unlinked"
     decision = gate.decide(_profile(), facts, today=TODAY)
-    assert decision.outcome != "case"
+    assert (decision.outcome, decision.record["reason_code"]) == ("watchlist", "finding_unlinked")
     # Its host matched exactly in the inventory: decided as the weakness it is.
     assert gate.finding_class(facts, host_matched=True) == "weakness"
     matched = _decide(

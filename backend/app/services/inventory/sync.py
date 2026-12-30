@@ -1814,6 +1814,47 @@ def overdue(sync: Any, now: datetime) -> bool:
     return True
 
 
+def awaited_since(sync: Any, now: datetime) -> datetime | None:
+    """#7317: when the last good run of a repeating *sync* started, ``None`` when nothing can be waited from it (pure).
+
+    What its source created after that is only known at its next run. A paused sync, one whose last run failed, one
+    that never finished a run or whose last one is older than :data:`OVERDUE_AFTER` is not going to bring it in.
+    """
+    window = OVERDUE_AFTER.get(sync.frequency)
+    finished: datetime | None = sync.last_run_at
+    if window is None or finished is None or now - finished >= window or sync.paused_reason:
+        return None
+    last = sync.last_result if isinstance(sync.last_result, dict) else {}
+    if last.get("interrupted"):
+        return finished  # a run a worker stop cut is retried: the last finished one stands
+    if last.get("error"):
+        return None
+    try:
+        return min(finished, datetime.fromisoformat(str(last.get("started_at"))))
+    except (TypeError, ValueError):
+        return finished
+
+
+async def assets_awaited_since(db: AsyncSession, now: datetime) -> dict[str, datetime]:
+    """#7317: per source whose asset syncs all run well, the moment since which its new assets wait for one."""
+    rows = await db.execute(
+        select(OrganizationContextSync).where(
+            OrganizationContextSync.enabled.is_(True),
+            OrganizationContextSync.section == "assets",
+            OrganizationContextSync.direction == "inbound",
+            OrganizationContextSync.frequency.in_(OVERDUE_AFTER),
+        )
+    )
+    since: dict[str, list[datetime | None]] = {}
+    for sync in rows.scalars():
+        since.setdefault(sync.source, []).append(awaited_since(sync, now))
+    return {
+        source: min(starts)
+        for source, found in since.items()
+        if len(starts := [start for start in found if start is not None]) == len(found)
+    }
+
+
 async def queue_overdue(db: AsyncSession, *, now: datetime | None = None) -> int:
     """#6358: queue every overdue sync (:func:`overdue`) for this tick; answers how many. The caller commits.
 

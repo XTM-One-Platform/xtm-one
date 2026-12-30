@@ -62,6 +62,16 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   - Each reader's risk scenarios are read in a task of their own
     (`start_scenario_read`, 120 s at most, 3 readers at a time, 5 calls at a time
     each). A read longer than a pass serves the next one; only an answer is kept.
+- Watched findings on hosts outside the inventory (#7317, section 4.1): the same
+  pass also selects, for half of its rows at most (`_watched_select`, clauses in
+  `watched_findings.py`), the ones that are due:
+  - parked `subject_unresolved` by a build before #7317: decided once;
+  - an asset record written since the decision names the host (its name, full
+    host name or host label), whoever wrote it: a sync, an import or a person;
+  - a weakness, once the profile is saved, as for a parked signal.
+  The others are never decided again in bulk, so an asset sync no longer goes
+  through the whole pile. The selection reads the reason and source indexes that
+  exist: no index of its own.
 - After an inbound asset sync (#3509): an asset sync writes records, never a
   profile version, so the pass above never sees it. A run of an inbound
   `assets` sync that wrote asset rows, and the run after it, decides again the `to_validate` / `subject_unresolved` signals
@@ -83,8 +93,9 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   name a product it wrote (#5700, #6335): `version_not_verified` ones on the
   products it read with a running version, `subject_unresolved` ones on every
   product it wrote (its own source left out when the own-source recheck above
-  ran), in one `VersionRecheckMatcher` scan per run, same scan cap, match
-  budget, bulk CPU lane and savepoints (`recheck_version_unverified`). The
+  ran; watched `finding_unlinked` weaknesses included, #7317), in one
+  `VersionRecheckMatcher` scan per run, same scan cap, match budget, bulk CPU lane
+  and savepoints (`recheck_version_unverified`). The
   recheck (source and held) is the signal side of the run: it is tracked as the
   pass `inventory_signal_recheck` (`get_ctem_pass_outcomes`) and written under
   `signal_recheck` on the result, never as the inventory's `warning`: a recheck
@@ -858,6 +869,12 @@ as `finding_class`):
 | `passive` | `finding_observation` is `PASSIVE`, or the finding's inject is a passive-source contract (`openaev_censys`, `openaev_shodan`, read from `GET /api/injects/{id}` `inject_type`) and OpenAEV stamped no observation for its type (it stamps `portscan` and `cve` only, OpenAEV #10424) | watchlist, `finding_passive` |
 | `note` | a type outside `WEAKNESS_FINDING_TYPES` (`text`, `number`, `port`, `ipv4`, action output...) | watchlist, `finding_note` |
 | `weakness` | anything else | the policy, then the table |
+
+`unread`, `orphan` and `unlinked` are also the answer for a finding that resolves
+to nothing of the inventory (#7317), after the rule on a shared asset name
+(#6614). A finding that names an asset the inventory does not know is none of
+them and stays `to_validate`, `subject_unresolved`. An unlinked CVE whose OpenCTI
+read did not answer is not decided: it stays `new` and is read again (#6237).
 
 An older OpenAEV answering no observation reads as active. A weakness that
 states its own `finding_severity` is weighed on it against
