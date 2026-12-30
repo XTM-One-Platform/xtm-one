@@ -16931,7 +16931,7 @@
   "Default language": "Default language",
   "Automatic reads each person's browser language. A language chosen here applies to every user, except those who set their own in their profile.": "Automatic reads each person's browser language. A language chosen here applies to every user, except those who set their own in their profile.",
   "Only company-managed presentation templates are listed.": "Only company-managed presentation templates are listed.",
-  "Used when a deck is generated without a template: by automations, and in chats where the assistant cannot ask. In a chat, a user who can see several templates is asked which one to use. When set to the seeded brand template, decks wear the product brand.": "Used when a deck is generated without a template: by automations, and in chats where the assistant cannot ask. In a chat, a user who can see several templates is asked which one to use. When set to the seeded brand template, decks wear the product brand.",
+  "Used when a deck is generated without a template: by automations, and in chats where the assistant cannot ask. In a chat, a user who can see several templates is asked which one to use, unless they saved their usual one in their profile. When set to the seeded brand template, decks wear the product brand.": "Used when a deck is generated without a template: by automations, and in chats where the assistant cannot ask. In a chat, a user who can see several templates is asked which one to use, unless they saved their usual one in their profile. When set to the seeded brand template, decks wear the product brand.",
   "The program that starts the server, for example npx, uvx or docker.": "The program that starts the server, for example npx, uvx or docker.",
   "Runs as a subprocess of the platform, so it must be installed where the platform runs. Without a command the server cannot start.": "Runs as a subprocess of the platform, so it must be installed where the platform runs. Without a command the server cannot start.",
   "Passed to the command in this order, separated by spaces.": "Passed to the command in this order, separated by spaces.",
@@ -26027,5 +26027,15 @@
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} sends no criticality. The one you set is kept at each sync.",
   "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply",
   "PIRs need OpenCTI Enterprise Edition": "PIRs need OpenCTI Enterprise Edition",
-  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}"
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}",
+  "Ask me each time": "Ask me each time",
+  "Choose a template": "Choose a template",
+  "New presentations you ask for in a chat use this template and theme without asking you. Name another one in your message to use it once.": "New presentations you ask for in a chat use this template and theme without asking you. Name another one in your message to use it once.",
+  "Saving usual template": "Saving usual template",
+  "The template's own theme": "The template's own theme",
+  "The templates could not be loaded. Reload the page to change your choice.": "The templates could not be loaded. Reload the page to change your choice.",
+  "Usual presentation template": "Usual presentation template",
+  "Your saved template does not support your saved theme. Choose another theme: until then, you are asked in the chat.": "Your saved template does not support your saved theme. Choose another theme: until then, you are asked in the chat.",
+  "Your saved template no longer exists, or is no longer shared with you. Choose another one: until then, you are asked in the chat.": "Your saved template no longer exists, or is no longer shared with you. Choose another one: until then, you are asked in the chat.",
+  "Your usual presentation template was not changed": "Your usual presentation template was not changed"
 }
