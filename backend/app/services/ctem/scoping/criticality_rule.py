@@ -160,7 +160,9 @@ def explain(policy: CriticalityPolicy, verdict: CriticalityVerdict) -> str:
     parts = [
         side("asset criticality", verdict.own, policy.asset_minimum, "asset criticality unknown"),
     ]
-    if policy.primary_configured and (policy.combination != BOTH or policy.primary_minimum):
+    if policy.combination == ASSET_FIRST and verdict.own and policy.primary_configured:
+        parts.append("the asset's own level decides before its primary asset")
+    elif policy.primary_configured and (policy.combination != BOTH or policy.primary_minimum):
         parts.append(
             side("primary asset criticality", verdict.primary, policy.primary_threshold, "no primary asset linked")
         )

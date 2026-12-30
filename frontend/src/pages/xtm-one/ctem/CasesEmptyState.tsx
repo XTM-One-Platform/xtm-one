@@ -25,7 +25,7 @@ const SENTENCE = {
   below_severity_floor:
     "{count, plural, one {{shown} signal is on the watchlist because its severity is below your exposure policy.} other {{shown} signals are on the watchlist because their severity is below your exposure policy.}}",
   below_scope_threshold:
-    "{count, plural, one {{shown} signal is on the watchlist because the criticality of its asset is below your scope threshold.} other {{shown} signals are on the watchlist because the criticality of their assets is below your scope threshold.}}",
+    "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}",
   policy:
     "{count, plural, one {{shown} signal is on the watchlist because of a rule of your exposure policy.} other {{shown} signals are on the watchlist because of a rule of your exposure policy.}}",
   watchlist: "{count, plural, one {{shown} signal is on the watchlist.} other {{shown} signals are on the watchlist.}}",

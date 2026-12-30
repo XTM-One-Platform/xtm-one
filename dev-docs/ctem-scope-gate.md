@@ -88,6 +88,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   cases: a run confirms at most `CTEM_RECHECK_HELD_OPEN_CAP` signals (50 by default)
   then rests 10 minutes, and the case sweep opens at `CTEM_CASE_OPEN_PER_MINUTE`.
   A sync marks nothing: its own held recheck follows it.
+- After a save that changes one of the three criticality settings of the policy (#7389, section 3): the save marks
+  `exposure_policy_settings.signals_due_at`, answers `criticality_recheck.signals_to_check` (counted as above), and
+  the same pass `changed_recheck` decides every signal held for its scope again, after the changed assets, under the
+  same limits. Migration `h7389policy1` marks every saved policy once, so the signals the former rule held are
+  decided again after the upgrade, never all at once.
 - After an inbound asset sync (#3509): an asset sync writes records, never a
   profile version, so the pass above never sees it. A run of an inbound
   `assets` sync that wrote asset rows, and the run after it, decides again the `to_validate` / `subject_unresolved` signals
@@ -796,11 +801,30 @@ Then, in order, each check stops at the first that fails, with its reason:
 | #4125, `code_flaw` and `new_vulnerability` only, skipped when a test proved the exposure: `dev_dependency` (a `development`, `dev` or `test` dependency scope, read from `evidence.scope`) passes only when KEV (`kev_always_in`) or critical | watchlist, reason `dev_dependency` |
 | #4125, same paths: `vulnerability_severity_min`, the flaw's severity (the source's word, `moderate` read as `medium`, else the CVSS v3 band) at or above the floor; KEV or an EPSS at or above `epss_min` lifts it; a severity read nowhere is not held (the check notes "no severity read") | watchlist, reason `below_severity_floor`, the severity and floor named |
 | `internet_exposure_required`: an internet-facing asset, or the outside lens | watchlist |
-| `min_primary_asset_criticality` | watchlist |
 | `require_risk_scenario`: a risk scenario holds the subject | watchlist, or "OpenCRQ not read" with why |
-| criticality at or above `scope_min_criticality` | watchlist, the criticality and threshold named |
+| `criticality` (#7389, `scoping/criticality_rule.py`): the asset's own level and the one of its primary assets, each against its minimum, combined as the policy says | watchlist, `below_scope_threshold` or `criticality_unknown`, both levels and both minimums named |
 
 All pass: outcome `case`, state `confirmed`, with a severity.
+
+**The criticality rule (#7389).** One pure module, `scoping/criticality_rule.py`, read by the gate and by the policy
+layer of the funnel (`reporting/funnel.py`): never a second copy.
+
+- Own level: the one typed or declared on the asset, else the highest its asset groups give. A level derived from its
+  primary assets (#7321) is never an own level: it counts on the primary side.
+- Primary level: the highest among the primary assets that asset supports.
+- `criticality_combination`: `either` (default), one side at its minimum; `asset_first`, a known own level decides
+  alone, up and down, and the primary side decides only when it is unknown; `both`, one same asset meets the two.
+- `min_primary_asset_criticality` empty: the primary side is held to `scope_min_criticality`; under `both` it is not
+  checked.
+- No primary asset in the organization: `scope_min_criticality` on the own level alone, whatever the combination.
+- Several assets: one that passes is enough. An owned domain or a risk scenario is held to `scope_min_criticality` and
+  passes by itself.
+- The severity weighs the level that let the signal in. The check records `asset`, `asset_minimum`, `primary_asset`,
+  `primary_asset_minimum`, `primary_assets_configured`, `combination` and `decided_by` (`asset`, `primary_asset`,
+  `both` or `context`).
+
+`primary_asset_below_policy` is the reason of the rule this one replaced: no decision writes it any more, and the
+signals that hold it are decided again.
 
 #3164: the store (`scope_gate_store`) runs the pure, CPU-bound `gate.resolve` (through `resolve_off_loop`, for the CVE software, threat software and fixed-version checks) and `gate.decide` in a worker thread, never on the web event loop: on a large profile and inventory one resolve held the loop 2.5 s while the signal inbox pass recorded signals, and every concurrent read (cases list, case detail, posture) stalled with it.
 
@@ -945,7 +969,9 @@ its patch case.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `scope_min_criticality` | `high` | The threshold X, on the primary-asset scale `low` to `critical` |
+| `scope_min_criticality` | `high` | The minimum of the asset's own criticality, `low` to `critical` (#7389) |
+| `min_primary_asset_criticality` | empty | The minimum of its primary assets; empty: held to `scope_min_criticality` |
+| `criticality_combination` | `either` | How the two combine: `either`, `asset_first` or `both` (section 3) |
 | `require_risk_scenario` | `false` | A case also needs an OpenCRQ risk scenario; off so the loop works without OpenCRQ |
 | `sla_hours.p1`, `.p2`, `.p3` | 24, 72, 720 | Hours to fix a case of each severity |
 | `vulnerability_severity_min` | `high` | #4125: the flaw severity a code flaw or new vulnerability needs to open a case, whatever the asset (empty: no floor) |
@@ -954,7 +980,7 @@ its patch case.
 #4125: the asset's criticality, and the basis of its primary asset link (inferred by a rule or proven), no longer lift a low or medium flaw into a case: the flaw checks run before the scope threshold. A Dependabot or repository advisory signal names its CVE as `evidence.cve_id` only (its label is a display name, #3530): `score_cve_ids` reads it for the score checks and the store's score read (`inputs.score_cves`), so `cvss_min` and `epss_min` weigh dependency alerts too. The store reads the scores of a code flaw or a new vulnerability whenever `vulnerability_severity_min` is set or `dev_dependency` is `watchlist`, with no score minimum set: the KEV lift and the CVSS band of both checks come from OpenCTI when the evidence lacks them.
 
 The existing fields (`cvss_min`, `epss_min`, `kev_always_in`,
-`internet_exposure_required`, `min_primary_asset_criticality`, `exclusions`)
+`internet_exposure_required`, `exclusions`)
 are honoured as section 3 says; the accepted risks are no field of the policy
 (#6744, [ctem-accepted-risks.md](ctem-accepted-risks.md)). The defaults are open
 product choices, configurable per organization.

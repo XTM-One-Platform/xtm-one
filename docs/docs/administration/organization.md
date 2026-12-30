@@ -121,6 +121,16 @@ Above the form, a box lists the fields not filled yet: the same list agents repo
 
 The **Priority intelligence requirements (PIRs)** are not on this page: pick them on **CTEM > Cases > Configuration > Exposure policy > Prioritization policy**, next to the two PIR score thresholds (`PIR score minimum: vulnerabilities` and `PIR score minimum: threat activity`). The list is picked from the PIRs of your connected OpenCTI: it filters the two PIR playbooks and raises the context score of a threat or a vulnerability flagged in one. Select `Edit` on the card, change the list, then `Save`.
 
+The same card sets which criticality puts a finding in scope:
+
+- **Minimum asset criticality**: the level the asset must reach on its own, typed or declared on it, else given by its asset groups. `High` by default.
+- **Minimum primary asset criticality**: the level a primary asset must reach for the assets that support it. `Any criticality` by default: no minimum of its own, the primary asset is held to the asset minimum.
+- **How the two combine**: `Either one is enough` (default), `The asset's own level first` (a known asset level decides alone, the primary asset decides only when it is unknown), or `Both are required` (the same asset meets the two minimums).
+
+Example: a critical asset that supports a low primary asset, with the minimums at High and Medium, is in scope with the first two choices and not with the third. The card states the resulting rule under the three settings. With no primary asset configured, the asset minimum decides alone.
+
+After one of the three changes, the signals on the watchlist for their criticality are checked again, and the page says how many. Cases open a few at a time.
+
 A value that is not valid (a region that is not a country code, an amount that is not a number) is refused, and the message names the field.
 
 ### Pause and resume CTEM case opening

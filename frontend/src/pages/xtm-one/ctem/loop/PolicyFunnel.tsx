@@ -26,6 +26,7 @@ import {
   signalStateLabel,
 } from "./DecisionReason";
 import { ExactSentence } from "./ExactSentence";
+import { criticalityComparison } from "./criticality-rule-text";
 import { thresholdSource, thresholdWithSource } from "./decision-primary-assets";
 import { parkedAfterGate } from "./loop-stages";
 
@@ -55,6 +56,9 @@ function checkValue(check: PolicyCheck, t_i18n: Translate): string {
 
 /** "7.8 ≥ 7" or "5.3 < 7": the value against the threshold, when the check has both. */
 function checkComparison(check: PolicyCheck, t_i18n: Translate): string {
+  // #7389: both levels, each against its own minimum.
+  const criticality = check.rule === "criticality" ? criticalityComparison(check, t_i18n) : null;
+  if (criticality) return criticality;
   const value = checkValue(check, t_i18n);
   // #4125: a dependency scope is not a level: "Development", never "Development < Runtime".
   if (check.rule === "dev_dependency") return value;
@@ -118,7 +122,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
               aria-hidden
             />
             <span className="min-w-0 flex-1 truncate content-compact font-medium">{policyRuleLabel(check.rule, t_i18n)}</span>
-            <span className="shrink-0 content-compact tabular-nums" data-testid="ctem-policy-funnel-value">
+            <span className="min-w-0 text-right content-compact tabular-nums" data-testid="ctem-policy-funnel-value">
               {checkComparison(check, t_i18n)}
             </span>
             <span

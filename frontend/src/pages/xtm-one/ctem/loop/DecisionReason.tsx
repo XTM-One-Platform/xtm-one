@@ -19,6 +19,7 @@ import { formatList } from "@/lib/format-list";
 import { exactCount, formatCount } from "@/lib/number-format";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
+import { criticalityNextStep, criticalityReason } from "./criticality-rule-text";
 import { primaryAssetsRow, thresholdSource, thresholdWithSource } from "./decision-primary-assets";
 import { parkedAfterGate } from "./loop-stages";
 
@@ -340,6 +341,8 @@ const SEVERITY_LEVEL_LABEL = {
 const SEVERITY_LEVEL_LABELS: Readonly<Record<string, string>> = SEVERITY_LEVEL_LABEL;
 /** The reason codes whose `severity` and `minimum` params are vulnerability severities. */
 const SEVERITY_REASONS = new Set(["below_severity_floor"]);
+/** The reason codes of the criticality rule (#7389), whose sentence names both levels. */
+const CRITICALITY_REASONS = new Set(["criticality_unknown", "below_scope_threshold"]);
 /** The policy rules whose value and threshold are vulnerability severities. */
 export const SEVERITY_RULES = new Set(["vulnerability_severity_min"]);
 
@@ -370,6 +373,7 @@ const POLICY_RULE_LABEL = {
   epss_min: "EPSS minimum",
   internet_exposure_required: "Internet exposure required",
   min_primary_asset_criticality: "Primary asset minimum criticality",
+  criticality: "Criticality",
   vulnerability_severity_min: "Vulnerability severity minimum",
   dev_dependency: "Development dependency",
   require_risk_scenario: "Risk scenario required",
@@ -492,6 +496,8 @@ export function decisionSentence(
   if (lookup === "scheduled") return t_i18n("OpenCTI software not read, will retry");
   const sentence = reasonSentence(decision);
   if (!sentence) return t_i18n("Reason not available in this version");
+  const criticality = CRITICALITY_REASONS.has(decision.reason_code ?? "") ? criticalityReason(decision.reason_params, t_i18n) : null;
+  if (criticality) return criticality;
   return t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay, figures));
 }
 
@@ -512,7 +518,7 @@ function sentenceParams(
     else if (key === "until" && typeof value === "string" && value) params[key] = formatDay(value);
     else if (key === "type" && decision.reason_code === "finding_note") params[key] = findingTypeLabel(value, t_i18n);
     else if (key === "source" && decision.reason_code === "asset_not_seen") params[key] = knownSourceName(String(value ?? "")) ?? "";
-    else params[key] = value;
+    else if (typeof value === "string" || typeof value === "number") params[key] = value;
   }
   // #6698 UX r1 B1, A1: the ports read, compact, and their protocols joined in the reader's language.
   if (decision.reason_code === "no_open_port") {
@@ -543,6 +549,8 @@ export function nextStepSentence(
     });
   }
   const code = decision.reason_code;
+  const criticality = CRITICALITY_REASONS.has(code) ? criticalityNextStep(decision.reason_params, t_i18n) : null;
+  if (criticality) return criticality;
   const exploited = Boolean(decision.reason_params?.known_exploited);
   const pick = (steps: Readonly<Record<string, string>>, exploitedSteps: Readonly<Record<string, string>>) => (exploited && exploitedSteps[code]) || steps[code];
   const sentence = awaitsPortName(decision)
@@ -769,10 +777,16 @@ export function criticalityFigure(
   if (!scope || (!scope.criticality && !scope.threshold)) return null;
   const threshold = scope.threshold ? String(levelLabel(scope.threshold, t_i18n)) : "";
   const value = scope.criticality ? String(levelLabel(scope.criticality, t_i18n)) : t_i18n("Unknown");
-  if (!threshold) return { value };
+  if (!threshold || heldAboveThreshold(scope)) return { value };
   const rank = (level: string | null | undefined) => ["low", "medium", "high", "critical"].indexOf(String(level));
   const above = Boolean(scope.criticality) && rank(scope.criticality) >= rank(scope.threshold);
   return { value, caption: above ? t_i18n("≥ {threshold}", { threshold }) : t_i18n("< {threshold}", { threshold }) };
+}
+
+/** #7389: a level at or above the threshold that let nothing in, the other side of the rule lacking its minimum. */
+function heldAboveThreshold(scope: NonNullable<CtemDecisionRecord["scope"]>): boolean {
+  const rank = (value: string | null | undefined) => ["low", "medium", "high", "critical"].indexOf(String(value));
+  return scope.criticality_met === false && Boolean(scope.criticality) && rank(scope.criticality) >= rank(scope.threshold);
 }
 
 /** How many names a list input shows before "+N" (UX r1 B5 on #1995). */
@@ -784,7 +798,7 @@ function criticalityAgainstThreshold(scope: CtemDecisionRecord["scope"], t_i18n:
   const threshold = scope.threshold ? String(levelLabel(scope.threshold, t_i18n)) : "";
   if (!scope.criticality) return threshold ? t_i18n("Unknown, threshold {threshold}", { threshold }) : "";
   const found = String(levelLabel(scope.criticality, t_i18n));
-  if (!threshold) return found;
+  if (!threshold || heldAboveThreshold(scope)) return found;
   const rank = (value: string | null | undefined) => ["low", "medium", "high", "critical"].indexOf(String(value));
   return rank(scope.criticality) >= rank(scope.threshold)
     ? t_i18n("{criticality}, at or above {threshold}", { criticality: found, threshold })

@@ -151,6 +151,32 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
     expect(within(card).getByText(/No policy yet/)).toBeTruthy();
   });
 
+  it("reads the three criticality settings and the rule they make, Any criticality included (#7389)", () => {
+    mockApi();
+    expect(RECOMMENDED_POLICY).toMatchObject({ scope_min_criticality: "high", min_primary_asset_criticality: "", criticality_combination: "either" });
+    renderWithProviders(<Harness initial={{ ...BASE, primary_assets: [], prioritization_policy: RECOMMENDED_POLICY } as ProfileForm} editing={false} />);
+    const card = screen.getByTestId("settings.organization.prioritization-policy");
+    expect(within(card).getByText("Any criticality")).toBeTruthy();
+    expect(within(card).getByText("Either one is enough")).toBeTruthy();
+    expect(within(card).getByTestId("settings.organization.policy-criticality-rule")).toHaveTextContent(/^Resulting criticality rule.*No primary asset is configured: .* and the primary asset minimum is not applied\.$/);
+  });
+
+  it.each([
+    // The harness draws the catalog keys: "Medium (criticality)" reads "Medium" on the page.
+    ["either", "medium", "or when it supports a primary asset at Medium (criticality) or above"],
+    ["either", "", "or when it supports a primary asset at High (criticality) or above"],
+    ["asset_first", "medium", "Only when it is unknown, a primary asset at Medium (criticality) or above passes"],
+    ["both", "medium", "and supports a primary asset at Medium (criticality) or above"],
+    ["both", "", "primary assets are not checked"],
+  ] as const)("states the rule of %s with a primary minimum of '%s' while editing (#7389)", (criticality_combination, min_primary_asset_criticality, said) => {
+    mockApi();
+    const policy = { ...RECOMMENDED_POLICY, criticality_combination, min_primary_asset_criticality };
+    const primary_assets = [{ name: "Payments", criticality: "high" }];
+    renderWithProviders(<Harness initial={{ ...BASE, primary_assets, prioritization_policy: policy } as unknown as ProfileForm} editing />);
+    expect(screen.getByTestId("settings.organization.policy-criticality-rule")).toHaveTextContent(said);
+    for (const name of ["Minimum asset criticality", "Minimum primary asset criticality", "How the two combine"]) expect(screen.getByRole("combobox", { name })).toBeTruthy();
+  });
+
   it("ignores the policy keys the backend adds with their defaults (scope, SLA) when telling a set policy", () => {
     mockApi();
     const empty = { cvss_min: null, epss_min: null, kev_always_in: true, internet_exposure_required: false, min_primary_asset_criticality: "", exclusions: [] };

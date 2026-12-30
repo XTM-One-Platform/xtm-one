@@ -86,6 +86,8 @@ export interface OrganizationProfile {
 }
 
 export interface OrganizationContextResponse {
+  /** On a save that changed the criticality settings of the policy (#7389): the held signals decided again, null when not counted in time. */
+  criticality_recheck?: { signals_to_check: number | null } | null;
   /** Rises by one on every save; sent back with a save to be refused (409) if someone saved since (#5187). */
   revision: number | null;
   source: string | null;

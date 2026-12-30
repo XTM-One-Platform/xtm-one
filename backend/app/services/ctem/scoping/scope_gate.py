@@ -3012,6 +3012,8 @@ def decide(
         "primary_asset_basis": basis,
         "sources": sources,
         "threshold": threshold,
+        # #7389: a level at or above *threshold* can still be held (the other side lacks its minimum).
+        "criticality_met": verdict.passed,
         # #1591 S3: where the threshold comes from (the policy's scope field, else its default).
         "threshold_source": _threshold_source(policy) if threshold == policy.scope_min_criticality else "policy",
         "require_risk_scenario": policy.require_risk_scenario,
@@ -3269,6 +3271,8 @@ def decide(
         if fixed_build_only:
             return fixed_build_hold()
         said = criticality_rule.explain(combined, verdict)
+        if criticality and not (verdict.own or verdict.primary):
+            said = f"{criticality}, below {threshold}"
         if not criticality:
             return done(
                 "watchlist",

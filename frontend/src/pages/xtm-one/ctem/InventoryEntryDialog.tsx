@@ -21,6 +21,7 @@ import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import { recheckNote } from "@/lib/signals-recheck-note";
 import { useAssetGroupOwner, useEffectiveOwners, useSetOwner, type EffectiveOwner, type OwnerChoice, type OwnerLabel } from "@/hooks/api/useAssetOwnersApi";
 import {
   type AssetRecord,
@@ -137,20 +138,9 @@ function patchOf(section: InventorySection, draft: Draft, bulk: boolean): RowPat
   return out;
 }
 
-/** Past it the count of the signals to check again is not exact (the backend stops there, `COUNT_MAX`). */
-const COUNTED_SIGNALS_MAX = 10_000;
-
 type Translate = ReturnType<typeof useFormatter>["t_i18n"];
 /** How a count is written: compact in the toast, exact in its tip. */
 type Figure = (count: number) => string;
-
-/** What a write says of the signals held on the changed assets (#7355); empty when none is to be checked again. */
-function recheckNote(count: number | null | undefined, t: Translate, figure: Figure): string {
-  if (count === null) return t("The signals on the watchlist for these assets will be checked again.");
-  if (!count) return "";
-  if (count > COUNTED_SIGNALS_MAX) return t("More than {shown} signals on the watchlist will be checked again. Cases open a few at a time.", { shown: figure(COUNTED_SIGNALS_MAX) });
-  return t("{count, plural, one {{shown} signal on the watchlist will be checked again.} other {{shown} signals on the watchlist will be checked again. Cases open a few at a time.}}", { count, shown: figure(count) });
-}
 
 /** The written assets whose source keeps its own level over the one *picked* (#7355), one sentence per source. */
 function keptLevelNotes(records: RowsOutcome["records"], picked: unknown, t: Translate, figure: Figure): string[] {
