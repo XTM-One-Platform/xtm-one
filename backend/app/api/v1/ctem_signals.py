@@ -186,10 +186,8 @@ async def list_ctem_signal_paths(
         from app.services.ctem.surface.attack_surface import quiet_reasons
 
         reader = await _reader(db, user)
-        counts = await signals.counts_by_path(db, organization_id=primary.id, recorded_by=reader)
         since = datetime.now(UTC) - timedelta(days=30)
-        activity = await signals.activity_by_path(db, organization_id=primary.id, recorded_by=reader, since=since)
-        by_source = await signals.cached_activity_by_source(
+        counts, activity, by_source = await signals.path_activity(
             db, organization_id=primary.id, recorded_by=reader, since=since
         )
         from app.services.ctem.scheduling import signal_purge as ctem_signal_purge
