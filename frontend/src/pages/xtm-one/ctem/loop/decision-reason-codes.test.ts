@@ -34,6 +34,7 @@ describe("reason codes of the loop (#5183)", () => {
   const gate = backendReasonCodes("ctem/scoping/scope_gate.py", "ctem/scoping/exposure_codes.py");
   const caseLoop = backendReasonCodes("ctem/scoping/admission.py", "ctem/cases/case_open.py");
   const acceptance = backendReasonCodes("ctem/risks/accepted_device.py");
+  const person = backendReasonCodes("ctem/scoping/person_choice.py");
 
   it("reads the codes of both writers", () => {
     expect(gate).toContain("in_scope");
@@ -46,11 +47,18 @@ describe("reason codes of the loop (#5183)", () => {
     expect(caseLoop).toContain("joined_open_case");
     expect(caseLoop).toContain("upgrade_asset_not_running_product");
     expect(acceptance).toContain("accepted_same_devices");
+    expect(person).toContain("opened_by_person");
+    expect(person).toContain("joined_by_person");
   });
 
   it("has a sentence for every code the backend writes", () => {
-    const missing = [...gate, ...caseLoop, ...acceptance].filter((code) => decisionSentence({ reason_code: code }, t) === UNKNOWN);
+    const missing = [...gate, ...caseLoop, ...acceptance, ...person].filter((code) => decisionSentence({ reason_code: code }, t) === UNKNOWN);
     expect(missing).toEqual([]);
+  });
+
+  it("tells a signal a person added to an open case from one whose case they opened (#7337)", () => {
+    expect(decisionSentence({ reason_code: "opened_by_person" }, t)).toBe("Case opened by {by}: {reason}");
+    expect(decisionSentence({ reason_code: "joined_by_person" }, t)).toBe("Added to an open case by {by}: {reason}");
   });
 
   it("says what PIR desk hits with no open case wait for", () => {
