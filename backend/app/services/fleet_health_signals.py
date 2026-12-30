@@ -259,7 +259,9 @@ FINDING_ADVICE: dict[str, str] = {
     ),
     "disabled_owner": "Hand the items to an enabled member or cancel them.",
     "oversize_state": (
-        "Archive or split the entry (keep_last_json with archive_key, or one key per object); an archive key "
+        "Archive its finished items only (retention_json with archive_key and archive_when, which keeps the open "
+        "ones), or split it into one key per object. Archived items are deleted after the platform's archive "
+        "retention (shared_state_archive_retention_days; 0 keeps them). An archive key "
         "over the hard limit gets its own retention (keep_last or max_chars) instead."
     ),
     "stale_state": (

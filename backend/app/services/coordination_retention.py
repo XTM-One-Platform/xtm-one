@@ -95,3 +95,13 @@ async def effective_coordination_retention() -> dict[str, int]:
     except Exception:
         return coordination_retention_days(None)
     return coordination_retention_days(getattr(ps, "coordination_retention", None) if ps else None)
+
+
+async def archive_deletion_clause() -> str:
+    """The clause an answer that archived items ends with: when the sweep deletes them (#7437).
+
+    Reads the window the sweep itself uses, so an administrator's value is the one said. Empty at 0,
+    which keeps them. Object items only: the sweep never touches an item it could not stamp.
+    """
+    days = (await effective_coordination_retention())["shared_state_archive_days"]
+    return f"; the archive deletes object items {days} day(s) after they are archived" if days > 0 else ""

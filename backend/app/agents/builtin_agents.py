@@ -2913,17 +2913,26 @@ CTEM_LEARNED_SKILL_CONSOLIDATION_RULE = (
 
 #: The CTEM loop's gaps register: one shared state entry, list ``gaps``, one item per harness gap.
 CTEM_LOOP_GAPS_KEY = "ctem:loop:harness-gaps"
+#: Where the register's closed gaps go when the list needs a bound.
+CTEM_LOOP_GAPS_ARCHIVE_KEY = f"{CTEM_LOOP_GAPS_KEY}:archive"
 #: How an entry of that register is identified and written (#6837), said once: the shared friction rule
 #: and the friction sweep's prompt both carry it. ``unique_by_json`` replaces a listed entry, count
-#: included, so it only guards two runs adding the same new gap.
+#: included, so it only guards two runs adding the same new gap. A gap has a ``state`` (#7437): the
+#: hourly sweep deletes archived items, so an open gap archived by age was lost.
 CTEM_GAPS_REGISTER_RULE = (
     f"The loop's gaps register (shared state `{CTEM_LOOP_GAPS_KEY}`, list `gaps`) identifies a gap by `id`. "
-    "Read the whole list first (get_shared_state, path `gaps`, fields id, slug, tool, what) and "
+    "Its `state` is `open`, then `closed` once its fix is seen working; no `state` means open. "
+    f"Read the whole list and its archive first (get_shared_state, key `{CTEM_LOOP_GAPS_KEY}*`, path `gaps`, "
+    "fields id, slug, tool, what, state) and "
     "compare the tool and what went wrong. A gap already listed is only updated, never appended again, "
-    "which would reset its count: update_json matched on `id` (count +1, last_seen, the run id); an "
+    "which would reset its count: update_json matched on `id` (count +1, last_seen, the run id, state open); an "
     "entry with no `id` is matched on its slug, else on its tool and what, and the same update sets its `id` "
-    "and unsets slug. Only a new gap is appended: append_json with unique_by_json on `id` (id, tool, "
-    "what and evidence in one line each, first_seen, count 1)."
+    "and unsets slug. A gap found only in the archive, open or closed, goes back to the list first: append the "
+    "whole entry without `_archived_at`, read it back, only then remove it from the archive, and update it "
+    "like a listed one. Only a new gap is appended: append_json with unique_by_json on `id` (id, tool, "
+    "what and evidence in one line each, first_seen, count 1, state open). Archived gaps are deleted after a "
+    f"while, so archive closed ones only: retention_json with max_chars, archive_key `{CTEM_LOOP_GAPS_ARCHIVE_KEY}` "
+    'and archive_when {"state": "closed"}.'
 )
 
 #: How every CTEM agent classifies its own frictions (#5540): a member disposing in its run
