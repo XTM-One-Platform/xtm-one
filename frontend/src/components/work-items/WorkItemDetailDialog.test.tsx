@@ -11,7 +11,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { ToastProvider } from "@/components/ui/toast";
 import { renderWithProviders, testQueryClient } from "@/testing/providers";
-import { answeredKeepsWaiting, canClose, canRequeue, pullRequestsOf, visiblePayload, waitsForReader, waitsForSomeone } from "@/lib/work-item-context";
+import { answerRecorded, canClose, canRequeue, pullRequestsOf, visiblePayload, waitsForReader, waitsForSomeone } from "@/lib/work-item-context";
 import type { WorkItem, WorkItemContext } from "@/types";
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -1080,18 +1080,16 @@ describe("the work item detail", () => {
       ask,
       context: context({ pickup: { ...context().pickup, state: "waiting_for_person" as const, auto_cancel_at: null } }),
     };
-    expect(answeredKeepsWaiting(item(waiting as Partial<WorkItem>))).toBe(false);
+    // The server says it, for a keeps_waiting answer (#2500) as for a held one (#7417): nothing is derived here.
+    expect(answerRecorded(item(waiting as Partial<WorkItem>))).toBe(false);
     const answeredItem = item({
       ...waiting,
       payload: { answer: { option: "LATER", label: "Later", answered_by: "Ada", answered_at: "2026-11-26T09:00:00Z" } },
+      context: { ...waiting.context, answer_recorded: true, waits_for_you: false },
     } as Partial<WorkItem>);
-    expect(answeredKeepsWaiting(answeredItem)).toBe(true);
-    // Any other option, or a finished item, is not a recorded keeps_waiting answer.
-    expect(answeredKeepsWaiting({ ...answeredItem, payload: { answer: { option: "ship", answered_at: "2026-11-26T09:00:00Z" } } })).toBe(false);
-    expect(answeredKeepsWaiting({ ...answeredItem, status: "done" })).toBe(false);
-    // The list's Waiting for you badge reads the same rule (#2500, UX round 2 B2).
-    expect(waitsForReader({ ...answeredItem, scheduled: null }, answeredItem.user_id ?? undefined)).toBe(false);
-    expect(waitsForReader({ ...answeredItem, payload: {}, scheduled: null }, answeredItem.user_id ?? undefined)).toBe(true);
+    expect(answerRecorded(answeredItem)).toBe(true);
+    expect(waitsForReader(answeredItem)).toBe(false);
+    expect(waitsForReader(item({ context: { ...waiting.context, waits_for_you: true } } as Partial<WorkItem>))).toBe(true);
     openDialog(answeredItem, { close: vi.fn() });
     const pickup = screen.getByTestId("work-item-pickup");
     expect(pickup.textContent).toContain("Answer recorded");

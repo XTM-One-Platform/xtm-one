@@ -87,8 +87,8 @@ test("the layout and the grouping are kept per reader, like List | Graph (#1062)
 });
 
 test("an item node that waits for the reader carries the list's Waiting for you marker (#1001)", () => {
-  // Same rule as the list rows (waitsForReader), never on a blocker drawn outside the filter.
-  assert.match(VIEW, /waitingForYou: node\.kind === "item" && !node\.outside_filter && waitsForReader\(node, readerId\)/);
+  // The server's own answer, as on the list rows (#7417), never on a blocker drawn outside the filter.
+  assert.match(VIEW, /waitingForYou: node\.kind === "item" && !node\.outside_filter && node\.waits_for_you/);
   assert.match(VIEW, /<WaitingForYouBadge testId="work-item-graph-waiting-for-you" \/>/);
 });
 

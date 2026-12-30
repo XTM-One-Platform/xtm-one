@@ -33,6 +33,8 @@ export interface HeldAnswer {
   answered_at: string;
   /** How many signals joined the case after the card was filed. */
   joined: number;
+  /** No agent may run on this platform now, so nothing settles the answer but the person (#7417). */
+  ai_off?: boolean;
 }
 
 /** What the answer routes say about an answer they hold. */
@@ -41,6 +43,8 @@ export interface AnswerOutcome {
   answer_warning_count?: number;
   /** The owner agent, by name, when the answer waits for it (`unappliedAnswerToast`). */
   answer_warning_agent?: string;
+  /** The answer is held and no agent may run to settle it (#7417). */
+  answer_warning_ai_off?: boolean;
 }
 
 /** Whether a warning code names a held answer: the decision still waits, with the answer on it. Pure. */
@@ -57,15 +61,26 @@ export function holdsAnswer(item: { payload?: unknown } | null | undefined): boo
   return reason === "stale_evidence" || reason === "stale_target";
 }
 
-/** Why the answer is held, one or two sentences. Pure. */
-function heldAnswerText(t_i18n: Translate, reason: HeldAnswerReason, joined = 0): string {
+/** Why the answer is held and what comes next: the re-check, or the person while no agent may run (*aiOff*). Pure. */
+function heldAnswerText(t_i18n: Translate, reason: HeldAnswerReason, joined = 0, aiOff = false): string {
   if (reason === "stale_evidence") {
+    if (aiOff) {
+      return t_i18n(
+        "{count, plural, one {# new signal} other {# new signals}} joined the case after this card was filed, so this answer is not applied. No agent can check the case again while AI is not available on this platform. To finish it yourself, choose Dismiss as not relevant or another action on the case page.",
+        { count: Math.max(joined, 1) },
+      );
+    }
     return t_i18n(
       "{count, plural, one {# new signal} other {# new signals}} joined the case after this card was filed, so this answer is not applied. The case is being checked again.",
       { count: Math.max(joined, 1) },
     );
   }
   if (reason === "stale_target") {
+    if (aiOff) {
+      return t_i18n(
+        "The version to install changed after this card was filed, so this answer is not applied. No agent can check the case again while AI is not available on this platform. To finish it yourself, choose Dismiss as not relevant or another action on the case page.",
+      );
+    }
     return t_i18n("The version to install changed after this card was filed, so this answer is not applied.");
   }
   return t_i18n("The case is not closed: your words ask for another scope. Pick the new scope, or send the same answer again to confirm it.");
@@ -80,7 +95,7 @@ export function heldAnswerToast(
   if (!isHeldAnswer(warning)) return null;
   return {
     title: t_i18n("Answer recorded, not applied yet"),
-    description: heldAnswerText(t_i18n, warning, outcome?.answer_warning_count),
+    description: heldAnswerText(t_i18n, warning, outcome?.answer_warning_count, outcome?.answer_warning_ai_off),
     variant: "warning",
   };
 }
@@ -124,7 +139,7 @@ export function heldAnswered(t_i18n: Translate, held: HeldAnswer | null | undefi
     label: held.label ?? t_i18n("Your answer"),
     by: held.answered_by,
     at: held.answered_at,
-    waiting: heldAnswerText(t_i18n, held.reason, held.joined),
+    waiting: heldAnswerText(t_i18n, held.reason, held.joined, held.ai_off),
     held: true,
   };
 }
