@@ -2,7 +2,7 @@
 // the loop trace as a section of the page and the empty states.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import type { CtemSignal, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
@@ -120,6 +120,13 @@ function renderPage(
 
 const location = () => screen.getByTestId("location").textContent ?? "";
 
+/** The exact figure is said when the keyboard reaches the element. */
+async function exactOnFocus(element: HTMLElement, exact: string) {
+  act(() => element.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe(exact);
+  act(() => element.blur());
+}
+
 afterEach(() => {
   get.mockReset();
   auth.admin = false;
@@ -189,7 +196,8 @@ describe("Signals page", () => {
     });
     const notice = await screen.findByTestId("ctem-signals-opencti-wait");
     expect(notice.textContent).toContain("OpenCTI is not answering");
-    expect(notice.textContent).toContain("1,234 signals wait");
+    expect(notice.textContent).toContain("1.2K signals wait");
+    await exactOnFocus(within(notice).getByTestId("exact-count"), "1,234");
     const [row] = await screen.findAllByTestId("ctem-signal-row");
     expect(row.textContent).not.toMatch(/OpenCTI|retries stopped|Check again/);
   });
@@ -200,6 +208,7 @@ describe("Signals page", () => {
       state: "new",
       decision: { incomplete: true, waiting_for: "opencti", reconcile: { cve_lookup: "no reader" } } as CtemSignal["decision"],
     });
+    auth.admin = true;
     renderPage("/ctem/signals", {
       total: 1,
       counts: { new: 1 },
@@ -208,11 +217,29 @@ describe("Signals page", () => {
     });
     const notice = await screen.findByTestId("ctem-signals-opencti-no-account");
     expect(notice.textContent).toContain("No account can read OpenCTI");
-    expect(notice.textContent).toContain("1,021 signals wait");
+    expect(notice.textContent).toContain("1K signals wait");
+    await exactOnFocus(within(notice).getByTestId("exact-count"), "1,021");
+    expect(notice.textContent).toContain("Give the Run as user of the OpenCTI source");
+    expect(within(notice).getByRole("link", { name: "View sources" })).toBeTruthy();
     expect(screen.queryByTestId("ctem-signals-opencti-wait")).toBeNull();
     const [row] = await screen.findAllByTestId("ctem-signal-row");
     expect(row.textContent).toContain("No OpenCTI account");
     expect(row.textContent).not.toContain("not answering");
+  });
+
+  it("tells a reader who is not an administrator whom to ask, never to change a setting they cannot reach", async () => {
+    renderPage("/ctem/signals", {
+      total: 1,
+      counts: { new: 1 },
+      signals: [signal(1, { state: "new" })],
+      opencti_wait: { count: 0, since: null, last_attempt: null, no_account: 3, no_account_since: "2026-12-20T03:00:00Z" },
+    });
+    const notice = await screen.findByTestId("ctem-signals-opencti-no-account");
+    expect(notice.textContent).toContain("3 signals wait in New. Ask an administrator to give XTM One an account that can read OpenCTI.");
+    expect(notice.textContent).not.toContain("Run as");
+    expect(within(notice).queryByRole("link")).toBeNull();
+    // A count drawn whole has nothing more to say: it is no tab stop.
+    expect(within(notice).queryByTestId("exact-count")).toBeNull();
   });
 
   it("draws no OpenCTI notice when nothing waits for it", async () => {
@@ -434,6 +461,14 @@ describe("Signals summary strip", () => {
     expect(within(strip).getByText("1/2")).toBeTruthy();
     const logos = within(screen.getByRole("list", { name: "1 source connected" })).getAllByRole("listitem");
     expect(logos.map((l) => l.getAttribute("data-provider"))).toEqual(["shodan"]);
+  });
+
+  it("draws its counts compact, the exact ones when Tab reaches the card", async () => {
+    renderPage("/ctem/signals", { total: 1033, counts: { new: 1022, to_validate: 11 }, signals: [] }, paths, []);
+    const strip = await screen.findByTestId("ctem-signals-summary");
+    expect(await within(strip).findByText("1K signals in all")).toBeTruthy();
+    expect(within(strip).getByText("1K new")).toBeTruthy();
+    await exactOnFocus(within(strip).getByRole("button", { name: /Unmatched/ }), "1,022 new");
   });
 
   it("counts the signals with a case and, under them, the open cases the Cases page counts, never the watchlist (#1935)", async () => {

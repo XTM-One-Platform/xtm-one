@@ -106,8 +106,6 @@ ACCESS_MEMO_MAX = 256
 _access_memo: dict[str, tuple[float, tuple[str, Any] | None]] = {}
 #: #7323: the most seconds the check that OpenCTI accepts a reader may take; past them the reader is used.
 ACCEPT_CHECK_SECONDS = 5.0
-#: #7323: what every read of the gate needs the right to ask.
-_GATE_READ = "query XtmOneGateAccess { vulnerabilities(first: 1) { edges { node { id } } } }"
 
 
 async def cves_bulk(
@@ -326,14 +324,13 @@ async def _refused(base_url: str, headers: Any) -> bool:
     timeout = read_timeout()
     if timeout is None:
         return False
-    from app.integrations.providers.opencti.capabilities import attach_probe, unsent_reason
 
     async def asked() -> bool:
         token = str(headers.get("Authorization") or "").removeprefix("Bearer ")
         state = await module_account.probe_identity("opencti", base_url, token)
         if state != "present":
             return state == "missing"
-        return await unsent_reason(attach_probe(headers, base_url), _GATE_READ) is not None
+        return not await cve_reads.may_read(base_url, headers)
 
     try:
         return await asyncio.wait_for(asked(), timeout=min(timeout, ACCEPT_CHECK_SECONDS))

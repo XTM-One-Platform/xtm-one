@@ -2,7 +2,7 @@
 // shows the evidence of that read, days old at times, and must never pass for a current one.
 
 import { describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -41,6 +41,14 @@ describe("FindingDetail", () => {
     renderDetail(FINDING);
     expect(screen.getByTestId("health-evidence-date").textContent).toMatch(/^Last failure seen: Nov 24.*\d/);
     expect(screen.getByText("Feed")).toBeTruthy();
+  });
+
+  it("draws a figure of 1,000 or more compact, the exact one on keyboard focus, and the others as they are (#7323)", async () => {
+    renderDetail({ ...FINDING, check_id: "xtm_one.ctem_reader_missing", module: "xtm_one", evidence: { values: { signals: 1021, rate: 0.042 } } });
+    expect(screen.queryByText("1021")).toBeNull();
+    expect(screen.getByText("0.042")).toBeTruthy();
+    act(() => screen.getByText("1K").focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe("1,021");
   });
 
   it("dates an agentic finding, whose evidence has no value to list", () => {

@@ -20,7 +20,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * findings list with each finding's evidence, recommendation and dismissal. Every figure is
  * read from the engine's store: no model call, nothing metered.
  */
-import { useMemo, useState, type ComponentProps } from "react";
+import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import type { IntlShape } from "react-intl";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Icon, Spinner, Textarea } from "@filigran/design-system";
@@ -32,6 +32,7 @@ import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn, type DataTable
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ExactCount } from "@/components/ui/exact-count";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { StatCard } from "@/components/ui/stat-card";
@@ -67,6 +68,7 @@ import {
   moduleCardSubtitle,
   periodLabel,
 } from "@/lib/health-modules";
+import { isCompacted } from "@/lib/number-format";
 import type { HealthFinding, HealthModule, HealthSeverity } from "@/types";
 
 /** The health glyph, rendered by the library <Icon name> (no direct lucide-react import). */
@@ -125,8 +127,13 @@ function evidenceValue(value: unknown, t: Translate): string {
   return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value);
 }
 
+/** A figure of 1,000 or more is drawn compact with its exact value on hover and focus (#7323); the rest is text. */
+function evidenceNode(value: unknown, t: Translate): ReactNode {
+  return typeof value === "number" && isCompacted(value) ? <ExactCount value={value} /> : evidenceValue(value, t);
+}
+
 /** The evidence as translated label and value pairs. */
-function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate">, t: Translate): [string, string][] {
+function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate">, t: Translate): [string, ReactNode][] {
   const values = (finding.evidence?.values ?? {}) as Record<string, unknown>;
   const destination = finding.check_id === "xtm_one.distribution_destination";
   const ctemSource = finding.check_id === "xtm_one.ctem_source_unresolved";
@@ -140,12 +147,12 @@ function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate
         (destination ? destinationEvidenceValue(key, value, t) : null) ??
           checkDurationEvidenceValue(finding.check_id, key, value, t) ??
           (ctemSource ? ctemSourceEvidenceValue(key, value, t) : null) ??
-          (key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceValue(value, t)),
-      ] as [string, string],
+          (key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceNode(value, t)),
+      ] as [string, ReactNode],
   );
   const threshold = finding.evidence?.threshold;
   if (threshold !== undefined && threshold !== null)
-    lines.push([evidenceLabel("threshold", t), checkDurationEvidenceValue(finding.check_id, "threshold", threshold, t) ?? evidenceValue(threshold, t)]);
+    lines.push([evidenceLabel("threshold", t), checkDurationEvidenceValue(finding.check_id, "threshold", threshold, t) ?? evidenceNode(threshold, t)]);
   return lines;
 }
 
