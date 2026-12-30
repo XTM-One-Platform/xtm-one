@@ -7,7 +7,8 @@
  *  5. every en.json key exists in fr/es/ja (a key missing there renders in English);
  *  6. every key the UI source asks for exists in every catalog: a
  *     literal passed to `t_i18n(...)` (or a literal branch of a conditional
- *     passed to it) and every value of an `@i18n-keys` table
+ *     passed to it), every value of an `@i18n-keys` table and the literal
+ *     `header` of every data table column
  *     (`lib/i18n-source-keys.mjs`, read with the TypeScript parser), tests
  *     excluded. A missing key renders its English id, so the gap only ever
  *     shows up to fr/es/ja users.
@@ -15,6 +16,10 @@
  *     ":" in fr.json. A narrow no-break space (U+202F) goes before "?", "!"
  *     and ";", a no-break space (U+00A0) before ":", so a wrapping title
  *     never leaves the mark alone at the start of a line.
+ *  8. a list given to a `t_i18n` sentence is joined with `formatList`
+ *     (`src/lib/format-list.ts`), never with a literal ", ", which reads as
+ *     English in every language. `i18n-comma-joined.ceiling.json` counts what
+ *     each file still carried when the rule landed: a count only goes down.
  *
  * Usage: node scripts/validate-i18n.mjs
  */
@@ -25,7 +30,7 @@ import { parse } from "@formatjs/icu-messageformat-parser";
 
 import { findDuplicateKeys } from "./lib/json-duplicate-keys.mjs";
 import { frenchSpacingProblems } from "./lib/french-spacing.mjs";
-import { scanSource, sourceFiles } from "./lib/i18n-source-keys.mjs";
+import { commaJoinedArguments, scanSource, sourceFiles } from "./lib/i18n-source-keys.mjs";
 
 const LOCALES = ["en", "fr", "es", "ja"];
 const sources = Object.fromEntries(
@@ -92,9 +97,9 @@ for (const locale of LOCALES.slice(1)) {
 
 // `URL.pathname` yields `/C:/...` on Windows; `fileURLToPath` is native everywhere.
 const FRONTEND = fileURLToPath(new URL("../", import.meta.url));
-const scan = scanSource(sourceFiles(fileURLToPath(new URL("../src/", import.meta.url))), (file) =>
-  relative(FRONTEND, file).replace(/\\/g, "/"),
-);
+const files = sourceFiles(fileURLToPath(new URL("../src/", import.meta.url)));
+const named = (file) => relative(FRONTEND, file).replace(/\\/g, "/");
+const scan = scanSource(files, named);
 for (const problem of scan.problems) {
   console.log(`TABLE ${problem}`);
   errors += 1;
@@ -107,7 +112,17 @@ for (const { key, where } of scan.keys) {
   console.log(`MISSING ${absent.join(",")}: ${JSON.stringify(key)} (${where})`);
   errors += 1;
 }
+const ceiling = JSON.parse(readFileSync(new URL("./i18n-comma-joined.ceiling.json", import.meta.url), "utf8"));
+for (const file of files) {
+  const lines = commaJoinedArguments(readFileSync(file, "utf8"), file);
+  const allowed = ceiling[named(file)] ?? 0;
+  if (lines.length <= allowed) continue;
+  console.log(
+    `JOINED ${named(file)}: ${lines.length} list(s) joined by ", " in a translated sentence, ceiling ${allowed} (lines ${lines.join(" ")}). Use formatList(names, intl.locale).`,
+  );
+  errors += 1;
+}
 const used = new Set(scan.keys.map(({ key }) => key));
-console.log(`Source: ${used.size} keys asked for by t_i18n literals and @i18n-keys tables.`);
+console.log(`Source: ${used.size} keys asked for by t_i18n literals, column headers and @i18n-keys tables.`);
 console.log(errors === 0 ? "All catalogs valid." : `${errors} problem(s) found.`);
 process.exit(errors === 0 ? 0 : 1);

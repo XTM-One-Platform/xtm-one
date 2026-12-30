@@ -69,7 +69,8 @@ class Impact:
 
     held: int = 0
     judged_again: int = 0
-    #: Current open signals the change covers from now on: they stay where they are.
+    #: Current open signals the change covers from now on: they stay where they are, but on the open case of an update
+    #: that has other work left (#7356).
     reaches: int = 0
     #: The open cases those signals are on: they stay open.
     reaches_cases: int = 0

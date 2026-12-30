@@ -38,7 +38,7 @@ from app.services.ctem.cases import (
 from app.services.ctem.cases.signal_admission import evaluate_after_record
 from app.services.ctem.core import access, sweep_round
 from app.services.ctem.risks import close_reasons
-from app.services.ctem.scoping import fix_resolution, opening_pause, person_choice
+from app.services.ctem.scoping import fix_resolution, open_cases, opening_pause, person_choice
 from app.services.ctem.signals import signals
 from tests import test_ctem_decision_devices_6703_postgres as decisions
 from tests import test_ctem_settled_devices_6685_postgres as base
@@ -203,6 +203,51 @@ async def test_one_case_per_fix_said_before_and_nothing_written(world: Any, by_h
     for signal in (first, second, other):
         row = await _get(world, CtemSignal, signal)
         assert row.decision["reason_code"] == person_choice.OPENED_BY_PERSON_CODE
+
+
+def _named(update: str, product: str) -> dict[str, Any]:
+    return {"recommended_update": update, "products": [product]}
+
+
+async def test_the_flaws_of_one_update_are_one_case(world: Any, by_hand: _Api) -> None:
+    """#7356: one case per update, and a flaw another update fixes on another product line is a case of its own."""
+    old, new = _named("KB5001", "Widget Server 2022"), _named("KB5002", "Widget Server 2025")
+    first = await _held(world, "srv-a", evidence=old)
+    second = await _held(world, "srv-a", cve=OTHER, evidence=old)
+    apart = await _held(world, "lap-c", evidence=new)
+    said = await by_hand.preview(first, second, apart)
+    done = (await by_hand.open(first, second, apart)).json()
+    assert done["refused"] == [] and [c["title"] for c in said["cases"]] == [c["title"] for c in done["cases"]]
+    assert {c["title"]: set(c["signal_ids"]) for c in done["cases"]} == {
+        "Apply KB5001 to Widget Server 2022": {str(first), str(second)},
+        "Apply KB5002 to Widget Server 2025": {str(apart)},
+    }
+    for case in done["cases"]:
+        (created,) = await _events(world, case["id"], "created")
+        assert created.to_value == (await _get(world, CtemCase, case["id"])).keys[0]
+        (other,) = (await by_hand.call("GET", f"/{case['id']}")).json()["same_flaw_cases"]
+        assert other["id"] != case["id"] and other["cves"] == [CVE]
+
+
+async def test_one_request_takes_the_locks_of_its_fixes_in_one_order(
+    world: Any, by_hand: _Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A signal holds the lock of its update and of its flaw: opened one by one, two requests could block each other."""
+    crossed = [
+        await _held(world, "srv-a", cve=max(CVE, OTHER), evidence=_named("KB5001", "Widget Server 2022")),
+        await _held(world, "srv-a", cve=min(CVE, OTHER), evidence=_named("KB5002", "Widget Server 2025")),
+    ]
+    taken: list[str] = []
+    hold = open_cases.hold_key_lock
+
+    async def held(db: Any, organization_id: Any, vertical: str, key: str) -> None:
+        taken.append(key)
+        await hold(db, organization_id, vertical, key)
+
+    monkeypatch.setattr(open_cases, "hold_key_lock", held)
+    assert len((await by_hand.open(*crossed)).json()["cases"]) == 2
+    order = list(dict.fromkeys(taken))
+    assert len(order) == 4 and order == sorted(order)
 
 
 async def test_an_open_case_of_the_same_fix_is_joined(world: Any, by_hand: _Api) -> None:

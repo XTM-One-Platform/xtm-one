@@ -2,7 +2,7 @@
  * The i18n keys the UI source asks for, read statically.
  *
  * `validate-i18n.mjs` checks that every key found here exists in every
- * catalog. Two kinds of key are readable without running the code:
+ * catalog. Three kinds of key are readable without running the code:
  *
  *  1. a string literal passed straight to `t_i18n(...)` - any quote style, a
  *     template literal without `${}` included - and each literal branch of a
@@ -11,7 +11,9 @@
  *     JSDoc tag and closed by `as const` - the form dynamically-keyed copy
  *     takes (`t_i18n(STAGE_LABELS[stage.key])`) so it stays checkable. Every
  *     value of such a table must be a string literal: anything else in it is
- *     reported, never skipped.
+ *     reported, never skipped;
+ *  3. the literal `header` of a data table column (an object with `key`,
+ *     `header` and `cell`): the shared `DataTable` translates it itself.
  *
  * A key built at runtime anywhere else cannot be read and is not checked.
  * The source is read by a real parser (oxc, the one knip uses), so only a
@@ -117,6 +119,51 @@ function literalKeysIn(source) {
 /** Keys passed as a literal first argument to `t_i18n`, with the offset of each literal. */
 export function literalKeys(text, fileName = "source.tsx") {
   return literalKeysIn(parse(text, fileName));
+}
+
+/** The value of the plain property `name` of an object literal, or `undefined`. */
+function propertyValue(object, name) {
+  const entry = object.properties.find(
+    (property) => property.type === "Property" && !property.computed && (property.key.name ?? property.key.value) === name,
+  );
+  return entry && unwrap(entry.value);
+}
+
+/** The literal `header` of every data table column: `DataTable` passes it to `t_i18n`, so it is a key. */
+function columnHeadersIn(source) {
+  const out = [];
+  walk(source.program, (node) => {
+    if (node.type !== "ObjectExpression" || !propertyValue(node, "key") || !propertyValue(node, "cell")) return;
+    const header = propertyValue(node, "header");
+    // An actions column has an empty header: nothing to translate.
+    if (literalText(header)) out.push({ key: literalText(header), index: header.start });
+  });
+  return out;
+}
+
+/** Whether `node` is `<list>.join(", ")`. */
+function joinsWithComma(node) {
+  if (node?.type !== "CallExpression" || node.arguments.length !== 1) return false;
+  const { callee } = node;
+  return callee.type === "MemberExpression" && !callee.computed && callee.property.name === "join" && literalText(node.arguments[0]) === ", ";
+}
+
+/**
+ * The lists a `t_i18n` sentence is given joined by a literal ", ", by line: it reads as
+ * English in every language. `formatList(names, intl.locale)` joins them in the reader's.
+ */
+export function commaJoinedArguments(text, fileName = "source.tsx") {
+  if (!text.includes("t_i18n") || !text.includes(".join(")) return [];
+  const lineOf = lineIndex(text);
+  const lines = [];
+  walk(parse(text, fileName).program, (node) => {
+    if (!callsTranslate(node) || node.arguments[1]?.type !== "ObjectExpression") return;
+    for (const entry of node.arguments[1].properties) {
+      const value = entry.type === "Property" ? unwrap(entry.value) : null;
+      if (joinsWithComma(value)) lines.push(lineOf(value.start));
+    }
+  });
+  return lines;
 }
 
 const TABLE_SHAPE = "a `const NAME = {...} as const` (or `[...]`) table at module scope";
@@ -258,11 +305,11 @@ function lineIndex(text) {
 
 /** Every statically readable key of a source file, with its line. */
 export function sourceKeys(text, fileName = "source.tsx") {
-  if (!text.includes("t_i18n") && !text.includes("@i18n-keys")) return { keys: [], problems: [] };
+  if (!/t_i18n|@i18n-keys|\bheader:/.test(text)) return { keys: [], problems: [] };
   const source = parse(text, fileName);
   const { tables, problems } = keyTablesIn(source);
   const lineOf = lineIndex(text);
-  const keys = [...literalKeysIn(source), ...tables.flatMap((table) => table.keys)].map(({ key, index }) => ({
+  const keys = [...literalKeysIn(source), ...columnHeadersIn(source), ...tables.flatMap((table) => table.keys)].map(({ key, index }) => ({
     key,
     line: lineOf(index),
   }));
