@@ -33,7 +33,7 @@ from app.integrations.finding_states import (
 )
 from app.integrations.http import is_not_found_error
 
-from ._common import _api, _search_body, parse_finding
+from ._common import OBSERVATION_STAMPED_TYPES, Finding, _api, _search_body, parse_finding
 
 PAGE = 200
 MAX_PAGES = 100
@@ -83,13 +83,21 @@ async def _is_finding(finding: HeldFinding) -> bool:
         return (await db.execute(reported.limit(1))).first() is not None
 
 
-def _delivery(raw: Any, base_url: str) -> tuple[dict[str, Any], bool]:
+def _source_decides(finding: Finding) -> bool:
+    """#7331: whether only the injector of a finding tells a weakness from a passive lookup (``Finding.passive``)."""
+    from app.services.ctem.scoping.scope_gate import WEAKNESS_FINDING_TYPES
+
+    stamped = finding.observation_reported and finding.type in OBSERVATION_STAMPED_TYPES
+    return finding.type in WEAKNESS_FINDING_TYPES and not stamped
+
+
+def _delivery(raw: Any, base_url: str, source: str = "") -> tuple[dict[str, Any], bool]:
     """The delivery of one finding OpenAEV answers, and whether XTM One pushed it there and OpenAEV never proved it."""
     from app.services.ctem.signals.signal_listeners import delivery_is_xtm_one_authored
 
     from .signal_resync import finding_delivery
 
-    payload = finding_delivery(raw, base_url) or {}
+    payload = finding_delivery(raw, base_url, source) or {}
     return payload, delivery_is_xtm_one_authored("openaev", payload)
 
 
@@ -98,6 +106,8 @@ async def read_states(
 ) -> StateRead:
     """The state of *held*, read as the first identity OpenAEV accepts on the integration that delivered them."""
     from app.services.ctem.cases import openaev_events as events
+
+    from .signal_resync import _inject_source
 
     found = await events._readers(integration_id)
     connection, err = None, "no credential"
@@ -115,12 +125,16 @@ async def read_states(
 
     named: dict[str, ListedFinding] = {}
     pushed: set[str] = set()
+    injectors: dict[str, str] = {}
     goes_on = listed_after
     answer, page = first, 0
     while True:
         rows = [(raw, f) for raw in answer.get("content") or [] if (f := parse_finding(raw)) is not None]
         for raw, finding in rows:
-            payload, own = _delivery(raw, base_url)
+            source = ""
+            if _source_decides(finding):
+                source = await _inject_source(_api, base_url, headers, finding.inject_id, injectors)
+            payload, own = _delivery(raw, base_url, source)
             named[finding.id] = ListedFinding(
                 finding.id, _EVENT, payload, _when(finding.first_seen), _when(finding.last_seen)
             )

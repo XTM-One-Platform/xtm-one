@@ -66,6 +66,7 @@ def _run(*, user_id, is_company_managed):
         failure_cause=None,
         failure_determination=None,
         stop_reason=None,
+        result_delivered=False,
         human_input_question=None,
         human_input_response=None,
         human_input_history=None,

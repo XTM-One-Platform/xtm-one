@@ -39,6 +39,15 @@ def test_a_platform_interruption_is_not_judged():
     assert not signals.assignment_is_failing([cut] * 5)
 
 
+def test_a_run_a_limit_stopped_neither_clears_a_failing_assignment_nor_makes_it_fail():
+    failed = ("failed", False, None, False)
+    stopped = ("completed", False, "budget_exhausted", False)
+    delivered = ("completed", False, "budget_exhausted", True)
+    assert signals.assignment_is_failing([stopped, failed, failed, failed])
+    assert not signals.assignment_is_failing([stopped] * 5)
+    assert not signals.assignment_is_failing([delivered, failed, failed, failed])
+
+
 # ── assignment_silent ───────────────────────────────────────────────────────
 
 
@@ -145,20 +154,31 @@ def test_the_delete_hint_comes_only_after_several_missed_slots():
 # ── cost_spike ──────────────────────────────────────────────────────────────
 
 
-def test_a_day_over_three_times_the_weekly_average_is_a_spike():
-    assert signals.is_cost_spike(today_tokens=1_000_000, week_tokens=7 * 200_000)
+def test_a_day_over_three_times_the_weekly_average_is_a_spike() -> None:
+    assert signals.is_cost_spike(signals.DailyTokens(today=1_000_000, week=7 * 200_000, active_days=7))
+    # A member active on part of the week is judged from its third active day on.
+    assert signals.is_cost_spike(
+        signals.DailyTokens(today=1_000_000, week=3 * 200_000, active_days=signals.SPIKE_MIN_ACTIVE_DAYS)
+    )
 
 
 def test_a_normal_day_is_not_a_spike():
-    assert not signals.is_cost_spike(today_tokens=500_000, week_tokens=7 * 200_000)
+    assert not signals.is_cost_spike(signals.DailyTokens(today=500_000, week=7 * 200_000, active_days=7))
 
 
 def test_a_small_day_is_never_a_spike():
-    assert not signals.is_cost_spike(today_tokens=50_000, week_tokens=0)
+    assert not signals.is_cost_spike(signals.DailyTokens(today=50_000, week=7_000, active_days=7))
 
 
-def test_a_large_first_day_with_no_baseline_is_a_spike():
-    assert signals.is_cost_spike(today_tokens=signals.SPIKE_MIN_TOKENS, week_tokens=0)
+def test_a_first_active_day_is_not_a_spike_whatever_its_size() -> None:
+    """#7330: with no run in the week before there is no usual activity to compare with."""
+    assert not signals.is_cost_spike(signals.DailyTokens(today=100 * signals.SPIKE_MIN_TOKENS))
+
+
+def test_the_same_tokens_every_day_are_never_a_spike() -> None:
+    for active in range(1, 8):
+        usage = signals.DailyTokens(today=1_000_000, week=active * 1_000_000, active_days=active)
+        assert not signals.is_cost_spike(usage), active
 
 
 # ── blocked_without_blocker ─────────────────────────────────────────────────

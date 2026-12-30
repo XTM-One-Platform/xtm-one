@@ -319,6 +319,8 @@ class _Lookup:
         self.blockers: dict[str, tuple[str, str]] = {}
         # The effective retention windows of Settings (#2070), read once per page.
         self.retention: dict[str, int] | None = None
+        # The items the retention sweep never cancels: a person is asked, or the case is open (#7328).
+        self.kept: set[uuid.UUID] = set()
 
     async def load(self, db, items: Sequence[dict], *, extra_agent_ids: Iterable = ()) -> _Lookup:
         from app.api.v1.helpers import (
@@ -415,6 +417,7 @@ class _Lookup:
                 self.visible_flow_runs.add(run_id)
 
         await self._load_blockers(db, items)
+        await self._load_kept(db, items)
         self.pickup = await pickup_inboxes(db, items)
         inboxes = {inbox for entries in self.pickup.values() for inbox, _ in entries}
         assignment_ids = {i.id for i in inboxes if i.kind == "assignment"}
@@ -437,6 +440,16 @@ class _Lookup:
                 visible = await db.execute(select(Flow.id).where(Flow.id.in_(flow_ids), visible_flow))
                 self.visible_flows = set(visible.scalars().all())
         return self
+
+    async def _load_kept(self, db: Any, items: Sequence[dict[str, Any]]) -> None:
+        """The open items of the page the retention sweep keeps whatever their last activity."""
+        from app.models.work_item import WorkItem
+        from app.services.ctem.cases.decision_due import waits_on_case_or_person
+
+        wanted = {_uuid(item.get("id")) for item in items if item.get("status") == "open"} - {None}
+        if wanted:
+            rows = await db.execute(select(WorkItem.id).where(WorkItem.id.in_(wanted), waits_on_case_or_person()))
+            self.kept = set(rows.scalars().all())
 
     async def _load_blockers(self, db, items: Sequence[dict]) -> None:
         """Title and status of every item a page's items wait for, when visible."""
@@ -591,6 +604,8 @@ class _Lookup:
         entries = self.pickup.get(_uuid(item.get("id")), [])
         state = pickup_state(item, entries, now)
         auto_cancel_at, purge_at = _retention(item, state, self.retention)
+        if _uuid(item.get("id")) in self.kept:
+            auto_cancel_at = None
         due = _parse(item.get("not_before"))
         return {
             "state": state,

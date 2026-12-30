@@ -212,6 +212,10 @@ class Runner(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Transport the runner last connected over: "ws" | "long_poll".
     transport: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # The connection the runner last spoke on (a WebSocket, or one long-poll
+    # request), whichever replica serves it: the only one handed commands
+    # (``runner_transport.RunnerLink``).
+    connection_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     # Instant revocation: flip to False to reject the credential immediately.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -266,6 +270,12 @@ class RunnerCommand(Base):
             "ix_runner_commands_given_up_dispatched",
             "dispatched_at",
             postgresql_where=text("status = 'dispatched' AND given_up_at IS NOT NULL"),
+        ),
+        # Same sweep, for the commands a machine confirmed and never answered.
+        Index(
+            "ix_runner_commands_received_dispatched",
+            "dispatched_at",
+            postgresql_where=text("status = 'dispatched' AND received_at IS NOT NULL"),
         ),
         # A cancelled or dead-lettered flow run gives up its open commands
         # (``runner_transport.give_up_flow_run_commands``); partial, so
@@ -332,6 +342,14 @@ class RunnerCommand(Base):
     # it outlives the waiter's process: a command nobody waits for is never
     # requeued or redelivered (``runner_transport.give_up_on_command``).
     given_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Its last delivery (``runner_transport.claim_next_command``): the runner
+    # process it was sent to (NULL for a runner that sends no receipts), the
+    # connection it was sent over, and when the machine confirmed it. Never
+    # confirmed, it is sent again to that process over its next connection;
+    # confirmed, it is never sent again.
+    delivered_to: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    delivered_over: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RunnerEnrollmentKey(Base):

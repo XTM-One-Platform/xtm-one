@@ -40,6 +40,7 @@ from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.signal_sources import OAUTH_DEFAULT_INTEGRATION
 from app.services.ctem.signals.source_paths import INVENTORY_PASS, PATH_SOURCES
 from app.services.ctem.signals.stored_routes import SourceRef
+from app.services.ctem.surface import crypto_sync
 
 #: The provider of a custom webhook source (``webhook_sources.PROVIDER``).
 WEBHOOK_PROVIDER = "webhook"
@@ -292,13 +293,16 @@ SORT_KEYS = (
 )
 
 
-def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bool = True) -> str:
+def source_state(
+    paused: bool, status: str, routed: bool = True, pass_set_up: bool = True, *, read_failed: bool = False
+) -> str:
     """The state of an added source: paused first, then what its integration says, then its routes. Pure.
 
     The Sources tab draws and filters on this word, so a filter label always matches its rows. A source that
     reads its integration but feeds no trigger path is ``unrouted``, never ``reading``: its findings reach no
     case (B2 of UX round 1 on #4760). A source fed only by a scheduled pass that does not run on its integration
-    is ``pass_not_set_up``, the word of its path settings row (B2 of UX round 3 on #4760).
+    is ``pass_not_set_up``, the word of its path settings row (B2 of UX round 3 on #4760). One whose findings
+    reader last ended on an error is in ``error`` until a read succeeds (#7331).
     """
     if paused:
         return "paused"
@@ -308,6 +312,8 @@ def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bo
         return "not_connected"
     if not routed:
         return "unrouted"
+    if read_failed:
+        return "error"
     return "reading" if pass_set_up else "pass_not_set_up"
 
 
@@ -477,7 +483,7 @@ async def list_sources(
     """
     from app.models.ctem_webhook_source import CtemWebhookSource
     from app.models.integration import Integration
-    from app.services.exposure_findings import intake_counts, last_runs
+    from app.services.exposure_findings import intake_counts, intake_states, last_runs
 
     limit = max(1, min(limit, MAX_PAGE))
     offset = max(0, offset)
@@ -560,10 +566,12 @@ async def list_sources(
     signals_of = signals.attribute_signals([(p, i or "") for p, i in every], delivered)
     # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
     runs = await last_runs(db)
+    intake = await intake_states(db)
     from app.services.exposure_finding_inventory import MATCH_ONLY, STATE_KEY, modes, reader_providers
     from app.services.exposure_finding_states import RUN_KEY, closes_by
 
     checks = await last_runs(db, key=RUN_KEY)
+    crypto_reads = await last_runs(db, key=crypto_sync.RUN_KEY)
     options = await modes(db)
     readers = reader_providers()
     kinds_of = provider_kinds()
@@ -581,7 +589,15 @@ async def list_sources(
         used = used_paths(mine, source.integration_id, path_off, integration_off)
         excluded_paths = [p for p in paths if p not in used]
         set_up = pass_set_up([r[1] for r in mine if r[0] in used], source.provider, source.integration_id, runs_on)
-        state = source_state(bool(source.paused), str(integration_status or ""), bool(used), set_up)
+        run = runs.get((source.integration_id or "").lower())
+        read_failed = (
+            source.provider in readers
+            and bool((run or {}).get("error"))
+            and intake.get((source.integration_id or "").lower(), True)
+        )
+        state = source_state(
+            bool(source.paused), str(integration_status or ""), bool(used), set_up, read_failed=read_failed
+        )
         produces = kinds_of.get(source.provider, [])
         if wanted_states and state not in wanted_states:
             continue
@@ -607,13 +623,17 @@ async def list_sources(
                 "last_signal_at": signalled.get("last_signal_at"),
                 "findings_30d": int(seen.get("findings_30d", 0)),
                 "last_seen_at": seen.get("last_seen_at"),
-                "last_run": runs.get((source.integration_id or "").lower()),
+                "last_run": run,
                 STATE_KEY: options.get((source.integration_id or "").lower(), MATCH_ONLY),
                 # #5219 S5: the source has a findings reader of its own, so its option applies.
                 "findings_reader": source.provider in readers,
                 # #6858: how its findings close: a read of them all, the hourly check (its last run), or nothing.
                 "findings_close": closes_by(source.provider, readers),
                 "last_check": checks.get((source.integration_id or "").lower()),
+                # #7332: the last daily read of its cryptographic inventory, said while the integration is connected.
+                "crypto_read": crypto_reads.get((source.integration_id or "").lower())
+                if integration_status == "connected"
+                else None,
             }
         )
     ordered = sort_rows(out, sort)

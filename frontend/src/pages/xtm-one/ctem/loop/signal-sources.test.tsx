@@ -430,14 +430,67 @@ describe("the findings reader of a source (#5219)", () => {
       if (url.startsWith("/ctem-signals/routes")) return { routes: [] };
       return { paths: PATHS };
     });
-  const renderSource = () =>
+  const renderSource = (provider = "defender") =>
     renderWithProviders(
-      <MemoryRouter initialEntries={["/ctem/signals/configuration/sources/defender%3Ad1"]}>
+      <MemoryRouter initialEntries={[`/ctem/signals/configuration/sources/${provider}%3Ad1`]}>
         <Routes>
           <Route path="/ctem/signals/configuration/sources/:sourceKey" element={<SignalSourcePage />} />
         </Routes>
       </MemoryRouter>,
     );
+
+  it("says when the cryptographic inventory was last read, or why it was not (#7332)", async () => {
+    const finished_at = "2026-12-27T10:00:00Z";
+    readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "" } }]);
+    const read = renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-crypto-read")).toHaveTextContent("Last read of the cryptographic inventory");
+    expect(screen.queryByTestId("ctem-signal-source-crypto-error")).toBeNull();
+    read.unmount();
+    readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "refused", reason: "no_account" } }]);
+    const refused = renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("this source accepts no account or credential of XTM One");
+    expect(screen.getByTestId("ctem-signal-source-crypto-read")).toHaveTextContent("Last attempt to read the cryptographic inventory");
+    expect(screen.getByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("Give an administrator an account there");
+    refused.unmount();
+    // A reader of the page gets the fact, not the instruction only an administrator can follow.
+    auth.isAdmin = false;
+    try {
+      const reader = renderSource();
+      const error = await screen.findByTestId("ctem-signal-source-crypto-error");
+      expect(error).toHaveTextContent("An administrator can fix it.");
+      expect(error).not.toHaveTextContent("Give an administrator an account there");
+      reader.unmount();
+    } finally {
+      auth.isAdmin = true;
+    }
+    readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "HTTP 502" } }]);
+    const failed = renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("Last read failed: HTTP 502");
+    failed.unmount();
+    // The backend's own words never reach the page for the two states it words itself.
+    const outdated = { ...DEFENDER, provider: "openaev", crypto_read: { finished_at, error: "raw words", reason: "outdated" } };
+    const cause = "Not read: this OpenAEV version does not share the test results XTM One needs.";
+    readSources([outdated]);
+    const old = renderSource("openaev");
+    expect((await screen.findByTestId("ctem-signal-source-crypto-error")).textContent).toBe(`${cause} Update OpenAEV.`);
+    old.unmount();
+    auth.isAdmin = false;
+    try {
+      const reader = renderSource("openaev");
+      expect((await screen.findByTestId("ctem-signal-source-crypto-error")).textContent).toBe(`${cause} An administrator can fix it.`);
+      reader.unmount();
+    } finally {
+      auth.isAdmin = true;
+    }
+    readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "raw words", reason: "unexpected" } }]);
+    const unexpected = renderSource();
+    expect((await screen.findByTestId("ctem-signal-source-crypto-error")).textContent).toBe("Last read failed: unexpected error");
+    unexpected.unmount();
+    readSources([{ ...DEFENDER, crypto_read: null }]);
+    renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-page")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-signal-source-crypto-read")).toBeNull();
+  });
 
   it("says how the findings of a source read one by one close, or that nothing closes them (#6858)", async () => {
     const last_check = { finished_at: "2026-12-27T10:00:00Z", error: "HTTP 401" };

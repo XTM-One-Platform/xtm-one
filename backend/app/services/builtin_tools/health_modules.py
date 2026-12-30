@@ -303,6 +303,7 @@ async def _record_module_check_report(
         playbook_check_ids,
         write_entries,
     )
+    from app.services.run_outcome import mark_result_delivered
 
     # The module checker's own write, inside its own cycle (section 13.6).
     principal_role = str(getattr(reader.principal, "role", "") or "")
@@ -317,7 +318,7 @@ async def _record_module_check_report(
         raise RefusalError(str(exc)) from exc
     cycle = (
         await db.execute(
-            select(HealthCycleRun.target_type, HealthCycleRun.target_id).where(
+            select(HealthCycleRun.target_type, HealthCycleRun.target_id, HealthCycleRun.run_id).where(
                 HealthCycleRun.cycle_id == reader.cycle_id
             )
         )
@@ -339,15 +340,20 @@ async def _record_module_check_report(
     entries = merge_entries(stored, [v.as_entry(fid, logic) for v, fid in zip(verdicts, finding_ids, strict=True)])
     tally = write_entries(row, entries)
     row.started_at, row.finished_at = row.started_at or _parse_time(started_at), now
-    await db.commit()
     reported = {str(entry.get("id")) for entry in entries}
+    playbook = playbook_check_ids(module)
+    not_reported = [check for check in playbook if check not in reported]
+    if playbook and not not_reported and cycle.run_id is not None:
+        # Every check has its verdict: a ceiling that stops the run now cut nothing (#7330).
+        await mark_result_delivered(db, cycle.run_id)
+    await db.commit()
     return json.dumps(
         {
             "report_id": str(row.id),
             "created": created,
             **tally,
             "findings": findings,
-            "not_reported": [check for check in playbook_check_ids(module) if check not in reported],
+            "not_reported": not_reported,
         }
     )
 
