@@ -860,10 +860,11 @@ export default function CtemCaseDetail() {
       separatorBefore: action === "merge",
     };
   });
-  // #6307: with the asset table the Issues table leaves the page, so Split moves to More actions; its dialog picks the
-  // open issues to move. Offered only to a person who decides and only when an open issue the caller sees remains.
+  // #6307: with the asset table, or while it is read (#6303), the Issues table is not on the page, so Split is in More
+  // actions; its dialog picks the open issues to move. Offered only to a person who decides and only when an open issue
+  // the caller sees remains.
   const splittable = issueRows.filter((r) => !isRestrictedIssue(r.issue) && r.issue.open);
-  if (assetTable && ctemRights.decide && splittable.length > 0)
+  if (!oldSections && ctemRights.decide && splittable.length > 0)
     moreActions.push({
       id: "ctem-case-split",
       label: t_i18n("Split into a new case"),
@@ -1114,7 +1115,7 @@ export default function CtemCaseDetail() {
         <CaseDecisions state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
       </CaseLoopProvider>
 
-      {!assetTable && (
+      {oldSections && (
       <Card>
         <CardHeader>
           <CardTitle>
@@ -1204,7 +1205,7 @@ export default function CtemCaseDetail() {
           </DialogHeader>
           <DialogBody className="space-y-4">
             {dialog === "start" && <p className="content-base">{t_i18n("You become the owner if the case has none.")}</p>}
-            {dialog === "split" && assetTable && (
+            {dialog === "split" && !oldSections && (
               <SettingsField id="case-split-issues" label={t_i18n("Issues to move")} required>
                 <MultiSelect
                   id="case-split-issues"

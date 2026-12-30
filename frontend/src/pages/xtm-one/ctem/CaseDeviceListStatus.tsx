@@ -24,7 +24,8 @@ export function CaseDeviceListStatus({ list }: { list?: CtemCaseDeviceList }) {
         <span>{t_i18n("Updated")}</span>
         <DateTimeCell value={list.as_of} testId="ctem-case-device-list-as-of" />
       </span>
-      <span role="status" className="inline-flex items-center">
+      {/* Always mounted, so a screen reader hears its text arrive; empty, it gives back the gap and the date ends at the card's edge. */}
+      <span role="status" className="inline-flex items-center empty:-ml-3">
         {list.state === "updating" && (
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap" data-testid="ctem-case-device-list-updating">
             <Spinner size="sm" tone="inherit" className="text-accent" />

@@ -15,8 +15,8 @@ describe("CaseDeviceListStatus", () => {
   it("dates a list that is up to date, and says nothing else", () => {
     renderWithProviders(<CaseDeviceListStatus list={list("current")} />);
     expect(screen.getByTestId("ctem-case-device-list-as-of")).toBeInTheDocument();
-    expect(screen.queryByTestId("ctem-case-device-list-updating")).toBeNull();
-    expect(screen.queryByTestId("ctem-case-device-list-failed")).toBeNull();
+    // Mounted for a screen reader and truly empty: the gap beside the date is given back only then (UX round 1 B2 on #7400).
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("says that a newer list is being read, beside the date of the one shown", () => {
