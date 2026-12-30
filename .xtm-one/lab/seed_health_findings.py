@@ -89,9 +89,12 @@ def results(failing: bool = True) -> list[dict]:
 
 async def seed(admin_id: str) -> dict:
     """Open every finding of :func:`results`, dismiss one, resolve one; answer the ids by status."""
+    from sqlalchemy import select
+
     import app.models  # noqa: F401 - every table, so the foreign keys resolve
     from app.core.database import async_session, engine as db_engine
     from app.models.health_check import STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding
+    from app.models.platform_registration import PlatformRegistration
     from app.services.health import engine
     from app.services.health.engine import CheckResult, finding_key
 
@@ -99,7 +102,16 @@ async def seed(admin_id: str) -> dict:
     async with async_session() as db:
         # A product with no registration has no card and no finding (#7330).
         connected = await engine.connected_modules(db)
-        failing = [CheckResult(**row) for row in results() if row["module"] in connected]
+        openaev = await db.scalar(
+            select(PlatformRegistration.id).where(PlatformRegistration.platform_identifier == "openaev")
+        )
+        # Its check runs in the lab too: a finding on no registration left its scope, and two passes resolve it.
+        subjects = {"openaev.agents_offline": {"registration_id": str(openaev)}}
+        failing = [
+            CheckResult(**row, subject=subjects.get(row["check_id"], {}))
+            for row in results()
+            if row["module"] in connected
+        ]
         for step in range(engine.OPEN_AFTER_FAILS):
             await engine.record_results(db, failing, now=now - timedelta(minutes=engine.OPEN_AFTER_FAILS - step))
         passing = [CheckResult(**row) for row in results(failing=False) if row["check_id"] == RESOLVED]
