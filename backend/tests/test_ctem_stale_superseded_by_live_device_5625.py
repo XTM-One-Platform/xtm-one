@@ -202,6 +202,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(rescope, "_live_devices", _live_devices)
     monkeypatch.setattr(rescope, "_hosts", _empty)
     monkeypatch.setattr(rescope, "_sync_ids", _syncs)
+
+    async def _no_looks(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(rescope, "_looks", _no_looks)  # #7327: its reads are covered on PostgreSQL
     monkeypatch.setattr(rescope, "_release", _release)
     monkeypatch.setattr(rescope, "_gate_holds", _gate)
     monkeypatch.setattr(side_finding_record, "record_pending_before_close", _no_side_findings)

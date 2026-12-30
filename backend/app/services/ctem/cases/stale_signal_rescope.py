@@ -16,7 +16,8 @@ plus two rules a case-less signal takes because no case holds its evidence:
   #4186) no longer holds (``lifecycle_ended``): the inventory pass would not raise it today.
 
 An unseen record whose device is live under another record of the same ``device_id`` no longer holds
-either (#5625, the case rule's ``superseded_by_live_record``).
+either (#5625, the case rule's ``superseded_by_live_record``), nor does one nobody had looked for (#7327, the case
+rule's ``source_not_read`` and ``seen_in_findings``): the daily inventory pass withdraws those two by itself.
 
 A signal that no longer holds is ``discarded`` with the reason code ``threshold_rescoped`` and
 re-keyed through the case rule's ``_rekeyed`` (``:rescoped:<ts>``), its attack-surface key forgotten,
@@ -40,7 +41,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.assets import live_devices
+from app.services.ctem.assets import live_devices, source_looks
 from app.services.ctem.cases import case_rescope as rules
 from app.services.ctem.cases import case_rescope_run, device_lifecycle, member_ends
 
@@ -78,10 +79,12 @@ def decide_signal(
     now: datetime,
     stale_days: int,
     live: Any = None,
+    looks: source_looks.Looks | None = None,
 ) -> rules.Verdict:
     """Whether the case-less ``stale_asset`` *signal* still holds today (pure); see the module rule.
 
     *live* (#5625): the live record of each device the records name; a record superseded by one no longer holds.
+    *looks* (#7327): whether the source of each record looked for it.
     """
     key = str(signal.dedupe_key or "")
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -97,7 +100,7 @@ def decide_signal(
                 False, LIFECYCLE_ENDED, f"record {record.name} (source {record.source}) carries a lifecycle tag"
             )
     return rules.decide_member(
-        signal, records=records, sync_ids=sync_ids, hosts=hosts, now=now, stale_days=stale_days, live=live
+        signal, records=records, sync_ids=sync_ids, hosts=hosts, now=now, stale_days=stale_days, live=live, looks=looks
     )
 
 
@@ -137,6 +140,7 @@ def _withdraw(signal: CtemSignal, verdict: rules.Verdict, *, at: datetime, stale
     old = str(signal.dedupe_key)
     signal.dedupe_key = rules._rekeyed(old, at)
     signal.state = "discarded"
+    lead = "never stale" if verdict.reason in rules.UNLOOKED else "no longer stale under the current threshold"
     signal.evidence = {
         **(signal.evidence if isinstance(signal.evidence, dict) else {}),
         "rescoped": REASON_CODE,
@@ -146,7 +150,7 @@ def _withdraw(signal: CtemSignal, verdict: rules.Verdict, *, at: datetime, stale
         **(signal.decision if isinstance(signal.decision, dict) else {}),
         "outcome": "discarded",
         "state": "discarded",
-        "reason": f"no longer stale under the current threshold ({verdict.reason}): {verdict.evidence}"[:300],
+        "reason": f"{lead} ({verdict.reason}): {verdict.evidence}"[:300],
         "reason_code": REASON_CODE,
         "reason_params": {"why": verdict.reason, "stale_after_days": stale_days, "profile_version": version},
         "decided_at": at.isoformat(),
@@ -165,8 +169,12 @@ async def rescope_signals(
     seconds: float | None = None,
     clock: Any = time.monotonic,
     now: datetime | None = None,
+    only: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Re-scope the case-less ``stale_asset`` signals; see the module rule. ``ValueError`` on a bad cursor."""
+    """Re-scope the case-less ``stale_asset`` signals; see the module rule. ``ValueError`` on a bad cursor.
+
+    *only* (#7327): only a signal that no longer holds for one of those reasons is withdrawn.
+    """
     from app.services.organization import profile as org_context
 
     after = rules._cursor(cursor)
@@ -186,6 +194,7 @@ async def rescope_signals(
     hosts = await rules._hosts(db, organization_id, signals)
     sync_ids = await rules._sync_ids(db)
     live = await rules._live_devices(db, organization_id, records, at, stale_days)
+    looks = await rules._looks(db, organization_id, records, at, stale_days)
     withdrawing: list[str] = []
     by_reason: Counter[str] = Counter()
     kept_by_reason: Counter[str] = Counter()
@@ -196,8 +205,18 @@ async def rescope_signals(
         if index and clock() >= deadline:
             break
         read += 1
-        verdict = decide_signal(
-            signal, records=records, sync_ids=sync_ids, hosts=hosts, now=at, stale_days=stale_days, live=live
+        verdict = rules.narrowed(
+            decide_signal(
+                signal,
+                records=records,
+                sync_ids=sync_ids,
+                hosts=hosts,
+                now=at,
+                stale_days=stale_days,
+                live=live,
+                looks=looks,
+            ),
+            only,
         )
         if verdict.holds:
             kept_by_reason[verdict.reason] += 1
