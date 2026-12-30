@@ -181,7 +181,12 @@ def bind_pull_request(
             raise ValueError(f"a work item names at most {MAX_PULL_REQUESTS} open pull requests")
         current = {**binding, "state": "open"}
         bindings.append(current)
-    for key, value in (("head_branch", head_branch), ("head_sha", head_sha), ("url", url)):
+    if head_sha:
+        if isinstance(current.get("ci"), dict):
+            # The CI follows the head: nothing recorded on the one before counts for it (#7405).
+            _move_to_head(current, head_sha)
+        current["head_sha"] = head_sha
+    for key, value in (("head_branch", head_branch), ("url", url)):
         if value:
             current[key] = value
     if isinstance(draft, bool):
@@ -795,6 +800,26 @@ def _ci_at_live(ci: dict[str, Any], sha: str, *, moved: bool) -> dict[str, Any]:
     return {**{k: v for k, v in kept.items() if k != "other_heads"}, "head_sha": sha}
 
 
+def _move_to_head(binding: dict[str, Any], sha: str) -> None:
+    """Put *binding* on the head *sha*, just pushed, with the CI already received for it and no other (#7405).
+
+    The head the CI was recorded on tells, not the binding's own: the two differ
+    on a record written before they moved together. On a move, a verdict told
+    before may be told once more: the push may bring that commit back, whose new
+    runs build the same dispatch key.
+    """
+    recorded = binding.get("ci")
+    ci: dict[str, Any] = recorded if isinstance(recorded, dict) else {}
+    moved = (ci.get("head_sha") or binding.get("head_sha")) != sha
+    binding["head_sha"] = sha
+    if not moved and not ci:
+        return
+    ci = _ci_at_live(ci, sha, moved=moved)
+    if moved:
+        ci.pop("dispatched", None)
+    binding["ci"] = ci
+
+
 def _recorded_run_id(ci: dict[str, Any], key: str) -> int | None:
     runs = ci.get("runs")
     run = runs.get(key) if isinstance(runs, dict) else None
@@ -828,7 +853,7 @@ def _ci_on_other_head(ci: dict[str, Any], current: str, sha: str, event: PullReq
 
 
 def _record_run(ci: dict[str, Any], event: PullRequestEvent) -> dict[str, Any] | None:
-    """*ci* with the run *event* recorded, ``None`` when a newer run or attempt is known. Pure."""
+    """*ci* with the run *event* recorded, ``None`` when what is known of it is newer. Pure."""
     runs = dict(ci.get("runs") or {})
     key = event.run_key or f"run:{event.run_id}"
     known = runs.get(key) if isinstance(runs.get(key), dict) else None
@@ -842,6 +867,18 @@ def _record_run(ci: dict[str, Any], event: PullRequestEvent) -> dict[str, Any] |
         and (known.get("attempt") or 0) > event.run_attempt
     ):
         return None  # a late delivery of an older attempt of the same run
+    if (
+        known
+        and _concluded(known)
+        and event.status != "completed"
+        and event.run_id is not None
+        and known.get("run_id") == event.run_id
+        and event.run_attempt is not None
+        and known.get("attempt") == event.run_attempt
+    ):
+        # A late start of the attempt that ended (#7405). A source that names no attempt
+        # (a check suite requested again keeps its id) is reopened: it may be a real re-run.
+        return None
     runs[key] = {
         "run_id": event.run_id,
         "name": event.run_name,
@@ -1128,11 +1165,8 @@ def apply_pull_request_event(
                     # Green, or a re-run in progress: no longer red.
                     ci.pop("failed_at", None)
         elif event.kind == "head":
-            if event.head_sha and event.head_sha != binding.get("head_sha"):
-                binding["head_sha"] = event.head_sha
-                binding["ci"] = {"head_sha": event.head_sha}
-            elif event.head_sha and isinstance(binding.get("ci"), dict):
-                binding["ci"] = _ci_at_live(binding["ci"], event.head_sha, moved=False)
+            if event.head_sha:
+                _move_to_head(binding, event.head_sha)
             if event.head_branch:
                 binding["head_branch"] = event.head_branch
             if event.draft is not None:
