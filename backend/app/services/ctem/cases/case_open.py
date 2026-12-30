@@ -27,6 +27,7 @@ from app.services.ctem.cases import (
     coverage_case,
     coverage_cases,
     crypto_severity,
+    decision_due,
     decision_recheck,
     family_titles,
     first_measurement,
@@ -51,7 +52,6 @@ from app.services.ctem.scoping import (
     decided_hold,
     finding_families,
     fix_resolution,
-    named_updates,
     opening_pause,
     pending_events,
     resolved_sighting,
@@ -299,9 +299,7 @@ async def open_from_signal(
     if fix.family:
         # #3197: two fixed versions of one package in one repository meet on the family's lock first.
         await ctem_open_cases.hold_key_lock(db, signal.organization_id, vertical, fix.family)
-    # #7356: a signal that names a flaw and its update meets an opening on either.
-    for key in sorted({fix.key, *fix.extra_keys}):
-        await ctem_open_cases.hold_key_lock(db, signal.organization_id, vertical, key)
+    await ctem_open_cases.hold_key_lock(db, signal.organization_id, vertical, fix.key)
     # #6221: the lookup that decides between joining and opening reads the open cases fresh, under the key lock,
     # never the per-pass read of :func:`open_cases_per_pass`: a case another worker opened since must be joined.
     ctem_open_cases.forget_open_cases(signal.organization_id, vertical)
@@ -315,13 +313,14 @@ async def open_from_signal(
     if case is not None and case.state not in OPEN_STATES:
         signal.case_id = case = None
     while case is None or case.id != signal.case_id:
-        case, extra = await named_updates.open_case(db, signal.organization_id, vertical, fix)
+        case = await ctem_open_cases.open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
         if case is not None and await case_join.upgrade_join_refused(db, signal, case):
             # #6328: an upgrade case is joined only by a signal whose assets run its product.
             park_not_running(signal, case)
             return None
         # #5572: the fix a single-CVE device signal names stays on its case, so the next CVE of that fix joins it.
         # #7243: added before the join writes anything, so a case merged away or closed meanwhile is looked up again.
+        extra = [k for k in fix.extra_keys if case is not None and k not in (case.keys or [])]
         if case is None or not extra or await ctem_open_cases.add_keys(db, case, *extra):
             break
     if case is None and fix.family:
@@ -347,7 +346,7 @@ async def open_from_signal(
     if case is None:
         # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
         # the sighting recorded on the resolved case, no gate and no SLA.
-        keys = await named_updates.closed_keys(db, signal, fix, vertical)
+        keys = (fix.key, case_keys.canonical_key(fix.key), *fix.aliases)
         if await resolved_sighting.hold_on_resolved(db, signal, vertical=vertical, keys=keys, now=now) is not None:
             return None
         # #5902: a signal with no new fact on a key scoping settled below the relevance bar (newest resolved
@@ -367,16 +366,15 @@ async def open_from_signal(
         # with no case and opens on a next pass (the paced pass of the autonomous tick, the sweep).
         return None
     created = case is None
+    urgency: tuple[str | None, datetime | None] | None = None
     if case is None:
-        held = await ctem_open_cases.read_open_cases(db, signal.organization_id, vertical) if fix.extra_keys else []
-        keys, title = named_updates.opening_fix(fix, held, signal)
         case = CtemCase(
             id=uuid.uuid4(),
             organization_id=signal.organization_id,
             vertical=vertical,
-            title=title,
+            title=fix.title,
             remediation_kind=fix.kind if fix.kind in REMEDIATION_KINDS else "manual",
-            keys=list(keys),
+            keys=list(dict.fromkeys((fix.key, *fix.extra_keys))),
             pinned_issues=[],
             state="new",
             state_since=now,
@@ -403,7 +401,7 @@ async def open_from_signal(
         _remember_open_case(case)
         db.add(
             case_events.case_event(
-                case.id, SYSTEM_ACTOR, "created", now, to_value=keys[0], reason=f"signal {signal.id}"
+                case.id, SYSTEM_ACTOR, "created", now, to_value=fix.key, reason=f"signal {signal.id}"
             )
         )
         # #2560: the majority asset group's owner, else a primary asset's, the default, the CTEM decider;
@@ -451,8 +449,11 @@ async def open_from_signal(
                     case.fixed_version = None
                 case.product_label = product_labels.products_label(merged, case.product_label)
     folded = await case_join.link_signal(db, signal, case, vertical=vertical, events=events, now=now, created=created)
+    urgency_moved = urgency is not None and urgency != case_due.urgency_of(case)
     if not created and not folded:
-        await case_join.flag_decisions_on_join(db, signal, case, events=events, now=now)
+        await case_join.flag_decisions_on_join(db, signal, case, events=events, now=now, urgency_moved=urgency_moved)
+    if urgency_moved:
+        await decision_due.follow_case(db, case, now=now)
     if not created and fix.key.startswith(control_signals.FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await first_measurement.retitle_first_measurement(db, case)
