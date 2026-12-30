@@ -19728,7 +19728,7 @@
   "The finding could not be dismissed.": "Le constat n’a pas pu être écarté.",
   "Setting aside…": "Mise de côté…",
   "No check has run yet": "Aucun contrôle effectué pour l’instant",
-  "{run} of {total, plural, one {# check run} other {# checks run}}": "{run, plural, one {# contrôle effectué} other {# contrôles effectués}} sur {total}",
+  "{run} of {total, plural, one {# check run} other {# checks run}}": "{run} sur {total, plural, one {# contrôle effectué} other {# contrôles effectués}}",
   "{critical} critical, {warning} warning, {info} info": "{critical, plural, one {# critique} other {# critiques}}, {warning, plural, one {# avertissement} other {# avertissements}}, {info, plural, one {# info} other {# infos}}",
   "unchanged in 7 days": "inchangé en 7 jours",
   "{delta} in 7 days": "{delta} en 7 jours",
