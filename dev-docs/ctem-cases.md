@@ -1104,6 +1104,13 @@ explained. A single-platform answer draws the card as before.
   credentials for it (`not_connected`) writes nothing on that shared line, so a
   scheduled-pass identity never shows an outage to a viewer whose own read
   answered.
+  A module that is not connected on the platform is no failure at all (#7338,
+  `module_account.module_connected`): the read names it in `SourceRead.absent`,
+  never in `missing`, and the recompute applies the modules present and answers
+  `not_connected`. The members of an absent module are neither read nor closed,
+  and a case holding an open one never relaxes its severity, so a module
+  disconnected by accident closes nothing. The list view is `complete` and names
+  it in `products_not_connected`; the case names it in `sources_disconnected`.
 - One recompute at a time per organization and vertical, across pods (#1953):
   every path takes the Redis lock `ctem:cases:recompute-lock:<org>:<vertical>`
   (10 min TTL, released by its holder only) in `recompute_as`; a recompute that
