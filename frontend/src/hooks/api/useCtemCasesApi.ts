@@ -1174,6 +1174,15 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   owner_basis?: CtemCaseOwnerBasis | null;
   /** The other asset group owners who contribute (#2560); `group` is absent on an API older than #2571. */
   owner_contributors?: CtemCaseOwnerContributor[];
+  /** The other open cases that fix a CVE of this one with another update (#7356); absent on an older API. */
+  same_flaw_cases?: CtemCaseSameFlaw[];
+}
+
+/** An open case that shares CVEs with the one shown, under another update (#7356). */
+export interface CtemCaseSameFlaw {
+  id: string;
+  title: string;
+  cves: string[];
 }
 
 /** An agent that wrote to a case (#5355), with how many events it wrote and when last. */

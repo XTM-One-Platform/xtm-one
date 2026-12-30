@@ -25993,5 +25993,6 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, other {#件のケースに追加}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, other {#件の未解決のケースに追加します}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, other {#件のケースを作成}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}",
+  "{count, plural, one {Also fixed by another update, in this open case:} other {Also fixed by other updates, in these open cases:}}": "{count, plural, other {同じ CVE を別の更新プログラムで修正する未解決のケース:}}"
 }

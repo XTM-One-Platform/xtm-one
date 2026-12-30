@@ -66,6 +66,14 @@ An inventory asset raises path 6 only when its own sync looked for it again and 
 
 Wiz feeds four paths once a Wiz integration is connected and its source is turned on (each is off by default): path 1 from a vulnerability finding with a CVE on a cloud workload, reported by a Wiz automation rule or found by a read every 6 hours; path 3 from a cloud configuration finding; path 5 from an issue saying a resource is reachable from the internet; path 10 from a secret found on a workload, whose value is never read. A finding resolved, rejected or deleted in Wiz closes what it opened. Wiz threat detection issues are incidents, not exposure: they feed no path.
 
+## One update, one case
+
+When a source names the update that fixes a vulnerability, every vulnerability that update fixes goes into one case, with every device concerned: you deploy the update once and follow one case. When the source names no single update, the case is about the vulnerability alone.
+
+A vulnerability fixed by a different update on each product line has one case per update. Each case page links to the others.
+
+If you accept the risk of one vulnerability from the accepted risks page, it leaves the case of its update, and the case stays open for the others.
+
 ## Signal sources
 
 The `Sources` button at the top right of the page opens the signal sources: for each trigger path, what feeds it and whether that source is connected. A path shows `Not connected` when no integration feeds it, and `Off` when the integration is connected but its scheduled pass does not run; `Turn on` takes you to the setting in `Settings` > `Organization`. `Back to Signals` returns to the list.
