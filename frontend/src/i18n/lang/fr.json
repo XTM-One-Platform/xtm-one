@@ -25960,5 +25960,16 @@
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "Ouvrez CTEM > Signaux > Configuration > Sources. Donnez à l’utilisateur « Exécuter en tant que » de la source OpenCTI un compte OpenCTI qui peut lire ses connaissances, ou choisissez un autre utilisateur. Les signaux en attente sont ensuite décidés sans autre action.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Depuis {time} : {count, plural, one {{shown} signal attend} other {{shown} signaux attendent}} dans Nouveau. Donnez à l’utilisateur « Exécuter en tant que » de la source OpenCTI un compte OpenCTI qui peut lire ses connaissances, ou choisissez un autre utilisateur.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "Depuis {time} : {count, plural, one {{shown} signal attend} other {{shown} signaux attendent}} dans Nouveau. Demandez à un administrateur de donner à XTM One un compte qui peut lire OpenCTI.",
-  "No OpenCTI account": "Aucun compte OpenCTI"
+  "No OpenCTI account": "Aucun compte OpenCTI",
+  "AI is not available on this platform now. {agent} goes on with your answer once it is.": "L'IA n'est pas disponible sur cette plateforme pour le moment. {agent} prendra votre réponse en compte dès qu'elle le sera.",
+  "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.": "Répondre démarre un agent, et l'IA est désactivée pour votre groupe. Demandez à un administrateur si vous en avez besoin.",
+  "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.": "Répondre démarre un agent, et l'IA est désactivée sur cette plateforme. Vous pourrez répondre dès qu'un administrateur aura activé l'IA.",
+  "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.": "Répondre démarre un agent, et les agents nécessitent Enterprise Edition. Vous pourrez répondre dès qu'Enterprise Edition sera active.",
+  "Could not dismiss the decision": "Impossible d'ignorer la décision",
+  "Decision dismissed": "Décision ignorée",
+  "Dismissing cancels the flow run.": "L'ignorer annule l'exécution du flow.",
+  "Dismissing cancels the work item.": "L'ignorer annule l'élément de travail.",
+  "Dismissing ends the run with no action taken.": "L'ignorer met fin à l'exécution sans qu'aucune action soit effectuée.",
+  "Try again, or reload the page if it changed.": "Réessayez, ou rechargez la page si elle a changé.",
+  "Dismiss decision": "Ignorer la décision"
 }
