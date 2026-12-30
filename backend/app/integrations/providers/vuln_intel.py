@@ -65,7 +65,6 @@ from app.integrations.http import (
     get_shared_rate_limiter,
     safe_request,
 )
-from app.services.ctem.assets.public_scores import EPSS_BASE, KEV_FEED_URL
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
@@ -75,6 +74,8 @@ _SOURCE = "integration:vuln_intel"
 # Data source endpoints (all free; only NVD accepts an optional API key).
 NVD_CVE_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_HISTORY_BASE = "https://services.nvd.nist.gov/rest/json/cvehistory/2.0"
+KEV_FEED_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+EPSS_BASE = "https://api.first.org/data/v1/epss"
 
 # Sentinel produced by _get_token for auth_type="none" integrations - selects
 # the keyless NVD tier. The catalog introspects with "__dummy__", which also
@@ -184,6 +185,12 @@ def _fmt_date(value: Any) -> str:
     """Trim an ISO timestamp to date precision for compact output."""
     s = str(value or "").strip()
     return s[:10] if len(s) >= 10 else s
+
+
+def _names_one_version(cpe: str) -> bool:
+    """Whether a CPE 2.3 name states its part, vendor, product and version, the least NVD's ``cpeName`` accepts."""
+    parts = re.split(r"(?<!\\):", cpe)[2:6]
+    return len(parts) == 4 and not any(part in ("", "*") for part in parts)
 
 
 def _nvd_datetime(dt: datetime) -> str:
@@ -864,7 +871,8 @@ def build_tools(
         now = datetime.now(UTC)
         params: dict[str, Any] = {
             "keywordSearch": keyword,
-            "cpeName": cpe_name,
+            # NVD reads `cpeName` as one exact product and version; anything shorter is a match string.
+            "cpeName" if _names_one_version(cpe_name) else "virtualMatchString": cpe_name,
             "cvssV3Severity": cvss_v3_severity,
             "cvssV4Severity": cvss_v4_severity,
             "cweId": cwe,

@@ -69,16 +69,10 @@ from app.models.ctem_signal import (
     CtemSignal,
 )
 from app.services.ctem.assets import cve_software as ctem_cve_software
-from app.services.ctem.assets import (
-    device_versions,
-    finding_subject,
-    object_references,
-    opencti_reader,
-    public_scores,
-)
+from app.services.ctem.assets import device_versions, finding_subject, object_references, opencti_reader
 from app.services.ctem.assets import primary_assets as ctem_primary_assets
 from app.services.ctem.assets import threat_software as ctem_threat_software
-from app.services.ctem.core import cpu_lanes, module_account
+from app.services.ctem.core import cpu_lanes
 from app.services.ctem.core.cpu_lanes import CPU_LANE_SIZE, EVALUATE_TIMINGS
 from app.services.ctem.risks import accepted_device, new_facts
 from app.services.ctem.risks import accepted_risks as ledger
@@ -86,6 +80,7 @@ from app.services.ctem.scoping import (
     acceptance_cover,
     accepted_sightings,
     case_join,
+    catalogue_vulnerabilities,
     exposure_codes,
     lens_verdict,
     open_cases,
@@ -123,7 +118,7 @@ _READ_CACHE_KEY = "ctem_scope_gate_reads"
 #: #4172: the OpenCTI and OpenCRQ reads of a signal's CVEs and threat a bulk caller shares too, only once
 #: they answered (``_read_ok``): a catch-up names the same CVE lists and threats again and again.
 _SHAREABLE_REMOTE_READS = frozenset(
-    {"cve_software", "threat_software", "cve_fixes", "cve_scores", "opencrq_scores", "public_scores"}
+    {"cve_software", "threat_software", "cve_fixes", "cve_scores", "opencrq_scores", "vulnerability_record"}
 )
 #: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
 #: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
@@ -180,11 +175,12 @@ def local_record_time_gate() -> Iterator[None]:
 
 
 def needs_remote_reads(row: CtemSignal) -> bool:
-    """#4280: whether the gate may read OpenCTI for *row*: it names a CVE or an OpenCTI threat (pure)."""
+    """#4280: whether the gate may read OpenCTI for *row*: it names a CVE, another vulnerability or a threat (pure)."""
     facts = facts_of(row)
     if not isinstance(facts, gate.SignalFacts):
         return False
-    return bool(gate.matched_cve_ids(facts) or threat_opencti_id(facts))
+    named = gate.matched_cve_ids(facts) or threat_opencti_id(facts)
+    return bool(named or catalogue_vulnerabilities.vulnerability_id(facts))
 
 
 @contextmanager
@@ -767,15 +763,6 @@ def scenario_reader(row: CtemSignal, evaluator_id: uuid.UUID | None) -> uuid.UUI
         return None
 
 
-#: #7338: the note of a decision taken with no OpenCRQ on the platform: nothing to read again.
-OPENCRQ_ABSENT = "OpenCRQ is not connected"
-
-
-async def _opencrq_absent(db: AsyncSession) -> bool:
-    """#7338: whether OpenCRQ is not connected on the platform (``module_account.module_connected``)."""
-    return not await module_account.module_connected(db, "opencrq")
-
-
 async def read_scenarios(
     db: AsyncSession, *, user_id: uuid.UUID | None, timeout: float | None = None, release: bool = False
 ) -> gate.ScenarioIndex:
@@ -788,20 +775,15 @@ async def read_scenarios(
     so no database read is ever cancelled); a read it cuts answers :data:`SCENARIOS_TIMED_OUT` as
     its note. ``None``: unbounded, as before. *release* (#6628) commits *db*, a session of the read's own, once the
     connection is resolved, so no database connection is held through the OpenCRQ calls. A read OpenCRQ did not
-    answer, whole or in part, is ``unanswered``; no connection is not. #7338: with no OpenCRQ on the platform the
-    index is ``absent``.
+    answer, whole or in part, is ``unanswered``; no connection is not.
     """
     if user_id is None:
-        if await _opencrq_absent(db):
-            return gate.ScenarioIndex(note=OPENCRQ_ABSENT, absent=True)
         return gate.ScenarioIndex(note="OpenCRQ not read: re-evaluate the signal to read its recorder's risk scenarios")
     try:
         from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
-            if await _opencrq_absent(db):
-                return gate.ScenarioIndex(note=OPENCRQ_ABSENT, absent=True)
             return gate.ScenarioIndex(note=f"OpenCRQ not read: {connection}")
         base_url, headers = connection
         if release:
@@ -1557,8 +1539,7 @@ async def _with_cve_software(
         hit = _software_hit(db, ("cve_software", _held_opencti_reader(db, row), tuple(cves)))
         if hit is None or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
             return facts
-        found, how = hit
-        return replace(facts, cve_software=tuple(found), cve_lookup=how)
+        return _with_software(facts, *hit)
     if (await resolve_off_loop(profile, facts, primary_assets)).resolved:
         return facts
     try:
@@ -1573,7 +1554,55 @@ async def _with_cve_software(
         _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: CVE software not read for %s", getattr(row, "id", "?"), exc_info=True)
         found, how = (), ctem_cve_software.LOOKUP_FAILED
-    return replace(facts, cve_software=tuple(found), cve_lookup=how)
+    return _with_software(facts, found, how)
+
+
+def _with_software(facts: gate.SignalFacts, found: Any, how: str) -> gate.SignalFacts:
+    """*facts* with the software read for its CVEs, beside what the record of its vulnerability named (#7333)."""
+    return replace(facts, cve_software=tuple(dict.fromkeys([*facts.cve_software, *found])), cve_lookup=how)
+
+
+async def _with_vulnerability_record(
+    db: AsyncSession,
+    row: CtemSignal,
+    facts: gate.SignalFacts,
+    *,
+    remote: bool = True,
+    release: bool = False,
+    reuse_failure: bool = False,
+) -> gate.SignalFacts:
+    """#7333: *facts* with the CVE aliases and the software of a vulnerability its subject names by no CVE.
+
+    Read by its OpenCTI id with the recorder's own access, once per session and reader. Never raises. *remote*,
+    *release* and *reuse_failure* as :func:`_with_cve_software`.
+    """
+    vulnerability = catalogue_vulnerabilities.vulnerability_id(facts)
+    if not vulnerability:
+        return facts
+    if not remote:
+        return _known_vulnerability(db, row, facts)
+    try:
+        reader = await _opencti_reader(db, row, release=release)
+        found, how = await _software_read(
+            db,
+            ("vulnerability_record", reader, vulnerability),
+            lambda: ctem_cve_software.vulnerability_record(db, reader, vulnerability, release=release),
+            reuse_failure=reuse_failure,
+        )
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
+        logger.warning("CTEM scope gate: vulnerability not read for %s", getattr(row, "id", "?"), exc_info=True)
+        found, how = ((), ()), ctem_cve_software.LOOKUP_FAILED
+    return catalogue_vulnerabilities.known(facts, found, how)
+
+
+def _known_vulnerability(db: AsyncSession, row: CtemSignal, facts: gate.SignalFacts) -> gate.SignalFacts:
+    """#7333: *facts* with the vulnerability record this session holds, ``not read`` when it holds none."""
+    vulnerability = catalogue_vulnerabilities.vulnerability_id(facts)
+    if not vulnerability:
+        return facts
+    hit = _software_hit(db, ("vulnerability_record", _held_opencti_reader(db, row), vulnerability))
+    return catalogue_vulnerabilities.known(facts, *(hit or (((), ()), gate.LOOKUP_NOT_READ)))
 
 
 #: #2523: the OpenCTI types a threat signal is recorded from; the pure gate owns them since #2542.
@@ -1736,8 +1765,8 @@ _RESOLVE_IGNORED_FACTS: dict[str, Any] = {
     "cve_epss_source": "",
     "score_lookup": "",
     "opencrq_score_lookup": "",
-    "public_score_lookup": "",
     "fix_lookup": "",
+    "vulnerability_lookup": "",
     "repositories_left_out": (),
 }
 
@@ -1767,7 +1796,7 @@ async def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: An
     """
     if facts.trigger_path not in gate.VERSION_PATHS or gate.evidence_branch_fixes(facts.evidence):
         return []
-    cves = gate.matched_cve_ids(facts)
+    cves = catalogue_vulnerabilities.read_names(facts)
     if not cves or not gate.version_not_verified(facts, await resolve_off_loop(profile, facts, primary_assets)):
         return []
     return cves
@@ -1793,7 +1822,7 @@ async def _with_cve_fixes(
     """
     if not remote:
         # #4409 reopen: the cache first; _needs_fixes resolves, and answers these CVEs or none.
-        probe = gate.matched_cve_ids(facts)
+        probe = catalogue_vulnerabilities.read_names(facts)
         if not probe or _software_hit(db, ("cve_fixes", _held_opencti_reader(db, row), tuple(probe))) is None:
             return facts
     cves = await _needs_fixes(profile, facts, primary_assets)
@@ -1842,7 +1871,7 @@ def fixes_unread(facts: gate.SignalFacts, resolution: gate.Resolution) -> bool:
         not facts.fix_lookup
         and facts.trigger_path in gate.VERSION_PATHS
         and not gate.evidence_branch_fixes(facts.evidence)
-        and bool(gate.matched_cve_ids(facts))
+        and bool(catalogue_vulnerabilities.read_names(facts))
         and bool(gate.version_not_verified(facts, resolution))
     )
 
@@ -1883,7 +1912,6 @@ async def _with_cve_scores(
     Read only when the policy sets a score minimum, or weighs a vulnerability's severity or
     dependency scope (#4125), and the evidence lacks a score,
     with the recorder's own OpenCTI access, once per session, reader and CVE list.
-    A score OpenCTI does not hold is read from OpenCRQ (#2966), then from the public data (#7338).
     Never raises. *remote*, *release* and *reuse_failure* as :func:`_with_cve_software`.
     """
     cves = _needs_scores(profile, facts)
@@ -1915,10 +1943,7 @@ async def _with_cve_scores(
             return out
         risk_reader = scenario_reader(row, _session_hit(db, ("fallback_reader",)))
         crq = _software_hit(db, ("opencrq_scores", risk_reader, tuple(cves)))
-        if crq is not None:
-            out = with_opencrq_scores(out, *crq)
-        public = _software_hit(db, ("public_scores", tuple(cves))) if _asks_public(profile, out) else None
-        return out if public is None else with_public_scores(out, *public)
+        return out if crq is None else with_opencrq_scores(out, *crq)
     try:
         reader = await _opencti_reader(db, row, release=release)
         found, how = await _software_read(
@@ -1939,7 +1964,7 @@ async def _with_cve_scores(
             fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
         # #7323: OpenCRQ is read with its own reader, whoever read OpenCTI.
         risk_reader = scenario_reader(row, fallback)
-        if risk_reader is None and not await _opencrq_absent(db):
+        if risk_reader is None:
             return out
         crq, crq_how = await _software_read(
             db,
@@ -1951,39 +1976,7 @@ async def _with_cve_scores(
         _raise_if_session_unusable(exc)
         logger.warning("CTEM scope gate: OpenCRQ CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         crq, crq_how = (None, None), OPENCRQ_SCORES_FAILED
-    out = with_opencrq_scores(out, crq, crq_how)
-    if not _asks_public(profile, out):
-        return out
-    return with_public_scores(out, *await _public_scores(db, cves, release=release, reuse_failure=reuse_failure))
-
-
-def _asks_public(profile: Any, facts: gate.SignalFacts) -> bool:
-    """#7338: whether a score the policy needs is held by no connected module, so the public data is read (pure)."""
-    return gate.scores_settled(facts) and _scores_missing(profile, facts)
-
-
-async def _public_scores(
-    db: AsyncSession, cves: list[str], *, release: bool = False, reuse_failure: bool = False
-) -> tuple[Any, str]:
-    """#7338: the public KEV and EPSS of *cves* (``public_scores``), once per session and CVE list; never raises."""
-
-    async def read() -> tuple[tuple[float | None, bool], str]:
-        timeout = ctem_cve_software.read_timeout()
-        if timeout is None:
-            return (None, False), ctem_cve_software.LOOKUP_NOT_READ
-        if release:
-            from app.core.database import release_db_connection_before_loop
-
-            await release_db_connection_before_loop(db)
-        # Bounded whole: the client's own timeout is per call.
-        return await asyncio.wait_for(public_scores.public_scores(cves, timeout=timeout), timeout=timeout)
-
-    try:
-        return await _software_read(db, ("public_scores", tuple(cves)), read, reuse_failure=reuse_failure)
-    except Exception as exc:  # the gate never fails on a public feed
-        _raise_if_session_unusable(exc)
-        logger.warning("CTEM scope gate: public CVE scores not read: %s", type(exc).__name__)
-        return (None, False), public_scores.LOOKUP_FAILED
+    return with_opencrq_scores(out, crq, crq_how)
 
 
 #: #2966: why the OpenCRQ CVE score read did not answer when the read itself failed.
@@ -2009,15 +2002,6 @@ def with_opencrq_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.S
         changes.update(cve_cvss=cvss, cve_cvss_source="opencrq", cve_cvss_version="")
     if facts.cve_epss is None and epss is not None:
         changes.update(cve_epss=epss, cve_epss_source="opencrq")
-    return replace(facts, **changes)
-
-
-def with_public_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.SignalFacts:
-    """#7338: *facts* with the public EPSS where no module holds one, and the public KEV listing (pure)."""
-    epss, kev = found if isinstance(found, tuple) and len(found) == 2 else (None, False)
-    changes: dict[str, Any] = {"public_score_lookup": how, "cve_kev": facts.cve_kev or bool(kev)}
-    if facts.cve_epss is None and epss is not None:
-        changes.update(cve_epss=epss, cve_epss_source=public_scores.SOURCE)
     return replace(facts, **changes)
 
 
@@ -2052,8 +2036,7 @@ async def read_opencrq_scores(
     ``opencrq_connection``, ``opencrq_tenant`` and ``opencrq_cves`` (seconds, within ``cve_scores``).
     """
     if user_id is None:
-        absent = await _opencrq_absent(db)
-        return (None, None), gate.LOOKUP_NOT_CONNECTED if absent else "OpenCRQ not read: no reader"
+        return (None, None), "OpenCRQ not read: no reader"
     timings = _PREPARE_TIMINGS.get()
 
     def _spent(name: str, since: float) -> None:
@@ -2077,8 +2060,6 @@ async def read_opencrq_scores(
         )
         _spent("opencrq_connection", started)
         if isinstance(connection, str):
-            if await _opencrq_absent(db):
-                return (None, None), gate.LOOKUP_NOT_CONNECTED
             return (None, None), f"OpenCRQ not read: {connection}"
         base_url, headers = connection
         wanted = list(dict.fromkeys(cves[: ctem_cve_software.MAX_CVES]))
@@ -2144,7 +2125,7 @@ async def _with_remote_software(
 ) -> gate.SignalFacts:
     """*facts* with the OpenCTI reads the gate takes: the CVEs' software (#2171), the threat's
     software (#2523), the CVEs' fixed versions when a versionless match needs them (#2829),
-    then the CVEs' scores when the policy needs them (#2631), the public ones last (#7338)."""
+    then the CVEs' scores when the policy needs them (#2631)."""
     kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
     # #6221: the seconds of each step, added to the prepare loop's timings when it set them (:func:`_prepare_each`).
     timings = _PREPARE_TIMINGS.get()
@@ -2160,6 +2141,9 @@ async def _with_remote_software(
     # #5383: the evidence hosts past the profile's capped asset list, read from the inventory records first.
     facts = await _with_evidence_inventory(db, row, facts, profile)
     _step("inventory_records")
+    # #7333: a vulnerability named by another catalogue: its CVE aliases and software, before the reads by CVE.
+    facts = await _with_vulnerability_record(db, row, facts, **kw)
+    _step("vulnerability_record")
     facts = await _with_cve_software(db, row, facts, profile, primary_assets, **kw)
     _step("cve_software")
     # #4409: a bulk prefetch stops between the steps of a row too: the local work around each bounded
@@ -2402,6 +2386,8 @@ async def _prepare_rows(
     bounded = lane if lane is not None else (BULK_LANE_LOOKUP if row_seconds is not None else None)
     # #4409 fourth reopen: the CVE software and scores of every row in a few round trips first, so the
     # per-row reads below are cache hits instead of one OpenCTI credential lookup and 2-4 calls per row.
+    # #7333: the vulnerabilities named by no CVE first: the CVEs they are known by join the bulk read below.
+    await _prefetch_vulnerabilities(db, rows, release=release, deadline=deadline, states=states, stats=stats)
     await _prefetch_cves_bulk(
         db,
         rows,
@@ -2663,12 +2649,17 @@ def _reads_answered(
     as failed (#4409); the row waits for its own read.
     """
     reader = _held_opencti_reader(db, row)
+    vulnerability = catalogue_vulnerabilities.vulnerability_id(facts)
+    if vulnerability:
+        record = _session_hit(db, ("vulnerability_record", reader, vulnerability))
+        if record is None:
+            return False
+        facts = catalogue_vulnerabilities.known(facts, *record)
     cves = gate.cve_software_cves(facts)
     if cves:
         hit = _session_hit(db, ("cve_software", reader, tuple(cves)))
         if hit is not None:
-            found, how = hit
-            facts = replace(facts, cve_software=tuple(found), cve_lookup=how)
+            facts = _with_software(facts, *hit)
         else:
             resolution = _resolution_held(profile, facts, primary_assets)
             if resolution is None or not resolution.resolved:
@@ -2686,7 +2677,7 @@ def _reads_answered(
     versioned = facts.trigger_path in gate.VERSION_PATHS and not gate.evidence_branch_fixes(facts.evidence)
     # #6609: the CVEs :func:`_needs_fixes` reads: a relationship naming its own software takes no software read
     # (``cves`` is empty), and its fix was never asked for.
-    fixed = gate.matched_cve_ids(facts) if versioned else []
+    fixed = catalogue_vulnerabilities.read_names(facts) if versioned else []
     if fixed and _session_hit(db, ("cve_fixes", reader, tuple(fixed))) is None:
         resolution = _resolution_held(profile, facts, primary_assets)
         if resolution is None or gate.version_not_verified(facts, resolution):
@@ -2697,15 +2688,14 @@ def _reads_answered(
         if hit is None:
             return False
         values = hit[0] if isinstance(hit[0], tuple) and len(hit[0]) in (3, 4) else (None, None, False)
-        out = replace(facts, cve_cvss=values[0], cve_epss=values[1], score_lookup=str(hit[1]))
+        out = replace(facts, cve_cvss=values[0], cve_epss=values[1])
         risk_reader = scenario_reader(row, _session_hit(db, ("fallback_reader",)))
-        if _scores_missing(profile, out):
-            crq = _session_hit(db, ("opencrq_scores", risk_reader, tuple(scored)))
-            if crq is None:
-                return risk_reader is None
-            # #7338: what no module holds is read from the public data.
-            if _asks_public(profile, with_opencrq_scores(out, *crq)):
-                return _session_hit(db, ("public_scores", tuple(scored))) is not None
+        if (
+            _scores_missing(profile, out)
+            and risk_reader is not None
+            and _session_hit(db, ("opencrq_scores", risk_reader, tuple(scored))) is None
+        ):
+            return False
     return True
 
 
@@ -2815,6 +2805,69 @@ BULK_UNANSWERED = {
 }
 
 
+async def _prefetch_vulnerabilities(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    *,
+    release: bool,
+    deadline: float | None,
+    states: tuple[str, ...],
+    stats: dict[str, float] | None = None,
+) -> int:
+    """#7333: the OpenCTI records of the vulnerabilities of *rows* that no CVE names, many at once; never raises.
+
+    ``cve_software.BULK_CVES`` ids a round trip, within :data:`BULK_READ_SHARE` of the window. Each answer lands under
+    the key :func:`_with_vulnerability_record` reads; an id left unanswered is read by its row. Answers how many landed.
+    """
+    try:
+        about: list[tuple[CtemSignal, str]] = []
+        for row in rows:
+            facts = facts_of(row) if row.state in states else None
+            named = catalogue_vulnerabilities.vulnerability_id(facts) if isinstance(facts, gate.SignalFacts) else ""
+            if named:
+                about.append((row, named))
+        if not about:
+            return 0
+        connected = await ctem_cve_software.opencti_connected(db)
+        wanted: dict[Any, dict[str, None]] = {}
+        for row, named in about:
+            reader = await _opencti_reader(db, row, release=release)
+            key = ("vulnerability_record", reader, named)
+            if not connected:
+                # #7323: nobody has an OpenCTI to read: settled, with no read.
+                _session_put(db, key, (((), ()), gate.LOOKUP_NOT_CONNECTED))
+            elif reader is not None and _session_hit(db, key) is None:
+                wanted.setdefault(reader, {})[named] = None
+        window = (
+            None if deadline is None else time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
+        )
+        seeded = 0
+        for reader, ids in wanted.items():
+            asked, size = list(ids), ctem_cve_software.BULK_CVES
+            chunks = [asked[start : start + size] for start in range(0, len(asked), size)]
+            reads: dict[Any, ctem_cve_software.Read] = {n: partial(_records_read, c) for n, c in enumerate(chunks)}
+            with ctem_cve_software.read_deadline(window):
+                found = await ctem_cve_software.reads_with_access(db, reader, reads, release=release)
+            for answer in found.values():
+                for named, record in (answer or {}).items():
+                    if record is not None:
+                        _session_put(db, ("vulnerability_record", reader, named), (record, gate.LOOKUP_READ))
+                        seeded += 1
+        if stats is not None and wanted:
+            stats["records_asked"] = stats.get("records_asked", 0.0) + sum(len(ids) for ids in wanted.values())
+            stats["records_seeded"] = stats.get("records_seeded", 0.0) + seeded
+        return seeded
+    except Exception as exc:
+        _raise_if_session_unusable(exc)
+        logger.warning("CTEM scope gate: vulnerability records not prefetched", exc_info=True)
+        return 0
+
+
+def _records_read(ids: list[str], client: Any, base_url: str, headers: dict[str, str]) -> Any:
+    """#7333: the records of *ids* read on a shared client (:func:`_prefetch_vulnerabilities`)."""
+    return cve_reads.read_vulnerability_records(client, base_url, headers, ids)
+
+
 async def _prefetch_cves_bulk(
     db: AsyncSession,
     rows: list[CtemSignal],
@@ -2868,6 +2921,7 @@ async def _prefetch_cves_bulk(
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
                 continue
+            facts = _known_vulnerability(db, row, facts)
             cves = gate.cve_software_cves(facts)
             profile = (profiles or {}).get(row.organization_id)
             scored = _needs_scores(profile, facts) if profile is not None else []
@@ -3101,6 +3155,7 @@ async def _prefetch_rows_bulk(
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
                 continue
+            facts = _known_vulnerability(db, row, facts)
             org = row.organization_id
             profile = (profiles or {}).get(org)
             primary_assets = (links or {}).get(org)
@@ -3203,6 +3258,7 @@ async def _prefetch_row_cves(
             facts = facts_of(row)
             if not isinstance(facts, gate.SignalFacts):
                 continue
+            facts = _known_vulnerability(db, row, facts)
             cves = gate.matched_cve_ids(facts)
             profile = (profiles or {}).get(row.organization_id)
             scored = _needs_scores(profile, facts) if profile is not None else []
@@ -3303,17 +3359,14 @@ def re_decided_on_sighting(row: CtemSignal) -> bool:
 def _scores_unread(profile: Any, facts: gate.SignalFacts) -> bool:
     """#6539: whether a score the policy needs on *facts* was not asked for (pure).
 
-    A read that was taken, answered or not, is no unread score: only OpenCTI not asked, OpenCRQ not asked for
-    what OpenCTI answered without, or the public data not asked for what neither holds (#7338).
+    A read that was taken, answered or not, is no unread score: only OpenCTI not asked, or OpenCRQ not asked for
+    what OpenCTI answered without.
     """
     if not _needs_scores(profile, facts):
         return False
     if not facts.score_lookup:
         return True
-    if _asks_public(profile, facts):
-        return not facts.public_score_lookup
-    answered = facts.score_lookup in (gate.LOOKUP_READ, gate.LOOKUP_NOT_CONNECTED)
-    return answered and not facts.opencrq_score_lookup and _scores_missing(profile, facts)
+    return facts.score_lookup == gate.LOOKUP_READ and not facts.opencrq_score_lookup and _scores_missing(profile, facts)
 
 
 def _weighed_scores(record: Any) -> bool:
@@ -3485,6 +3538,10 @@ async def evaluate(
     reading = await accepted_reading(db, row, facts, resolution, now=at)
     accepted = await accepted_reason(db, reading)
     _step("accepted")
+    # #7333: a vulnerability its record names by a CVE another signal follows is that signal's.
+    followed = (
+        await catalogue_vulnerabilities.followed_as(db, row, facts) if isinstance(facts, gate.SignalFacts) else ""
+    )
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop,
     # in the CPU lane (#4671): never more than CPU_LANE_SIZE gate threads competing for the interpreter lock.
     decision = await cpu_lanes.run_in_cpu_lane(
@@ -3499,6 +3556,7 @@ async def evaluate(
             resolution=resolution,
             accepted=accepted,
             devices=devices,
+            followed_as=followed,
         )
     )
     _step("decide")
@@ -3516,6 +3574,7 @@ async def evaluate(
                 resolution=resolution,
                 accepted=accepted,
                 devices=devices,
+                followed_as=followed,
             )
         )
         if gate.verdict_key(most) != gate.verdict_key(decision):
@@ -3568,6 +3627,11 @@ async def evaluate(
     else:
         row.state = decision.state
         row.decision = decision.record
+        if isinstance(facts, gate.SignalFacts) and facts.vulnerability_lookup == gate.LOOKUP_READ:
+            # #7333: the CVEs its record names stay with the signal: its case, the search and the next decisions read them.
+            learned = facts.evidence.get("cves")
+            if learned and learned != (row.evidence or {}).get("cves"):
+                row.evidence = {**(row.evidence or {}), "cves": learned}
         if accepted is not None and decision.record.get("reason_code") == accepted[1]:
             row.decision[HOLD_RULE_KEY] = new_facts.HOLD_RULE
             accepted_sightings.note_sighting(db, row, reading.held, at)
@@ -3900,9 +3964,7 @@ def decided_without_opencti() -> Any:
     """#7323: the clause of a decision taken while OpenCTI was not connected, on a read it would have needed."""
     from sqlalchemy import or_
 
-    lookups = (
-        CtemSignal.decision[("reconcile", key)].as_string() for key in ("cve_lookup", "threat_lookup", "fix_lookup")
-    )
+    lookups = (CtemSignal.decision[("reconcile", key)].as_string() for key in ctem_cve_software.OPENCTI_LOOKUPS)
     return or_(*(lookup == gate.LOOKUP_NOT_CONNECTED for lookup in lookups))
 
 
@@ -3955,7 +4017,11 @@ def waiting_for_opencti(record: dict[str, Any], previous: Any, at: datetime) -> 
         "waiting_since": since if isinstance(since, str) and since else at.isoformat(),
         "lookup_attempts": attempts if isinstance(attempts, int) and attempts > 0 else 1,
         "attempted_at": at.isoformat(),
-        "reconcile": {key: reconcile.get(key) for key in ("cve_lookup", "threat_lookup", "fix_lookup")},
+        "reconcile": {
+            key: reconcile.get(key)
+            for key in ctem_cve_software.OPENCTI_LOOKUPS
+            if key in reconcile or key != "vulnerability_lookup"
+        },
     }
 
 

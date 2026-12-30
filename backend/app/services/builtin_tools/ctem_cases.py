@@ -398,7 +398,6 @@ _COMPACT_FIELDS: tuple[str, ...] = (
     "kev",
     "open",
     "details_unavailable",
-    "sources_disconnected",
     "restricted",
 )
 #: What ``issue_fields`` takes.
@@ -2597,9 +2596,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.core.database import async_session
         from app.services.ctem.cases import case_publish, validation_record
         from app.services.ctem.cases import cases as rules
-        from app.services.ctem.cases.pass_coverage import LEFT_OPEN
+        from app.services.ctem.cases.pass_coverage import LEFT_OPEN, reopened_line
         from app.services.ctem.cases.pass_coverage import answer as pass_answer
-        from app.services.ctem.core.check_results import PASSING_RESULTS
+        from app.services.ctem.core.check_results import BEFORE_REOPENING, PASSING_RESULTS
         from app.services.ctem.scoping import exposure_rescan as rescan
         from app.services.ctem.scoping import pending_events
         from app.services.ctem.signals.signals import canonical_provider
@@ -2813,6 +2812,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if left := newest.get(LEFT_OPEN):
                     # #7279: the devices still exposed that this pass does not name.
                     answer[LEFT_OPEN] = pass_answer(left)
+                if marked := newest.get(BEFORE_REOPENING):
+                    # #7343: the evidence is older than the reopening of the case.
+                    answer[BEFORE_REOPENING] = reopened_line(marked)
                 if untested:
                     answer["not_tested"] = untested
                 if dropped:

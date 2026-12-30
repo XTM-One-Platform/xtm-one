@@ -241,7 +241,7 @@ def _merge_score(
     prob = _num(epss)
     if prob is not None and (row["epss"] is None or prob > row["epss"]):
         row["epss"] = prob
-    row["kev"] = case_versions.fold_kev(row["kev"], kev)
+    row["kev"] = bool(row["kev"] or kev)
 
 
 def _is_version(value: Any) -> bool:
@@ -382,8 +382,7 @@ def _with_source(
         severity=finding.get("severity"),
         cvss=finding.get("cvss"),
         epss=finding.get("epss"),
-        # A finding that says nothing on KEV leaves the reading of the case's issues as it is.
-        kev=bool(finding.get("kev")),
+        kev=finding.get("kev"),
     )
     if not ctem_case_products.is_case_product(finding, products, package=package):
         # #6338: another product's finding is a sub-line, its version and fix never shown as the case product's.
@@ -1935,7 +1934,7 @@ def fold(
             severity=None,
             cvss=asset.get("max_cvss"),
             epss=None,
-            kev=asset.get("kev", False),
+            kev=asset.get("kev"),
             cvss_version=asset.get("max_cvss_version"),
         )
         _index(key, [name, *(asset.get("aliases") or [])])
@@ -2241,7 +2240,7 @@ def fold(
         key=lambda r: (
             _STATE_RANK.get(r["state"], 99),
             not any(s["state"] == "open" for s in r["sources"]),
-            case_versions.kev_rank(r["kev"]),
+            not r["kev"],
             -(r["cvss"] or 0.0),
             folded_text.fold(r["name"]),
         ),
@@ -2727,6 +2726,15 @@ async def signal_issues(
     )
     closed = set((await db.execute(member)).scalars().all()) - {str(sighted)}
     return [{**issue, "source": SIGNAL_SOURCE} for issue in named.issues(closed)], {str(s.id): s for s in signals}
+
+
+async def names_of_signals(db: AsyncSession, case: Any, signal_ids: set[str]) -> set[str] | None:
+    """Every name of the devices the signals *signal_ids* of *case* are about (#7343); ``None``: one names none."""
+    issues, _signals = await signal_issues(db, case)
+    about = [issue for issue in issues if issue["external_id"] in signal_ids]
+    if not about or signal_ids - {issue["external_id"] for issue in about}:
+        return None
+    return {n for i in about for n in (*i["assets"], *(a for others in i["asset_aliases"].values() for a in others))}
 
 
 async def case_input(

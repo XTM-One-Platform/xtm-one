@@ -264,7 +264,6 @@ async def apply_recompute(
     vertical: str,
     issues: Iterable[SourceIssue],
     closed: Iterable[str] = (),
-    absent: Iterable[str] = (),
     actor: str = SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
@@ -277,8 +276,7 @@ async def apply_recompute(
     case the pass already wrote, or has not reached, no longer waits minutes and answers Busy).
 
     *issues* are the open issues that user sees, *closed* the member ids their
-    read confirmed closed. *absent* (#7338) are the products not connected on the platform: an open
-    member of theirs is unseen, so its case never relaxes. Answers the counts written: created, updated,
+    read confirmed closed. Answers the counts written: created, updated,
     resolved, reopened, signals, no_known_fix (counts of this user's own view only).
 
     The recompute never builds a case (#1529): an issue whose fix no case
@@ -295,7 +293,6 @@ async def apply_recompute(
     """
     now = now or datetime.now(UTC)
     issues = list(issues)
-    unseen_sources = frozenset(absent)
     # A member the declared version puts outside every affected range is closed with that reason (CTEM-11).
     not_affected = {i.member_id: i.not_affected for i in issues if i.not_affected}
     closed = list(dict.fromkeys([*closed, *not_affected]))
@@ -499,6 +496,11 @@ async def apply_recompute(
             elif plan.new_state in OPEN_STATES:
                 case.resolution_kind = None
             closing = plan.new_state == "resolved" and case.state in (*OPEN_STATES, "accepted_risk")
+            back = [seen[m] for m in (*plan.add, *plan.reopen) if m in seen]
+            named = [n for i in back for n in (*i.assets, *(a for _name, others in i.asset_aliases for a in others))]
+            # #7343: an issue that names no asset may be on any of them.
+            about = named if all(i.assets for i in back) else None
+            case_history.overrule_passes(case, plan.new_state, now, about)
             case.state = plan.new_state
             case.state_since = now
             if planned_from == "accepted_risk":
@@ -519,7 +521,7 @@ async def apply_recompute(
         if case.id in flaws:
             # #6726: a flaw the acceptance does not cover never raises the priority of its case.
             still_open = [issue for issue in still_open if flaws[case.id].covers(issue)]
-        if settled and not any(row.open and row.source in unseen_sources for row in rows.values()):
+        if settled:
             # #2047: the CVEs that left the case no longer drive it; its priority is the one of those left.
             _reprioritize(db, case, _rerank, still_open, now)
         else:
@@ -1130,6 +1132,7 @@ async def update_case(
             case.validation_plan = False
             ended = f"{rules.VALIDATION_PLAN_ENDED}: {evidence_text}" if evidence_text else rules.VALIDATION_PLAN_ENDED
             db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=ended[:2000], at=now))
+        case_history.overrule_passes(case, state, now)
         if case.state != state:
             # #6001: an edit of an accepted case's reason or date keeps the time it was accepted.
             case.state_since = now

@@ -142,8 +142,6 @@ export interface CtemCaseSummary {
   demo?: boolean;
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
-  /** #7338: products no longer connected that reported an issue of the case: their issues stay as they were. */
-  sources_disconnected?: string[];
   /** The loop (#857): how the case started, its severity and SLA, its proof. */
   trigger_path?: string;
   severity?: CtemCaseSeverity | null;
@@ -306,6 +304,8 @@ interface CtemCaseValidation {
   evidence_type?: string;
   at: string;
   mitigation_only?: boolean;
+  /** #7343: the case was reopened after this pass, at `at`: it proves nothing of `devices`, or of the whole case without them. */
+  before_reopening?: { at: string; devices?: string[] };
   note?: string | null;
   /** CTEM-12: the target asset groups in the order they were tested. */
   run_order?: string[];
@@ -698,8 +698,7 @@ export interface CtemCaseAffectedAsset {
   name: string;
   issue_count: number;
   open_issue_count: number;
-  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
-  kev: boolean | null;
+  kev: boolean;
   max_cvss: number | null;
   /** #4442: the CVSS version of `max_cvss`, absent when unknown. */
   max_cvss_version?: string;
@@ -1020,8 +1019,7 @@ export interface CtemCaseAssetRow {
   cvss: number | null;
   cvss_version: string | null;
   epss: number | null;
-  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
-  kev: boolean | null;
+  kev: boolean;
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;

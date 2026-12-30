@@ -98,6 +98,9 @@ const REASON_SENTENCE = {
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
   finding_unlinked: "Host to review: OpenAEV linked it to no asset of your inventory",
   finding_unread: "OpenAEV finding not read yet",
+  // #7333: a vulnerability named by another catalogue than CVE, with neither a CVE nor a product known, or followed under its CVE.
+  no_product_named: "No CVE and no affected product known for this vulnerability yet",
+  same_vulnerability: "Same vulnerability as {cve}, which another signal follows",
   // #5183: the PIR desk codes (#4968, #5178) and the join of an open case (#4840, admission.py).
   pir_desk_hunt: "Threat hunted for a PIR: case opened on the threat, reach to your assets not proven yet",
   pir_desk_hits_no_case: "Hits on a threat hunted for a PIR, and no open case of that threat to join",
@@ -160,33 +163,12 @@ function acceptedWithNoEnd(decision: CtemDecisionRecord): boolean {
   return Boolean(ACCEPTED_NO_END_SENTENCES[decision.reason_code ?? ""]) && !String(decision.reason_params?.until ?? "").trim();
 }
 
-/** #7338: a CVE signal with no CVSS anywhere is weighed on the severity its source gives. @i18n-keys */
-const SEVERITY_FOR_CVSS = {
-  reason: "Severity {value}, with no CVSS read: below the policy minimum of {minimum}",
-} as const;
-
-function weighedOnSeverity(decision: CtemDecisionRecord): boolean {
-  return decision.reason_code === "score_below_policy" && typeof decision.reason_params?.value === "string";
-}
-
-/** #7338: OpenCRQ is not connected at all, which is no failed read. @i18n-keys */
-const OPENCRQ_NOT_CONNECTED = {
-  reason: "A risk scenario is required and OpenCRQ is not connected",
-  next: "Becomes a case once OpenCRQ is connected and a risk scenario holds it",
-} as const;
-
-function needsOpencrqConnected(decision: CtemDecisionRecord): boolean {
-  return decision.reason_code === "risk_scenario_unreadable" && Boolean(decision.reason_params?.not_connected);
-}
-
 /** The sentence of a record, its variants chosen by the params (a source with no name, an open port with none). */
 function reasonSentence(decision: CtemDecisionRecord): string | undefined {
   const code = decision.reason_code;
   if (!code) return undefined;
   if (awaitsPortName(decision)) return OPEN_PORT_UNNAMED.reason;
   if (acceptedWithNoEnd(decision)) return ACCEPTED_NO_END_SENTENCES[code];
-  if (weighedOnSeverity(decision)) return SEVERITY_FOR_CVSS.reason;
-  if (needsOpencrqConnected(decision)) return OPENCRQ_NOT_CONNECTED.reason;
   if (code !== "asset_not_seen") return REASON_SENTENCES[code];
   const source = String(decision.reason_params?.source ?? "").trim();
   if (!source) return ASSET_NOT_SEEN_WITHOUT_NAME.empty;
@@ -230,6 +212,8 @@ const NEXT_STEP = {
   finding_orphan: "Becomes a case if OpenAEV links it to an asset",
   finding_unlinked: "Becomes a case once your inventory holds this exact host",
   finding_unread: "Decided again once OpenAEV can be read",
+  no_product_named: "Decided again once OpenCTI names a CVE or an affected product for it",
+  same_vulnerability: "Decided with the signal of {cve}",
   // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
   upgrade_asset_not_running_product: "Joins the upgrade case once one of its assets is seen running the product",
@@ -295,8 +279,8 @@ const ACCOUNT_LOOKUPS = new Set(["no reader", "no OpenCTI access"]);
 /** #7323: whether a decision waits because no account can read OpenCTI, whatever the state of its signal. */
 function lacksOpenctiAccount(decision: CtemDecisionRecord): boolean {
   if (decision.incomplete !== true) return false;
-  const { threat_lookup, cve_lookup, fix_lookup } = decision.reconcile ?? {};
-  return [threat_lookup, cve_lookup, fix_lookup].some((value) => typeof value === "string" && ACCOUNT_LOOKUPS.has(value));
+  const { threat_lookup, cve_lookup, fix_lookup, vulnerability_lookup } = decision.reconcile ?? {};
+  return [threat_lookup, cve_lookup, fix_lookup, vulnerability_lookup].some((value) => typeof value === "string" && ACCOUNT_LOOKUPS.has(value));
 }
 
 /**
@@ -499,7 +483,6 @@ function sentenceParams(
   const severityReason = SEVERITY_REASONS.has(decision.reason_code ?? "");
   for (const [key, value] of Object.entries(decision.reason_params ?? {})) {
     if (severityReason && (key === "severity" || key === "minimum")) params[key] = severityLevelLabel(value, t_i18n);
-    else if (key === "value" && weighedOnSeverity(decision)) params[key] = severityLevelLabel(value, t_i18n);
     else if (LEVEL_PARAMS.has(key)) params[key] = levelLabel(value, t_i18n);
     else if (key === "kind" && EXCLUSION_KIND_LABELS[String(value)]) params[key] = t_i18n(EXCLUSION_KIND_LABELS[String(value)]);
     else if (key === "until" && typeof value === "string" && value) params[key] = formatDay(value);
@@ -540,8 +523,6 @@ export function nextStepSentence(
   const pick = (steps: Readonly<Record<string, string>>, exploitedSteps: Readonly<Record<string, string>>) => (exploited && exploitedSteps[code]) || steps[code];
   const sentence = awaitsPortName(decision)
     ? OPEN_PORT_UNNAMED.next
-    : needsOpencrqConnected(decision)
-    ? OPENCRQ_NOT_CONNECTED.next
     : (acceptedWithNoEnd(decision) && pick(NO_END_STEPS, NO_END_KNOWN_EXPLOITED_STEPS)) || pick(NEXT_STEPS, KNOWN_EXPLOITED_STEPS);
   return sentence ? t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay)) : null;
 }
