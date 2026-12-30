@@ -976,7 +976,7 @@ export function OrganizationExposureCards({
               id={`${fieldId}-missing_score`}
               label={t_i18n("Hold signals with no score")}
               helper={t_i18n("A vulnerability with no CVSS or EPSS to compare waits on the watchlist for validation.")}
-              info={t_i18n("On: when a minimum is set and no score is read, neither in the signal nor in OpenCTI, the signal is held on the watchlist. Off: it passes that minimum. Both record no score read. Read by the CTEM scope gate.")}
+              info={t_i18n("On: when a minimum is set and no score is read in the signal, your connected modules or the public KEV and EPSS data, the signal is held on the watchlist. Off: it passes that minimum. Both record no score read. Read by the CTEM scope gate.")}
               checked={(policy.missing_score ?? "hold") === "hold"}
               onCheckedChange={(hold) => patchPolicy({ missing_score: hold ? "hold" : "pass" })}
             />

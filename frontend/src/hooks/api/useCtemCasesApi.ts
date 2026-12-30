@@ -142,6 +142,8 @@ export interface CtemCaseSummary {
   demo?: boolean;
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
+  /** #7338: products no longer connected that reported an issue of the case: their issues stay as they were. */
+  sources_disconnected?: string[];
   /** The loop (#857): how the case started, its severity and SLA, its proof. */
   trigger_path?: string;
   severity?: CtemCaseSeverity | null;

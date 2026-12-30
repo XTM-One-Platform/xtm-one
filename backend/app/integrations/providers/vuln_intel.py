@@ -65,6 +65,7 @@ from app.integrations.http import (
     get_shared_rate_limiter,
     safe_request,
 )
+from app.services.ctem.assets.public_scores import EPSS_BASE, KEV_FEED_URL
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
@@ -74,8 +75,6 @@ _SOURCE = "integration:vuln_intel"
 # Data source endpoints (all free; only NVD accepts an optional API key).
 NVD_CVE_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_HISTORY_BASE = "https://services.nvd.nist.gov/rest/json/cvehistory/2.0"
-KEV_FEED_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
-EPSS_BASE = "https://api.first.org/data/v1/epss"
 
 # Sentinel produced by _get_token for auth_type="none" integrations - selects
 # the keyless NVD tier. The catalog introspects with "__dummy__", which also

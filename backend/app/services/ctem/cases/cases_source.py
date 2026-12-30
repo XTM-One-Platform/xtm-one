@@ -71,7 +71,7 @@ from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases.cases import VERSION_AFFECTED, VERSION_NOT_AFFECTED
 from app.services.ctem.cases.stack_matcher import AEV_VALIDATION_WINDOW_DAYS, StackMatcher, organization_software
 from app.services.ctem.core import access as ctem_access
-from app.services.ctem.core import own_session
+from app.services.ctem.core import module_account, own_session
 from app.services.ctem.core.product_credentials import user_creds
 from app.services.ctem.core.verticals import VERTICAL_CYBER, normalize_vertical
 from app.services.ctem.risks import signal_facts as ctem_signal_facts
@@ -323,12 +323,23 @@ class SourceRead:
     remap: dict[str, str | None] = field(default_factory=dict)
     #: False when a read hit its cap: then nothing is resolved from it.
     complete: bool = True
+    #: #7338: the products not connected on this platform: nothing to read, never an outage. Their members
+    #: are neither read nor closed.
+    absent: list[str] = field(default_factory=list)
 
     def fail(self, provider: str, reason: str) -> None:
         """Name *provider* among the missing products with *reason*."""
         if provider not in self.missing:
             self.missing.append(provider)
         self.reasons[provider] = reason
+
+
+async def _no_credentials(db: AsyncSession, provider: str, out: SourceRead) -> None:
+    """#7338: *provider* has no credentials for this reader: not connected on the platform, or not for them."""
+    if await module_account.module_connected(db, provider):
+        out.fail(provider, REASON_NOT_CONNECTED)
+    elif provider not in out.absent:
+        out.absent.append(provider)
 
 
 def opencti_cvss(node: Mapping[str, Any]) -> tuple[float | None, str | None]:
@@ -1920,6 +1931,8 @@ async def read_open_issues(
                     "CTEM cases: creds error for %s as user %s: %s", provider, user_id, format_exception_message(exc)
                 )
                 creds[provider] = None
+            if creds[provider] is None:
+                await _no_credentials(db, provider, out)
             # Each product's credentials apart (#4152): the phase was 0.03 to 1.7 s on ctem.one.
             lap(f"creds {provider}")
         octi = creds.get("opencti")
@@ -1951,9 +1964,6 @@ async def read_open_issues(
             else:
                 out.issues.extend(found.issues)
                 out.complete = out.complete and found.complete
-        elif not octi:
-            out.fail("opencti", REASON_NOT_CONNECTED)
-            logger.info("CTEM cases: OpenCTI missing for user %s: %s", user_id, REASON_NOT_CONNECTED)
         if "openaev" in answers:
             found_aev, error = answers["openaev"]
             if found_aev is None:
@@ -1962,9 +1972,6 @@ async def read_open_issues(
             else:
                 out.issues.extend(found_aev)
                 out.complete = out.complete and len(found_aev) < AEV_FINDING_CAP
-        else:
-            out.fail("openaev", REASON_NOT_CONNECTED)
-            logger.info("CTEM cases: OpenAEV missing for user %s: %s", user_id, REASON_NOT_CONNECTED)
         if members:
             # A view read serves the OpenCTI lookup from the viewer's last one (#4152).
             await _read_closed_members(out, creds, members, viewer=str(user_id))
@@ -1975,13 +1982,15 @@ async def read_open_issues(
     finally:
         _clear_read_context()
     logger.info(
-        "CTEM cases: source read of %s: %s (%d members, %d open, %d closed, %d looked up)",
+        "CTEM cases: source read of %s: %s (%d members, %d open, %d closed, %d looked up, missing %s, not connected %s)",
         user_id,
         ", ".join(f"{name} {ms:.0f} ms" for name, ms in phases.items()),
         len(members or []),
         len(out.issues),
         len(out.closed),
         len(out.looked_up),
+        {p: out.reasons.get(p) for p in out.missing} or "none",
+        out.absent or "none",
     )
     return out
 
@@ -2588,7 +2597,7 @@ async def _read_case_members(db: AsyncSession, user_id: str, out: SourceRead, wa
                 )
                 creds[provider] = None
             if creds[provider] is None:
-                out.fail(provider, REASON_NOT_CONNECTED)
+                await _no_credentials(db, provider, out)
         octi = creds.get("opencti")
         stack = await _matcher_stack(db) if octi else []
         await release_before_network(db)
@@ -3061,7 +3070,8 @@ async def recompute_for_user(
 
     A product that could not answer is skipped whole: when any source is
     missing the recompute writes nothing and answers why. A read that hit its
-    cap resolves nothing.
+    cap resolves nothing. #7338: a product not connected on the platform is no
+    outage: the others are applied, and its own members stay as they are.
     """
     now = now or datetime.now(UTC)
     vertical = normalize_vertical(vertical)
@@ -3071,6 +3081,7 @@ async def recompute_for_user(
         "vertical": vertical,
         "missing": read.missing,
         "reasons": dict(read.reasons),
+        "not_connected": list(read.absent),
         "no_stack": read.no_stack,
     }
     if read.missing:
@@ -3117,6 +3128,7 @@ async def recompute_for_user(
         vertical=vertical,
         issues=read.issues,
         closed=[i.member_id for i in read.closed] if read.complete else [],
+        absent=read.absent,
         events=pending,
         now=now,
         checkpoint=checkpoint,

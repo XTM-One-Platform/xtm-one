@@ -398,6 +398,7 @@ _COMPACT_FIELDS: tuple[str, ...] = (
     "kev",
     "open",
     "details_unavailable",
+    "sources_disconnected",
     "restricted",
 )
 #: What ``issue_fields`` takes.
