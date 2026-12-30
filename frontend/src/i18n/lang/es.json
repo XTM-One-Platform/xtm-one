@@ -25915,5 +25915,9 @@
   "No device of the case is left to act on.": "No queda ningún dispositivo del caso por tratar.",
   "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.": "Activos sin acciones pendientes: corregidos, cerrados en el caso, no expuestos, no afectados o aceptados.",
   "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}": "{count, plural, one {{shown} dispositivo aún abierto en este caso, de {total}} other {{shown} dispositivos aún abiertos en este caso, de {total}}}",
-  "Assets still open": "Activos aún abiertos"
+  "Assets still open": "Activos aún abiertos",
+  "Decided again once an account can read OpenCTI": "Se decide de nuevo cuando una cuenta pueda leer OpenCTI",
+  "No account can read OpenCTI": "Ninguna cuenta puede leer OpenCTI",
+  "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "Abra CTEM > Señales > Configuración > Fuentes. Dé al usuario «Ejecutar como» de la fuente OpenCTI una cuenta de OpenCTI que pueda leer su conocimiento, o elija otro usuario. Las señales en espera se deciden después sin otra acción.",
+  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Desde {time}: {count, plural, one {# señal espera} other {# señales esperan}} en Nuevo. Dé al usuario «Ejecutar como» de la fuente OpenCTI una cuenta de OpenCTI que pueda leer su conocimiento, o elija otro usuario."
 }
