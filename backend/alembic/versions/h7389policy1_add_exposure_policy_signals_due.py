@@ -13,7 +13,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
 * Reversible - the downgrade drops the column.
 
 Revision ID: h7389policy1
-Revises: h7355heldlvl1
+Revises: p7413usualtpl1
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "h7389policy1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "h7355heldlvl1"
+down_revision: str | None = "p7413usualtpl1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
