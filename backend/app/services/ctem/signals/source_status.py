@@ -113,8 +113,8 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
     },
     #: The same, for a reader who cannot open the integration: its error is not told.
     "read_failed_untold": {
-        "action": "Check the integration's connection and permissions. The next successful read clears this error.",
-        "route": "/integrations",
+        "action": "Ask an administrator to check the integration's connection and permissions.",
+        "route": "/ctem/signals",
     },
     "provider_error": {
         "action": "Check the integration's connection and the run-as user's rights in the source platform.",

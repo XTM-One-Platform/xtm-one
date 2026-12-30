@@ -69,7 +69,7 @@ export const PLATFORM_SOURCE_FIX = {
   objects_not_removed: "The next check removes them again; remove them by hand in the source platform if it keeps failing.",
   not_provisioned_yet: "Wait for the next check, or turn the source off and on again.",
   read_failed: "Check the integration's connection and permissions. The next successful read clears this error.",
-  read_failed_untold: "Check the integration's connection and permissions. The next successful read clears this error.",
+  read_failed_untold: "Ask an administrator to check the integration's connection and permissions.",
   provider_error: "Check the integration's connection and the run-as user's rights in the source platform.",
 } as const satisfies Record<CtemPlatformSourceReasonCode, string>;
 

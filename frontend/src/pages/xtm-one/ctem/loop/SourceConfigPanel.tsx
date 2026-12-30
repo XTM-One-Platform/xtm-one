@@ -385,7 +385,9 @@ export function SourceConfig({
   // A section renders only with content (UX round 1 B2): a source XTM One runs itself (the inventory pass) has no
   // integration row, so it gets no empty Integrations title.
   const webhookListener = isWebhookListener(source) && (source.integrations ?? []).length > 0;
-  const showIntegrations = provisioned || Boolean(passField) || state === "not_connected" || webhookListener;
+  // #7331: a source read by a sync has no control here, but its failed read has its reason and its fix.
+  const hasFix = state === "error" && (source.errors ?? []).some((e) => platformSourceFixRoute(e) !== null);
+  const showIntegrations = provisioned || Boolean(passField) || state === "not_connected" || webhookListener || hasFix;
   const toggleIntegration = (integration: CtemSourceIntegration, use: boolean) =>
     onSave(
       { signal_sources: withIntegrationUse(profile?.signal_sources, key, integration.id, use) },

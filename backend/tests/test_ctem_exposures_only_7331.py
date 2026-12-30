@@ -110,6 +110,7 @@ def test_an_error_is_not_said_on_a_source_taken_off_or_not_connected() -> None:
 def test_who_cannot_open_the_integration_is_not_told_its_error() -> None:
     detail = source_status.read_error_detail("i-1", {"error": "acme/private refused"}, told=False)
     assert detail["reason_code"] == "read_failed_untold" and "acme" not in str(detail)
+    assert detail["fix_route"] == "/ctem/signals", "no link to a page they cannot use"
 
 
 def test_the_sources_tab_says_a_failed_read() -> None:
