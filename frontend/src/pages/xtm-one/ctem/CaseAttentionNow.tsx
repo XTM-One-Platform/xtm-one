@@ -40,6 +40,7 @@ import { caseAttention, caseOpenedAt } from "./case-attention";
 import { cvssCellText } from "./case-cvss-line";
 import { CaseIcon } from "./case-icons";
 import { CaseRelevancePanel } from "./CaseRelevancePanel";
+import { CaseSameFlawCases } from "./CaseSameFlawCases";
 import { RELEVANCE_FACTOR_LABEL } from "./relevance-factor-label";
 import {
   type CaseMisconfigurationWhy,
@@ -358,6 +359,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
             })}
           </ul>
         )}
+        <CaseSameFlawCases cases={c.same_flaw_cases} />
         <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 content-compact text-default-secondary" data-testid="ctem-case-dates">
           {/* One word for this date, as the cases list says it (UX r1 B2). */}
           <span data-testid="ctem-case-created">
