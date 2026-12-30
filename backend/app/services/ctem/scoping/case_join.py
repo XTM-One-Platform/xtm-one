@@ -23,6 +23,7 @@ from app.services.ctem.scoping import (
     case_relevance,
     fix_resolution,
     join_facts,
+    named_updates,
     opening_pause,
     pending_events,
     scope_gate,
@@ -132,7 +133,13 @@ async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str =
     cve_keys = cve_case_keys(signal)
     if cve_keys:
         found_on = _found_on(signal)
-        covering = [c for c in cases if _covers_cve(c, cve_keys)]
+        # #7356: the case of another update of the CVE, on another product line, does not cover it.
+        named = named_updates.named_update(fix_resolution.fix_of(signal))
+        covering = [
+            c
+            for c in cases
+            if _covers_cve(c, cve_keys) and not (named and named_updates.works_another_update(c, named.fix))
+        ]
         for case in covering:
             if found_on and str(case.id) == found_on:
                 return case
