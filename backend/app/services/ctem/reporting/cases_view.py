@@ -44,7 +44,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db_stats import DbStats, db_stats_scope
 from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
@@ -64,6 +63,7 @@ from app.services.ctem.cases import (
     case_due,
     case_facts,
     evidence_requests,
+    person_fix,
     relevance_record,
     review_gate,
     scoping_verdicts,
@@ -80,6 +80,7 @@ from app.services.ctem.cases.detection_platform import detection_platform
 from app.services.ctem.cases.patch_case_title import title_version_gap
 from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core import case_header_text, own_session
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.core.verticals import VERTICAL_CYBER, normalize_vertical
 from app.services.ctem.decisions.remediation_decision import checks_versions
 from app.services.ctem.risks import accepted_presence
@@ -376,20 +377,12 @@ async def signal_members(db: Any, user_id: str, *, only: list[uuid.UUID] | None 
 
 
 #: The phases a request timed (#1986): name -> milliseconds, set by :func:`start_timing`.
-_timings: ContextVar[Phases | None] = ContextVar("ctem_cases_timings", default=None)
+_timings: ContextVar[dict[str, float] | None] = ContextVar("ctem_cases_timings", default=None)
 
 
-class Phases(dict[str, float]):
-    """The milliseconds of each phase and, in ``db``, what each sent to the database (#6303)."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.db: dict[str, DbStats] = {}
-
-
-def start_timing() -> Phases:
+def start_timing() -> dict[str, float]:
     """Start timing the phases of this request; the dict fills as :func:`timed` phases end."""
-    phases = Phases()
+    phases: dict[str, float] = {}
     _timings.set(phases)
     return phases
 
@@ -404,20 +397,13 @@ async def timed(phase: str) -> AsyncIterator[None]:
 @contextmanager
 def timed_sync(phase: str) -> Iterator[None]:
     """:func:`timed` for a block with no await (a decode, a filter, a sort)."""
-    phases = _timings.get()
-    if phases is None:
-        yield
-        return
     start = time.perf_counter()
-    with db_stats_scope() as sent:
-        try:
-            yield
-        finally:
+    try:
+        yield
+    finally:
+        phases = _timings.get()
+        if phases is not None:
             phases[phase] = phases.get(phase, 0.0) + (time.perf_counter() - start) * 1000
-            total = phases.db.setdefault(phase, DbStats())
-            total.statements += sent.statements
-            total.seconds += sent.seconds
-            total.errors += sent.errors
 
 
 def mark(phase: str, value: str) -> None:
@@ -430,18 +416,6 @@ def mark(phase: str, value: str) -> None:
 def server_timing(phases: dict[str, float]) -> str:
     """The ``Server-Timing`` header of *phases* (``name;dur=12.3``), in the order they ended."""
     return ", ".join(f"{re.sub(r'[^A-Za-z0-9_-]', '_', name)};dur={ms:.1f}" for name, ms in phases.items())
-
-
-def database_text(phases: Phases) -> str:
-    """The statements and the database time of each phase that sent any (#6303): ``name=12 stmts/240ms``.
-
-    Phases nest and run at once: a phase counts what it holds, and the times of concurrent sessions add up.
-    """
-    return ", ".join(
-        f"{name}={sent.statements} stmts/{sent.seconds * 1000:.0f}ms"
-        for name, sent in phases.db.items()
-        if sent.statements
-    )
 
 
 async def viewer_view(
@@ -484,8 +458,7 @@ async def viewer_view(
         # A list read whose viewer holds every case-bound signal needs no source match (#3164):
         # a source signal member is a case-bound signal, already in the set (one to eight
         # chunked queries over the seen issues saved on every list read).
-        # #6303: nor does a one-case read whose viewer already holds every signal of the case.
-        if any(f"{SIGNAL_SOURCE}:{i}" not in signals for i in only) if only is not None else not signals:
+        if only is not None or not signals:
             signals |= await source_signal_members(db, seen, only=only)
         details = await signal_details(db, signals)
     return replace(view, signals=signals, signal_details=details)
@@ -1701,6 +1674,27 @@ def _tickets_as_read(case: CtemCase) -> list[Any]:
 VERSIONS_KIND = "versions"
 
 
+#: An issue number of this platform's repository at the end of a sentence it wrote.
+_ISSUE_NUMBER = re.compile(r" \(#\d{4,5}\)")
+#: The platform's own sentences once stored with one under a person's or an agent's name.
+_NUMBERED_SENTENCES = (
+    "taken from the merged cases (#5690)",
+    "learned after opening (#6263)",
+    "advisory id maps to (#6263)",
+)
+
+
+def plain_reason(actor: str | None, reason: str | None) -> str | None:
+    """*reason* without the issue numbers the platform wrote in it (#7345); a person's or an agent's words stay (pure)."""
+    if not reason:
+        return reason
+    if actor == SYSTEM_ACTOR:
+        return _ISSUE_NUMBER.sub("", reason)
+    for sentence in _NUMBERED_SENTENCES:
+        reason = reason.replace(sentence, _ISSUE_NUMBER.sub("", sentence))
+    return reason
+
+
 def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     # A review gate keeps the package it is bound to in ``issue`` (#4177): never a member.
     package = row.issue if row.kind == "gate" else None
@@ -1735,7 +1729,7 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
             "grouping_id": None if hidden else row.to_value,
             "coverage_id": None if hidden else row.from_value,
         }
-    reason = row.reason
+    reason = plain_reason(row.actor, row.reason)
     origin = merged_from(row)
     if origin is not None:
         # #6450: a verdict a merge brought in names the case it was written on, so no reader takes it as this one's.
@@ -2734,6 +2728,8 @@ def hydrate(
         "keys": list(case.keys or []),
         # #5606: the CVEs the duplicate sweep re-keyed the case on, which its rows may not carry.
         "recorded_cves": _recorded_cves(events),
+        # #7345: the fixed version a person recorded, the ones the sources name beside it, and whether one can be recorded.
+        "fixed_version_entry": person_fix.view(case, events, [i for i in issues if i.get("open")]),
         "issues": issues,
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395),
         # then the hosts the case's pending evidence requests ask about (#6306), and how many more past the cap (#7276).
@@ -3229,7 +3225,6 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
         if wanted.get("signal")
         else None
     )
-    access = asyncio.create_task(_access_apart(user_id), name="ctem-case-access")
     try:
         if vertical == VERTICAL_CYBER and (wanted.get("opencti") or wanted.get("openaev")):
             async with timed("source-products"):
@@ -3237,6 +3232,11 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
         view.missing, view.reasons, view.complete = list(out.missing), dict(out.reasons), out.complete
         view.absent = list(out.absent)
         view.judged, view.built_at = set(members), datetime.now(UTC)
+        async with timed("source-access"):
+            # One session: the credential checks run one after the other, never concurrently.
+            view.opencrq = await ctem_cases_source._reads_opencrq(db, user_id)
+            view.opencti = await ctem_cases_source._reads_opencti(db, user_id)
+            view.openaev = await ctem_cases_source._reads_openaev(db, user_id)
         closed, opened = [*out.closed, *out.looked_up], list(out.issues)
         # #2563: the same primary assets as the list row the viewer's view gives this case.
         # #6303: from the worker's shared index (the list's, kept warm), never a read of every link on the
@@ -3246,31 +3246,18 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
         closed, opened = reached[: len(closed)], reached[len(closed) :]
         view.primary_assets_unread = ctem_cases_source._reach_unread(reach)
         found = await signals if signals is not None else []
-        for issue in closed:
-            view.issues[issue.member_id] = issue
-        for issue in [*opened, *found]:
-            view.issues[issue.member_id] = issue
-            view.open_ids.add(issue.member_id)
-        # #4295: one row per inventory asset, as the whole view folds them (the organization read inside the fold).
-        async with timed("source-fold"):
-            await ctem_cases_source.fold_asset_identities(db, None, view.issues, held=True)
-        view.opencrq, view.opencti, view.openaev = await access
     except BaseException:
-        await ctem_cases_source._cancel_side_reads(signals, access)
+        await ctem_cases_source._cancel_side_reads(signals)
         raise
+    for issue in closed:
+        view.issues[issue.member_id] = issue
+    for issue in [*opened, *found]:
+        view.issues[issue.member_id] = issue
+        view.open_ids.add(issue.member_id)
+    # #4295: one row per inventory asset, as the whole view folds them (the organization read inside the fold).
+    async with timed("source-fold"):
+        await ctem_cases_source.fold_asset_identities(db, None, view.issues, held=True)
     return view
-
-
-async def _access_apart(user_id: str) -> tuple[bool, bool, bool]:
-    """Whether the viewer reads OpenCRQ, OpenCTI and OpenAEV, in a session of its own (#6303): nothing else of
-    the case view needs the answer, so its nine statements no longer run before or after the other reads."""
-    async with timed("source-access"), own_session.open_session() as own:
-        # One session: the credential checks run one after the other, never concurrently.
-        return (
-            await ctem_cases_source._reads_opencrq(own, user_id),
-            await ctem_cases_source._reads_opencti(own, user_id),
-            await ctem_cases_source._reads_openaev(own, user_id),
-        )
 
 
 async def _case_signals_apart(user_id: str, ids: list[str]) -> list[SourceIssue]:

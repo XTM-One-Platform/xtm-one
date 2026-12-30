@@ -389,29 +389,6 @@ ctem.one, #6303). A case read logs its phases (`case page of`: the `Server-Timin
 what the loop waits on are read beside the other details, never after them (#6303): a new read of
 the page joins that gather, or an existing one's session, and never adds a step after it.
 
-The case page shows the device list last read, dated, and reads it again behind
-(`services/ctem/cases/kept_devices.py`, #6303). Reading the devices takes 40 to 60 statements one after the other,
-whatever their number, so its time is the distance between the pod and the database. The page asks for it with
-`GET /ctem-cases/{id}?kept_devices=true`; without the parameter the devices are read live, as every other reader does
-(the agents' case read, gates, tickets, closes, `case_consistency`): none of them may read an entry.
-
-- An entry is the whole answer of the device read (`_inventory_of`, the asset count, the assets given to the issues that
-  name none, the "version not read" outcome), in Redis for 7 days, shared by every pod.
-- Its key is the case and a digest of what the viewer's view gives the read: every field of every visible issue except
-  the scores. An issue read with the viewer's own product credentials also binds it to the viewer. The view itself, the
-  decision cards, the gates, the route and the waits are read live on each open.
-- An entry older than 60 s, or read before the case last changed, is served and read again behind, on a page open only,
-  one read per entry across the pods. An event a person wrote on the case after the read retires the entry.
-- A list read while a product did not answer never replaces the last whole list as the one a changed view starts from.
-- With no entry the page waits until 1.5 s after the request started, then answers without `asset_table`.
-- `device_list` says it: `state` (`current`, `updating`, `pending`, `failed`), `as_of`, `failed_at`. A failed read is
-  said, never shown as current, and is tried again after 30 s. The page reads the case again by itself until `current`.
-
-The log line also gives the statements and the database time of each phase (`database: case=6 stmts/127ms`); the read
-behind has its own line (`device list of`). Phases nest, and the times of concurrent sessions add up. The part of an open
-that stays live must keep few round trips: `test_ctem_case_page_round_trips_6303_postgres.py` adds 20 ms to every
-statement and bounds their number.
-
 An upgrade case counts its own assets (#4871): the totals read the assets its
 signals name and the ones their gate decision proved (`inventory_scope` `case`;
 `case_versions.case_members`, the list the page shows and the "version not
@@ -1457,6 +1434,28 @@ shown chooses it too.
   urgent first, each with an event id of its SLA date.
 
 "Overdue" and "Accepted risk expiring in 14 days" are computed, never stored.
+
+### By hand, from the case page (#7345)
+
+A person with the decide right takes a case to its end on its page, with no fleet, model or module. The forms
+(`CaseByHandDialogs.tsx`) use the routes and the state rules above; `case-actions.ts` says which one a state takes.
+
+- **Case update.** `PATCH /ctem-cases/{id}` and `POST /ctem-cases/bulk` refuse a field they do not know (422, the
+  field named), never drop it behind a 200.
+- **Fixed version.** `fixed_version`, `fixed_version_source` (required with it) and `fixed_version_product` (the case's
+  own when absent), on one case only (`services/ctem/cases/person_fix.py`). It is written where a source's fix is, so
+  every reading compares the devices with it, and open decisions filed on the former version are flagged as on any
+  retarget. A version a source named is never replaced; recording again corrects the person's own. The case read
+  carries `fixed_version_entry`: `refusal` (`not_by_version`, `closed`, `named_by_source`, or null), the person's
+  record from its `fixed_version` history event, and `named_by_sources`. A refused version answers 422 with `detail`
+  `{code, message, fix}` (`person_fix.refused_detail`): the form words the `code` on the version field.
+- **Validation.** The form sends `evidence_type` `remediation` for "The fix is installed" and `validation` for "The test
+  passed". A passing test on a patch or upgrade case stays not conclusive and the reference keeps
+  `not_conclusive_reason`, with the field to send next; the history event says only why.
+- **Without a fleet.** Where AI is off for everyone or not licensed (`useLoopOff`), no line says that a fleet or a check is
+  missing: "Waits on" gives the person's next step.
+- **History.** A reason the platform wrote under a person's name is never shown as their words
+  (`ctem-case-audit.personReason`, `case-events.validationReasonText`). `cases_view.plain_reason` removes the issue numbers the platform wrote in its own sentences.
 
 ## 7. Screens
 
@@ -2877,6 +2876,14 @@ The third brick of the spine: signal (`dev-docs/ctem-signals.md`) -> reconcile a
 **After a device fold, one card naming every member (#5572).** Each per-device patch fold of the sweep (#5409 CVE, #5558 fix) ends with `case_fold.supersede_after_fold`: the survivor's open `ctem:remediation:<id>` cards are cancelled by the platform (`_platform_cancel`, never a person's cancel), a note names the fold, and one `loop_requested` row asks the loop to file one decision naming every member device. A card a person answered is no longer open and is never touched; a card a run holds stays with it. The cards of a merged case (`case_merge.cancel_merged_work`) carry `_platform_cancel` too. A per-device case closed `accepted_risk` is never folded (the sweep reads open states only): its device stays accepted, never asked again on the CVE case, which gets one note naming the device and its case.
 
 **Device folds read relevance; one fix is one case (#5606).** The duplicate sweep reads the CVEs scoping placed below the bar (`device_patch_folds.below_bar_cves`: a patch case on the CVE resolved `not_relevant`, or the newest `relevance` record of a case on it not relevant; a CVE any case records relevant is never below the bar). A below-bar CVE is never a fold or re-key target (`relevant_cves`, known-exploited first); a per-device case's CVEs and fix include those its device's signals on other cases name (`device_related_reads`), so a row that kept only its latest CVE still folds on the relevant one. A survivor an earlier sweep re-keyed on a below-bar CVE (`is_below_bar_survivor`) is a fold candidate again and loses that key on its re-key. A re-key records the CVE in a `cve_record` event, read back as the case's `recorded_cves` and added to `cve_ids` / `kev_cve_ids`. Open single-CVE patch cases whose signals name one common fix fold into one case of that fix (`cve_fix_folds`, reason `single-CVE patch case of the same fix (#5606)`), with the same card supersede; an accepted-risk per-device case stays as #5572 says.
+
+**A vulnerability opens the case of the update its source names (#7356).** A signal on a vulnerability whose evidence names one update (`fix_resolution.device_fix_of`, the rule of #5558) keys on `patch:fix/<product>/<update>` and holds the CVE key beside it (`CaseFix.extra_keys`), so the CVEs one update fixes are one case from the start, each one a member. With no single named update (none, an advisory paragraph, several products) it keys on the CVE as before. `scoping/named_updates.py` holds the rules:
+
+- **Join.** The open case of the CVE first, unless every update it works is another one (another product line), else the open case of the update (`case_of`). A case opened on the CVE before this rule takes the update as a key at its next sighting, unless its signals name another update; its title and state stay.
+- **One CVE, two product lines.** Two cases. The CVE key is on one of them only, so the sweep never reads them as duplicates. `GET /ctem-cases/{id}` names each to the other in `same_flaw_cases` (`{id, title, cves}`), shown under the facts of the case page.
+- **Closed cases.** A close answers for the CVEs its case held, never for the next CVE of the same update (`closed_keys`).
+- **Accepted risk.** An acceptance recorded outside a case, or widened, takes the signals it covers out of the open case of an update that has other work left (`cases/acceptance_leave.py`); they are held on the acceptance until it ends. A case it covers whole stays open: its own decision closes it.
+- **Upgrade.** No migration and no pass over the open cases: a stored case changes only when one of its signals is seen again. Cases that already share an update fold through the sweep of #5606, which this rule does not change.
 
 **A signal an accepted risk covers joins no case (#5935, #5971, #6703, #6744).** `case_open.open_from_signal` and `join_held_signal` ask the accepted-risk ledger under the key lock, before any join or opening (`accepted_sightings.hold_on_accepted`). What an entry covers, when it stops holding and how it is changed: [ctem-accepted-risks.md](ctem-accepted-risks.md).
 

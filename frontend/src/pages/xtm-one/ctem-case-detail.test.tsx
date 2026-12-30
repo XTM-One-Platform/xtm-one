@@ -5,12 +5,11 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/testing/providers";
-import { CTEM_CASE_LIST_KEY, ctemCaseMaxCvss, ctemCasePollInterval, type CtemCaseDeviceList } from "@/hooks/api/useCtemCasesApi";
+import { CTEM_CASE_LIST_KEY, ctemCaseMaxCvss, ctemCasePollInterval } from "@/hooks/api/useCtemCasesApi";
 import CtemCaseDetail from "./CtemCaseDetail";
 
 const state = vi.hoisted(() => ({
@@ -30,8 +29,7 @@ const state = vi.hoisted(() => ({
   resolutionKind: "closed_by_decision" as string | null,
   // The work card draws nothing here (no automation read); a stub stands in where its place on the page is checked (#2956).
   stubWorkCard: false,
-  // What the API says of the device list when it serves no asset table (#6303).
-  deviceList: undefined as CtemCaseDeviceList | undefined,
+  dismissed: false,
 }));
 
 vi.mock("./ctem/CaseWorkCard", async (importOriginal) => {
@@ -124,7 +122,6 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
                 }
               : { restricted_count: 1, asset_count: 2, primary_asset_count: 1, kev_count: 1, max_cvss: state.noCvss ? null : 9.8, max_cvss_version: state.cvssVersion, max_cvss_source: state.cvssSource, max_epss: state.noEpss ? null : 0.94, members_facts_unread: state.factsUnread }),
             first_seen_at: null,
-            device_list: state.deviceList,
             details_unavailable: [],
             sources_disconnected: state.disconnected,
             keys: [],
@@ -133,7 +130,12 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
               { source: "openaev", external_id: "f2", open: true, name: "CVE-2024-0002", cve: "CVE-2024-0002", cvss: state.issuesCvss ? 7.5 : null, epss: 0.1, kev: false, assets: ["b"] },
               { restricted: true },
             ],
-            history: [{ at: "2026-11-13T10:00:00Z", actor: "system", kind: "issue_added", issue: "Restricted", from: null, to: null, reason: null, evidence: null }],
+            history: [
+              { at: "2026-11-13T10:00:00Z", actor: "system", kind: "issue_added", issue: "Restricted", from: null, to: null, reason: null, evidence: null },
+              ...(state.dismissed
+                ? [{ at: "2026-11-14T10:00:00Z", actor: "u1", actor_type: "person", kind: "state", issue: null, from: "new", to: "resolved", reason: "Test server, removed today.", evidence: null }]
+                : []),
+            ],
           },
         },
 }));
@@ -194,28 +196,6 @@ describe("CtemCaseDetail with a module no longer connected (#7338)", () => {
     page();
     await screen.findByTestId("ctem-case-chat");
     expect(screen.queryByTestId("ctem-case-sources-disconnected")).toBeNull();
-  });
-});
-
-describe("CtemCaseDetail while its first device list is not there (#6303)", () => {
-  it.each([
-    ["pending", "Reading the devices of this case"],
-    ["failed", "The devices of this case could not be read, trying again"],
-  ] as const)("%s: draws the Assets card alone, never the old sections, and keeps Split", async (listState, said) => {
-    const user = userEvent.setup();
-    state.deviceList = { state: listState, as_of: null, failed_at: null };
-    try {
-      page();
-      expect(screen.getByTestId("ctem-case-assets-pending")).toHaveTextContent(said);
-      expect(screen.queryAllByTestId("ctem-case-issue-row")).toHaveLength(0);
-      expect(screen.queryByText("Issues")).toBeNull();
-      // The Issues table offered Split: without it, More actions does, and its dialog picks the issues.
-      await user.click(within(screen.getByTestId("ctem-case-more-actions")).getAllByRole("button", { name: "More actions" })[0]);
-      await user.click(await screen.findByRole("menuitem", { name: "Split into a new case" }));
-      expect(within(await screen.findByRole("dialog")).getByText("Issues to move")).toBeInTheDocument();
-    } finally {
-      state.deviceList = undefined;
-    }
   });
 });
 
@@ -301,6 +281,14 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     expect(screen.queryByTestId("ctem-case-work")).not.toBeInTheDocument();
     state.closed = false;
     state.stubWorkCard = false;
+  });
+
+  it("shows in the History table the reason a person gave for a move (#7345)", () => {
+    state.notFound = false;
+    state.dismissed = true;
+    page();
+    expect(screen.getByText("Changed the state to Resolved: Test server, removed today.")).toBeInTheDocument();
+    state.dismissed = false;
   });
 
   // #5128: the four-tile row (Open issues, KEV, Max CVSS, Assets) is gone; the why panel draws the case's facts with a value only.

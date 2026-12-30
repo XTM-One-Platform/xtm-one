@@ -24,9 +24,10 @@
  * of the case names (the inventory reads it below the fix, a finding or a validation names it) is listed in a group of
  * its own under the table, open while one of its devices is still to act on, and the closing line names both groups.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "@filigran/design-system";
 import { useSearchParams } from "react-router-dom";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -36,13 +37,12 @@ import { Switch } from "@/components/ui/switch";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable, CtemCaseDeviceList, CtemCaseTitleVersionGap } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable, CtemCaseTitleVersionGap } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import { exactCount, formatCount, formatPercent, isCompacted } from "@/lib/number-format";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CaseAssetFindingDrawer } from "./CaseAssetFindingDrawer";
-import { CaseDeviceListStatus } from "./CaseDeviceListStatus";
 import {
   ADDED_CONDITION,
   CHECK_CONDITION,
@@ -229,7 +229,7 @@ function CountedText({ write }: { write: (figure: Figure) => string }) {
 }
 
 /** "What closes this case" (#6338): one sentence counted from the rows, and the decision a person owes when no path closes it. */
-function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
+function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetTable; onRecordFix?: () => void; fixMissing: boolean }) {
   const { t_i18n, intl } = useFormatter();
   /** The devices that are not on the case and are still to act on (#6724). */
   const left = table.closing?.added_left ?? 0;
@@ -445,6 +445,8 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const recordLines = missingLines.length > 0 && unconfirmed === 0;
   // The Fix unknown devices those fixes do not settle: the sentence never promises more than its action does.
   const withoutLine = recordLines ? (table.closing?.fix_unknown_without_line ?? 0) : 0;
+  // #7345: with no fixed version, no reading of a device can settle it: the version is what is missing.
+  const versionFirst = fixMissing && !checks && noData > 0;
   const step =
     fixUnknown > 0
       ? recordLines
@@ -459,6 +461,8 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
             : noFixKnown === 0 && noRange === unconfirmed
               ? t_i18n("Have a source state the affected range, or accept the risk on those devices.")
               : t_i18n("Give what the state of each device says is missing, or accept the risk on those devices.")
+      : versionFirst
+        ? t_i18n("Record the fixed version, so the devices can be compared with it.")
       : noData > 0
         ? t_i18n("Read those devices (an inventory sync or a retest), or set them apart.")
         : notProven > 0
@@ -496,6 +500,13 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           <CountedText write={(n) => t_i18n("Decision needed: {decision}", { decision: decide(n) })} />
         </p>
       )}
+      {onRecordFix && (noFixKnown > 0 || addedNoFix > 0 || versionFirst) && (
+        <div className="pt-1">
+          <Button size="sm" variant="outline" onClick={onRecordFix} data-testid="ctem-case-record-fix">
+            {t_i18n("Record the fixed version")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -504,12 +515,18 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
 export function CaseAssetsCard({
   table,
   titleGap = null,
-  deviceList,
+  onRecordFix,
+  fixMissing = false,
+  fixEntry,
 }: {
   table: CtemCaseAssetTable;
   titleGap?: CtemCaseTitleVersionGap | null;
-  /** When the rows were read, and whether newer ones are on their way (#6303). */
-  deviceList?: CtemCaseDeviceList;
+  /** #7345: opens the fixed version form, set when the viewer may record one now. */
+  onRecordFix?: () => void;
+  /** #7345: a patch or an upgrade whose fixed version nobody named yet. */
+  fixMissing?: boolean;
+  /** #7345: the fixed version a person recorded. */
+  fixEntry?: ReactNode;
 }) {
   const { t_i18n, intl } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -750,14 +767,14 @@ export function CaseAssetsCard({
 
   return (
     <Card data-testid="ctem-case-asset-table" className="flex flex-col">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
+      <CardHeader>
         <CardTitle>
           <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Assets (case asset table)")}</CaseCardTitleText>
         </CardTitle>
-        <CaseDeviceListStatus list={deviceList} />
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
-        {table.rows.length > 0 && <ClosingLine table={own} />}
+        {table.rows.length > 0 && <ClosingLine table={own} onRecordFix={onRecordFix} fixMissing={fixMissing} />}
+        {fixEntry}
         {titleGap && titleGap.fixes.length > 0 && (
           <p data-testid="ctem-case-title-version-gap">
             {t_i18n("The title names {named}; the {product} fix recorded on this case is {fixes}.", {
