@@ -25993,5 +25993,16 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Rejoindre # cas} other {Rejoindre # cas}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Rejoint # cas ouvert} other {Rejoint # cas ouverts}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Ouvrir # cas} other {Ouvrir # cas}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Ouvre # cas} other {Ouvre # cas}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Ouvre # cas} other {Ouvre # cas}}",
+  "Once AI is available on this platform, {agent} goes on with your answer.": "Dès que l'IA sera disponible sur cette plateforme, {agent} prendra votre réponse en compte.",
+  "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.": "Répondre démarre un agent, et l'IA est désactivée pour votre groupe. Demandez à un administrateur si vous en avez besoin.",
+  "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.": "Répondre démarre un agent, et l'IA est désactivée sur cette plateforme. Vous pourrez répondre dès qu'un administrateur aura activé l'IA.",
+  "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.": "Répondre démarre un agent, et les agents nécessitent Enterprise Edition. Vous pourrez répondre dès qu'Enterprise Edition sera active.",
+  "Could not dismiss the decision": "Impossible d'ignorer la décision",
+  "Decision dismissed": "Décision ignorée",
+  "Dismissing cancels the flow run.": "L'ignorer annule l'exécution du flow.",
+  "Dismissing cancels the work item.": "L'ignorer annule l'élément de travail.",
+  "Dismissing ends the run with no action taken.": "L'ignorer met fin à l'exécution sans qu'aucune action soit effectuée.",
+  "Try again, or reload the page if it changed.": "Réessayez, ou rechargez la page si elle a changé.",
+  "Dismiss decision": "Ignorer la décision"
 }
