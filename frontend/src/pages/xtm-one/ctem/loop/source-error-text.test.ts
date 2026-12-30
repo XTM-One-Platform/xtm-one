@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from "vitest";
 import type { CtemSignalPathSource } from "@/hooks/api/useCtemSignalsApi";
-import { PLATFORM_SOURCE_FIX, PLATFORM_SOURCE_REASON, platformSourceFixRoute, sourceErrorLines, sourceReasonLine } from "./platform-sources";
-import { sourceState } from "./signal-sources";
+import { PLATFORM_SOURCE_FIX, PLATFORM_SOURCE_REASON, integrationNamesById, platformSourceFixRoute, sourceErrorLines, sourceReasonLine } from "./platform-sources";
+import { sourceDisplayState, sourceState } from "./signal-sources";
 
 const t = (key: string, values?: Record<string, string | number>) =>
   Object.entries(values ?? {}).reduce((text, [k, v]) => text.split(`{${k}}`).join(String(v)), key);
@@ -75,6 +75,22 @@ describe("source error lines (#2637, UX round 1 on #2653)", () => {
   it("reads without the name when the integration is unknown, and is empty without an error", () => {
     expect(sourceErrorLines({ errors: [entry({})] }, new Map(), t, () => "x")[0]).toMatch(/^The run-as user/);
     expect(sourceErrorLines({}, names, t, () => "")).toEqual([]);
+  });
+
+  it("says a read the source refused, on the integration the path names, with its permission (#7331)", () => {
+    const named = integrationNamesById({ integrations: [{ id: "i-9", name: "Lab Defender" }] } as CtemSignalPathSource, []);
+    const error = "HTTP 403: grant the permission Vulnerability.Read.All";
+    const failed = entry({ integration_id: "i-9", reason_code: "read_failed", reason_params: { error } });
+    const [line] = sourceErrorLines({ errors: [failed] }, named, t, () => "Nov 27, 2026, 3:00 PM");
+    expect(line).toMatch(/^Lab Defender: Last read failed: HTTP 403: grant the permission Vulnerability\.Read\.All\. /);
+    expect(line).toContain(PLATFORM_SOURCE_FIX.read_failed);
+    expect(sourceReasonLine({ reason_code: "read_failed_untold", reason_params: {} }, null, t)).toMatch(/^Last read failed\. /);
+  });
+
+  it("keeps a failed read in error when its platform line says connected (#7331)", () => {
+    const line = { provider: "opencti", kind: "listener", status: "connected" };
+    expect(sourceDisplayState({ ...base, bound: true, error_count: 1 }, new Set(["opencti"]), [line])).toBe("error");
+    expect(sourceDisplayState({ ...base, bound: true }, new Set(["opencti"]), [line])).toBe("bound");
   });
 
   it("links a fix done on another page only", () => {

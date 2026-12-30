@@ -20,7 +20,7 @@ from app.services.ctem.signals import signal_listeners as listeners
 def _row(finding: str = "f1", **facts: Any) -> dict[str, Any]:
     return {
         "finding_id": finding,
-        "finding_type": "portscan",
+        "finding_type": "vulnerability",
         "finding_value": "srv.example.com:3389 (ms-wbt-server, guessed from port)",
         "finding_assets": [{"asset_id": "a-1", "asset_name": "SRV-1"}],
         "finding_created_at": "2026-11-19T01:02:03.456789Z",
@@ -67,7 +67,7 @@ def source(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 
 async def test_each_open_finding_is_the_delivery_its_webhook_would_make(source: SimpleNamespace) -> None:
-    source.pages = [[_row()], [_row("f2", finding_assets=[])]]
+    source.pages = [[_row()], [_row("f2", finding_assets=[], finding_location={"target_name": "srv.example.com"})]]
     read = await openaev.read_states("i", [])
     assert [f.id for f in read.listed] == ["f1", "f2"] and (read.error, read.listed_after) == ("", "")
     first = read.listed[0]
@@ -77,7 +77,9 @@ async def test_each_open_finding_is_the_delivery_its_webhook_would_make(source: 
     )
     found = [listeners.match("openaev", f.event, f.payload) for f in read.listed]
     rows = [
-        listeners.delivered_finding(m[1], trigger_path=m[0].trigger_path, subject_kind=m[0].subject_kind)
+        listeners.delivered_finding(
+            m[1], provider="openaev", trigger_path=m[0].trigger_path, subject_kind=m[0].subject_kind
+        )
         for m in found
         if m is not None
     ]

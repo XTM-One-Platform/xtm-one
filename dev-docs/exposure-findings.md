@@ -46,6 +46,21 @@ A secret is kept by `secret_fingerprint` (sha256 of the name the source gives
 it), never its value. `asset_quality` is `stable` when one identity key is a
 key a scope gate resolves without a name match, else `weak`.
 
+### Only exposures are stored (#7331)
+
+OpenAEV reports notes too (a text, a port, an address). A finding is stored only when
+the scope gate would call it an exposure: `from_signal_fields` asks the class rule of
+#4557 (`scope_gate.stored_class`), on a delivery as in the hourly list. A note, a
+passive observation and a finding on nothing stay in OpenAEV; their signal is recorded
+and decided as before. One that names one CVE is keyed on that CVE, so it meets the
+same CVE of another source on the asset; the OpenAEV id stays its `external_id`.
+
+What older builds stored is put right by the same hourly check
+(`exposure_finding_states.keep_listed`), with no script: a CVE row takes its key with
+its id and first sighting, and a row that is no exposure is deleted, never marked
+fixed. A row behind a signal of a case or of an accepted risk stays as it is, so no
+case opens, closes or changes. A finding whose class could not be read stays too.
+
 ### The source issues behind a finding (#6859)
 
 A source may track one flaw under several issues (one CVE in two products of a

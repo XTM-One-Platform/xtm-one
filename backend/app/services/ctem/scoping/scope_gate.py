@@ -37,7 +37,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -2309,6 +2309,8 @@ def records_no_exposure(facts: SignalFacts) -> bool:
 #: #4557: what a finding signal is recorded with: its source and the resource type of its evidence.
 FINDING_SOURCE = "openaev"
 FINDING_RESOURCE = "finding"
+#: #7331: the one class that is an exposure: what may open a case, and what the exposure findings layer keeps.
+EXPOSURE_CLASS = "weakness"
 #: #4557: the OpenAEV finding types that describe a weakness (``ContractOutputType``): the only ones
 #: that may open a case on their own. Every other type (``text``, ``number``, ``port``, ``ipv4``, an
 #: action output...) is an observation the injector records as a note: context, never a trigger.
@@ -2349,11 +2351,10 @@ INFERRED_LINK_CAP = "finding_severity_inferred_link"
 INFERRED_BASIS_UNPROVEN_CAP = "inferred_basis_unproven"
 
 
-def is_openaev_finding(facts: SignalFacts) -> bool:
-    """#4557: whether the signal was recorded from an OpenAEV ``finding_created`` (pure)."""
-    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
-    named = str(evidence.get("resource_type") or "").strip().lower()
-    return facts.source_provider == FINDING_SOURCE and named == FINDING_RESOURCE
+def _is_openaev_finding(source_provider: str | None, evidence: Any) -> bool:
+    """#4557: whether the evidence was recorded from an OpenAEV ``finding_created`` (pure)."""
+    named = str((evidence if isinstance(evidence, dict) else {}).get("resource_type") or "").strip().lower()
+    return source_provider == FINDING_SOURCE and named == FINDING_RESOURCE
 
 
 def finding_class(facts: SignalFacts, *, host_matched: bool = False) -> str:
@@ -2366,9 +2367,13 @@ def finding_class(facts: SignalFacts, *, host_matched: bool = False) -> str:
     :data:`WEAKNESS_FINDING_TYPES`), else ``weakness``. The first five never open a case on their own;
     an older OpenAEV answering no observation reads as active.
     """
-    if not is_openaev_finding(facts):
+    return evidence_class(facts.source_provider, facts.evidence, host_matched=host_matched)
+
+
+def evidence_class(source_provider: str | None, evidence: Any, *, host_matched: bool = False) -> str:
+    """#7331: :func:`finding_class` of the evidence alone, for a reader that holds no signal (pure)."""
+    if not _is_openaev_finding(source_provider, evidence):
         return ""
-    evidence = facts.evidence
     kind = str(evidence.get("finding_type") or "").strip().lower()
     if not kind:
         return "unread"
@@ -2381,6 +2386,17 @@ def finding_class(facts: SignalFacts, *, host_matched: bool = False) -> str:
     if kind not in WEAKNESS_FINDING_TYPES:
         return "note"
     return "weakness"
+
+
+def stored_class(source_provider: str | None, evidence: Any) -> str:
+    """#7331: the class a finding is stored on in the exposure findings layer (pure).
+
+    The class of the gate, a host the evidence names taken as known: the layer links each finding to the inventory by
+    itself. A weakness that names none is ``unlinked``. Only :data:`EXPOSURE_CLASS` is stored.
+    """
+    named = isinstance(evidence, Mapping) and bool(_evidence_list(dict(evidence), *ASSET_EVIDENCE_KEYS))
+    found = evidence_class(source_provider, evidence, host_matched=named)
+    return "unlinked" if found == EXPOSURE_CLASS and not named else found
 
 
 def finding_severity(facts: SignalFacts) -> str:
