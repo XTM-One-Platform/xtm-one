@@ -1,4 +1,4 @@
-"""The command and service containers reach npm, PyPI and Maven Central through the read-only mirror only (#25, #1227)."""
+"""The command and service containers reach npm, PyPI and Maven through the read-only mirror only (#25, #1227, #7363)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,15 @@ SetMirror = Callable[..., None]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NGINX_CONF = REPO_ROOT / "backend" / "sandbox" / "registry-mirror" / "nginx.conf"
+
+#: Every proxied location of the shipped mirror: the four routes, then the extra Maven repositories.
+PROXIED_LOCATIONS = ("/npm/", "/pypi/simple/", "/pypi/files/", "/maven/", "@maven_extra_1")
+
+
+def _location(conf: str, name: str) -> list[str]:
+    """The directives of one location of the mirror, comments left out."""
+    block = conf.split(f"location {name} {{", 1)[1].split("\n        }", 1)[0]
+    return [line.strip() for line in block.splitlines() if line.strip() and not line.strip().startswith("#")]
 
 
 @pytest.fixture
@@ -45,6 +54,7 @@ def test_the_mirror_host_alone_joins_the_egress_list(mirror: SetMirror) -> None:
         "files.pythonhosted.org",
         "registry.yarnpkg.com",
         "repo.maven.apache.org",
+        "build.shibboleth.net",
     }
 
 
@@ -109,8 +119,14 @@ def test_the_shipped_mirror_is_read_only() -> None:
     # No caller credential reaches a registry.
     assert 'proxy_set_header Authorization "";' in conf
     assert 'proxy_set_header Cookie "";' in conf
-    # The four upstreams, and nothing else answered but a refusal.
-    for host in ("registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "repo.maven.apache.org"):
+    # The five upstreams, and nothing else answered but a refusal.
+    for host in (
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "repo.maven.apache.org",
+        "build.shibboleth.net",
+    ):
         assert f" {host};" in conf
     assert "return 403;" in conf
 
@@ -126,37 +142,60 @@ def test_the_shipped_mirror_resolves_its_upstreams_at_request_time() -> None:
         "proxy_pass https://$pypi_upstream/simple$pypi_simple_path;",
         "proxy_pass https://$files_upstream$pypi_files_path;",
         "proxy_pass https://$maven_upstream/maven2$maven_path;",
+        "proxy_pass https://$maven_extra_1_upstream/maven/releases$maven_path;",
     ]
     assert "set $npm_upstream registry.npmjs.org;" in conf
     assert "set $pypi_upstream pypi.org;" in conf
     assert "set $files_upstream files.pythonhosted.org;" in conf
     assert "set $maven_upstream repo.maven.apache.org;" in conf
+    assert "set $maven_extra_1_upstream build.shibboleth.net;" in conf
 
 
 def test_every_mirror_route_is_read_only_and_drops_credentials() -> None:
     conf = NGINX_CONF.read_text(encoding="utf-8")
 
     # Each proxied location refuses every method but GET (mvn deploy is a PUT) and forwards no credential.
-    for route in ("/npm/", "/pypi/simple/", "/pypi/files/", "/maven/"):
-        block = conf.split(f"location {route} {{", 1)[1].split("\n        }", 1)[0]
+    for route in PROXIED_LOCATIONS:
+        block = _location(conf, route)
         assert "limit_except GET {" in block, route
         assert "deny all;" in block, route
         assert 'proxy_set_header Authorization "";' in block, route
         assert 'proxy_set_header Cookie "";' in block, route
         assert "proxy_ssl_verify on;" in block, route
-    # The header states the Maven route in the security boundary.
-    assert "repo.maven.apache.org/maven2" in conf.split("worker_processes", 1)[0]
+        # The name sent to the upstream (SNI, Host) and checked in its certificate is the upstream's own.
+        assert "proxy_ssl_server_name on;" in block, route
+        (upstream,) = [line.split()[2] for line in block if line.startswith("set ")]
+        assert f"proxy_set_header Host {upstream}" in block, route
+    # The header states every Maven repository in the security boundary.
+    header = conf.split("worker_processes", 1)[0]
+    assert "repo.maven.apache.org/maven2" in header
+    assert "build.shibboleth.net/maven/releases" in header
+
+
+def test_only_a_404_of_maven_central_reaches_the_extra_repository() -> None:
+    conf = NGINX_CONF.read_text(encoding="utf-8")
+    directives = [line.strip() for line in conf.splitlines() if not line.strip().startswith("#")]
+
+    # One error page in the whole file, on Central's 404 alone: a 403, a 5xx or a timeout is returned as it is.
+    # "= @" answers with the extra repository's status; without the "=" a found artifact would still read 404.
+    assert [line for line in directives if line.startswith("error_page ")] == ["error_page 404 = @maven_extra_1;"]
+    assert directives.count("proxy_intercept_errors on;") == 1
+    central = _location(conf, "/maven/")
+    assert "set $maven_upstream repo.maven.apache.org;" in central
+    assert {"proxy_intercept_errors on;", "error_page 404 = @maven_extra_1;"} <= set(central)
+    # A second extra repository can be chained after the first with an error_page of its own.
+    assert directives.count("recursive_error_pages on;") == 1
 
 
 def test_the_shipped_mirror_accepts_a_chain_of_several_intermediates() -> None:
     conf = NGINX_CONF.read_text(encoding="utf-8")
 
     # nginx's default depth (1) refuses Maven Central's chain (#7038). Set once, above the server block,
-    # it covers the four upstreams; certificate verification stays on in each of them.
+    # it covers the five upstreams; certificate verification stays on in each of them.
     http_level = conf.split("http {", 1)[1].split("server {", 1)[0]
     assert "\n    proxy_ssl_verify_depth 3;\n" in http_level
     assert conf.count("proxy_ssl_verify_depth ") == 1
-    assert conf.count("proxy_ssl_verify on;") == conf.count("proxy_pass https://") == 4
+    assert conf.count("proxy_ssl_verify on;") == conf.count("proxy_pass https://") == 5
 
 
 def test_maven_mirrors_every_repository_to_the_maven_route(mirror: SetMirror) -> None:
