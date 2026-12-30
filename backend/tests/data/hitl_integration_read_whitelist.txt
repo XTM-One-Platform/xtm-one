@@ -1037,6 +1037,8 @@ hubspot:get_hubspot_owner
 hubspot:get_hubspot_record_timeline
 hubspot:get_hubspot_sequence_enrollments
 hubspot:get_hubspot_ticket
+hubspot:get_hubspot_workflow
+hubspot:get_hubspot_workflow_performance
 hubspot:list_hubspot_attachments
 hubspot:list_hubspot_campaigns
 hubspot:list_hubspot_deals
@@ -1048,6 +1050,8 @@ hubspot:list_hubspot_pipelines
 hubspot:list_hubspot_properties
 hubspot:list_hubspot_sequences
 hubspot:list_hubspot_teams
+hubspot:list_hubspot_workflow_action_types
+hubspot:list_hubspot_workflows
 hubspot:search_hubspot_companies
 hubspot:search_hubspot_contacts
 hubspot:search_hubspot_deals

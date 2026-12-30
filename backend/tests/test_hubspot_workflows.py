@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import json
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -23,7 +24,7 @@ from app.integrations.providers.hubspot_workflow_model import (
 )
 from app.integrations.providers.hubspot_workflow_text import Names, describe_flow, references, uses
 from app.integrations.providers.hubspot_workflows import flow_id_of
-from app.tools.base import CallableToolExecutor
+from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 from app.tools.effects import Effects
 from tests.integration_file_fakes import RecordingPersist, call, fake_api, file_context_with
 
@@ -216,16 +217,17 @@ class _Portal:
         return httpx.Response(200, json=self.flows[flow_id])
 
 
-def _tools(**options: Any):
+def _tools(**options: Any) -> tuple[dict[str, ToolDefinition], CallableToolExecutor]:
     executor = CallableToolExecutor()
     definitions = hubspot.build_tools(f"token-{id(executor)}", executor, **options)
     return {d.name: d for d in definitions}, executor
 
 
-async def _run(portal: _Portal, tool: str, persist: Any = None, **arguments: Any):
+async def _run(portal: _Portal, tool: str, persist: Any = None, **arguments: Any) -> ToolResult:
     _, executor = _tools(persist_file_fn=persist)
     with fake_api(portal):
-        return await call(executor, tool, **arguments)
+        result: ToolResult = await call(executor, tool, **arguments)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -233,19 +235,19 @@ async def _run(portal: _Portal, tool: str, persist: Any = None, **arguments: Any
 # ---------------------------------------------------------------------------
 
 
-def test_the_write_tools_are_marked_as_writes():
+def test_the_write_tools_are_marked_as_writes() -> None:
     definitions, _ = _tools()
     assert {name: definitions[name].effects for name in _WRITES} == _WRITES
     assert all(definitions[name].effects == Effects.READ for name in _READS)
     assert all("automation" in TOOL_SCOPES[name] for name in (*_WRITES, *_READS))
 
 
-def test_an_object_type_selection_withdraws_the_workflow_tools():
+def test_an_object_type_selection_withdraws_the_workflow_tools() -> None:
     definitions, _ = _tools(object_type_scope=frozenset({"contact"}))
     assert not (_READS | set(_WRITES)) & set(definitions)
 
 
-def test_a_workflow_is_named_by_its_id_or_its_editor_link():
+def test_a_workflow_is_named_by_its_id_or_its_editor_link() -> None:
     assert flow_id_of("https://app.hubspot.com/workflows/1/platform/flow/77/edit") == "77"
     assert flow_id_of(" 77 ") == "77"
     assert flow_id_of("Demo requests") == ""
@@ -256,7 +258,7 @@ def test_a_workflow_is_named_by_its_id_or_its_editor_link():
 # ---------------------------------------------------------------------------
 
 
-async def test_a_workflow_is_described_whole_and_in_order():
+async def test_a_workflow_is_described_whole_and_in_order() -> None:
     result = await _run(_Portal(_flow()), "get_hubspot_workflow", workflow_ids="77")
     text = result.content
     expected = [
@@ -279,7 +281,7 @@ async def test_a_workflow_is_described_whole_and_in_order():
 
 
 @pytest.mark.parametrize("definition", [False, True])
-async def test_credentials_of_a_workflow_are_never_shown(definition):
+async def test_credentials_of_a_workflow_are_never_shown(definition: bool) -> None:
     code = {"actionId": "1", "type": "CUSTOM_CODE", "runtime": "NODE20X", "secretNames": ["API_KEY"]}
     code["sourceCode"] = "const key = 'sk-ant-api03-" + "a1B2" * 20 + "';"
     other = _flow(id="78", startActionId="1", actions=[code])
@@ -289,7 +291,7 @@ async def test_credentials_of_a_workflow_are_never_shown(definition):
     assert "hook_key" in result.content and "API_KEY" in result.content
 
 
-async def test_an_unknown_type_is_shown_raw_when_hubspot_does_not_name_it():
+async def test_an_unknown_type_is_shown_raw_when_hubspot_does_not_name_it() -> None:
     portal = _Portal(_flow())
     for path in ("/automation/v4/2027-03-beta/action-types", "/automation/2026-09-beta/action-types"):
         portal.override["GET", path] = httpx.Response(404, json={})
@@ -297,7 +299,7 @@ async def test_an_unknown_type_is_shown_raw_when_hubspot_does_not_name_it():
     assert "[action 5] action type 0-999" in result.content and 'mystery: "kept"' in result.content
 
 
-async def test_missing_permission_hidden_and_unknown_workflows_are_told_apart():
+async def test_missing_permission_hidden_and_unknown_workflows_are_told_apart() -> None:
     path = "/automation/v4/flows/77"
     portal = _Portal(_flow())
     portal.override["GET", path] = httpx.Response(403, json={"message": "This app hasn't been granted the scopes"})
@@ -311,13 +313,13 @@ async def test_missing_permission_hidden_and_unknown_workflows_are_told_apart():
     assert "has no workflow 404 in this account" in unknown.content
 
 
-async def test_one_unreadable_workflow_leaves_the_others_readable():
+async def test_one_unreadable_workflow_leaves_the_others_readable() -> None:
     result = await _run(_Portal(_flow()), "get_hubspot_workflow", workflow_ids="77, 404")
     assert not result.is_error
     assert "Demo requests" in result.content and "has no workflow 404" in result.content
 
 
-async def test_the_list_filters_and_says_it_can_be_incomplete():
+async def test_the_list_filters_and_says_it_can_be_incomplete() -> None:
     portal = _Portal(_flow(), _flow(id="78", name="Renewals", objectTypeId="0-3", isEnabled=True))
     result = await _run(portal, "list_hubspot_workflows", status="on", object_type="deals")
     assert [f["id"] for f in result.structured] == ["78"]
@@ -333,14 +335,14 @@ async def test_the_list_filters_and_says_it_can_be_incomplete():
         ("hooks.example.com", "webhook in action 4"),
     ],
 )
-async def test_workflows_are_found_by_what_they_use(item, place):
+async def test_workflows_are_found_by_what_they_use(item: str, place: str) -> None:
     portal = _Portal(_flow(), _flow(id="78", enrollmentCriteria={}, suppressionListIds=[], actions=[]))
     result = await _run(portal, "list_hubspot_workflows", uses_item=item)
     assert [f["id"] for f in result.structured] == ["77"]
     assert place in result.content
 
 
-def test_what_a_definition_refers_to():
+def test_what_a_definition_refers_to() -> None:
     flow = _flow(
         unEnrollmentSetting={"type": "SELECTIVE", "flowIds": ["81"]},
         actions=[
@@ -362,7 +364,7 @@ def test_what_a_definition_refers_to():
     assert uses(flow, "81") == ["workflow in the settings (unEnrollmentSetting)"]
 
 
-def test_every_kind_of_step_and_setting_is_in_the_description():
+def test_every_kind_of_step_and_setting_is_in_the_description() -> None:
     flow = _flow(
         enrollmentCriteria={
             "type": "LIST_BASED",
@@ -421,17 +423,19 @@ def test_every_kind_of_step_and_setting_is_in_the_description():
         assert part in text, (part, text)
 
 
-async def test_the_exact_definition_goes_to_the_workspace_when_asked():
-    from app.tools import base
-
-    token = base._WORKSPACE_INGEST.set(True) if hasattr(base, "_WORKSPACE_INGEST") else None
+async def test_the_exact_definition_goes_to_the_workspace_when_asked() -> None:
     definitions, _ = _tools()
     assert definitions["get_hubspot_workflow"].workspace_ingest
-    if token is not None:
-        base._WORKSPACE_INGEST.reset(token)
+    persist = RecordingPersist()
+    with patch("app.integrations.providers.hubspot_workflows.workspace_ingest_requested", return_value=True):
+        result = await _run(_Portal(_flow()), "get_hubspot_workflow", persist, workflow_ids="77")
+    assert not result.is_error, result.content
+    [(name, data, content_type)] = persist.calls
+    assert name == "hubspot-workflow-77.json" and content_type == "application/json"
+    assert json.loads(data) == mask_flow(_flow())
 
 
-async def test_action_types_give_their_input_fields():
+async def test_action_types_give_their_input_fields() -> None:
     result = await _run(_Portal(), "list_hubspot_workflow_action_types", query="bell")
     assert "0-999 Ring a bell" in result.content
     assert "channel (string, required): Channel" in result.content and "w (Warm)" in result.content
@@ -439,7 +443,7 @@ async def test_action_types_give_their_input_fields():
     assert "property_name" in documented.content
 
 
-async def test_daily_enrolment_figures():
+async def test_daily_enrolment_figures() -> None:
     portal = _Portal(_flow())
     rows = [{"bucket": "2026-01-02", "series": "ENROLLED", "frequency": 4}]
     portal.override["GET", "/automation/v4/flows/performance/77"] = httpx.Response(200, json={"results": rows})
@@ -454,7 +458,7 @@ async def test_daily_enrolment_figures():
 # ---------------------------------------------------------------------------
 
 
-async def test_a_change_leaves_every_other_part_of_the_body_identical():
+async def test_a_change_leaves_every_other_part_of_the_body_identical() -> None:
     portal, persist = _Portal(_flow()), RecordingPersist()
     operations = [{"op": "change_action", "action_id": "1", "set": {"fields/delta": "5"}}]
     result = await _run(portal, "update_hubspot_workflow", persist, workflow_id="77", operations=operations)
@@ -467,10 +471,11 @@ async def test_a_change_leaves_every_other_part_of_the_body_identical():
     assert "/fields/delta: '3' -> '5'" in result.content
     assert "stored this differently" not in result.content
     [(name, data, _)] = persist.calls
-    assert json.loads(data) == _flow() and name in result.content and result.files[0].file_id in result.content
+    assert json.loads(data) == _flow() and name in result.content
+    assert result.files and result.files[0].file_id in result.content
 
 
-async def test_a_preview_writes_nothing():
+async def test_a_preview_writes_nothing() -> None:
     portal, persist = _Portal(_flow(isEnabled=True)), RecordingPersist()
     operations = [{"op": "rename", "name": "New"}]
     arguments = {"workflow_id": "77", "operations": operations, "preview": True}
@@ -481,18 +486,18 @@ async def test_a_preview_writes_nothing():
 
 
 @pytest.mark.parametrize("tool", ["update_hubspot_workflow", "set_hubspot_workflow_status", "delete_hubspot_workflow"])
-async def test_a_stale_revision_writes_nothing(tool):
+async def test_a_stale_revision_writes_nothing(tool: str) -> None:
     portal = _Portal(_flow())
-    extra = {
+    by_tool: dict[str, dict[str, Any]] = {
         "update_hubspot_workflow": {"operations": [{"op": "rename", "name": "New"}]},
         "set_hubspot_workflow_status": {"enabled": True},
-    }.get(tool, {})
-    result = await _run(portal, tool, workflow_id="77", revision_id="4", **extra)
+    }
+    result = await _run(portal, tool, workflow_id="77", revision_id="4", **by_tool.get(tool, {}))
     assert result.is_error and "at revision 5, not 4" in result.content
     assert not portal.writes
 
 
-async def test_a_revision_that_moves_during_the_edit_is_refused():
+async def test_a_revision_that_moves_during_the_edit_is_refused() -> None:
     portal = _Portal(_flow())
     answer = portal._one
 
@@ -501,14 +506,14 @@ async def test_a_revision_that_moves_during_the_edit_is_refused():
             portal.flows["77"]["revisionId"] = "6"
         return answer(method, flow_id, body)
 
-    portal._one = moved
     operations = [{"op": "rename", "name": "New"}]
-    result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=operations)
+    with patch.object(portal, "_one", moved):
+        result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=operations)
     assert result.is_error and "at revision 6, not 5" in result.content
     assert portal.flows["77"]["name"] == "Demo requests"
 
 
-async def test_nothing_is_written_when_the_previous_definition_cannot_be_kept():
+async def test_nothing_is_written_when_the_previous_definition_cannot_be_kept() -> None:
     async def failing(*_args: Any) -> None:
         raise RuntimeError("storage down")
 
@@ -518,7 +523,7 @@ async def test_nothing_is_written_when_the_previous_definition_cannot_be_kept():
     assert not portal.writes
 
 
-async def test_hubspots_error_is_passed_on_whole_with_its_field_and_without_the_credential():
+async def test_hubspots_error_is_passed_on_whole_with_its_field_and_without_the_credential() -> None:
     portal = _Portal(_flow())
     error = {
         "message": "Invalid input",
@@ -534,7 +539,7 @@ async def test_hubspots_error_is_passed_on_whole_with_its_field_and_without_the_
     assert "s3cr3tvalue12345" not in result.content
 
 
-async def test_a_refusal_without_a_field_says_what_to_check():
+async def test_a_refusal_without_a_field_says_what_to_check() -> None:
     portal = _Portal(_flow())
     refusal = httpx.Response(400, json={"message": "Invalid request to flow update"})
     portal.override["PUT", "/automation/v4/flows/77"] = refusal
@@ -542,14 +547,26 @@ async def test_a_refusal_without_a_field_says_what_to_check():
     assert result.is_error and "internal value" in result.content
 
 
-async def test_an_unanswered_write_is_reported_as_unknown():
-    portal = _Portal(_flow())
-    portal.override["PUT", "/automation/v4/flows/77"] = httpx.Response(500, json={})
-    result = await _run(portal, "set_hubspot_workflow_status", workflow_id="77", enabled=True)
+@pytest.mark.parametrize(
+    ("tool", "method", "arguments"),
+    [
+        ("set_hubspot_workflow_status", "PUT", {"enabled": True}),
+        ("update_hubspot_workflow", "PUT", {"operations": [{"op": "rename", "name": "New"}]}),
+        ("delete_hubspot_workflow", "DELETE", {}),
+    ],
+)
+async def test_an_unanswered_write_is_unknown_and_names_the_kept_definition(
+    tool: str, method: str, arguments: dict[str, Any]
+) -> None:
+    portal, persist = _Portal(_flow()), RecordingPersist()
+    portal.override[method, "/automation/v4/flows/77"] = httpx.Response(500, json={})
+    result = await _run(portal, tool, persist, workflow_id="77", **arguments)
     assert result.is_error and "is unknown" in result.content
+    assert "hubspot-workflow-77-revision-5.json" in result.content and result.files
+    assert json.loads(persist.calls[0][1]) == _flow()
 
 
-async def test_a_hidden_value_is_never_written_back():
+async def test_a_hidden_value_is_never_written_back() -> None:
     portal = _Portal(_flow())
     shown = mask_flow(_flow())["actions"][3]["webhookUrl"]
     operations = [{"op": "change_action", "action_id": "4", "set": {"webhookUrl": shown}}]
@@ -563,7 +580,7 @@ async def test_a_hidden_value_is_never_written_back():
     assert "a hidden value changed" in result.content and "n3wsecret99" not in result.content
 
 
-async def test_a_workflow_is_switched_on_and_off():
+async def test_a_workflow_is_switched_on_and_off() -> None:
     portal = _Portal(_flow())
     on = await _run(portal, "set_hubspot_workflow_status", workflow_id="77", enabled=True)
     again = await _run(portal, "set_hubspot_workflow_status", workflow_id="77", enabled=True)
@@ -572,7 +589,7 @@ async def test_a_workflow_is_switched_on_and_off():
     assert [body["isEnabled"] for _, _, body in portal.writes] == [True, False]
 
 
-async def test_a_deleted_workflow_leaves_its_definition():
+async def test_a_deleted_workflow_leaves_its_definition() -> None:
     portal, persist = _Portal(_flow()), RecordingPersist()
     result = await _run(portal, "delete_hubspot_workflow", persist, workflow_id="77")
     assert "HubSpot no longer has it" in result.content and "77" not in portal.flows
@@ -584,7 +601,7 @@ async def test_a_deleted_workflow_leaves_its_definition():
 # ---------------------------------------------------------------------------
 
 
-async def test_a_workflow_is_created_switched_off_from_a_simple_definition():
+async def test_a_workflow_is_created_switched_off_from_a_simple_definition() -> None:
     portal = _Portal()
     definition = {
         "enrollmentCriteria": {"type": "MANUAL", "shouldReEnroll": False},
@@ -600,7 +617,7 @@ async def test_a_workflow_is_created_switched_off_from_a_simple_definition():
     assert body["actions"][0]["connection"] == _edge("2") and "connection" not in body["actions"][1]
 
 
-async def test_a_copy_is_changed_on_the_way_and_keeps_its_source():
+async def test_a_copy_is_changed_on_the_way_and_keeps_its_source() -> None:
     portal = _Portal(_flow(isEnabled=True))
     operations = [{"op": "remove_action", "action_id": "1"}]
     result = await _run(portal, "create_hubspot_workflow", copy_from="77", operations=operations)
@@ -611,7 +628,7 @@ async def test_a_copy_is_changed_on_the_way_and_keeps_its_source():
     assert portal.flows["77"] == _flow(isEnabled=True)
 
 
-async def test_a_kept_definition_makes_a_workflow_again():
+async def test_a_kept_definition_makes_a_workflow_again() -> None:
     portal = _Portal()
     _, executor = _tools()
     context, file_id = file_context_with(json.dumps(_flow()).encode(), "kept.json", "application/json")
@@ -633,13 +650,13 @@ async def test_a_kept_definition_makes_a_workflow_again():
         ({"name": "A", "definition": {"startActionId": "9", "actions": [{"actionId": "1"}]}}, "not one of the actions"),
     ],
 )
-async def test_a_creation_that_cannot_work_creates_nothing(arguments, problem):
+async def test_a_creation_that_cannot_work_creates_nothing(arguments: dict[str, Any], problem: str) -> None:
     portal = _Portal(_flow())
     result = await _run(portal, "create_hubspot_workflow", **arguments)
     assert result.is_error and problem in result.content and not portal.writes
 
 
-async def test_a_creation_can_be_previewed_and_its_refusal_is_explained():
+async def test_a_creation_can_be_previewed_and_its_refusal_is_explained() -> None:
     portal = _Portal()
     preview = await _run(portal, "create_hubspot_workflow", name="A", object_type="deals", preview=True)
     assert "Nothing was created" in preview.content and "deals (0-3)" in preview.content and not portal.writes
@@ -654,7 +671,7 @@ async def test_a_creation_can_be_previewed_and_its_refusal_is_explained():
 
 
 @pytest.mark.parametrize(("enrolled", "method"), [(True, "POST"), (False, "DELETE")])
-async def test_a_contact_is_enrolled_and_removed_through_the_legacy_id(enrolled, method):
+async def test_a_contact_is_enrolled_and_removed_through_the_legacy_id(enrolled: bool, method: str) -> None:
     portal = _Portal(_flow())
     mapping = {"results": [{"flowId": 77, "workflowId": 31}]}
     portal.override["POST", "/automation/v4/workflow-id-mappings/batch/read"] = httpx.Response(200, json=mapping)
@@ -666,7 +683,7 @@ async def test_a_contact_is_enrolled_and_removed_through_the_legacy_id(enrolled,
     assert ("The workflow is off" in result.content) is enrolled
 
 
-async def test_what_hubspot_cannot_enrol_is_said_plainly():
+async def test_what_hubspot_cannot_enrol_is_said_plainly() -> None:
     deals = _Portal(_flow(objectTypeId="0-3"))
     arguments = {"workflow_id": "77", "email": "a@example.com", "enrolled": True}
     result = await _run(deals, "set_hubspot_workflow_enrollment", **arguments)
@@ -687,7 +704,7 @@ def _by_id(flow: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {a["actionId"]: a for a in flow["actions"]}
 
 
-def test_an_added_action_takes_a_new_id_and_keeps_what_followed():
+def test_an_added_action_takes_a_new_id_and_keeps_what_followed() -> None:
     action = {"actionTypeId": "0-4", "fields": {"content_id": "1"}}
     flow = apply_operations(_flow(), [{"op": "add_action", "after": "2", "branch": "Leads", "action": action}])
     actions = _by_id(flow)
@@ -697,7 +714,7 @@ def test_an_added_action_takes_a_new_id_and_keeps_what_followed():
     assert first["startActionId"] == "6" and _by_id(first)["6"]["connection"] == _edge("1")
 
 
-def test_a_removed_or_moved_action_leaves_its_neighbours_connected():
+def test_a_removed_or_moved_action_leaves_its_neighbours_connected() -> None:
     removed = apply_operations(_flow(), [{"op": "remove_action", "action_id": "3"}])
     assert _by_id(removed)["2"]["listBranches"][0]["connection"] == _edge("4")
     moved = apply_operations(_flow(), [{"op": "move_action", "action_id": "1", "after": "5"}])
@@ -705,7 +722,7 @@ def test_a_removed_or_moved_action_leaves_its_neighbours_connected():
     assert "connection" not in _by_id(moved)["1"]
 
 
-def test_removing_a_branching_action_or_a_branch_never_drops_actions_unasked():
+def test_removing_a_branching_action_or_a_branch_never_drops_actions_unasked() -> None:
     with pytest.raises(WorkflowChangeError, match="remove_actions"):
         apply_operations(_flow(), [{"op": "remove_branch", "action_id": "2", "branch": "Leads"}])
     dropped = apply_operations(
@@ -718,7 +735,7 @@ def test_removing_a_branching_action_or_a_branch_never_drops_actions_unasked():
     assert _by_id(kept)["1"]["connection"] == _edge("3") and set(_by_id(kept)) == {"1", "3", "4"}
 
 
-def test_branches_are_added_changed_and_reordered():
+def test_branches_are_added_changed_and_reordered() -> None:
     flow = apply_operations(
         _flow(),
         [
@@ -735,7 +752,7 @@ def test_branches_are_added_changed_and_reordered():
     assert sorted(edge["edgeType"] for edge in entering) == ["GOTO", "STANDARD"]
 
 
-def test_a_new_branching_action_says_where_the_rest_goes():
+def test_a_new_branching_action_says_where_the_rest_goes() -> None:
     action = {
         "type": "LIST_BRANCH",
         "listBranches": [{"branchName": "A", "filterBranch": {}}],
@@ -767,14 +784,14 @@ def test_a_new_branching_action_says_where_the_rest_goes():
         ({"op": "connect", "action_id": "1", "to": "4"}, "can no longer be reached"),
     ],
 )
-def test_an_operation_that_cannot_be_applied_says_why(operation, problem):
+def test_an_operation_that_cannot_be_applied_says_why(operation: dict[str, Any], problem: str) -> None:
     before = _flow()
     with pytest.raises(WorkflowChangeError, match=problem):
         apply_operations(before, [operation])
     assert before == _flow()
 
 
-def test_list_positions_are_settable_and_bounded():
+def test_list_positions_are_settable_and_bounded() -> None:
     window = {"day": "MONDAY"}
     flow = apply_operations(_flow(), [{"op": "change_settings", "set": {"timeWindows/-": window}}])
     assert flow["timeWindows"] == [window]
@@ -782,13 +799,13 @@ def test_list_positions_are_settable_and_bounded():
         apply_operations(_flow(), [{"op": "change_settings", "set": {"suppressionListIds/4": 1}}])
 
 
-def test_a_definition_whose_actions_branch_needs_ids():
+def test_a_definition_whose_actions_branch_needs_ids() -> None:
     actions = [{"listBranches": []}, {"actionTypeId": "0-4"}]
     with pytest.raises(WorkflowChangeError, match="only the last can branch"):
         new_flow({"actions": actions}, name="A", object_type_id="", enabled=False)
 
 
-def test_a_data_source_a_token_names_is_sent_with_a_copy():
+def test_a_data_source_a_token_names_is_sent_with_a_copy() -> None:
     named = {"name": "ds_1", "type": "ASSOCIATION"}
     actions = [_single("1", "0-5", {"value": "{{ fetched_objects.ds_1.name }}"})]
     flow = new_flow(_flow(actions=actions), name="A", object_type_id="", enabled=False)

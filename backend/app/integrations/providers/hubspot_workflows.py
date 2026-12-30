@@ -97,6 +97,11 @@ def _refuse(text: str) -> ToolResult:
     return ToolResult(tool_call_id="", content=text, is_error=True)
 
 
+def _refuse_kept(text: str, kept: str, ref: FileRef) -> ToolResult:
+    """A write that failed or whose outcome is unknown, with the definition kept before it."""
+    return ToolResult(tool_call_id="", content=f"{text}\n{kept}", is_error=True, files=[ref])
+
+
 def _body(resp: httpx.Response | None) -> dict[str, Any]:
     if resp is None:
         return {}
@@ -217,7 +222,7 @@ class HubSpotWorkflows:
             return (
                 f"Error: workflow {flow_id} exists but HubSpot hides it from this credential; it can be opened in "
                 "HubSpot only, unless the private app gets the sensitive-data scopes of the properties it uses "
-                f"(crm.objects.<object>.sensitive.read, and .write to change it). HubSpot: {words}"
+                f"(such as crm.objects.contacts.sensitive.read, and .write to change it). HubSpot: {words}"
             )
         if status == 403 and resp is not None and not required_scopes(resp):
             fine = f"{scope.replace('workflows.', 'workflows.all.')} or {scope}"
@@ -632,7 +637,7 @@ class HubSpotWorkflows:
                 return _refuse(err)
             after, err = await self._put(client, before, changed)
         if err:
-            return _refuse(err)
+            return _refuse_kept(err, kept, ref)
         lines = [
             f"Updated {title}: revision {before.get('revisionId')} -> {after.get('revisionId')}.{live}",
             "What changed, read back from HubSpot:",
@@ -658,9 +663,10 @@ class HubSpotWorkflows:
                 return _refuse(err)
             after, err = await self._put(client, before, {**before, "isEnabled": bool(enabled)})
         if err:
-            return _refuse(err)
+            return _refuse_kept(err, kept, ref)
         if bool(after.get("isEnabled")) != bool(enabled):
-            return _refuse(f"Error: HubSpot accepted the request, but {title} is still {'off' if enabled else 'on'}.")
+            still = f"Error: HubSpot accepted the request, but {title} is still {'off' if enabled else 'on'}."
+            return _refuse_kept(still, kept, ref)
         text = f"Switched {title} {state}, revision {before.get('revisionId')} -> {after.get('revisionId')}.\n{kept}"
         return ToolResult(tool_call_id="", content=text, files=[ref])
 
@@ -678,7 +684,8 @@ class HubSpotWorkflows:
             if refusal:
                 unknown = resp is None or resp.status_code >= 500
                 end = "Whether it was deleted is unknown: read it again." if unknown else "It was not deleted."
-                return _refuse(f"{self._explain(resp, refusal, flow_id, 'workflows.delete')} {end}")
+                why = self._explain(resp, refusal, flow_id, "workflows.delete")
+                return _refuse_kept(f"{why} {end}", kept, ref)
             resp, _ = await self._call(
                 client, "get", f"{_FLOWS}/{flow_id}", f"check workflow {flow_id}", expected_statuses={404}
             )
@@ -841,15 +848,15 @@ def _without_sources(flow: Flow) -> Flow:
 FIELD_EXAMPLES = {
     "0-1": '{"delta": "3", "time_unit": "DAYS"}',
     "0-3": '{"task_type": "TODO", "subject": "Call", "body": "<p>...</p>", "priority": "NONE"}',
-    "0-4": '{"content_id": "<email id>"}',
+    "0-4": '{"content_id": "id of the email"}',
     "0-5": '{"property_name": "hs_lead_status", "value": {"staticValue": "IN_PROGRESS"}}',
     "0-14": (
         '{"object_type_id": "0-3", "properties": [{"targetProperty": "dealname", "value": {"type": "STATIC_VALUE", '
         '"staticValue": "New deal"}}]}'
     ),
     "0-35": '{"date": {"type": "OBJECT_PROPERTY", "propertyName": "closedate"}, "delta": "0", "time_unit": "DAYS"}',
-    "0-63809083": '{"listId": "<list id>"}',
-    "0-63863438": '{"listId": "<list id>"}',
+    "0-63809083": '{"listId": "id of the list"}',
+    "0-63863438": '{"listId": "id of the list"}',
 }
 _DEFINITION_HELP = (
     'An action is {"actionTypeId", "fields"}. Without an actionTypeId: {"type": "WEBHOOK", "method", "webhookUrl", '
