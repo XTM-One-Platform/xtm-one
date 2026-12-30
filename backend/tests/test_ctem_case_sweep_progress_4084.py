@@ -184,6 +184,7 @@ async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     monkeypatch: pytest.MonkeyPatch, world: dict[str, Any], caplog: Any
 ) -> None:
     from app.services.ctem.cases import cases_store as ctem_cases_store
+    from app.services.ctem.cases import decision_due
     from app.services.ctem.decisions import decision_groups as ctem_decision_groups
     from app.services.ctem.validation import retest_launches as ctem_retest_launches
 
@@ -198,6 +199,7 @@ async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     monkeypatch.setattr(ctem_cases_store, "cancel_orphaned_close_work", nothing)
     monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", nothing)
     monkeypatch.setattr(ctem_decision_groups, "consolidate", nothing)
+    monkeypatch.setattr(decision_due, "follow_open", nothing)
     monkeypatch.setattr(ctem_decision_groups, "prune_open_groups", nothing)
     monkeypatch.setattr(ctem_retest_launches, "fold_open_launches", nothing)
     world["catch_up_seconds"] = 0.0
