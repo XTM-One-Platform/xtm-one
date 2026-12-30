@@ -25993,5 +25993,8 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, other {#件のケースに追加}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, other {#件の未解決のケースに追加します}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, other {#件のケースを作成}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}",
+  "Reading the devices of this case": "このケースのデバイスを読み込んでいます",
+  "The devices of this case could not be read, trying again": "このケースのデバイスを読み込めませんでした。再試行しています",
+  "The last update failed, trying again": "前回の更新に失敗しました。再試行しています"
 }
