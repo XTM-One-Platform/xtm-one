@@ -3175,9 +3175,11 @@ def test_frontend_fullscreen_takes_the_stage_and_hides_the_toolbar_when_idle():
     assert 'data-mode={fullscreen.isFullscreen ? "dark" : undefined}' in stage
     # The TOKENS of that subtree are the design system's own dark set, which it
     # declares on a `dark` class - so the stage carries the class next to the
-    # attribute rather than the app re-declaring a token set of its own.
-    assert re.search(r'fullscreen\.isFullscreen && "dark"', stage), (
-        "the presenting stage must carry the library's dark class, or its bar reads light on a light app"
+    # attribute rather than the app re-declaring a token set of its own. Its
+    # surface tokens are resolved on a `layer-*` class, hence `layer-0`.
+    assert re.search(r'fullscreen\.isFullscreen && "dark layer-0"', stage), (
+        "the presenting stage must carry the library's dark class and a layer, "
+        "or its bar and menu panels read light on a light app"
     )
     index_css = (FRONTEND_ROOT / "src" / "index.css").read_text(encoding="utf-8")
     # The forced-dark subtree flips the MODE, never the brand. A custom property
