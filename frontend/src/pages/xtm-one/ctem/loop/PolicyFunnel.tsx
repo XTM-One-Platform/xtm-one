@@ -124,8 +124,9 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
               )}
               aria-hidden
             />
-            <span className="min-w-0 flex-1 truncate content-compact font-medium">{policyRuleLabel(check.rule, t_i18n)}</span>
-            <span className="min-w-0 text-right content-compact tabular-nums" data-testid="ctem-policy-funnel-value">
+            {/* Neither text is ever cut: the name keeps its width up to half of the row, the value wraps in the rest. */}
+            <span className="max-w-1/2 shrink-0 content-compact font-medium">{policyRuleLabel(check.rule, t_i18n)}</span>
+            <span className="min-w-0 flex-1 text-right content-compact tabular-nums" data-testid="ctem-policy-funnel-value">
               {checkComparison(check, t_i18n)}
             </span>
             <span

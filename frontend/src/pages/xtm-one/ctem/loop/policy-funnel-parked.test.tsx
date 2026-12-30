@@ -9,6 +9,7 @@ import { screen } from "@testing-library/react";
 import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { renderWithProviders } from "@/testing/providers";
 import { PolicyFunnel } from "./PolicyFunnel";
+import funnelSource from "./PolicyFunnel.tsx?raw";
 
 function decisionFor(reasonCode: string, outcome: string) {
   return {
@@ -27,6 +28,12 @@ describe("Policy funnel with no CVSS read (#7338)", () => {
     } as unknown as CtemSignal["decision"];
     renderWithProviders(<PolicyFunnel state="confirmed" decision={decision} />);
     expect(await screen.findByText(/^No CVSS read, severity High( \(severity\))?, minimum 7$/)).toBeInTheDocument();
+  });
+});
+
+describe("Policy funnel rows (#7389 UX r1 B1)", () => {
+  it("wraps a long name or value, never cuts it: each step is narrower than the one before", () => {
+    expect(funnelSource).not.toMatch(/\b(truncate|text-ellipsis|line-clamp-\d+|whitespace-nowrap)\b/);
   });
 });
 

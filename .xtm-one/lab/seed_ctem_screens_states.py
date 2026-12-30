@@ -59,10 +59,16 @@ def _watchlist_decision(cve: str, criticality: str, primary: str = "") -> dict:
             "reason_params": {"criticality": criticality, "threshold": "high", **levels},
             "inputs": {"cves": [cve]},
             "scope": {"criticality": criticality, "threshold": "high", "criticality_met": False},
-            "policy_checks": [{
-                "rule": "criticality", "value": criticality, "threshold": "high", "passed": False, "decided_by": None,
-                "basis": None, **levels,
-            }],
+            # The checks of the recommended policy: the criticality row is the fourth, the narrowest of the funnel.
+            "policy_checks": [
+                {"rule": "cvss_min", "value": 9.8, "threshold": 7, "passed": True},
+                {"rule": "epss_min", "value": 0.94, "threshold": 0.1, "passed": True},
+                {"rule": "vulnerability_severity_min", "value": "critical", "threshold": "high", "passed": True},
+                {
+                    "rule": "criticality", "value": criticality, "threshold": "high", "passed": False,
+                    "decided_by": None, "basis": None, **levels,
+                },
+            ],
         }
     return {
         "outcome": "watchlist", "state": "watchlist",
