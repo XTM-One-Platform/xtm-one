@@ -10,7 +10,7 @@
  * chain, phase or technique is a constant here: the chains come from the data.
  */
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Chip } from "@filigran/design-system";
+import { Chip, Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -53,6 +53,7 @@ export function NotConfiguredFrame({
   action,
   onAction,
   href,
+  external = false,
   testId,
 }: {
   reason: string;
@@ -60,6 +61,8 @@ export function NotConfiguredFrame({
   action?: string;
   onAction?: () => void;
   href?: string;
+  /** The link leaves XTM One: a new tab, with its icon. */
+  external?: boolean;
   testId?: string;
 }) {
   return (
@@ -70,7 +73,13 @@ export function NotConfiguredFrame({
       <p className="content-compact text-default-secondary flex-1 min-w-0">{reason}</p>
       {!action ? null : href ? (
         <Button size="sm" variant="outline" asChild>
-          <a href={href}>{action}</a>
+          {external ? (
+            <a href={href} target="_blank" rel="noopener noreferrer">
+              <Icon name="external-link" size={16} className="shrink-0" aria-hidden /> {action}
+            </a>
+          ) : (
+            <a href={href}>{action}</a>
+          )}
         </Button>
       ) : (
         <Button size="sm" variant="outline" onClick={onAction}>

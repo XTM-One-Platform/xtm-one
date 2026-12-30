@@ -7007,6 +7007,7 @@ async def answer_work_item(
             await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         fanned: list[uuid.UUID] = []
+        ai_waits: tuple[str, str] | None = None
 
         # The re-runs of the grouped cases whose close a joined signal holds (#6580), published after the commit.
         reruns: list[Any] = []
@@ -7022,14 +7023,21 @@ async def answer_work_item(
                 note=note,
                 reruns=reruns,
             )
+            # The cases' answers wait for AI when it may not run (#7346): recorded, no answered event.
+            from app.services import work_item_answer_consumers as group_consumers
+
+            ai_waits = await group_consumers.held_while_ai_off(db, item) if fanned else None
+            if ai_waits is not None:
+                for member in (await db.execute(select(WorkItem).where(WorkItem.id.in_(fanned)))).scalars().all():
+                    group_consumers.hold_for_ai(member, person=str(uid) if uid is not None else None)
             if still_waiting:
                 item.last_activity_at = now
                 await db.commit()
                 for held in reruns:
                     await case_publish.publish_pending(held)
                 for fanned_id in fanned:
-                    await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
-                return await _read_back(work_item_id, user_id=user_id, writer=writer)
+                    await publish_transition(fanned_id, previous_status="blocked", note=note, answered=ai_waits is None)
+                return _with_waiting_reason(await _read_back(work_item_id, user_id=user_id, writer=writer), ai_waits)
         from app.models.decision_hooks import answer_actor
 
         # The case events an accept on the card queues (#5174), published after the commit.
@@ -7108,11 +7116,16 @@ async def answer_work_item(
                 # Nothing enabled takes it (#3127): flagged, then applied by a run of the owner the platform
                 # starts after the commit (#5996), unless the owner cannot run: its reason is stamped and the
                 # answer is applied once it can. The flag is written either way (#5416).
-                unapplied = not await consumers.has_answer_consumer(db, item, previous_status=previous_status)
+                # While AI may not run (#7346) the answer waits for it, consumer or not: the platform tick
+                # applies it once AI is back.
+                ai_waits = await consumers.held_while_ai_off(db, item)
+                unapplied = ai_waits is not None or not await consumers.has_answer_consumer(
+                    db, item, previous_status=previous_status
+                )
                 stamped = dict(item.payload or {})
                 stamped_answer = {**(stamped.get("answer") or answer), consumers.UNAPPLIED_KEY: unapplied}
                 if unapplied:
-                    waits = await consumers.owner_unavailable(db, item)
+                    waits = ai_waits or await consumers.owner_unavailable(db, item)
                     if uid is not None:
                         stamped_answer[consumers.BY_USER_KEY] = str(uid)
                     if waits is not None:
@@ -7136,9 +7149,9 @@ async def answer_work_item(
 
         await publish_waiting([repaired_fault])
     for fanned_id in fanned:
-        await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
+        await publish_transition(fanned_id, previous_status="blocked", note=note, answered=ai_waits is None)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
-    await publish_transition(wid, previous_status=previous_status, note=note, answered=not fanned)
+    await publish_transition(wid, previous_status=previous_status, note=note, answered=not fanned and ai_waits is None)
     await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
     if unapplied and waits is None:
         from app.services.work_item_answer_consumers import apply_unapplied_answers
@@ -7146,9 +7159,14 @@ async def answer_work_item(
         # No listener or inbox takes it (#5996): the platform starts a run of the owner for it now.
         await apply_unapplied_answers(item_ids=[wid])
     view = await _read_back(work_item_id, user_id=user_id, writer=writer)
-    if waits is not None and view is not None:
-        view = {**view, "answer_warning": waits[0], "answer_warning_agent": waits[1]}
-    return view
+    return _with_waiting_reason(view, waits or ai_waits)
+
+
+def _with_waiting_reason(view: dict[str, Any] | None, waits: tuple[str, str] | None) -> dict[str, Any] | None:
+    """*view* with why the recorded answer is not applied yet, its code and the agent's name (#5996, #7346)."""
+    if waits is None or view is None:
+        return view
+    return {**view, "answer_warning": waits[0], "answer_warning_agent": waits[1]}
 
 
 #: The actions a person sends to an item's agent from its views (#774).
@@ -10492,8 +10510,9 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
         ``not_before`` are skipped - they are intentionally deferred, not abandoned
         (they aren't even dispatchable yet), mirroring the dispatch eligibility
         gate so scheduled future work is never silently cancelled. An item a
-        person is asked on, or about an open CTEM case, is kept (#7328): it
-        waits, whatever its last activity.
+        person is asked on, or about an open CTEM case, is kept (#7328), and
+        one whose answer waits for AI (#7346): it waits, whatever its last
+        activity.
       - Purge TERMINAL (done/cancelled) items older than
         ``work_item_resolved_retention_days`` (kept briefly for audit).
 
@@ -10509,6 +10528,7 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
     """
     from app.core.database import async_session
     from app.services.ctem.cases.decision_due import waits_on_case_or_person
+    from app.services.work_item_answer_consumers import holds_an_answer_for_ai
 
     now = datetime.now(UTC)
     cancelled = 0
@@ -10536,6 +10556,7 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
                 or_(WorkItem.due_at.is_(None), WorkItem.due_at <= now),
                 WorkItem.action_mode.is_(None),
                 not_(waits_on_case_or_person()),
+                not_(holds_an_answer_for_ai()),
             )
             note = (
                 "Auto-cancelled by the work-item retention sweep: open and "

@@ -42,7 +42,12 @@ import { signedDelta, TrendChart, type TrendSeries } from "./ctem/ctem-viz";
 import { CompanyContextNotice, ContextScoredLine } from "./ctem/CompanyContextNotice";
 import { contextGaps } from "./ctem/context-gaps";
 import { demoStageByKey } from "./ctem/ctem-demo";
-import { TREND_PERIODS, formatTrendDay, historyWindow, seriesChange, type TrendPeriod } from "./ctem/trend-window";
+import {
+  TREND_PERIODS, comparableHistory, formatTrendDay, historyWindow, scoringChangeIndex, seriesChange, stagesMovedByRule,
+  type TrendPeriod,
+} from "./ctem/trend-window";
+import { notMeasuredCopy, simulationsHref, stageHasData } from "./ctem/not-measured";
+import { NotConfiguredFrame } from "./ctem/stage-heroes";
 import { FollowUpInChatButton, AssignAgentButton } from "./ctem/ImplementWithAgent";
 import { AssessmentFreshness, shouldAutoGenerate } from "./ctem/assessment-freshness";
 import { StageRefreshFailedHint } from "./ctem/stage-refresh-failed-hint";
@@ -52,7 +57,7 @@ import { Spinner } from "@filigran/design-system";
 import { CtemPageHeader } from "./ctem/CtemPageHeader";
 import { CasesInPhaseCard } from "./ctem/CasesInPhaseCard";
 import { PhaseMetricCard } from "./ctem/PhaseMetricCard";
-import { PHASE_METRICS } from "./ctem/phase-metrics";
+import { PHASE_METRICS, historyMetricLabel } from "./ctem/phase-metrics";
 
 export default function CtemStageDetail() {
   const { t_i18n, intl } = useFormatter();
@@ -117,7 +122,9 @@ export default function CtemStageDetail() {
     openaev: Boolean(posture?.products?.openaev?.present),
     opencrq: Boolean(posture?.products?.opencrq?.present),
   };
-  const hasReal = live?.covered ?? false;
+  const hasReal = stageHasData(live);
+  const notMeasured = live?.not_measured ? notMeasuredCopy(live.not_measured) : null;
+  const simulationsUrl = simulationsHref(posture, vertical);
   const demoByKey = demoStageByKey(vertical);
   const data = hasReal ? live! : demoByKey[stage] ?? live!;
   const band = CTEM_BAND_CONFIG[data.band] ?? CTEM_BAND_CONFIG.unknown;
@@ -164,10 +171,6 @@ export default function CtemStageDetail() {
       ),
     ),
   );
-  const humanizeMetric = (k: string) => {
-    const s = k.replace(/_pct$/, "").replace(/_/g, " ").trim();
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  };
   const histSeries: TrendSeries[] = [
     {
       key: "score",
@@ -177,12 +180,15 @@ export default function CtemStageDetail() {
     },
     ...histMetricKeys.map((k) => ({
       key: k,
-      label: humanizeMetric(k),
+      label: historyMetricLabel(k, t_i18n),
       values: history.map((h) => h.stage_metrics?.[stage]?.[k] ?? null),
     })),
   ];
+  // The day a new scoring rule moved this stage (#7354): marked on the chart, and no change is read across it.
+  const changedOn = stagesMovedByRule(history, histResp?.scoring_changed_on).has(stage) ? histResp?.scoring_changed_on : null;
+  const changeIndex = scoringChangeIndex(history, changedOn);
   // The stage score change over the period: last recorded day minus the first.
-  const scoreTrend = seriesChange(histSeries[0].values);
+  const scoreTrend = seriesChange(comparableHistory(history, changedOn).map((h) => h.stage_metrics?.[stage]?.score ?? null));
   const trendSince = scoreTrend.fromIndex === null ? null : history[scoreTrend.fromIndex]?.date ?? null;
 
   return (
@@ -209,7 +215,7 @@ export default function CtemStageDetail() {
             )}
             {unscored && (
               <Badge variant="outline" className="content-caption" data-testid="ctem-stage-unscored">
-                {t_i18n("Not enough data to score")}
+                {notMeasured ? t_i18n(notMeasured.label) : t_i18n("Not enough data to score")}
               </Badge>
             )}
             {owner && (
@@ -307,6 +313,17 @@ export default function CtemStageDetail() {
         }
       />
 
+      {/* No simulation result to score yet (#7354): why, and the one action that ends it. */}
+      {notMeasured && (
+        <NotConfiguredFrame
+          reason={t_i18n(notMeasured.reason)}
+          action={simulationsUrl ? t_i18n(notMeasured.action) : undefined}
+          href={simulationsUrl}
+          external
+          testId="ctem-stage-not-measured"
+        />
+      )}
+
       {/* The organization context this stage lacks, for administrators (#11464, #6843);
           a complete context sits on the breadcrumb line. */}
       <CompanyContextNotice context={posture?.context} fields={live?.context_gaps ?? []} />
@@ -322,6 +339,7 @@ export default function CtemStageDetail() {
               facts={live?.facts ?? []}
               connected={connectedProducts}
               gaps={contextGaps(live?.context_gaps, posture?.context)}
+              waitingForResult={notMeasured !== null}
               onConnect={() => navigate("/")}
             />
           ))}
@@ -508,7 +526,17 @@ export default function CtemStageDetail() {
                       date: formatTrendDay(intl, trendSince),
                     })}
             </p>
-            <TrendChart labels={histLabels} series={histSeries} height={120} />
+            <TrendChart
+              labels={histLabels}
+              series={histSeries}
+              height={120}
+              mark={changeIndex === null ? null : { index: changeIndex, label: t_i18n("Scoring changed on {date}", { date: histLabels[changeIndex] }) }}
+            />
+            {changeIndex !== null && (
+              <p className="content-caption text-default-secondary" data-testid="ctem-stage-scoring-changed">
+                {t_i18n("Since that day a stage nobody tested has no score, where it counted as 0. The values before and after it are not comparable.")}
+              </p>
+            )}
           </CardContent>
         </Card>
       )}

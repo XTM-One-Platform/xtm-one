@@ -182,6 +182,12 @@ describe("reasonLabel and personReason (UX round 3 on #1520, B2)", () => {
   it("keeps the words a person typed for their own change", () => {
     expect(personReason(event("t", "state", { reason: "Fixed in 7.2.7", actor_type: "person" }))).toBe("Fixed in 7.2.7");
   });
+
+  it("never gives a person the words the platform wrote for what they did (UX round 1 on #7374, B1 and B2)", () => {
+    for (const reason of ["re-test failed: validation manual SEC-1: failed", "re-test pending", "gate ctem.scope passed"])
+      expect(personReason(event("t", "state", { reason, actor_type: "person" }))).toBeNull();
+    expect(personReason(event("t", "validation", { reason: "running versions read: nginx 1.20.0", actor_type: "person" }))).toBeNull();
+  });
 });
 
 describe("answer row copy in the past tense (UX round 3 on #1520, B1)", () => {

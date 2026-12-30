@@ -85,6 +85,20 @@ _SHAPE_VIZ_KEYS = {
         "validation": {"expectation_buckets", "outcome_matrix", "rule_coverage_by_tactic", "detection_depth"},
         "remediation": {"response_mix", "response_progress", "fix_backlog"},
     },
+    # A stage without a simulation result is not measured, and the policy layer names every saved rule (#7354).
+    10: {
+        "discovery": {
+            "techniques_by_tactic",
+            "top_threats",
+            "target_sectors",
+            "target_countries",
+            "discovery_unread",
+        },
+        "prioritization": {"severity_distribution", "top_vulnerabilities", "funnel", "findings"},
+        "scoping": {"attack_domains", "observables_by_type", "vulnerabilities_by_severity"},
+        "validation": {"expectation_buckets", "outcome_matrix", "rule_coverage_by_tactic", "detection_depth"},
+        "remediation": {"response_mix", "response_progress", "fix_backlog"},
+    },
 }
 
 

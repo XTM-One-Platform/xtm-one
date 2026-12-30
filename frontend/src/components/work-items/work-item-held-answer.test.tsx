@@ -12,6 +12,12 @@ import { renderWithProviders } from "@/testing/providers";
 import type { WorkItem } from "@/types";
 
 const answer = vi.hoisted(() => ({ send: vi.fn() }));
+const ai = vi.hoisted(() => ({ reason: null as string | null }));
+
+vi.mock("@/hooks/useAiDisabled", () => ({
+  useAiActionDisabled: () => ai.reason !== null,
+  useAiDisabledReason: () => ai.reason,
+}));
 
 vi.mock("@/hooks/api/useWorkItemApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useWorkItemApi")>()),
@@ -23,6 +29,7 @@ const { WorkItemDecisionCard } = await import("./WorkItemDecisionCard");
 afterEach(() => {
   cleanup();
   answer.send.mockReset();
+  ai.reason = null;
 });
 
 const AT = "2026-12-24T10:04:01+00:00";
@@ -60,6 +67,34 @@ function card(item: unknown, onAnswerSent = vi.fn()) {
   );
   return onAnswerSent;
 }
+
+describe("an answer that needs an agent while AI may not run (#7346)", () => {
+  it("is read only with the reason the server names, and sends nothing", () => {
+    card({ ...ITEM, answer_blocked: { code: "ai_disabled", scope: "group" } });
+    expect(screen.getByText(/AI is disabled for your group\. Ask an administrator if you need it\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Approve the fix/ }));
+    expect(answer.send).not.toHaveBeenCalled();
+  });
+
+  it("never points at an action that is off, and says the reason once", () => {
+    ai.reason = "AI is disabled on this platform.";
+    card(ITEM);
+    expect(screen.getByTestId("work-item-ask-effect")).toHaveTextContent(/^AI is disabled on this platform\.$/);
+    cleanup();
+    card({ ...ITEM, answer_blocked: { code: "ai_disabled", scope: "platform" } });
+    expect(screen.queryByTestId("work-item-ask-effect")).toBeNull();
+    expect(screen.getByText(/You can answer once an administrator enables AI\./)).toBeInTheDocument();
+  });
+
+  it("says the reason of a refused answer on the card, never only a toast", async () => {
+    answer.send.mockRejectedValue(Object.assign(new Error("refused"), { status: 403, detail: { code: "ai_disabled" } }));
+    card(ITEM);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Approve the fix/ }));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("You can answer once an administrator enables AI.");
+  });
+});
 
 describe("a held close (#6580)", () => {
   it("shows the recorded answer and how many signals joined, the options folded", () => {

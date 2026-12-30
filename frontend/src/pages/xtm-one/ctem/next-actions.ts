@@ -12,6 +12,8 @@ import type { CtemPosture } from "@/types";
 export type NextAction =
   /** A stage whose source product is connected, yet no fact reaches it. */
   | { kind: "stage_no_data"; stage: string; label: string; products: string[] }
+  /** Stages with no score until an OpenAEV simulation gives a result (#7354): one action for all of them. */
+  | { kind: "not_measured"; reason: string; stages: { key: string; label: string }[] }
   /** An OpenAEV expectation type with failed or partial results. */
   | { kind: "expectation"; type: string; failed: number };
 
@@ -36,8 +38,18 @@ export function deterministicNextActions(
     for (const f of failures) actions.push({ kind: "expectation", ...f });
   }
 
+  // Not on a failed read of OpenAEV: nobody can act on it, and it is read again.
+  const waiting = posture.stages.filter((s) => s.not_measured && s.not_measured !== "unread");
+  if (waiting.length > 0) {
+    actions.push({
+      kind: "not_measured",
+      reason: (waiting.find((s) => s.key === "validation") ?? waiting[0]).not_measured as string,
+      stages: waiting.map((s) => ({ key: s.key, label: s.label })),
+    });
+  }
+
   for (const stage of posture.stages) {
-    if (stage.covered || stage.products_present.length === 0) continue;
+    if (stage.covered || stage.not_measured || stage.products_present.length === 0) continue;
     actions.push({ kind: "stage_no_data", stage: stage.key, label: stage.label, products: stage.products_present });
   }
   return actions;
@@ -49,11 +61,11 @@ export function deterministicNextActions(
  *  first. Row k of a kind sits at base - 4k/(k+1): always decreasing, never 4
  *  or more under its base, so no number of rows of one kind reaches the next
  *  band. */
-export const NEXT_ACTION_PRIORITY = { expectation: 90, stage_no_data: 85 } as const;
+export const NEXT_ACTION_PRIORITY = { expectation: 90, not_measured: 89, stage_no_data: 85 } as const;
 
 /** The actions with their card priority, in the order given. */
 export function rankNextActions(actions: NextAction[]): Array<NextAction & { priority: number }> {
-  const seen = { expectation: 0, stage_no_data: 0 };
+  const seen = { expectation: 0, not_measured: 0, stage_no_data: 0 };
   return actions.map((a) => {
     const k = seen[a.kind]++;
     return { ...a, priority: NEXT_ACTION_PRIORITY[a.kind] - (4 * k) / (k + 1) };

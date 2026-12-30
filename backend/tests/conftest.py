@@ -366,6 +366,14 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import work_item_answer_consumers
 
     monkeypatch.setattr(work_item_answer_consumers, "REPLAY_AT_COMMIT_ACTIVE", False)
+    # A decision's answer reads whether AI may run (#7346): the suite's sessions are fakes or scratch
+    # databases with no licence, so it may, unless the test of the AI-off answers says otherwise.
+    from app.services import decision_ai_gate
+
+    async def _ai_on(_db: object) -> None:
+        return None
+
+    monkeypatch.setattr(decision_ai_gate, "platform_refusal", _ai_on)
     yield
 
 

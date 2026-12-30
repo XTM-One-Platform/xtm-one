@@ -64,6 +64,7 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
       history: [
         { at: "2026-11-21T10:00:00Z", actor: "system", kind: "issue_closed", issue: "opencti:v3", from: null, to: null, reason: null, evidence: "closed at the source" },
         { at: "2026-11-21T10:05:00Z", actor: "system", kind: "retargeted", issue: null, from: null, to: "upgrade:f5/nginx@1.25.5", reason: null, evidence: null },
+        { at: "2026-11-21T10:10:00Z", actor: "u1", actor_type: "person", kind: "fixed_version", issue: null, from: null, to: "1.27.4", reason: "Vendor advisory 2026-12", evidence: "nginx" },
       ],
     },
   }),
@@ -131,6 +132,21 @@ describe("CtemCaseDetail target version (#928)", () => {
     const what = within(screen.getByTestId("ctem-case-event-dialog")).getByTestId("ctem-case-event-what");
     expect(within(what).getByText("Changed the target version")).toBeInTheDocument();
     expect(within(what).getByText("1.25.5")).toBeInTheDocument();
+  });
+
+  it("names the product and version a person recorded once, then where it was read (UX round 2 on #7374, B9)", () => {
+    state.fixedVersion = "1.25.5";
+    page();
+    const row = within(screen.getByTestId("ctem-audit-trail"))
+      .getAllByTestId("ctem-audit-row")
+      .find((r) => r.textContent?.includes("Recorded the fixed version"));
+    fireEvent.click(row as HTMLElement);
+    const dialog = screen.getByTestId("ctem-case-event-dialog");
+    const what = within(dialog).getByTestId("ctem-case-event-what");
+    expect(within(what).getAllByText(/nginx/)).toHaveLength(1);
+    expect(within(what).getByText("nginx 1.27.4")).toBeInTheDocument();
+    expect(within(what).getByText("Read in: Vendor advisory 2026-12")).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("ctem-case-event-evidence")).toBeNull();
   });
 
   it("says the fixed version is unknown on an upgrade case without one, and only then", () => {

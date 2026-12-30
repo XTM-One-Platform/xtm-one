@@ -329,10 +329,12 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
             from app.models.ctem_accepted_risk import ORIGIN_DIRECT, CtemAcceptedRisk
             from app.models.user import User
             from app.models.work_item import WorkItem
+            from app.services.ctem.cases import acceptance_leave, case_publish
             from app.services.ctem.cases.gate_answers import case_decision_key
             from app.services.ctem.decisions.gate_answer import answered_acceptance
             from app.services.ctem.risks import accepted_risk_edit as edits
             from app.services.ctem.risks import accepted_risks as ledger
+            from app.services.ctem.scoping import pending_events
 
             context = await _context(db)
             if isinstance(context, str):
@@ -380,9 +382,11 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
                 at=now,
                 trace=_trace(accepted),
             )
-            await db.flush()
+            pending = pending_events.PendingEvents()
+            await acceptance_leave.leave_open_cases(db, entry, now=now, events=pending)
             await edits.audit(db, await db.get(User, scope), "create", entry, reason, **_trace(accepted))
             await db.commit()
+            await case_publish.publish_pending(pending)
             return await _whole(db, entry)
 
         return await _guarded(write, "write")

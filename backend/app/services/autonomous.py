@@ -2224,6 +2224,17 @@ async def _run_autonomous_tick_inner() -> int:
                     logger.info("Platform event retry: %d delivery(ies) made again", redelivered)
         except Exception as e:
             logger.error("Platform event retry error: %s", format_exception_message(e), exc_info=True)
+        # The case decisions a person answered while AI was off: applied now that it is on (#7346).
+        try:
+            if _ai_on:
+                from app.services.work_item_answer_consumers import apply_answers_held_while_ai_off
+
+                applied = await apply_answers_held_while_ai_off()
+                if applied:
+                    triggered += applied
+                    logger.info("Answers given while AI was off: %d applied", applied)
+        except Exception as e:
+            logger.error("Held answers error: %s", format_exception_message(e), exc_info=True)
 
         _tick_clock.mark("3b")
         # --- 3b. Process work-item inbox assignments (autonomous pickup) ---

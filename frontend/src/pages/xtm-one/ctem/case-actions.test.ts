@@ -52,13 +52,25 @@ describe("case actions by state", () => {
     for (const state of ["accepted_risk", "resolved"] as const) {
       const { buttons, menu } = caseHeaderActions(state);
       expect(buttons).toEqual(["reopen"]);
-      for (const id of ["assign", "due"] as const) expect(menu.find((m) => m.id === id)?.availability.enabled).toBe(true);
-      for (const row of menu.filter((m) => m.id !== "assign" && m.id !== "due")) {
+      for (const id of ["assign", "due", "note"] as const) expect(menu.find((m) => m.id === id)?.availability.enabled).toBe(true);
+      for (const row of menu.filter((m) => m.id !== "assign" && m.id !== "due" && m.id !== "note")) {
         expect(row.availability.enabled).toBe(false);
         expect(row.availability.reason).toBeTruthy();
       }
     }
     expect(caseActionAvailability("start", "accepted_risk").reason).toBe("Accepted risk: reopen first");
+  });
+
+  it("offers on an open case every step a person takes by hand (#7345)", () => {
+    const rows = caseHeaderActions("remediating", true, false, null).menu;
+    const enabled = rows.filter((m) => m.availability.enabled).map((m) => m.id);
+    for (const id of ["note", "fix", "wait", "validating", "validation", "dismiss"] as const) expect(enabled).toContain(id);
+  });
+
+  it("follows the server on the fixed version (#7345)", () => {
+    expect(caseActionAvailability("fix", "new", "not_by_version").hidden).toBe(true);
+    expect(caseActionAvailability("fix", "new").hidden).toBe(true);
+    expect(caseActionAvailability("fix", "new", "named_by_source").reason).toBe("A source already names the fixed version");
   });
 
   it("never offers Reopen on an open case", () => {

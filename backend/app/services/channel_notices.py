@@ -807,6 +807,46 @@ NOTICES: dict[str, dict[str, str]] = {
         "ja": "回答は記録されましたが、適用されていません。入力内容は別の範囲を求めています。"
         "新しい範囲を選択するか、同じ回答をもう一度送信して確定してください。",
     },
+    # Recorded while AI is off (#7346): the agent goes on with it once AI is back.
+    "card_answer_held_ai_off": {
+        "en": "Your answer is recorded. AI is off, so the agent goes on with it once AI is back on.",
+        "es": "Su respuesta queda registrada. La IA está desactivada: el agente continuará con ella cuando se "
+        "vuelva a activar.",
+        "fr": "Votre réponse est enregistrée. L'IA est désactivée : l'agent la prendra en compte dès qu'elle "
+        "sera réactivée.",
+        "ja": "回答を記録しました。AIがオフのため、AIがオンに戻るとエージェントが処理を続けます。",
+    },
+    # An answer that would start an agent, refused while AI may not run (#7346): what brings it back.
+    "card_decision_ai_disabled": {
+        "en": "This needs an agent, and AI is off on this platform. Your answer was not sent. "
+        "You can answer once an administrator turns AI back on.",
+        "es": "Esto necesita un agente y la IA está desactivada en esta plataforma. Su respuesta no se ha enviado. "
+        "Podrá responder cuando un administrador vuelva a activar la IA.",
+        "fr": "Cette décision nécessite un agent et l'IA est désactivée sur cette plateforme. Votre réponse n'a pas "
+        "été envoyée. Vous pourrez répondre dès qu'un administrateur aura réactivé l'IA.",
+        "ja": "この判断にはエージェントが必要ですが、このプラットフォームではAIがオフです。回答は送信されませんでした。"
+        "管理者がAIをオンに戻すと回答できます。",
+    },
+    "card_decision_ai_disabled_group": {
+        "en": "This needs an agent, and AI is off for your group. Your answer was not sent. "
+        "Ask an administrator if you need it.",
+        "es": "Esto necesita un agente y la IA está desactivada para su grupo. Su respuesta no se ha enviado. "
+        "Consulte a un administrador si la necesita.",
+        "fr": "Cette décision nécessite un agent et l'IA est désactivée pour votre groupe. Votre réponse n'a pas été "
+        "envoyée. Demandez à un administrateur si vous en avez besoin.",
+        "ja": "この判断にはエージェントが必要ですが、お使いのグループではAIがオフです。回答は送信されませんでした。"
+        "必要な場合は管理者に依頼してください。",
+    },
+    "card_decision_license_required": {
+        "en": "This needs an agent, and agents need Enterprise Edition. Your answer was not sent. "
+        "You can answer once Enterprise Edition is active.",
+        "es": "Esto necesita un agente y los agentes requieren Enterprise Edition. Su respuesta no se ha enviado. "
+        "Podrá responder cuando Enterprise Edition esté activa.",
+        "fr": "Cette décision nécessite un agent et les agents nécessitent Enterprise Edition. Votre réponse n'a pas "
+        "été envoyée. Vous pourrez répondre dès qu'Enterprise Edition sera active.",
+        "ja": "この判断にはエージェントが必要で、エージェントにはEnterprise Editionが必要です。回答は送信されませんでした。"
+        "Enterprise Editionが有効になると回答できます。",
+    },
     "card_answer_held": {
         "en": "Your answer is recorded, not applied: the case changed after this card was filed.",
         "es": "Su respuesta queda registrada, no aplicada: el caso cambió después de crear esta tarjeta.",

@@ -291,6 +291,17 @@ async def _aev_finished_exercises(
     return (payload.get("content") or []), payload.get("totalElements")
 
 
+async def _aev_finished_total(base_url: str, headers: dict[str, str], client: httpx.AsyncClient) -> int | None:
+    """How many simulations ever finished, whatever their date."""
+    return await _aev_total(
+        base_url,
+        headers,
+        "/api/exercises/search",
+        _search_body(size=1, filter_group=_aev_finished_filter(None)),
+        client=client,
+    )
+
+
 async def simulation_drift(
     base_url: str, headers: dict[str, str], client: httpx.AsyncClient, exercise_id: str
 ) -> tuple[Any, str | None]:
