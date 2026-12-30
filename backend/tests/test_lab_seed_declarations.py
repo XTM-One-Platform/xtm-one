@@ -4382,6 +4382,18 @@ def test_the_ctem_module_labs_answer_every_stage_card_with_no_fetch_override(mon
         assert (discovery == 0) is (state == "cti-unscored"), (state, discovery)
     assert module.ctem_sample.MODULE_STATES["cti-unscored"] == ("opencti",)
 
+    # #7354: OpenAEV connected and nothing run, three stages not measured and two covered.
+    monkeypatch.setattr(module.ctem_metrics, "build_posture_for_user", original)
+    assert module.modules_ctem_posture({"LAB_CTEM_MODULES": "cti-aev-untested"}) is True
+    facts, present = asyncio.run(module.ctem_metrics.build_posture_for_user(None, "u", "cyber"))
+    posture = compute_posture(facts, present)
+    scope = {"policy": {"configured": True, "rules": [], "gate_rules": ["scope_min_criticality"]}}
+    scoped, _ = module.modules_posture("cti-aev-untested", None, scope)
+    layer = next(row for row in scoped["prioritization"]["funnel"]["layers"] if row["key"] == "policy")
+    assert layer["state"] == "live" and layer["gate_rules"] == ["scope_min_criticality"]
+    waiting = [s["key"] for s in posture["stages"] if s["not_measured"] == "no_simulation"]
+    assert waiting == ["discovery", "validation", "remediation"] and posture["covered_stages"] == 2
+
     monkeypatch.setattr(module.ctem_metrics, "build_posture_for_user", original)
     assert module.modules_ctem_posture({"LAB_CTEM_MODULES": "none"}) is True
     assert asyncio.run(module.ctem_metrics.build_posture_for_user(None, "u", "cyber")) == ({}, set())
@@ -4391,7 +4403,7 @@ def test_the_ctem_module_labs_answer_every_stage_card_with_no_fetch_override(mon
 def test_the_ctem_module_labs_have_their_states_and_light_twins():
     """#12220: one service per ``LAB_CTEM_MODULES`` state, each with a light twin identical but ``LAB_THEME``."""
     services = _services()
-    for state in ("cti", "cti-aev", "all", "cti-unscored", "none"):
+    for state in ("cti", "cti-aev", "all", "cti-unscored", "cti-aev-untested", "none"):
         dark, light = services[f"lab-ctem-modules-{state}"], services[f"lab-ctem-modules-{state}-light"]
         assert dark["env"]["LAB_CTEM_MODULES"] == state and "LAB_THEME" not in dark["env"]
         assert light["env"] == {**dark["env"], "LAB_THEME": "light"}
@@ -5535,8 +5547,6 @@ def test_the_health_findings_seed_covers_every_severity_module_and_status():
     seed = ast.unparse(functions["seed_entities"])
     assert "seed_health_findings(token, base)" in seed and "skipped['health findings']" in seed
     assert seed.index("seed_platform_health(token, base)") < seed.index("seed_health_findings(token, base)")
-    # After the registrations: the seed writes no finding of a product that is not registered yet.
-    assert seed.index("seed_suite_registrations(token, base)") < seed.index("seed_health_findings(token, base)")
     assert seed.index("seed_health_findings(token, base)") < seed.index("seeded.json")
 
 

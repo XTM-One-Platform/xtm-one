@@ -67,8 +67,6 @@ import {
   findingTenant,
   moduleCardSubtitle,
   moduleCardValue,
-  offlineServers,
-  orderedEvidence,
   periodLabel,
 } from "@/lib/health-modules";
 import { isCompacted } from "@/lib/number-format";
@@ -135,38 +133,19 @@ function evidenceNode(value: unknown, t: Translate): ReactNode {
   return typeof value === "number" && isCompacted(value) ? <ExactCount value={value} /> : evidenceValue(value, t);
 }
 
-/** The servers the OpenAEV agents check names, one per line with the date each was last seen (#7380). */
-function offlineServersNode(finding: HealthFinding, key: string, value: unknown, intl: Pick<IntlShape, "formatDate" | "formatMessage">, t: Translate): ReactNode {
-  const servers = offlineServers(finding.check_id, key, value);
-  if (!servers) return null;
-  const count = ((finding.evidence?.values ?? {}) as Record<string, unknown>).servers_offline;
-  const more = typeof count === "number" ? count - servers.length : 0;
-  return (
-    <ul className="space-y-1">
-      {servers.map((server, index) => (
-        <li key={`${server.name}-${index}`}>
-          {t("{name}, last seen {when}", { name: server.name, when: evidenceTime(server.last_seen_at, intl, t) })}
-        </li>
-      ))}
-      {more > 0 ? <li>{intl.formatMessage({ id: "and {count} more", defaultMessage: "and {count} more" }, { count: <ExactCount value={more} /> })}</li> : null}
-    </ul>
-  );
-}
-
 /** The evidence as translated label and value pairs. */
-function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate" | "formatMessage">, t: Translate): [string, ReactNode][] {
+function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate">, t: Translate): [string, ReactNode][] {
   const values = (finding.evidence?.values ?? {}) as Record<string, unknown>;
   const destination = finding.check_id === "xtm_one.distribution_destination";
   const ctemSource = finding.check_id === "xtm_one.ctem_source_unresolved";
   // A quota period is a word to translate (UX round 2 B2 on #634: never "month" raw); a findings destination
   // reads its product name and its state's cause (UX round 1 B1, B2 on #4740); a CTEM source reads its name
   // (UX round 1 B1 on #5588).
-  const lines = orderedEvidence(finding.check_id, values).map(
+  const lines = Object.entries(values).map(
     ([key, value]) =>
       [
         evidenceLabel(key, t),
         (destination ? destinationEvidenceValue(key, value, t) : null) ??
-          offlineServersNode(finding, key, value, intl, t) ??
           checkDurationEvidenceValue(finding.check_id, key, value, t) ??
           (ctemSource ? ctemSourceEvidenceValue(key, value, t) : null) ??
           (key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceNode(value, t)),
@@ -308,7 +287,7 @@ function CellText({ text }: { text: string }) {
  * duration (UX round 1 B4, B5 on #634): the reason is a design-system Textarea under a body-size
  * label with its required mark and help line, the duration a radio group whose choice shows.
  */
-function DismissDialog({ findings, onClose }: { findings: HealthFinding[]; onClose: (done: boolean) => void }) {
+export function DismissDialog({ findings, onClose }: { findings: HealthFinding[]; onClose: (done: boolean) => void }) {
   const { t_i18n } = useFormatter();
   const dismiss = useDismissHealthFindings();
   const [reason, setReason] = useState("");
@@ -342,7 +321,7 @@ function DismissDialog({ findings, onClose }: { findings: HealthFinding[]; onClo
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="content-base leading-relaxed">
-            {t_i18n("It leaves the open list and the score until it lapses or the check passes. You can restore it from Dismissed findings.")}
+            {t_i18n("It leaves the open list and the score. You can restore it from Dismissed findings.")}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
@@ -369,11 +348,20 @@ function DismissDialog({ findings, onClose }: { findings: HealthFinding[]; onClo
               placeholder={t_i18n("Known and accepted, fixed in the next release…")}
             />
           </SettingsField>
-          <SettingsField id="health-dismiss-days" label={t_i18n("For how long")}>
+          <SettingsField
+            id="health-dismiss-days"
+            label={t_i18n("For how long")}
+            helper={
+              days === "resolved"
+                ? t_i18n("It ends as soon as the check passes again. A later failure opens the finding again.")
+                : t_i18n("It holds until the end date, even if the check passes in between: a new outage of similar size stays hidden until then. The finding comes back earlier only if the problem gets clearly worse.")
+            }
+          >
             <SegmentedFilter<DismissDays>
               selection="radio"
               size="md"
               ariaLabel={t_i18n("For how long")}
+              ariaDescribedBy={settingsFieldHintId("health-dismiss-days")}
               testId="health-dismiss-days"
               value={days}
               onChange={setDays}
@@ -425,9 +413,7 @@ export function FindingDetail({
       {finding.recommendation ? (
         <div className="space-y-1">
           <h4 className="content-compact font-medium text-default-secondary">{t_i18n("Recommendation")}</h4>
-          <p className="content-base text-default-primary">
-            {checkRecommendation(finding.check_id, finding.recommendation, t_i18n, finding.evidence?.values as Record<string, unknown> | undefined)}
-          </p>
+          <p className="content-base text-default-primary">{checkRecommendation(finding.check_id, finding.recommendation, t_i18n)}</p>
         </div>
       ) : null}
       {finding.analyst_recommendation ? <AnalystRecommendationBlock recommendation={finding.analyst_recommendation} /> : null}
@@ -457,6 +443,13 @@ export function FindingDetail({
       {finding.dismissal ? (
         <p className="content-compact text-default-secondary">
           {t_i18n("Set aside by {name}: {reason}", { name: finding.dismissal.by_name || "-", reason: finding.dismissal.reason })}
+        </p>
+      ) : null}
+      {finding.status === "dismissed" && finding.dismissal?.until ? (
+        <p className="content-compact text-default-secondary" data-testid="health-dismissed-until">
+          {finding.check_passes
+            ? t_i18n("The check passes now. The finding stays dismissed until {date}, then resolves if the check still passes.", { date: evidenceTime(finding.dismissal.until, intl, t_i18n) })
+            : t_i18n("Dismissed until {date}, unless the problem gets clearly worse.", { date: evidenceTime(finding.dismissal.until, intl, t_i18n) })}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
