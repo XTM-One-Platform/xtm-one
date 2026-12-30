@@ -24,6 +24,8 @@ The rules, each one the counterpart of what the entry did to the case:
   carries a day) the entry written last wins, as it does for the case state.
 - *A pass that closed nothing* (#7279). One that left a device out while it was still exposed is kept with these
   devices (:data:`LEFT_OPEN`): it speaks for the ones it names, never for the whole case.
+- *A pass the case was reopened after* (#7343) says nothing of a device the reopening is about
+  (``core.reopened_proof``).
 
 A patch or upgrade case is read from versions, but a check that proves the software was removed has no version to
 give: :func:`clearing_check` (#6839) reads that one pass with the same rules, and asks more of its coverage.
@@ -36,7 +38,8 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.ctem.core import check_results
+from app.services.ctem.core import check_results, reopened_proof
+from app.services.ctem.core.reopened_proof import name_key
 
 #: The remediation kinds no version ever closes: their rows are read from the checks, a product label or not.
 CHECK_KINDS: frozenset[str] = frozenset(
@@ -66,11 +69,6 @@ CLEARED: frozenset[str] = frozenset({PASSED, NOT_EXPOSED, MITIGATED})
 #: #7279: the devices a pass left out, and the devices it named that its stored rows lost.
 LEFT_OPEN = "left_open"
 CHECKED_ASSETS = "checked_assets"
-
-
-def name_key(value: Any) -> str:
-    """*value* as the asset names of a check are compared."""
-    return " ".join(str(value or "").split()).casefold()
 
 
 def assets_of_table(table: Mapping[str, Any]) -> int:
@@ -270,10 +268,10 @@ def check_of(
     ``{result, provider, ref, at, recorded_at, source_mode, test}``. A failure that proves nothing about this
     asset (``unnamed``, ``test_failed``) never clears a proven exposure, and unsettles an earlier pass.
     """
-    names = list(case_names)
+    own, names = _own_names(row), list(case_names)
     newest: dict[str, Any] | None = None
     for entry in validations or ():
-        if not isinstance(entry, Mapping):
+        if not isinstance(entry, Mapping) or reopened_proof.overruled_for(entry, own):
             continue
         result = reading_of(entry, kind)
         scope = covers(entry, row, total=total, case_names=names) if result else None
@@ -341,7 +339,7 @@ def clearing_check(
     own, names = _own_names(row), list(case_names)
     newest: dict[str, Any] | None = None
     for entry in validations or ():
-        if not isinstance(entry, Mapping):
+        if not isinstance(entry, Mapping) or reopened_proof.overruled_for(entry, own):
             continue
         result = reading_of(entry, None)
         scope = covers(entry, row, total=total if total is not None else sys.maxsize, case_names=names)

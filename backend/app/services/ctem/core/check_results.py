@@ -30,10 +30,16 @@ RESCAN_KIND = "rescan"
 PASSING_RESULTS = ("passed", "not_exposed")
 
 
+#: #7343: the mark of a pass recorded before its case was reopened (``core.reopened_proof``).
+BEFORE_REOPENING = "before_reopening"
+
+
 def passing(validation: dict[str, Any] | None) -> bool:
-    """A pass that proves: an entry marked inconclusive (``conclusive`` false, #1458) proves nothing."""
+    """A pass that proves: one marked inconclusive (``conclusive`` false, #1458) or recorded before the case was
+    reopened (#7343) proves nothing of the case."""
     return (
         validation is not None
         and validation.get("result") in PASSING_RESULTS
         and validation.get("conclusive") is not False
+        and not validation.get(BEFORE_REOPENING)
     )

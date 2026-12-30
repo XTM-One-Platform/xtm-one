@@ -2,7 +2,7 @@
 
 """The CTEM upgrade steps: run by the worker at its start (#4671).
 
-A step keeps its own marker and its own advisory lock, so it does its work once, on one replica.
+A step keeps its own marker and its own lock, so it does its work once, on one replica.
 
 * the worker runs them at its start, one after the other (:func:`run_in_worker`, from
   ``background_role.run_worker_loops``), so one step holds at most its own two connections;
@@ -23,7 +23,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.ctem.repairs import signal_routes_upgrade
+from app.services.ctem.repairs import reopened_proof_backfill, signal_routes_upgrade
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     return [
         # #4686: the first signal sources and routes of an organization that has none (the rows are the marker).
         ("ctem-signal-routes-upgrade", signal_routes_upgrade.run_upgrade_repair),
+        # #7343: the passes of the cases reopened before the upgrade (the mark on the pass is the marker).
+        ("ctem-reopened-proof-backfill", reopened_proof_backfill.run_repair),
     ]
 
 
