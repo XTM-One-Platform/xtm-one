@@ -23966,6 +23966,7 @@
   "open cases wait on a decision": "件のオープンなケースが決定待ち",
   "Cases past their SLA": "SLA超過のケース",
   "{count, plural, one {of # open case} other {of # open cases}}": "{count, plural, other {オープンなケース # 件中}}",
+  "{count, plural, one {Also fixed by another update, in this open case:} other {Also fixed by other updates, in these open cases:}}": "{count, plural, other {同じ CVE を別の更新プログラムで修正する未解決のケース:}}",
   "New signals in scope (72 h)": "対象範囲内の新規シグナル(72時間)",
   "{count, plural, one {of # signal received in 72 h} other {of # signals received in 72 h}}": "{count, plural, other {72時間で受信した # 件中}}",
   "Cases resolved since yesterday": "昨日以降に解決したケース",
