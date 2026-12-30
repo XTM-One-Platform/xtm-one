@@ -357,8 +357,8 @@ export function InventorySourcesSyncs({
   const nextRunLine = (sync: OrganizationSync): string => {
     if (!sync.enabled) return t_i18n("Disabled: enable it to run again");
     if (sync.paused_reason) return t_i18n("Paused: {reason}", { reason: sync.paused_reason });
-    // #7327: one read never says that an asset is gone.
-    if (sync.frequency === "once" && sync.section === "assets" && directionOf(sync) === "inbound" && !sync.next_run_at) return t_i18n("Not scheduled: repeat it to detect missing assets");
+    // #7327: one read never says that an asset is gone. Short enough for the two lines of the cell in every language.
+    if (sync.frequency === "once" && sync.section === "assets" && directionOf(sync) === "inbound" && !sync.next_run_at) return t_i18n("Repeat it to detect missing assets");
     return sync.next_run_at ? exactTime(sync.next_run_at) : t_i18n("Not scheduled");
   };
 

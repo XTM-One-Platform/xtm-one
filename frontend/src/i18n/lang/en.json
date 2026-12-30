@@ -21183,7 +21183,7 @@
   "Scheduled run": "Scheduled run",
   "Settings changed": "Settings changed",
   "Disabled: enable it to run again": "Disabled: enable it to run again",
-  "Not scheduled: repeat it to detect missing assets": "Not scheduled: repeat it to detect missing assets",
+  "Repeat it to detect missing assets": "Repeat it to detect missing assets",
   "{count, plural, one {# row} other {# rows}}": "{count, plural, one {# row} other {# rows}}",
   "Group by: {group}": "Group by: {group}",
   "No automation works this case yet": "No automation works this case yet",

@@ -233,8 +233,8 @@ describe("InventorySourcesSyncs (#1276)", () => {
     serve([sync({ section: "assets", direction: "inbound", frequency: "once", next_run_at: null, ...over })], [source()]);
     render();
     const [row] = await rows();
-    expect(row.textContent).toContain("Not scheduled");
-    expect(row.textContent?.includes("repeat it to detect missing assets")).toBe(expected);
+    expect(row.textContent).toContain(expected ? "Repeat it to detect missing assets" : "Not scheduled");
+    expect(row.textContent?.includes("Repeat it to detect missing assets")).toBe(expected);
   });
 
   it("purges the rows of an agent source with no sync", async () => {
