@@ -15,6 +15,15 @@ from app.services.health import openaev_agents, openaev_checks
 from app.services.health.engine import Measure
 from app.services.health.openaev_agents import PERSONAL, SERVER, UNKNOWN, AgentRow, OfflineAgents, judge, kind_of
 from app.services.inventory import asset_identity as identity
+from app.services.inventory.connectors import (
+    crowdstrike,
+    microsoft,
+    qualys,
+    sentinelone,
+    servicenow,
+    tanium,
+    tenable,
+)
 
 NOW = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
 REGISTRATION = SimpleNamespace(id="reg-1")
@@ -35,7 +44,7 @@ def _sync(**kw: Any) -> SimpleNamespace:
 
 def _row(name: str, seen: timedelta, kind: str = "server", **kw: Any) -> AgentRow:
     values = {"id": name, "asset_id": None, "sync_id": "s1", "asset_type": kind, "asset_type_source": "defender"}
-    return AgentRow(name=name, last_seen_at=NOW - seen, **{**values, **kw})
+    return AgentRow(name=name, last_seen_at=NOW - seen, **{**values, "server_stated": True, **kw})
 
 
 def _judge(*rows: AgentRow, syncs: Any = None, now: datetime = NOW) -> OfflineAgents:
@@ -142,7 +151,14 @@ def test_two_records_of_one_machine_count_once() -> None:
             UNKNOWN,
         ),
         ({"own_type": "workstation", "guessed": True, "os_family": "macOS", "asset_type": ""}, PERSONAL),
-        ({"own_type": "server", "guessed": True, "os_family": "Linux", "asset_type": ""}, SERVER),
+        # Linux alone is no server: people work on Linux computers too.
+        (
+            {"own_type": "server", "guessed": True, "os_family": "Linux", "asset_type": "", "server_stated": False},
+            UNKNOWN,
+        ),
+        ({"own_type": "server", "guessed": True, "asset_type": "server", "server_stated": False}, UNKNOWN),
+        ({"own_type": "server", "guessed": True, "asset_type": "server"}, SERVER),
+        ({"own_type": "server", "guessed": True, "asset_type": "laptop", "asset_type_source": "manual"}, PERSONAL),
         ({"own_type": "server", "guessed": True, "os_family": "Linux", "asset_type": "virtual_machine"}, SERVER),
         ({"own_type": "", "asset_type": "virtual_machine"}, UNKNOWN),
         ({"own_type": "", "asset_type": "tablet"}, PERSONAL),
@@ -150,6 +166,52 @@ def test_two_records_of_one_machine_count_once() -> None:
 )
 def test_the_kind_of_a_machine(row: dict[str, Any], kind: str) -> None:
     assert kind_of(_row("m", timedelta(days=2), **{"kind": "", **row} if "asset_type" not in row else row)) == kind
+
+
+# ── A server read from a Linux system alone ───────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("row", "from_os"),
+    [
+        (microsoft.defender_machine_row({"id": "m", "osPlatform": "Ubuntu"}), True),
+        (microsoft.defender_machine_row({"id": "m", "osPlatform": "Debian", "vmMetadata": None}), True),
+        (
+            microsoft.defender_machine_row(
+                {"id": "m", "osPlatform": "Ubuntu", "vmMetadata": {"cloudProvider": "Unknown"}}
+            ),
+            True,
+        ),
+        (
+            microsoft.defender_machine_row(
+                {"id": "m", "osPlatform": "Ubuntu", "vmMetadata": {"cloudProvider": "Azure"}}
+            ),
+            False,
+        ),
+        (microsoft.defender_machine_row({"id": "m", "osPlatform": "WindowsServer2022"}), False),
+        (microsoft.intune_device_row({"id": "m", "operatingSystem": "Linux"}), True),
+        (crowdstrike.host_row({"device_id": "m", "platform_name": "Linux", "product_type_desc": "Workstation"}), True),
+        (crowdstrike.host_row({"device_id": "m", "platform_name": "Linux", "product_type_desc": "Server"}), False),
+        (sentinelone.agent_row({"id": "m", "osType": "linux", "machineType": "desktop"}), True),
+        (sentinelone.agent_row({"id": "m", "osType": "linux", "machineType": "server"}), False),
+        (tanium.endpoint_row({"id": "m", "os": {"platform": "Linux"}}), True),
+        (servicenow.ci_row({"sys_id": "m", "os": "Linux"}), True),
+        (servicenow.ci_row({"sys_id": "m", "os": "Linux"}, ci_class="cmdb_ci_linux_server"), False),
+        (tenable.asset_row({"id": "m", "operating_systems": ["Linux Kernel 6.8"]}), True),
+        (qualys.host_row({"id": "m", "os": "Ubuntu Linux 24.04"}), True),
+        (qualys.host_row({"id": "m", "os": "Ubuntu Linux 24.04", "cloud_resource_id": "i-0123"}), False),
+    ],
+)
+def test_a_source_says_when_a_server_was_read_from_linux_alone(row: dict[str, Any], from_os: bool) -> None:
+    assert (row["subcategory"], row["server_from_os"]) == ("server", from_os)
+
+
+def test_a_server_read_from_linux_keeps_the_type_the_inventory_shows() -> None:
+    """Reachability and scoping read the type shown: the mark never changes it, nor shows by itself."""
+    marked = _defender("server")
+    edr = {**_defender("laptop"), "source": "sentinelone", "external_id": "s1"}
+    for others in ((), (_openaev("Linux"),), (edr,), (_openaev("Linux"), edr)):
+        assert _shown({**marked, "server_from_os": True}, *others) == _shown(marked, *others)
 
 
 # ── The type OpenAEV guesses from the platform ────────────────────────
@@ -166,7 +228,7 @@ def _openaev(platform: str, **kw: Any) -> dict[str, Any]:
 def _shown(*rows: dict[str, Any], **kw: Any) -> identity.FieldValue:
     records = [identity.section_record("assets", r, index=i) for i, r in enumerate(rows)]
     resolved = identity.resolve_fields(records, **kw)
-    assert "subcategory_guessed" not in resolved
+    assert not {"subcategory_guessed", "server_from_os"} & set(resolved)
     return resolved["subcategory"]
 
 

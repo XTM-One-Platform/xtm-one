@@ -23,6 +23,7 @@ from app.services.inventory.connectors.microsoft import (
     _seen,
     _text,
     os_family,
+    server_from_os,
     taxonomy,
 )
 from app.services.inventory.connectors.source_access import (
@@ -70,7 +71,8 @@ def host_row(host: dict[str, Any]) -> dict[str, Any]:
     os_name = _text(host.get("os_product_name"), 80) or _text(host.get("platform_name"), 80)
     product_type = _text(host.get("product_type_desc"), 40)
     category, subcategory = taxonomy(os_name)
-    if category == "host" and product_type.lower() == "server":
+    is_server = product_type.lower() == "server"
+    if category == "host" and is_server:
         subcategory = "server"
     name = _text(host.get("hostname")) or _text(host.get("device_id"))
     hostname, fqdn = _hostname_and_fqdn(name)
@@ -86,6 +88,7 @@ def host_row(host: dict[str, Any]) -> dict[str, Any]:
         "name": name,
         "category": category,
         "subcategory": subcategory,
+        "server_from_os": server_from_os(subcategory, os_name, stated=is_server),
         "tags": list(dict.fromkeys(tags))[:50],
         "source": CROWDSTRIKE,
         "external_id": _text(host.get("device_id")),

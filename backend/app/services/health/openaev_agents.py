@@ -31,7 +31,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -73,6 +73,8 @@ class AgentRow:
     #: The type the inventory shows, all sources merged, and the source it comes from.
     asset_type: str = ""
     asset_type_source: str = ""
+    #: A record of the asset shows a server by more than its system: a source, a person or a cloud says so.
+    server_stated: bool = False
     tags: Sequence[Any] = field(default_factory=tuple)
 
 
@@ -85,7 +87,9 @@ def kind_of(row: AgentRow) -> str:
     guess = row.guessed and (not row.asset_type or row.asset_type_source == SOURCE)
     if guess and row.os_family.strip().lower() == "windows":
         return UNKNOWN  # OpenAEV says "Windows" for a Windows Server too
-    if shown in ALWAYS_ON or (shown == "virtual_machine" and row.own_type in ALWAYS_ON):
+    if shown in ALWAYS_ON:
+        return SERVER if row.server_stated else UNKNOWN  # people work on Linux computers too
+    if shown == "virtual_machine" and row.own_type in ALWAYS_ON:
         return SERVER
     if shown in ENDPOINT_HOST_SUBCATEGORIES or shown in ASSET_TAXONOMY["mobile_device"]:
         return PERSONAL
@@ -156,7 +160,16 @@ async def _rows(
     """The records with an agent unseen for :data:`OFFLINE_AFTER`, unless OpenAEV saw their asset later elsewhere."""
     from app.models.organization_asset import OrganizationAsset as Asset
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.organization.profile import SERVER_FROM_OS, SUBCATEGORY_GUESSED
 
+    says = aliased(Rec)
+    server_stated = exists().where(
+        says.organization_id == organization_id,
+        or_(says.id == Rec.id, says.asset_id == Rec.asset_id),
+        says.missing_since.is_(None),
+        says.fields["subcategory"].astext.in_((*ALWAYS_ON, "virtual_machine")),
+        *(func.coalesce(says.fields[how].astext, "") != "true" for how in (SUBCATEGORY_GUESSED, SERVER_FROM_OS)),
+    )
     later = aliased(Rec)
     seen_later = exists().where(
         later.organization_id == organization_id,
@@ -175,12 +188,13 @@ async def _rows(
             Rec.sync_id,
             Rec.last_seen_at,
             Rec.fields["subcategory"].astext,
-            Rec.fields["subcategory_guessed"].astext,
+            Rec.fields[SUBCATEGORY_GUESSED].astext,
             Rec.fields["os_family"].astext,
             Rec.fields["tags"],
             Asset.fields["subcategory"]["value"].astext,
             Asset.fields["subcategory"]["source"].astext,
             Asset.fields["tags"]["value"],
+            server_stated,
         )
         .outerjoin(Asset, Asset.id == Rec.asset_id)
         .where(
@@ -206,6 +220,7 @@ async def _rows(
             os_family=os_family or "",
             asset_type=(shown or "").lower(),
             asset_type_source=shown_source or "",
+            server_stated=bool(stated),
             tags=[*(own_tags or []), *(asset_tags or [])],
         )
         for (
@@ -221,5 +236,6 @@ async def _rows(
             shown,
             shown_source,
             asset_tags,
+            stated,
         ) in result.all()
     ]

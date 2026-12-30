@@ -65,6 +65,7 @@ from app.services.organization.profile import (
     CRITICALITY_DERIVED,
     HAND_SOURCES,
     PLATFORM_SOURCES,
+    SERVER_FROM_OS,
     SET_BY_PERSON,
     SUBCATEGORY_GUESSED,
     stated_criticality,
@@ -1054,7 +1055,7 @@ def resolve_fields(
     names = sorted({name for r in records for name in r.fields}, key=lambda n: (n != "subcategory", n))
     resolved: dict[str, FieldValue] = {}
     for name in names:
-        if name in (CRITICALITY_DERIVED, SUBCATEGORY_GUESSED):
+        if name in (CRITICALITY_DERIVED, SUBCATEGORY_GUESSED, SERVER_FROM_OS):
             continue  # says how the value it goes with was found, never shown by itself
         if name != "subcategory" and "subcategory" in resolved:
             kind = str(resolved["subcategory"].value or "").strip().lower()

@@ -166,6 +166,14 @@ def taxonomy(os_name: str, *, chassis: str = "", model: str = "") -> tuple[str, 
     return category, subcategory
 
 
+def server_from_os(subcategory: str, os_name: str, *, stated: bool = False) -> bool:
+    """Whether ``server`` was read from a Linux system alone (#7380): people work on Linux computers too.
+
+    *stated*: another fact of the source's own record shows a server (its machine type, a cloud provider).
+    """
+    return subcategory == "server" and not stated and os_family(os_name) == "Linux"
+
+
 def _hostname_and_fqdn(name: str) -> tuple[str, str]:
     hostname, fqdn = split_host_name((name or "").strip().rstrip("."))
     return hostname[:255], fqdn[:255]
@@ -197,6 +205,7 @@ def intune_device_row(device: dict[str, Any], *, include_owner: bool = False) ->
         "name": name,
         "category": category,
         "subcategory": subcategory,
+        "server_from_os": server_from_os(subcategory, os_name),
         "tags": tags,
         "source": INTUNE,
         "external_id": _text(device.get("id")),
@@ -273,6 +282,16 @@ SILENT_HEALTH: frozenset[str] = frozenset(
 )
 
 
+def _in_a_cloud(machine: Mapping[str, Any]) -> bool:
+    """Whether Defender names the cloud provider that runs *machine* (``vmMetadata``, #7380).
+
+    Microsoft's reference of the Machine resource leaves the property out: absent, it says nothing.
+    """
+    metadata = machine.get("vmMetadata")
+    provider = _text(metadata.get("cloudProvider"), 40).lower() if isinstance(metadata, Mapping) else ""
+    return provider not in ("", "none", "unknown")
+
+
 def defender_machine_row(machine: dict[str, Any], *, owner: str | None = None) -> dict[str, Any]:
     """A Defender for Endpoint machine as an asset row (source ``defender``).
 
@@ -304,6 +323,7 @@ def defender_machine_row(machine: dict[str, Any], *, owner: str | None = None) -
         "name": name,
         "category": category,
         "subcategory": subcategory,
+        "server_from_os": server_from_os(subcategory, os_platform, stated=_in_a_cloud(machine)),
         "tags": tags,
         "source": DEFENDER,
         "external_id": _text(machine.get("id")),
