@@ -9,14 +9,15 @@ import { CaseCheckNowButton, CaseCheckResult, caseCheckBlocked } from "./case-ch
 import { caseEventLabel } from "./case-events";
 
 const post = vi.hoisted(() => vi.fn());
-const ai = vi.hoisted(() => ({ on: true }));
+const ai = vi.hoisted(() => ({ on: true, licensed: true }));
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, post } };
 });
 vi.mock("@/hooks/usePlatformConfig", async (original) => ({
   ...(await original<typeof import("@/hooks/usePlatformConfig")>()),
-  useAgenticAIEnabled: () => ai.on,
+  useAiEnabled: () => ai.on,
+  useAgenticAIEnabled: () => ai.licensed,
 }));
 
 const AT = "2026-12-30T09:00:00Z";
@@ -31,6 +32,7 @@ const result = () => screen.getByTestId("ctem-case-check-result");
 
 beforeEach(() => {
   ai.on = true;
+  ai.licensed = true;
   post.mockReset().mockResolvedValue(IDLE);
 });
 
@@ -67,8 +69,18 @@ describe("CaseCheckNowButton (#7377)", () => {
     expect(button()?.disabled).toBe(true);
   });
 
-  it("is disabled while AI is off", () => {
+  it("is disabled while AI is off on a licensed platform, and says who can turn it on", async () => {
     ai.on = false;
+    renderWithProviders(<CaseCheckNowButton c={kase()} canAct />);
+    expect(button()?.disabled).toBe(true);
+    fireEvent.click(button()!);
+    expect(post).not.toHaveBeenCalled();
+    await userEvent.hover(button()!.parentElement!);
+    expect((await screen.findAllByText(/AI is disabled on this platform/)).length).toBeGreaterThan(0);
+  });
+
+  it("is disabled without a licence", () => {
+    ai.licensed = false;
     renderWithProviders(<CaseCheckNowButton c={kase()} canAct />);
     expect(button()?.disabled).toBe(true);
   });

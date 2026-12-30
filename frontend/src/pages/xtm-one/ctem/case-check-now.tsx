@@ -17,6 +17,7 @@ import {
   type CtemCaseCheck,
   type CtemCaseDetail,
 } from "@/hooks/api/useCtemCasesApi";
+import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
@@ -49,7 +50,10 @@ export function caseCheckBlocked(check: CtemCaseCheck, now: number): CtemCaseChe
 export function CaseCheckNowButton({ c, canAct }: { c: CheckedCase; canAct: boolean }) {
   const { t_i18n, intl } = useFormatter();
   const now = useNow();
-  const aiEnabled = useAgenticAIEnabled();
+  // Two answers: the administrator's switch (platform or group), then the licence. The server refuses on either.
+  const aiOff = useAiActionDisabled();
+  const aiOffReason = useAiDisabledReason();
+  const licensed = useAgenticAIEnabled();
   const ask = useCheckCtemCase(c.id);
   const button = useRef<HTMLButtonElement>(null);
   const byKeyboard = useRef(false);
@@ -62,13 +66,15 @@ export function CaseCheckNowButton({ c, canAct }: { c: CheckedCase; canAct: bool
   }, [isPending]);
   if (!c.check || !canAct || !OPEN_STATES.has(c.state)) return null;
   const blocked = caseCheckBlocked(c.check, now);
-  const reason = !aiEnabled
-    ? t_i18n(CASE_CHAT_AI_OFF)
-    : blocked
-      ? t_i18n(CASE_CHECK_REASON[blocked.reason], {
-          time: blocked.until ? intl.formatTime(blocked.until, { hour: "2-digit", minute: "2-digit" }) : "",
-        })
-      : null;
+  const reason =
+    aiOffReason ??
+    (!licensed
+      ? t_i18n(CASE_CHAT_AI_OFF)
+      : blocked
+        ? t_i18n(CASE_CHECK_REASON[blocked.reason], {
+            time: blocked.until ? intl.formatTime(blocked.until, { hour: "2-digit", minute: "2-digit" }) : "",
+          })
+        : null);
   return (
     <Tip content={reason ?? t_i18n("Read the source again for this case now. The planned next check stays.")} wrap="auto">
       <Button
@@ -77,7 +83,7 @@ export function CaseCheckNowButton({ c, canAct }: { c: CheckedCase; canAct: bool
         variant="outline"
         size="sm"
         className="shrink-0 gap-1.5"
-        disabled={reason !== null || isPending}
+        disabled={aiOff || reason !== null || isPending}
         onClick={(e) => {
           byKeyboard.current = e.detail === 0;
           ask.mutate();
