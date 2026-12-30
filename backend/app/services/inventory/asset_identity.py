@@ -52,7 +52,7 @@ import hashlib
 import ipaddress
 import re
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from heapq import merge
 from itertools import islice, pairwise
@@ -61,11 +61,10 @@ from typing import Any
 from app.services.inventory.source_catalog import BARE_REPOSITORY_HOST, BY_KEY, INVENTORY_SOURCES
 from app.services.organization.profile import (
     ASSET_CRITICALITIES,
-    ASSET_SUBCATEGORIES,
     CRITICALITY_DERIVED,
     HAND_SOURCES,
     PLATFORM_SOURCES,
-    SUBCATEGORY_GUESSED,
+    SET_BY_PERSON,
     stated_criticality,
 )
 
@@ -947,12 +946,13 @@ def _raising_record(
 ) -> SourceRecord | None:
     """The record of *records* whose derived criticality is shown over the *settled* one (#7321), else ``None``.
 
-    *settled* is the record and level the precedence picks among what sources state. Once a person typed a level
-    no derived one is shown; else a strictly higher derived one is, so a derived level never lowers another.
+    *settled* is the record and level the precedence picks among what sources state. A person's level that settled it
+    stands; else a strictly higher derived one is shown, so a derived level never lowers another, and a person's
+    level a source outranks never hides the one that source derives (#7355).
     """
-    level = settled[1]
+    best, level = settled
     known = level not in _EMPTY
-    if any(source_class(r.source, classes) == HAND_CLASS and r.fields["criticality"] not in _EMPTY for r in records):
+    if known and source_class(best.source, classes) == HAND_CLASS:
         return None
     offers = [
         r
@@ -974,18 +974,34 @@ def _raising_record(
     )
 
 
-def _without_guesses(records: Sequence[SourceRecord]) -> list[SourceRecord]:
-    """*records* without the subcategories guessed from a platform that another record states otherwise (#7380).
+def _person_apart(records: Sequence[SourceRecord]) -> list[SourceRecord]:
+    """*records* with what a person typed on a synced one as a hand record of its own (#7355).
 
-    A guess ("Windows" read as a workstation, a Windows Server included) only gives way to a subcategory of its
-    own category, so the category and the subcategory shown still fit together.
+    The synced record is left with what its source sends, so the precedence weighs the two as it does two records.
     """
-
-    def category(record: SourceRecord) -> str | None:
-        return ASSET_SUBCATEGORIES.get(str(record.fields["subcategory"] or "").strip().lower())
-
-    stated = {category(r) for r in records if not r.fields.get(SUBCATEGORY_GUESSED)}
-    return [r for r in records if not r.fields.get(SUBCATEGORY_GUESSED) or category(r) not in stated]
+    out: list[SourceRecord] = []
+    for record in records:
+        held = record.fields.get(SET_BY_PERSON)
+        if not held:
+            out.append(record)
+            continue
+        sent = {k: v for k, v in record.fields.items() if k != SET_BY_PERSON}
+        hand: dict[str, Any] = {}
+        if held.get("criticality") not in _EMPTY:
+            hand["criticality"] = held["criticality"]
+            sent["criticality"] = held.get("source_criticality") or "unknown"
+            sent.pop(CRITICALITY_DERIVED, None)
+            if held.get("source_derived"):
+                sent[CRITICALITY_DERIVED] = held["source_derived"]
+        if held.get("tags"):
+            # The person's value is the row's (the source's tags and the ones added); the source keeps what it sends.
+            hand["tags"] = sent.get("tags") or held["tags"]
+            sent["tags"] = [t for t in sent.get("tags") or [] if t not in held["tags"]]
+        out.append(replace(record, fields=sent))
+        out.append(
+            SourceRecord(source="manual", external_id=record.external_id, fields=hand, last_seen=record.last_seen)
+        )
+    return out
 
 
 def resolve_fields(
@@ -1008,21 +1024,19 @@ def resolve_fields(
     only gives a value no current record knows, and never its state (:data:`STATE_FIELDS`).
 
     A derived criticality (#7321) is no statement of its source: the stated levels are settled first, then the
-    derived one is shown over them when it is higher and no person typed one (:func:`_raising_record`). An order
-    *precedence* gives for the criticality is followed as it is, derived or not.
-
-    A subcategory guessed from the platform (#7380) gives way to one another source states
-    (:func:`_without_guesses`), unless *precedence* orders the subcategory.
+    derived one is shown over them when it is higher and a person's level did not settle it
+    (:func:`_raising_record`). An order *precedence* gives for the criticality is followed as it is, derived or not.
     """
     replaced = replaced_refs(records)
+    records = _person_apart(records)
     table = {**DEFAULT_PRECEDENCE, **(precedence or {})}
     local = set(local_fields)
     # The subcategory is resolved first: its default precedence may differ (a code repository, #2703).
     names = sorted({name for r in records for name in r.fields}, key=lambda n: (n != "subcategory", n))
     resolved: dict[str, FieldValue] = {}
     for name in names:
-        if name in (CRITICALITY_DERIVED, SUBCATEGORY_GUESSED):
-            continue  # says how the value it goes with was found, never shown by itself
+        if name == CRITICALITY_DERIVED:
+            continue  # said on the criticality it explains
         if name != "subcategory" and "subcategory" in resolved:
             kind = str(resolved["subcategory"].value or "").strip().lower()
             table = {**DEFAULT_PRECEDENCE, **SUBCATEGORY_PRECEDENCE.get(kind, {}), **(precedence or {})}
@@ -1041,8 +1055,6 @@ def resolve_fields(
         if name in STATE_FIELDS:
             offers = [r for r in offers if r.ref not in replaced]
         known = [r for r in offers if said[r.ref] not in _EMPTY]
-        if name == "subcategory" and name not in (precedence or {}):
-            known = _without_guesses(known)
         pool = known or offers
         if not pool:
             continue

@@ -108,9 +108,7 @@ An OpenAEV endpoint imported without a subcategory of its own takes the one its 
 (`PLATFORM_TAXONOMY` in `organization_context_import.py`): Windows and MacOS are `host` / `workstation` (user
 endpoints, rule 2), Linux is `host` / `server`, iOS and Android are `mobile_device` / `smartphone`, Container
 is `container_workload` / `container`; OpenAEV's own subcategory wins, and `internet_facing` keeps OpenAEV's
-value. A subcategory read this way is a guess (OpenAEV says Windows for a Windows Server too): the record says so
-(`subcategory_guessed`, #7380) and it gives way to a subcategory of the same category another source states, whatever
-the ranks. One OpenAEV states keeps its rank, and an organization precedence for `subcategory` is followed as written.
+value.
 
 The same endpoint carries its identity and OS for the asset store: `endpoint_platform` becomes `os_family`
 through the Microsoft sources' `os_family` helper (Windows, macOS, Linux: the names Intune and Defender give, so
@@ -471,12 +469,22 @@ records several sources hold on one thing into one canonical thing; the store of
   first, `SUBCATEGORY_PRECEDENCE`, #2703), customisable (an organization precedence wins over both); `unknown`
   never wins over a known value; local fields come from hand sources only. A criticality OpenCRQ derives (#7321,
   section 10) is not a statement: the declared and typed levels are settled first, then the derived one is shown
-  only when it is strictly higher and nobody typed a level, so it never lowers another source's; the field then
+  only when it is strictly higher and a person's level did not settle it (`_raising_record`), so it never lowers
+  another source's, and a person's level that OpenCRQ's declared one outranks never hides it (#7355); the field then
   carries `derived` (`declared`, `criterion`, `primary_assets`, `primary_assets_total`). An organization precedence
   for `criticality` is followed as written, derived or not. The defaults are built from the places
   of the classes (`CLASS_RANKS`) and the rank a source declares per field in `inventory/source_catalog.py`
   (`InventorySource.ranks`, 1 the most trusted), which also declares its class, its name, its record pages and what
   is pushed to it (#6761).
+- What a person types on a synced record (#7355). `platform_import.person_fields(section)` is the one list of the
+  fields a person may set on a synced row: those its source never sends (`SOURCED_FIELDS`) and, on an asset, its
+  `criticality` and its `tags`. `GET /api/v1/inventory/editable-fields` serves it to the page (the form and the bulk
+  edit hold no copy) and `_synced_change` refuses every other field (422, with the source and the field).
+  `inventory/person_values.py` keeps the typed level and the added tags in the row's `set_by_person`, beside the level
+  the source sends (`source_criticality`, `source_derived`): `typed` on a hand write, `keep` on every sync, whose
+  `unknown` therefore never erases them. The row's own `criticality` is the one the precedence picks between the two,
+  so every reader of a row sees the level that applies; `resolve_fields` weighs the typed value as a record of the
+  hand class (`_person_apart`). `unknown` typed gives the source's level back; a tag the source sends stays.
 - Software: one entry per vendor, product and version across sources, with first and last seen; an unknown
   version is `unknown`, never empty.
 - Endpoint sources (`organization_context_microsoft`): Microsoft Intune (Graph v1.0 `managedDevices`, and beta
@@ -606,7 +614,8 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
 
 - `POST /api/v1/organization-context/assets` (an `AssetEntry` row): 201 with the record (`id`, `asset_id`,
   `row_version`, audit columns); 422 names the bad field or a group that does not exist.
-- `GET /api/v1/organization-context/assets/records/{id}` (any signed-in user): the record and its `row_version`.
+- `GET /api/v1/organization-context/assets/records/{id}` (any signed-in user): the record, its `row_version` and the
+  asset `groups` of its asset with the criticality each gives (#7355).
 - `PATCH /api/v1/organization-context/assets/records/{id}` (the fields to change; `If-Match: <row_version>`
   optional): the record; 409 on a stale `If-Match`, 422 when a hand write changes a field a sync owns (#1367).
 - `DELETE /api/v1/organization-context/assets/records/{id}` (`If-Match` optional): 204.
@@ -927,7 +936,9 @@ repository): an inventory asset, never a primary asset.
       read `stated_criticality`. A System that already carries a level keeps it.
     - Case routing ranks assets on the declared level, so a derived one never moves a case to another owner. The
       device versions and the supporters of a primary asset read the level the merge settled.
-    - A level a person sets on the record replaces the derived one until the next sync of the source.
+    - A level a person sets on the record is kept at each sync (#7355). It replaces the derived one when OpenCRQ
+      declares none; when OpenCRQ declares a level, which outranks the person's by default, the derived one keeps
+      applying and the person's is shown as the one that does not.
 - Multi-source entity (#5263): a primary asset is an inventory entity (`inventory_primary_assets`, one per name
   within an organization, its `sources`) with one record per source (`inventory_primary_asset_records`: `source`,
   `external_id`, `sync_id`, `fields`), read and written through `services/inventory/primary_asset_store.py`.

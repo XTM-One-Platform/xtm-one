@@ -422,10 +422,6 @@ def upgrade_legacy_type(data: dict[str, Any]) -> dict[str, Any]:
 CRITICALITY_DERIVED = "criticality_derived"
 
 
-#: The key of an asset row that says its ``subcategory`` was guessed from the platform, never stated (#7380).
-SUBCATEGORY_GUESSED = "subcategory_guessed"
-
-
 class DerivedCriticality(BaseModel):
     """Where a derived ``criticality`` comes from (#7321): the need of the primary assets the asset supports."""
 
@@ -438,6 +434,24 @@ class DerivedCriticality(BaseModel):
     #: The names of the primary assets behind it, the first ones; ``primary_assets_total`` counts them all.
     primary_assets: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=20)
     primary_assets_total: int = Field(default=0, ge=0)
+
+
+#: The key of a synced asset row that holds what a person typed on it, beside what its source sends (#7355).
+SET_BY_PERSON = "set_by_person"
+
+
+class PersonValues(BaseModel):
+    """What a person set on a synced asset (#7355), kept at every sync, and what its source sends under it."""
+
+    model_config = _Strict
+
+    #: The level a person typed (``unknown``: none); the row's ``criticality`` is the one the precedence picks.
+    criticality: Literal["unknown", "low", "medium", "high", "very_high"] = "unknown"
+    #: The level the source last sent, and where it came from when the source derived it.
+    source_criticality: Literal["unknown", "low", "medium", "high", "very_high"] = "unknown"
+    source_derived: DerivedCriticality | None = None
+    #: The tags a person added; the row's ``tags`` are the source's and these.
+    tags: list[str] = Field(default_factory=list, max_length=50)
 
 
 def stated_criticality(row: Any) -> str:
@@ -486,12 +500,13 @@ class AssetEntry(BaseModel):
     ] = "generic_asset"
     #: A subcategory of ``category`` (empty: none chosen).
     subcategory: str = Field(default="", max_length=50)
-    #: Set when the source names no subcategory and it was guessed from the platform (#7380): it gives way to one
-    #: another source states.
-    subcategory_guessed: bool = False
     criticality: Literal["unknown", "low", "medium", "high", "very_high"] = "unknown"
     #: Set when the source derived ``criticality`` instead of declaring it (#7321); ``None``: declared or typed.
     criticality_derived: DerivedCriticality | None = None
+    #: What a person set on a row a sync owns (#7355); ``None``: nothing. Written by the row writes, never by a caller.
+    set_by_person: PersonValues | None = None
+    #: What the asset is or serves, typed by a person: no source sends it (#7355).
+    description: str = Field(default="", max_length=1000)
     environment: Literal["", "production", "staging", "development", "test", "other"] = ""
     internet_facing: Literal["yes", "no", "unknown"] = "unknown"
     #: The asset owner (#5583): the person or group accountable for the asset, an inventory identity's name or
