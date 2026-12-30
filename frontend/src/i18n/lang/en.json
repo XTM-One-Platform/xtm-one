@@ -23966,6 +23966,7 @@
   "open cases wait on a decision": "open cases wait on a decision",
   "Cases past their SLA": "Cases past their SLA",
   "{count, plural, one {of # open case} other {of # open cases}}": "{count, plural, one {of # open case} other {of # open cases}}",
+  "{count, plural, one {Also fixed by another update, in this open case:} other {Also fixed by other updates, in these open cases:}}": "{count, plural, one {Also fixed by another update, in this open case:} other {Also fixed by other updates, in these open cases:}}",
   "New signals in scope (72 h)": "New signals in scope (72 h)",
   "{count, plural, one {of # signal received in 72 h} other {of # signals received in 72 h}}": "{count, plural, one {of # signal received in 72 h} other {of # signals received in 72 h}}",
   "Cases resolved since yesterday": "Cases resolved since yesterday",
