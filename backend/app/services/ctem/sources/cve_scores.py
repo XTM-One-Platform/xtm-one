@@ -4,38 +4,14 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import quote
 
+from app.services.ctem.assets import public_scores
 from app.services.ctem.sources.scanner_findings import CVE_ID
 
-logger = logging.getLogger(__name__)
-
-#: #5380: the distinct CVEs of one Defender read scored with CISA KEV and FIRST EPSS, and the CVEs per EPSS call.
+#: #5380: the distinct CVEs of one Defender read scored with CISA KEV and FIRST EPSS.
 MAX_SCORED_CVES = 5_000
-EPSS_BATCH = 100
-
-
-async def _json(http: Any, url: str) -> Any:
-    """The JSON body of a GET on *url*, ``None`` on any failure (#5380; never raises).
-
-    Redirects followed and the platform User-Agent sent per request, as the Vulnerability Intelligence
-    reader asks the same feeds, so a CDN redirect or a default-UA refusal never leaves the scores unknown.
-    """
-    from app.integrations.http import PLATFORM_USER_AGENT
-
-    try:
-        resp = await http.get(
-            url,
-            headers={"Accept": "application/json", "User-Agent": PLATFORM_USER_AGENT},
-            follow_redirects=True,
-        )
-        return resp.json() if getattr(resp, "status_code", 0) == 200 else None
-    except Exception as exc:  # a score source that fails leaves the scores unknown, never the read
-        logger.info("CVE score read failed: %s", type(exc).__name__)
-        return None
 
 
 async def kev_and_epss(
@@ -49,26 +25,8 @@ async def kev_and_epss(
     asked = list(dict.fromkeys(c for c in cves if CVE_ID.match(c)))[:MAX_SCORED_CVES]
     if not asked:
         return None, {}
-    feed = await _json(http, kev_feed)
-    listed = (feed or {}).get("vulnerabilities") if isinstance(feed, dict) else None
-    kev = (
-        frozenset(str((e or {}).get("cveID") or "").upper() for e in listed if isinstance(e, dict))
-        if isinstance(listed, list)
-        else None
-    )
-    epss: dict[str, float] = {}
-    for start in range(0, len(asked), EPSS_BATCH):
-        body = await _json(http, f"{epss_api}?cve={quote(','.join(asked[start : start + EPSS_BATCH]))}")
-        if not isinstance(body, dict):
-            break  # EPSS unreachable: the rest is not asked
-        for row in body.get("data") or []:
-            row = row if isinstance(row, dict) else {}
-            try:
-                score = float(str(row.get("epss")))
-            except ValueError:
-                continue
-            if 0 <= score <= 1:
-                epss[str(row.get("cve") or "").upper()] = score
+    kev = await public_scores.kev_catalog(http, kev_feed)
+    epss, _answered = await public_scores.epss_scores(http, epss_api, asked)
     return kev, epss
 
 

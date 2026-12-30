@@ -27,11 +27,11 @@ _SEVERITY_WORDS: dict[str, str] = {
 
 
 def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
-    """#5323: the CVSS and EPSS the scope gate read from OpenCRQ for a signal, as case member fields (pure).
+    """#5323: the CVSS and EPSS the scope gate read from OpenCRQ, or publicly (#7338), as case member fields (pure).
 
     Read from the ``cvss_min`` / ``epss_min`` checks of the recorded decision whose ``source`` is
-    ``opencrq`` (``scope_gate_store.with_opencrq_scores``, #2966): the gate already took them in
-    its order (evidence, then OpenCTI, then OpenCRQ), so the case never reads OpenCRQ a second time.
+    ``opencrq`` or ``public`` (``scope_gate_store.with_opencrq_scores``, #2966, ``with_public_scores``): the
+    gate already took them in its order (evidence, OpenCTI, OpenCRQ, public), so the case never reads them again.
     A check of another source is left out (the case reads the evidence and OpenCTI itself); a field
     no check holds is left out (#2225: unknown, never 0).
     """
@@ -39,15 +39,16 @@ def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
     checks = record.get("policy_checks")
     out: dict[str, Any] = {}
     for check in checks if isinstance(checks, list) else []:
-        if not isinstance(check, dict) or check.get("source") != "opencrq":
+        source = check.get("source") if isinstance(check, dict) else None
+        if source not in ("opencrq", "public"):
             continue
         value = float_or_none(check.get("value"))
         if value is None:
             continue
         if check.get("rule") == "cvss_min" and 0 < value <= 10:
-            out.update(cvss=value, cvss_source="opencrq")
+            out.update(cvss=value, cvss_source=source)
         elif check.get("rule") == "epss_min" and 0 <= value <= 1:
-            out.update(epss=value, epss_source="opencrq")
+            out.update(epss=value, epss_source=source)
     return out
 
 

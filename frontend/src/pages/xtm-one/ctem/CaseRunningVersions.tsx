@@ -471,7 +471,7 @@ export function CaseRunningVersions({
           </ul>
         ) : !hasFix ? (
           <p className="text-default-secondary" data-testid="ctem-case-fixed-version-unknown">
-            {t_i18n("Fixed version unknown: OpenCTI has no Software that remediates these issues and no course of action names a version.")}
+            {t_i18n("Fixed version unknown: no source names a fixed version.")}
           </p>
         ) : null}
 

@@ -96,6 +96,7 @@ CASE_KEYS: tuple[str, ...] = (
     "signal_count",
     "signal_types",
     "details_unavailable",
+    "sources_disconnected",
     "trigger_path",
     "demo",
     "severity",
