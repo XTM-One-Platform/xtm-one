@@ -30,7 +30,9 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //! a new tab sends - is skipped instead of ending the CDP handler, and a
 //! connection that is gone anyway is rebuilt on the next command, re-attached
 //! to the tab being driven (or the browser's active tab once that one is
-//! closed). `list_tabs` / `select_tab` choose the tab explicitly.
+//! closed). `list_tabs` / `select_tab` choose the tab explicitly, `open_tab`
+//! and `close_tab` open and close one, and any other action takes a `tab_id`:
+//! it then acts on that tab, and the driven one stays driven.
 //!
 //! `evaluate` runs a JavaScript expression in the driven tab (promises awaited,
 //! the result as text, cut at [`EVALUATE_MAX_CHARS`]), the contract of the
@@ -62,7 +64,7 @@ use chromiumoxide::cdp::browser_protocol::page::{
     CaptureScreenshotFormat, HandleJavaScriptDialogParams, NavigateParams,
 };
 use chromiumoxide::cdp::browser_protocol::target::{
-    CreateTargetParams, GetTargetsParams, TargetId, TargetInfo,
+    CloseTargetParams, CreateTargetParams, GetTargetsParams, TargetId, TargetInfo,
 };
 use chromiumoxide::cdp::js_protocol::runtime::{EvaluateParams, TerminateExecutionParams};
 use chromiumoxide::error::{CdpError, ChannelError};
@@ -78,6 +80,7 @@ use tokio::time::Instant;
 use crate::capabilities::managed_browser::{self, Launched, Profiles, IDLE_CLOSE, LAUNCH_TIMEOUT};
 use crate::config::BrowserTarget;
 use crate::protocol::{CommandOutcome, FilePart};
+use crate::version::AGENT_VERSION;
 
 /// How long a tab fetched from the browser may take to be attached by the CDP
 /// handler before `get_page` finds it.
@@ -96,8 +99,11 @@ const FRAME_LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 /// fails the command on its own and frees the browser for the next one,
 /// instead of holding the runner's turn until the outer ceiling.
 const ACTION_BOUND: Duration = Duration::from_secs(30);
-/// `navigate`: the page load may take longer than a click.
+/// `navigate` and `open_tab`: the page load may take longer than a click.
 const NAVIGATE_BOUND: Duration = Duration::from_secs(60);
+/// `open_tab`: how long its page may load, inside [`NAVIGATE_BOUND`], so the
+/// answer still names the tab that is open.
+const OPEN_TAB_LOAD: Duration = Duration::from_secs(45);
 /// `type`: its stages are bounded by [`TYPE_STAGE_TIMEOUT`] each.
 const TYPE_BOUND: Duration = Duration::from_secs(90);
 /// `evaluate`: the inner evaluation waits a little past the command's bound,
@@ -238,6 +244,9 @@ struct Slot {
     last_used: Instant,
     /// The open tabs (id and address) as the idle watch last saw them.
     seen: Vec<(String, String)>,
+    /// The page the running command acts in when it is not the driven tab
+    /// ([`named_page`]): the one to free if the command gets stuck.
+    named: Option<Page>,
 }
 
 impl Slot {
@@ -248,6 +257,7 @@ impl Slot {
             tab: None,
             last_used: Instant::now(),
             seen: Vec::new(),
+            named: None,
         }
     }
 }
@@ -383,7 +393,8 @@ impl BrowserController {
         let managed = matches!(target, Target::Managed(_));
         let at = if managed {
             let profile = profile_of(payload)?;
-            self.launched_slot(&mut state, action, profile).await?
+            self.launched_slot(&mut state, starts_again(action, payload), profile)
+                .await?
         } else {
             attached_slot(&mut state)
         };
@@ -428,12 +439,12 @@ impl BrowserController {
 
     /// The slot of `profile`'s browser, made ready for a command: a browser
     /// that ended on its own is reported once to the command that would
-    /// otherwise run on a blank tab (`navigate` and `list_tabs` start again),
+    /// otherwise run on a blank tab (not to one that [`starts_again`]),
     /// and a new person's browser makes room past [`BROWSERS_KEPT`].
     async fn launched_slot(
         &self,
         state: &mut State,
-        action: &str,
+        starts_again: bool,
         profile: String,
     ) -> Result<usize> {
         let at = match state.slots.iter().position(|slot| slot.profile == profile) {
@@ -482,7 +493,7 @@ impl BrowserController {
         }
         self.watch_idle(state);
         if let Some(reason) = state.take_ended(&profile) {
-            if !matches!(action, "navigate" | "list_tabs") {
+            if !starts_again {
                 return Err(anyhow!(
                     "the browser the runner launched was closed ({reason}): its pages are \
                      gone, its sign-ins are kept. Navigate to a page to open it again."
@@ -635,7 +646,7 @@ async fn end_session(state: &mut Slot) {
 fn action_bound(action: &str, payload: &Value, budget: Duration) -> Duration {
     let own = match action {
         "evaluate" => evaluate_timeout(payload),
-        "navigate" => NAVIGATE_BOUND,
+        "navigate" | "open_tab" => NAVIGATE_BOUND,
         "type" => TYPE_BOUND,
         _ => ACTION_BOUND,
     };
@@ -653,19 +664,13 @@ async fn bounded(
     payload: &Value,
     bound: Duration,
 ) -> Result<CommandOutcome> {
-    // A reborrow the action holds alone: dropped with it at the bound, so the
-    // slot is free again to recover the tab.
-    let held = &mut *slot;
-    let work = async move {
-        if action == "list_tabs" {
-            list_tabs(held, target).await
-        } else {
-            run(held, target, action, payload).await
-        }
-    };
-    let finished = tokio::time::timeout(bound, work).await;
+    slot.named = None;
+    let finished = tokio::time::timeout(bound, run(slot, target, action, payload)).await;
     match finished {
-        Ok(outcome) => outcome,
+        Ok(outcome) => {
+            slot.named = None;
+            outcome
+        }
         Err(_) => {
             let recovery = recover_after_stuck(slot).await;
             tracing::warn!(
@@ -682,18 +687,23 @@ async fn bounded(
 enum Recovery {
     /// The tab answers again; the steps that freed it.
     Freed(Vec<&'static str>),
+    /// A tab the command named, not the driven one, did not answer: it stays
+    /// open, and the session goes on with the others.
+    NamedTabStuck,
     /// The tab did not answer: the session was dropped (a launched browser
     /// ended, its profile kept), the next command starts a new one.
     Reset,
 }
 
-/// Free the driven tab after a command outran its bound: dismiss a JavaScript
-/// dialog, stop the script running in the page, then check the tab answers
-/// within [`UNWEDGE_TIMEOUT`]. A tab that still does not answer ends the
-/// session, so the next command reconnects (attached browser) or opens the
-/// browser again on its profile, sign-ins kept (launched browser).
+/// Free the tab a command ran in after it outran its bound: dismiss a
+/// JavaScript dialog, stop the script running in the page, then check the tab
+/// answers within [`UNWEDGE_TIMEOUT`]. A driven tab that still does not answer
+/// ends the session, so the next command reconnects (attached browser) or opens
+/// the browser again on its profile, sign-ins kept (launched browser).
 async fn recover_after_stuck(slot: &mut Slot) -> Recovery {
-    let Some(page) = slot.session.as_ref().map(|session| session.page.clone()) else {
+    let named = slot.named.take();
+    let driven = slot.session.as_ref().map(|session| session.page.clone());
+    let Some(page) = named.clone().or(driven) else {
         return Recovery::Reset;
     };
     let mut steps = Vec::new();
@@ -715,6 +725,9 @@ async fn recover_after_stuck(slot: &mut Slot) -> Recovery {
     if matches!(answers, Ok(Ok(_))) {
         return Recovery::Freed(steps);
     }
+    if named.is_some() {
+        return Recovery::NamedTabStuck;
+    }
     end_session(slot).await;
     Recovery::Reset
 }
@@ -734,6 +747,10 @@ fn stuck_message(action: &str, bound: Duration, recovery: &Recovery) -> String {
              before running it again",
             steps.join(", ")
         ),
+        Recovery::NamedTabStuck => format!(
+            "{head}; the tab it names stopped answering and was left open (close_tab closes it). \
+             The other tabs are untouched"
+        ),
         Recovery::Reset => format!(
             "{head}; the tab stopped answering, so the browser session was dropped. The next \
              command reconnects (a browser the runner launched opens again, signed in as \
@@ -748,24 +765,38 @@ async fn run(
     action: &str,
     payload: &Value,
 ) -> Result<CommandOutcome> {
-    if action == "select_tab" {
-        return select_tab(state, target, payload).await;
+    match action {
+        "list_tabs" => return list_tabs(state, target).await,
+        "select_tab" => return select_tab(state, target, payload).await,
+        "open_tab" => return open_tab(state, target, payload).await,
+        "close_tab" => return close_tab(state, target, payload).await,
+        _ => {}
     }
-    let session = attach(state, target).await?;
+    let Some(id) = requested_tab(payload) else {
+        let page = attach(state, target).await?.page.clone();
+        return act(&page, action, payload).await;
+    };
+    let page = named_page(state, target, id).await?;
+    let mut outcome = act(&page, action, payload).await?;
+    if let Some(Value::Object(result)) = outcome.result.as_mut() {
+        result.insert("tab_id".to_string(), json!(id));
+        if matches!(action, "type" | "screenshot") {
+            result.insert("brought_to_front".to_string(), json!(true));
+        }
+    }
+    Ok(outcome)
+}
 
+/// Run `action` on `page`, the driven tab or the one the command names.
+async fn act(page: &Page, action: &str, payload: &Value) -> Result<CommandOutcome> {
     match action {
         "navigate" => {
             let url = payload
                 .get("url")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("'navigate' requires 'url'"))?;
-            session.page.goto(url).await.context("navigating")?;
-            session
-                .page
-                .wait_for_navigation()
-                .await
-                .context("waiting for navigation")?;
-            let current = session.page.url().await.ok().flatten();
+            load(page, url).await?;
+            let current = page.url().await.ok().flatten();
             Ok(CommandOutcome::completed(json!({
                 "action": "navigate",
                 "url": current,
@@ -778,16 +809,19 @@ async fn run(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("'click' requires 'selector'"))?;
             let frame = frame_selector(payload);
-            if frame.is_none() {
-                if let Ok(element) = session.page.find_element(selector).await {
+            // The element's own click waits for an animation frame, which a
+            // hidden tab never gets: a tab the command names is clicked at the
+            // element's centre.
+            if frame.is_none() && requested_tab(payload).is_none() {
+                if let Ok(element) = page.find_element(selector).await {
                     element.click().await.context("clicking")?;
                     return Ok(CommandOutcome::completed(json!({
                         "action": "click", "selector": selector, "ok": true,
                     })));
                 }
             }
-            let found = locate_in_frames(&session.page, selector, frame, false).await?;
-            session.page.click(found.point).await.context("clicking")?;
+            let found = locate_in_frames(page, selector, frame, false).await?;
+            page.click(found.point).await.context("clicking")?;
             Ok(CommandOutcome::completed(json!({
                 "action": "click", "selector": selector, "frame": found.frame, "ok": true,
             })))
@@ -800,17 +834,13 @@ async fn run(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("'hover' requires 'selector'"))?;
             let frame = frame_selector(payload);
-            let found = locate_in_frames(&session.page, selector, frame, false).await?;
+            let found = locate_in_frames(page, selector, frame, false).await?;
             let moved = DispatchMouseEventParams::new(
                 DispatchMouseEventType::MouseMoved,
                 found.point.x,
                 found.point.y,
             );
-            session
-                .page
-                .execute(moved)
-                .await
-                .context("moving the pointer")?;
+            page.execute(moved).await.context("moving the pointer")?;
             Ok(CommandOutcome::completed(json!({
                 "action": "hover", "selector": selector, "frame": found.frame, "ok": true,
             })))
@@ -832,35 +862,31 @@ async fn run(
             // CDP call: per-key dispatch could outlast the command budget on a
             // password field and leave it empty. Each stage is bounded and a
             // timeout names the stage that hung.
-            staged(
-                "bringing the tab to the front",
-                session.page.bring_to_front(),
-            )
-            .await?;
+            staged("bringing the tab to the front", page.bring_to_front()).await?;
             let found = staged(
                 "locating the field",
-                locate_in_frames(&session.page, selector, frame, false),
+                locate_in_frames(page, selector, frame, false),
             )
             .await?;
-            staged("clicking the field", session.page.click(found.point))
+            staged("clicking the field", page.click(found.point))
                 .await
                 .ok();
             let found_frame = staged(
                 "focusing the field",
-                locate_in_frames(&session.page, selector, frame, true),
+                locate_in_frames(page, selector, frame, true),
             )
             .await?
             .frame;
             staged(
                 "inserting the text",
-                session.page.execute(InsertTextParams::new(text)),
+                page.execute(InsertTextParams::new(text)),
             )
             .await?;
             // The length of what the focused field holds now, never its value:
             // the text may be a password.
             let value_length = staged(
                 "reading the field back",
-                evaluate_value(&session.page, FOCUSED_VALUE_LENGTH, TYPE_STAGE_TIMEOUT),
+                evaluate_value(page, FOCUSED_VALUE_LENGTH, TYPE_STAGE_TIMEOUT),
             )
             .await
             .ok()
@@ -879,8 +905,8 @@ async fn run(
         }
         "get_content" => {
             let content = match frame_selector(payload) {
-                None => session.page.content().await.context("reading content")?,
-                Some(frame) => frame_content(&session.page, frame).await?,
+                None => page.content().await.context("reading content")?,
+                Some(frame) => frame_content(page, frame).await?,
             };
             Ok(CommandOutcome::completed(json!({
                 "action": "get_content",
@@ -897,7 +923,7 @@ async fn run(
             // Past the command's bound ([`action_bound`]): the bound fires
             // first and frees the tab, a promise that never settles included.
             let timeout = evaluate_timeout(payload) + EVALUATE_MARGIN;
-            let (value, description) = evaluate_value(&session.page, expression, timeout).await?;
+            let (value, description) = evaluate_value(page, expression, timeout).await?;
             let (result, truncated) = evaluation_text(value.as_ref(), description.as_deref());
             Ok(CommandOutcome::completed(json!({
                 "action": "evaluate",
@@ -908,13 +934,10 @@ async fn run(
         "screenshot" => {
             // A tab in the background produces no frame to capture: show the
             // driven tab first, as the evidence is about it.
-            session
-                .page
-                .bring_to_front()
+            page.bring_to_front()
                 .await
                 .context("bringing the tab to the front")?;
-            let bytes = session
-                .page
+            let bytes = page
                 .screenshot(
                     ScreenshotParams::builder()
                         .format(CaptureScreenshotFormat::Png)
@@ -927,9 +950,8 @@ async fn run(
             // page title of the authenticated session) and the hash of the
             // exact bytes, computed on the capturing machine. The platform
             // re-hashes on receipt and records the verification verdict.
-            let url = session.page.url().await.ok().flatten();
-            let title: Option<String> = session
-                .page
+            let url = page.url().await.ok().flatten();
+            let title: Option<String> = page
                 .evaluate("document.title")
                 .await
                 .ok()
@@ -954,8 +976,26 @@ async fn run(
                 },
             ))
         }
-        other => Err(anyhow!("unknown browser action '{other}'")),
+        other => Err(unknown_action(other)),
     }
+}
+
+/// An action this build does not have: most likely one the platform added
+/// since.
+fn unknown_action(action: &str) -> anyhow::Error {
+    anyhow!(
+        "unknown browser action '{action}': this runner is version {AGENT_VERSION}; if the \
+         platform offers the action, update the runner (Check for updates in XTM One Desktop)"
+    )
+}
+
+/// Go to `url` and wait for its load.
+async fn load(page: &Page, url: &str) -> Result<()> {
+    page.goto(url).await.context("navigating")?;
+    page.wait_for_navigation()
+        .await
+        .context("waiting for navigation")?;
+    Ok(())
 }
 
 /// The `frame` of a payload: a CSS selector of an iframe of the top document,
@@ -1501,21 +1541,30 @@ fn tabs_json(tabs: &[Tab], driven: Option<&str>) -> Vec<Value> {
         .collect()
 }
 
+/// The `tab_id` a payload names, `None` when absent or blank.
+fn requested_tab(payload: &Value) -> Option<&str> {
+    payload
+        .get("tab_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
+fn no_open_tab(id: &str) -> anyhow::Error {
+    anyhow!("no open tab has id '{id}': list_tabs gives the ids of the open tabs")
+}
+
 async fn select_tab(
     state: &mut Slot,
     target: &Target<'_>,
     payload: &Value,
 ) -> Result<CommandOutcome> {
     let tabs = tabs_of(state, target).await?;
-    let requested = payload
-        .get("tab_id")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
-    let tab = match requested {
-        Some(id) => tabs.iter().find(|tab| tab.id == id).ok_or_else(|| {
-            anyhow!("no open tab has id '{id}': list_tabs gives the ids of the open tabs")
-        })?,
+    let tab = match requested_tab(payload) {
+        Some(id) => tabs
+            .iter()
+            .find(|tab| tab.id == id)
+            .ok_or_else(|| no_open_tab(id))?,
         None => tabs
             .first()
             .ok_or_else(|| anyhow!("the browser has no open tab"))?,
@@ -1533,6 +1582,137 @@ async fn select_tab(
         "tab_id": tab.id,
         "title": tab.title,
         "url": tab.url,
+    })))
+}
+
+/// The page of the open tab `id`, for a command that names one: the driven
+/// tab stays the driven one. An id no open tab has is refused, and the command
+/// acts on no other tab. A tab other than the driven one is noted in the slot
+/// ([`Slot::named`]), so it is the one freed when the command gets stuck.
+async fn named_page(state: &mut Slot, target: &Target<'_>, id: &str) -> Result<Page> {
+    let session = attach(state, target).await?;
+    let tabs = current_tabs(&session.browser, target).await?;
+    if !tabs.iter().any(|tab| tab.id == id) {
+        return Err(no_open_tab(id));
+    }
+    if session.page.target_id().as_ref() == id {
+        return Ok(session.page.clone());
+    }
+    let page = page_for(&session.browser, Some(id)).await?;
+    state.named = Some(page.clone());
+    Ok(page)
+}
+
+/// The open tabs, whatever their order.
+async fn current_tabs(browser: &Browser, target: &Target<'_>) -> Result<Vec<Tab>> {
+    match target {
+        Target::Attach(cdp_url) => open_tabs(cdp_url).await,
+        Target::Managed(_) => launched_tabs(browser).await,
+    }
+}
+
+/// Open a tab, at `url` when given. It becomes the driven tab, in front,
+/// unless `background`: the driven tab then stays both. The tab opens blank
+/// first, so an address that does not load still answers with the tab's id.
+async fn open_tab(
+    state: &mut Slot,
+    target: &Target<'_>,
+    payload: &Value,
+) -> Result<CommandOutcome> {
+    let url = payload
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|url| !url.is_empty());
+    let background = payload
+        .get("background")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let params = CreateTargetParams::builder()
+        .url("about:blank")
+        .background(background)
+        .build()
+        .map_err(|e| anyhow!("building the new tab: {e}"))?;
+    let session = attach(state, target).await?;
+    let page = session
+        .browser
+        .new_page(params)
+        .await
+        .context("opening a tab")?;
+    let id = page.target_id().as_ref().to_string();
+    if background {
+        state.named = Some(page.clone());
+    } else {
+        session.page = page.clone();
+        state.tab = Some(id.clone());
+        page.bring_to_front()
+            .await
+            .context("bringing the new tab to the front")?;
+    }
+    if let Some(url) = url {
+        let loaded = tokio::time::timeout(OPEN_TAB_LOAD, load(&page, url))
+            .await
+            .unwrap_or_else(|_| {
+                Err(anyhow!(
+                    "the page did not finish loading within {} s",
+                    OPEN_TAB_LOAD.as_secs()
+                ))
+            });
+        loaded.with_context(|| format!("the new tab {id} is open, but not its page"))?;
+    }
+    Ok(CommandOutcome::completed(json!({
+        "action": "open_tab",
+        "tab_id": id,
+        "url": page.url().await.ok().flatten(),
+        "driven": !background,
+        "driven_tab_id": state.tab,
+    })))
+}
+
+/// Close the tab `tab_id`, and answer the driven one afterwards: the same, or
+/// the active tab when the driven one was closed. The browser's last tab
+/// leaves a blank one, so its window stays.
+async fn close_tab(
+    state: &mut Slot,
+    target: &Target<'_>,
+    payload: &Value,
+) -> Result<CommandOutcome> {
+    let id = requested_tab(payload)
+        .ok_or_else(|| anyhow!("'close_tab' requires 'tab_id' (list_tabs gives them)"))?;
+    let session = attach(state, target).await?;
+    let tabs = current_tabs(&session.browser, target).await?;
+    if !tabs.iter().any(|tab| tab.id == id) {
+        return Err(no_open_tab(id));
+    }
+    if tabs.len() == 1 {
+        page_for(&session.browser, None).await?;
+    }
+    session
+        .browser
+        .execute(CloseTargetParams::new(TargetId::from(id.to_string())))
+        .await
+        .context("closing the tab")?;
+    let deadline = Instant::now() + ATTACH_TIMEOUT;
+    while current_tabs(&session.browser, target)
+        .await?
+        .iter()
+        .any(|tab| tab.id == id)
+    {
+        if Instant::now() >= deadline {
+            bail!(
+                "tab {id} was still open {} s after it was asked to close",
+                ATTACH_TIMEOUT.as_secs()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Takes the active tab when the driven one is gone.
+    let page = attach(state, target).await?.page.clone();
+    Ok(CommandOutcome::completed(json!({
+        "action": "close_tab",
+        "closed_tab_id": id,
+        "driven_tab_id": state.tab,
+        "url": page.url().await.ok().flatten(),
     })))
 }
 
@@ -1638,6 +1818,13 @@ fn retry_after_reconnect(action: &str, lost: Lost) -> bool {
             action,
             "navigate" | "screenshot" | "get_content" | "select_tab"
         )
+}
+
+/// Whether a command may start again in a browser that was closed: it needs
+/// none of its pages. One that names a tab does.
+fn starts_again(action: &str, payload: &Value) -> bool {
+    matches!(action, "list_tabs" | "open_tab")
+        || (action == "navigate" && requested_tab(payload).is_none())
 }
 
 fn unreachable_error(cdp_url: &str, detail: &str) -> anyhow::Error {
@@ -2067,6 +2254,7 @@ mod tests {
         assert_eq!(action_bound("hover", &click, budget), ACTION_BOUND);
         assert_eq!(action_bound("list_tabs", &click, budget), ACTION_BOUND);
         assert_eq!(action_bound("navigate", &click, budget), NAVIGATE_BOUND);
+        assert_eq!(action_bound("open_tab", &click, budget), NAVIGATE_BOUND);
         assert_eq!(action_bound("type", &click, budget), TYPE_BOUND);
         let evaluate = json!({"action": "evaluate", "timeout": 12});
         assert_eq!(
@@ -2102,6 +2290,9 @@ mod tests {
         );
         let reset = stuck_message("evaluate", bound, &Recovery::Reset);
         assert!(reset.contains("the browser session was dropped"), "{reset}");
+        let named = stuck_message("evaluate", bound, &Recovery::NamedTabStuck);
+        assert!(named.contains("close_tab closes it"), "{named}");
+        assert!(!named.contains("session was dropped"), "{named}");
         let quiet = stuck_message("hover", bound, &Recovery::Freed(Vec::new()));
         assert!(quiet.contains("the tab answers again"), "{quiet}");
     }
@@ -2347,13 +2538,13 @@ mod tests {
         let mut state = controller.inner.lock().await;
         for profile in ["a", "b", "c"] {
             controller
-                .launched_slot(&mut state, "navigate", profile.into())
+                .launched_slot(&mut state, true, profile.into())
                 .await
                 .unwrap();
         }
         // The same person keeps their slot.
         let b = controller
-            .launched_slot(&mut state, "navigate", "b".into())
+            .launched_slot(&mut state, true, "b".into())
             .await
             .unwrap();
         assert_eq!(state.slots[b].profile, "b");
@@ -2363,7 +2554,7 @@ mod tests {
         let c = state.slots.iter().position(|s| s.profile == "c").unwrap();
         state.slots[c].last_used = Instant::now();
         controller
-            .launched_slot(&mut state, "navigate", "d".into())
+            .launched_slot(&mut state, true, "d".into())
             .await
             .unwrap();
         let mut kept: Vec<_> = state.slots.iter().map(|s| s.profile.as_str()).collect();
@@ -2434,6 +2625,266 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_tab_is_named_by_a_trimmed_id_and_a_blank_one_names_none() {
+        assert_eq!(requested_tab(&json!({"tab_id": " T1 "})), Some("T1"));
+        assert_eq!(requested_tab(&json!({"tab_id": "  "})), None);
+        assert_eq!(requested_tab(&json!({"tab_id": null})), None);
+        assert_eq!(requested_tab(&json!({})), None);
+    }
+
+    #[test]
+    fn a_closed_browser_starts_again_only_for_a_command_that_needs_none_of_its_pages() {
+        let none = json!({});
+        for action in ["navigate", "list_tabs", "open_tab"] {
+            assert!(starts_again(action, &none), "{action}");
+        }
+        for action in ["evaluate", "screenshot", "select_tab", "close_tab"] {
+            assert!(!starts_again(action, &none), "{action}");
+        }
+        // The tab it names went with the browser.
+        assert!(!starts_again("navigate", &json!({"tab_id": "T1"})));
+    }
+
+    #[test]
+    fn an_action_this_build_does_not_know_asks_for_an_update() {
+        let error = unknown_action("pin_tab").to_string();
+        assert!(
+            error.contains("unknown browser action 'pin_tab'"),
+            "{error}"
+        );
+        assert!(error.contains("update the runner"), "{error}");
+        assert!(error.contains(AGENT_VERSION), "{error}");
+    }
+
+    /// Several tabs, in a browser the person started
+    /// (`XTM_RUNNER_E2E_CDP_URL`, `--ignored`; runner-ci.yml runs it).
+    #[tokio::test]
+    #[ignore = "needs a browser with a DevTools endpoint (XTM_RUNNER_E2E_CDP_URL)"]
+    async fn tabs_are_opened_named_and_closed_in_an_attached_browser() {
+        let cdp_url = std::env::var("XTM_RUNNER_E2E_CDP_URL").expect("XTM_RUNNER_E2E_CDP_URL");
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: std::env::temp_dir().join("xtm-runner-attach-tests"),
+            attach_url: Some(cdp_url),
+        });
+        tabs_scenario(&controller).await;
+    }
+
+    /// Several tabs, in the browser the runner launches (`--ignored`;
+    /// runner-ci.yml runs it).
+    #[tokio::test]
+    #[ignore = "needs Chrome or Edge installed, and a display"]
+    async fn tabs_are_opened_named_and_closed_in_a_launched_browser() {
+        let root = std::env::temp_dir().join("xtm-runner-e2e-tabs");
+        let _ = std::fs::remove_dir_all(&root);
+        let controller = BrowserController::new(BrowserTarget {
+            profiles_dir: root.clone(),
+            attach_url: None,
+        });
+        tabs_scenario(&controller).await;
+        drop(controller);
+        managed_browser::end_all_now();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Evaluate `expression`, in the tab `tab` or the driven one.
+    async fn read(controller: &BrowserController, tab: Option<&str>, expression: &str) -> String {
+        let read = json!({"action": "evaluate", "expression": expression, "tab_id": tab});
+        completed(&controller.execute(&read).await)["result"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// [`read`] until it answers `expected`: the browser reports a tab going
+    /// to the back or the front a moment after.
+    async fn becomes(
+        controller: &BrowserController,
+        tab: Option<&str>,
+        expression: &str,
+        expected: &str,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let answer = read(controller, tab, expression).await;
+            if answer == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{expression} in {tab:?}: {answer}, not {expected}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The open tabs' ids, and the driven one.
+    async fn tabs_and_driven(controller: &BrowserController) -> (Vec<String>, String) {
+        let listed = controller.execute(&json!({"action": "list_tabs"})).await;
+        let tabs = completed(&listed)["tabs"].as_array().unwrap().clone();
+        let id = |tab: &Value| tab["tab_id"].as_str().unwrap().to_string();
+        let driven = tabs.iter().find(|tab| tab["driven"] == true).unwrap();
+        (tabs.iter().map(id).collect(), id(driven))
+    }
+
+    /// The acceptance criteria of several tabs, against a real browser.
+    async fn tabs_scenario(controller: &BrowserController) {
+        const SHOWN: &str = "document.visibilityState";
+        const EVENTS: &str = "window.events.join()";
+        const COUNTED: &str = "[window.hovers, window.clicks].join()";
+        // Page A counts its clicks and hovers, and records the browser telling
+        // it that it went to the back or the front.
+        const PAGE_A: &str = "data:text/html,<title>A</title>\
+            <button id=go style='position:absolute;left:20px;top:20px' \
+             onmouseover='window.hovers=1' onclick='window.clicks=(window.clicks||0)+1'>Go</button>\
+            <input id=name style='position:absolute;left:20px;top:80px'>\
+            <script>window.events=[];document.addEventListener('visibilitychange',\
+            ()=>window.events.push(document.visibilityState))</script>";
+        const PAGE_B: &str = "data:text/html,<title>B</title>second";
+        let run = |payload: Value| async move { controller.execute(&payload).await };
+
+        completed(&run(json!({"action": "navigate", "url": PAGE_A})).await);
+        let (before, a) = tabs_and_driven(controller).await;
+        let a = a.as_str();
+        becomes(controller, None, SHOWN, "visible").await;
+        read(controller, None, "window.kept = 'kept'").await;
+
+        // A new tab becomes the driven one; both are listed.
+        let opened = run(json!({"action": "open_tab", "url": PAGE_B})).await;
+        let opened = completed(&opened).clone();
+        assert_eq!(opened["driven"], true);
+        let b = opened["tab_id"].as_str().unwrap();
+        assert_ne!(a, b);
+        let (open, driven) = tabs_and_driven(controller).await;
+        assert_eq!(open.len(), before.len() + 1);
+        assert!(open.iter().any(|id| id == a) && open.iter().any(|id| id == b));
+        assert_eq!(driven, b);
+        assert_eq!(read(controller, None, "document.title").await, "B");
+
+        // A went to the back, and reading it by its id leaves it there.
+        becomes(controller, Some(a), SHOWN, "hidden").await;
+        let content = run(json!({"action": "get_content", "tab_id": a})).await;
+        assert!(completed(&content)["content"]
+            .as_str()
+            .unwrap()
+            .contains("<title>A</title>"));
+        assert_eq!(read(controller, Some(a), SHOWN).await, "hidden");
+        assert_eq!(read(controller, Some(a), EVENTS).await, "hidden");
+        assert_eq!(read(controller, None, SHOWN).await, "visible");
+
+        // A click and a hover reach the hidden tab and leave it hidden.
+        for action in ["hover", "click"] {
+            let started = Instant::now();
+            let acted = run(json!({"action": action, "selector": "#go", "tab_id": a})).await;
+            println!("{action} in a hidden tab: {:?}", started.elapsed());
+            assert_eq!(completed(&acted)["tab_id"], a);
+        }
+        becomes(controller, Some(a), COUNTED, "1,1").await;
+        assert_eq!(read(controller, Some(a), EVENTS).await, "hidden");
+        assert_eq!(tabs_and_driven(controller).await.1, b, "B is still driven");
+
+        // Back to A: it was told it went to the back and to the front, and it
+        // was not reloaded.
+        completed(&run(json!({"action": "select_tab", "tab_id": a})).await);
+        becomes(controller, None, EVENTS, "hidden,visible").await;
+        assert_eq!(read(controller, None, SHOWN).await, "visible");
+        assert_eq!(read(controller, None, "window.kept").await, "kept");
+
+        // A tab opened in the background leaves A driven and in front, and is
+        // navigated there.
+        let opened = run(json!({"action": "open_tab", "background": true})).await;
+        let opened = completed(&opened).clone();
+        assert_eq!(opened["driven"], false);
+        assert_eq!(opened["driven_tab_id"], a);
+        let c = opened["tab_id"].as_str().unwrap();
+        completed(&run(json!({"action": "navigate", "url": PAGE_A, "tab_id": c})).await);
+        assert_eq!(read(controller, Some(c), "document.title").await, "A");
+        assert_eq!(read(controller, Some(c), SHOWN).await, "hidden");
+        assert_eq!(read(controller, None, EVENTS).await, "hidden,visible");
+
+        // A named tab whose script never settles is freed, the driven one
+        // untouched.
+        let stuck = run(json!({
+            "action": "evaluate", "expression": "new Promise(() => {})", "timeout": 1, "tab_id": c,
+        }))
+        .await;
+        assert!(stuck.error.unwrap().contains("did not finish"));
+        assert_eq!(read(controller, None, "window.kept").await, "kept");
+
+        // `type` and `screenshot` show the tab, say so, and A stays driven.
+        let typed = run(json!({
+            "action": "type", "selector": "#name", "text": "Contoso", "tab_id": c,
+        }))
+        .await;
+        assert_eq!(completed(&typed)["value_length"], 7);
+        assert_eq!(completed(&typed)["brought_to_front"], true);
+        becomes(controller, Some(c), SHOWN, "visible").await;
+        let shot = run(json!({"action": "screenshot", "tab_id": b})).await;
+        assert_eq!(completed(&shot)["title"], "B");
+        assert_eq!(completed(&shot)["brought_to_front"], true);
+        assert_eq!(tabs_and_driven(controller).await.1, a);
+
+        // Closing a tab leaves the others as they were.
+        let closed = run(json!({"action": "close_tab", "tab_id": b})).await;
+        assert_eq!(completed(&closed)["closed_tab_id"], b);
+        assert_eq!(completed(&closed)["driven_tab_id"], a);
+        assert_eq!(tabs_and_driven(controller).await.0.len(), before.len() + 1);
+        assert_eq!(read(controller, None, "window.kept").await, "kept");
+
+        // A closed tab and one that never existed: refused, and no other tab
+        // is acted on. The browser first settles on the tab it now shows.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let events = read(controller, None, EVENTS).await;
+        for id in [b, "no-such-tab"] {
+            for mut payload in [
+                json!({"action": "navigate", "url": PAGE_B}),
+                json!({"action": "click", "selector": "#go"}),
+                json!({"action": "hover", "selector": "#go"}),
+                json!({"action": "type", "selector": "#name", "text": "x"}),
+                json!({"action": "get_content"}),
+                json!({"action": "evaluate", "expression": "window.kept = 'lost'"}),
+                json!({"action": "screenshot"}),
+                json!({"action": "select_tab"}),
+                json!({"action": "close_tab"}),
+            ] {
+                payload["tab_id"] = json!(id);
+                let error = run(payload.clone()).await.error.expect("no such tab");
+                assert!(
+                    error.contains(&format!("no open tab has id '{id}'")),
+                    "{payload}: {error}"
+                );
+            }
+        }
+        let (open, driven) = tabs_and_driven(controller).await;
+        assert_eq!((open.len(), driven.as_str()), (before.len() + 1, a));
+        assert_eq!(read(controller, None, EVENTS).await, events);
+        assert_eq!(read(controller, None, "window.kept").await, "kept");
+        assert_eq!(read(controller, None, COUNTED).await, "1,1");
+
+        // Closing the driven tab drives another; closing the last one leaves a
+        // blank tab.
+        let closed = run(json!({"action": "close_tab", "tab_id": a})).await;
+        let next = completed(&closed)["driven_tab_id"].clone();
+        assert_ne!(next, a);
+        let (open, driven) = tabs_and_driven(controller).await;
+        assert_eq!(next, driven);
+        for id in open {
+            completed(&run(json!({"action": "close_tab", "tab_id": id})).await);
+        }
+        let (open, blank) = tabs_and_driven(controller).await;
+        assert_eq!(open, [blank]);
+        assert_eq!(read(controller, None, "location.href").await, "about:blank");
+
+        // An address that does not load still answers with the tab's id.
+        let unreachable = json!({"action": "open_tab", "url": "http://127.0.0.1:2/"});
+        let error = run(unreachable).await.error.expect("nothing listens there");
+        let (open, driven) = tabs_and_driven(controller).await;
+        assert_eq!(open.len(), 2);
+        assert!(
+            error.contains(&format!("the new tab {driven} is open")),
+            "{error}"
+        );
+    }
     #[test]
     fn the_tabs_of_a_launched_browser_are_its_page_targets() {
         let target = |id: &str, kind: &str, url: &str| {

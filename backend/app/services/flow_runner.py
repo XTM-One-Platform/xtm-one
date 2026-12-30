@@ -3308,6 +3308,7 @@ class FlowWalker:
         from app.models.runner import Runner
         from app.services.runners import (
             authorize_command,
+            browser_tabs_refusal,
             command_requires_approval,
             is_runner_online,
         )
@@ -3363,6 +3364,9 @@ class FlowWalker:
             return _fail(refusal, status="denied")
         if not is_runner_online(runner):
             return _fail(f"Runner '{runner.name}' is offline.", status="failed")
+        outdated = browser_tabs_refusal(runner, kind, payload)
+        if outdated:
+            return _fail(outdated, status="failed")
 
         from app.services.runner_transport import dispatch_command
 
