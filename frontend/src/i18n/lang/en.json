@@ -25968,6 +25968,11 @@
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.",
   "No OpenCTI account": "No OpenCTI account",
+  "A risk scenario is required and OpenCRQ is not connected": "A risk scenario is required and OpenCRQ is not connected",
+  "Becomes a case once OpenCRQ is connected and a risk scenario holds it": "Becomes a case once OpenCRQ is connected and a risk scenario holds it",
+  "No CVSS read, severity {value}, minimum {threshold}": "No CVSS read, severity {value}, minimum {threshold}",
+  "Severity {value}, with no CVSS read: below the policy minimum of {minimum}": "Severity {value}, with no CVSS read: below the policy minimum of {minimum}",
+  "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}": "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}",
   "Already in a case": "Already in a case",
   "An administrator turned case opening off. No case can be opened until it is on again.": "An administrator turned case opening off. No case can be opened until it is on again.",
   "Case title": "Case title",
@@ -25993,10 +25998,5 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Join # case} other {Join # cases}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Joins # open case} other {Joins # open cases}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Open # case} other {Open # cases}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Opens # case} other {Opens # cases}}",
-  "A risk scenario is required and OpenCRQ is not connected": "A risk scenario is required and OpenCRQ is not connected",
-  "Becomes a case once OpenCRQ is connected and a risk scenario holds it": "Becomes a case once OpenCRQ is connected and a risk scenario holds it",
-  "No CVSS read, severity {value}, minimum {threshold}": "No CVSS read, severity {value}, minimum {threshold}",
-  "Severity {value}, with no CVSS read: below the policy minimum of {minimum}": "Severity {value}, with no CVSS read: below the policy minimum of {minimum}",
-  "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}": "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Opens # case} other {Opens # cases}}"
 }
