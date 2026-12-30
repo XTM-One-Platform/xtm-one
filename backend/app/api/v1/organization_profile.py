@@ -55,6 +55,12 @@ class OrganizationContextResponse(BaseModel):
         default=None,
         description="On a save that changed attack_surface.stale_after_days: the dry-run counts of the stale_asset re-scope.",
     )
+    #: #7389: on a save that changed the criticality settings of the policy, ``{signals_to_check}``: how many held
+    #: signals are decided again (``None``: not counted in time).
+    criticality_recheck: dict[str, int | None] | None = Field(
+        default=None,
+        description="On a save that changed the criticality settings of the policy: the held signals decided again.",
+    )
 
 
 class SaveOrganizationContextRequest(BaseModel):
@@ -140,14 +146,32 @@ async def _write_answer(
     return _response(row, removed_rows, profile=profile)
 
 
-async def _with_threshold_rescope(
-    answer: OrganizationContextResponse, row: OrganizationProfileRecord, before: dict[str, Any] | None
+async def criticality_recheck(
+    db: AsyncSession, organization_id: uuid.UUID | None, before: dict[str, Any] | None, after: dict[str, Any]
+) -> dict[str, int | None] | None:
+    """#7389: the held signals a save decides again, ``None`` when it left the criticality settings as they were."""
+    from app.services.ctem.scoping.changed_recheck import count_held
+
+    was, now = ((p or {}).get("prioritization_policy") for p in (before, after))
+    if organization_id is None or org_context.criticality_settings(was) == org_context.criticality_settings(now):
+        return None
+    return {"signals_to_check": await count_held(db, organization_id)}
+
+
+async def _with_rechecks(
+    db: AsyncSession,
+    answer: OrganizationContextResponse,
+    row: OrganizationProfileRecord,
+    before: dict[str, Any] | None,
 ) -> OrganizationContextResponse:
-    """#4283 point 3: *answer* with the re-scope dry run a ``stale_after_days`` change calls for."""
+    """*answer* with what the save sets off: the signals decided again (#7389), the re-scope dry run a
+    ``stale_after_days`` change calls for (#4283 point 3)."""
     from app.core.config import settings
     from app.services.ctem.cases import stale_signal_rescope as caseless
 
-    change = caseless.threshold_changed(before, org_context.profile_json(row))
+    saved = org_context.profile_json(row)
+    answer.criticality_recheck = await criticality_recheck(db, getattr(row, "organization_id", None), before, saved)
+    change = caseless.threshold_changed(before, saved)
     organization_id = getattr(row, "organization_id", None)
     if change is None or organization_id is None or settings.is_copilot_like:
         return answer
@@ -457,7 +481,7 @@ async def patch_organization_context(
         org_context.removed_rows(stored, profile.model_dump(mode="json")),
         profile=await org_context.hydrated_profile(db, row) if getattr(row, "organization_id", None) else None,
     )
-    return await _with_threshold_rescope(answer, row, stored if current is not None else None)
+    return await _with_rechecks(db, answer, row, stored if current is not None else None)
 
 
 @router.put("", response_model=OrganizationContextResponse)
@@ -535,7 +559,7 @@ async def save_organization_context(
         ) from None
     await db.refresh(row)
     answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")))
-    return await _with_threshold_rescope(answer, row, before)
+    return await _with_rechecks(db, answer, row, before)
 
 
 class EnterpriseKnowledgeLink(BaseModel):
