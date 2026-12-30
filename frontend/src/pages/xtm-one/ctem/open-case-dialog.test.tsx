@@ -2,11 +2,13 @@
 // #7337: a person opens a case by hand, from signals (what will happen is said first) or from nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
+import CtemCases from "../CtemCases";
 import { OpenCaseButton, OpenCaseFromSignalsDialog, OpenSignalCaseButton } from "./OpenCaseDialog";
 
 const rights = vi.hoisted(() => ({ decide: true }));
@@ -34,6 +36,9 @@ function answer(preview: unknown, opened?: unknown) {
   });
 }
 
+/** The app's query policy (`main.tsx`): a failed query throws to the page unless its hook opts out. */
+const appQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, throwOnError: true } } });
+
 function page(ui: React.ReactNode) {
   renderWithProviders(
     <MemoryRouter initialEntries={["/here"]}>
@@ -42,6 +47,7 @@ function page(ui: React.ReactNode) {
         <Route path="/ctem/cases/:id" element={<p>the case page</p>} />
       </Routes>
     </MemoryRouter>,
+    appQueryClient(),
   );
 }
 
@@ -181,6 +187,21 @@ describe("Open a case no source reported", () => {
     expect(alert).toHaveTextContent("The people and teams could not be read");
     expect(within(alert).getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(screen.getByLabelText(/Case title/)).toHaveValue("Open share");
+  }, 15_000);
+
+  it("keeps the Cases page and the form when the teams the page had read cannot be read again", async () => {
+    let teamReads = 0;
+    get.mockImplementation((path: string) => {
+      if (path === "/groups") return teamReads++ === 0 ? Promise.resolve([]) : Promise.reject(Object.assign(new Error("boom"), { status: 500 }));
+      return Promise.resolve({ vertical: "cyber", counts: {}, cases: [], items: [], total: 0, details_unavailable: [] });
+    });
+    page(<CtemCases />);
+    const button = await screen.findByTestId("ctem-cases-open-case");
+    await waitFor(() => expect(teamReads).toBe(1));
+    await act(async () => button.click());
+    expect(await screen.findByText(/The people and teams could not be read/)).toBeInTheDocument();
+    expect(teamReads).toBeGreaterThan(1);
+    expect(screen.getByLabelText(/Case title/)).toBeInTheDocument();
   }, 15_000);
 
   it("keeps the form and says why when the risk is accepted", async () => {

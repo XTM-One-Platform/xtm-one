@@ -191,8 +191,9 @@ export default function CtemCases() {
   );
   const { data: owners } = useUserDirectoryByIds(ownerIds);
   const ownerName = (id: string | null) => (id ? (owners?.find((o) => o.id === id)?.full_name ?? null) : null);
-  // The team owning a case (#2577, by hand since #5246), alone in the Owner column (#5271).
-  const { data: groups } = useGroups();
+  // The team owning a case (#2577, by hand since #5246), alone in the Owner column (#5271). The owner picker of a
+  // dialog reads the same list again: a failure there stays in the picker, never on this page (#7337).
+  const { data: groups } = useGroups({ throwOnError: false });
   const teamName = (id: string | null | undefined) => (id ? (groups?.find((g) => g.id === id)?.name ?? null) : null);
   // "Mine" (#5271): the server keeps the cases I own and those of a team I manage or belong to (#6141).
 
