@@ -174,7 +174,8 @@ def test_the_connector_stores_no_own_id_as_a_device_id() -> None:
 
 
 def test_the_own_id_is_never_pushed_as_the_directory_device_id() -> None:
-    [rows] = asset_rows_by_asset([("a", INTUNE), ("a", DEFENDER)]).values()
+    copy = _row("jamf", "j-1", device_id=OWN)
+    [rows] = asset_rows_by_asset([("a", copy), ("a", INTUNE), ("a", DEFENDER)]).values()
     body = push_body("a", rows)
     assert body is not None and body["properties"]["directoryDeviceId"] == REAL
 

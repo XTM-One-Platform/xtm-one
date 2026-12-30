@@ -118,16 +118,21 @@ def identity_keys(row: Mapping[str, Any]) -> set[tuple[str, str]]:
 
 
 def asset_rows_by_asset(records: Iterable[tuple[str, Mapping[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
-    """``{XTM One asset id: its records' rows}`` from ``(asset id, row)`` pairs, in the order read."""
-    from app.services.inventory.asset_identity import repeats_own_id
+    """``{XTM One asset id: its records' rows}`` from ``(asset id, row)`` pairs, in the order read.
+
+    A device id that is only the own id of a record of the asset (#7442) is left out: never pushed as the directory's.
+    """
+    from app.services.inventory import asset_identity as identity
 
     out: dict[str, list[dict[str, Any]]] = {}
     for asset_id, row in records:
         if asset_id:
-            held = dict(row)
-            if repeats_own_id(held.get("source"), held.get("external_id"), held.get("device_id")):
-                held["device_id"] = ""  # #7442: the source's own id, never pushed as the directory device id
-            out.setdefault(str(asset_id), []).append(held)
+            out.setdefault(str(asset_id), []).append(dict(row))
+    for rows in out.values():
+        own = identity.own_record_ids([identity.section_record("assets", row) for row in rows])
+        for row in rows:
+            if identity.normalize_identifier("device_id", row.get("device_id")) in own:
+                row["device_id"] = ""
     return out
 
 

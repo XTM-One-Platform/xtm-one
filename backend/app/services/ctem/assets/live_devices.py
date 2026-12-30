@@ -137,6 +137,8 @@ async def _live_on_its_asset(
             .order_by(Rec.last_seen_at)
         )
         for asset_id, record_id, source, seen in rows.all():
+            if seen is None:
+                continue
             newest[asset_id] = LiveRecord(id=record_id, source=str(source or ""), last_seen_at=seen)
     return {f"record:{rid}": newest[asset_id] for rid, asset_id in asset_of.items() if asset_id in newest}
 

@@ -21,8 +21,9 @@ from app.models.organization_asset_record import (
     OrganizationAssetGroup,
     OrganizationAssetIdentifier,
     OrganizationAssetRecord,
+    OrganizationPrimaryAssetLink,
 )
-from app.services.ctem.assets import live_devices
+from app.services.ctem.assets import case_assets, live_devices, settled_devices
 from app.services.ctem.cases import inventory_staleness as staleness
 from app.services.inventory import asset_owners as owners
 from app.services.inventory import asset_records as records
@@ -197,6 +198,46 @@ async def test_what_a_person_set_on_either_asset_follows_the_join(owned: str) ->
         asset = await store.get_asset(session, org, joined)
         assert asset is not None and asset["fields"]["criticality"]["value"] == "high"
         assert "vip" in str(asset["fields"]["tags"])
+
+
+async def test_groups_links_and_accepted_devices_follow_the_join() -> None:
+    """Memberships and primary asset links sit on the records; an accepted risk names the device, read again."""
+    async with _organization() as (sessions, org), sessions() as session:
+        await _as_an_older_release(session, org, [INTUNE, DEFENDER])
+        for source, member in (("intune", OWN), ("defender", "d-1")):
+            session.add(
+                OrganizationAssetGroup(
+                    id=uuid.uuid4(),
+                    organization_id=org,
+                    source=source,
+                    external_id=f"g-{source}",
+                    name=f"Of {source}",
+                    name_key=f"of {source}",
+                    fields={},
+                )
+            )
+            await session.flush()
+            members = {f"g-{source}": [member]}
+            await records.sync_group_members(session, org, source, members, member_source=source)
+        await records.set_primary_asset_links(session, org, "Billing", ["n-0", "n-1"])
+        await session.commit()
+
+        assert await store.rebuild_if_needed(session, org)
+        await session.commit()
+        joined, _key = await _asset_of(session, OWN)
+        assert (await _asset_of(session, "d-1"))[0] == joined
+        groups = await store.asset_groups(session, org, joined)
+        assert {g["name"] for g in groups} == {"Of intune", "Of defender"}
+        linked = select(OrganizationAssetRecord.asset_id).join(
+            OrganizationPrimaryAssetLink, OrganizationPrimaryAssetLink.record_id == OrganizationAssetRecord.id
+        )
+        assert set((await session.execute(linked)).scalars()) == {joined}
+        named = settled_devices.Devices((NAME.lower(),))
+        covered = await settled_devices.devices_covered(session, org, named, [[named]])
+        assert covered == {NAME.lower(): (0,)}
+        rows: list[dict[str, Any]] = [{"name": NAME}]
+        await case_assets.resolve_named_rows(session, org, rows)
+        assert rows[0].get("asset_id") == str(joined)
 
 
 async def _part(session: AsyncSession, org: uuid.UUID) -> None:

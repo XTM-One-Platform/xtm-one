@@ -715,8 +715,10 @@ async def _members_by_device_id(
             .distinct()
         )
         for value, asset_id in rows.all():
-            asset_of.setdefault(value, set()).add(asset_id)
-    assets = sorted({asset_id for held in asset_of.values() if len(held) == 1 for asset_id in held})
+            if asset_id is not None:
+                asset_of.setdefault(value, set()).add(asset_id)
+    single = {value: next(iter(held)) for value, held in asset_of.items() if len(held) == 1}
+    assets = sorted(set(single.values()))
     record_of: dict[uuid.UUID, uuid.UUID] = {}
     for start in range(0, len(assets), IN_CHUNK):
         found = await db.execute(
@@ -729,11 +731,7 @@ async def _members_by_device_id(
             .order_by(rec.last_seen_at.asc().nulls_first(), rec.external_id)
         )
         record_of.update({asset_id: record_id for asset_id, record_id in found.all() if asset_id is not None})
-    return {
-        value: record_of[asset_id]
-        for value, held in asset_of.items()
-        if len(held) == 1 and (asset_id := next(iter(held))) in record_of
-    }
+    return {value: record_of[asset_id] for value, asset_id in single.items() if asset_id in record_of}
 
 
 GROUP_MEMBERS_PAGE_MAX = 1000
@@ -1818,9 +1816,10 @@ async def identity_closure(db: AsyncSession, organization_id: uuid.UUID, record_
             OrganizationAssetIdentifier.record_id.in_(frontier),
             OrganizationAssetIdentifier.kind.in_((*strong, "device_id", identity.OWN_RECORD_ID)),
         )
-        keys = [(kind, value) for kind, value in (await db.execute(mine)).all()]
-        linked, keys = await _own_id_linked(db, organization_id, frontier, keys)
-        new |= linked
+        held_keys = [(kind, value) for kind, value in (await db.execute(mine)).all()]
+        pair = ("device_id", identity.OWN_RECORD_ID)
+        new |= await _own_id_linked(db, organization_id, frontier, {v for kind, v in held_keys if kind in pair})
+        keys = [k for k in held_keys if k[0] not in pair]
         if keys:
             for start in range(0, len(keys), 1000):
                 chunk = [tuple(k) for k in keys[start : start + 1000]]
@@ -1870,16 +1869,16 @@ async def identity_closure(db: AsyncSession, organization_id: uuid.UUID, record_
 
 
 async def _own_id_linked(
-    db: AsyncSession, organization_id: uuid.UUID, frontier: set[uuid.UUID], keys: list[tuple[str, str]]
-) -> tuple[set[uuid.UUID], list[tuple[str, str]]]:
-    """The records whose own id a device id of *frontier* repeats, and *keys* read under both kinds (#7442).
+    db: AsyncSession, organization_id: uuid.UUID, frontier: set[uuid.UUID], values: set[str]
+) -> set[uuid.UUID]:
+    """The records sharing one of *values*, the device ids of *frontier*, or a record's own id with it (#7442).
 
     A copy written before the record it copies is stored as a device id and the record's own id is not: each is looked
     up as the other, both ways, so the two are matched together whichever a sync writes first.
     """
+    from app.services.inventory import asset_owners as owners
+
     rec = OrganizationAssetRecord
-    pair = ("device_id", identity.OWN_RECORD_ID)
-    values = {value for kind, value in keys if kind in pair}
     found: set[uuid.UUID] = set()
     # A source writes its ids in one case; the key is kept lower-case.
     spelled = sorted({spelling for value in values for spelling in (value, value.upper())})
@@ -1890,16 +1889,29 @@ async def _own_id_linked(
                     select(rec.id).where(
                         rec.organization_id == organization_id,
                         rec.external_id.in_(spelled[start : start + IN_CHUNK]),
-                        rec.source.not_in(identity.HAND_SOURCES),
+                        rec.source.not_in(owners.HAND_SOURCES),
                     )
                 )
             ).scalars()
         )
     listed = (
-        await db.execute(select(rec.external_id).where(rec.id.in_(frontier), rec.source.not_in(identity.HAND_SOURCES)))
+        await db.execute(select(rec.external_id).where(rec.id.in_(frontier), rec.source.not_in(owners.HAND_SOURCES)))
     ).scalars()
-    values |= {key for e in listed if (key := identity.normalize_identifier("device_id", e))}
-    return found, [*(k for k in keys if k[0] not in pair), *((kind, v) for v in sorted(values) for kind in pair)]
+    asked = sorted(values | {key for e in listed if (key := identity.normalize_identifier("device_id", e))})
+    ident = OrganizationAssetIdentifier
+    for start in range(0, len(asked), IN_CHUNK):
+        found |= set(
+            (
+                await db.execute(
+                    select(ident.record_id).where(
+                        ident.organization_id == organization_id,
+                        ident.kind.in_(("device_id", identity.OWN_RECORD_ID)),
+                        ident.value.in_(asked[start : start + IN_CHUNK]),
+                    )
+                )
+            ).scalars()
+        )
+    return found
 
 
 async def _settle_own_ids(

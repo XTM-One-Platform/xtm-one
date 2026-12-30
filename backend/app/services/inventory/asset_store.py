@@ -998,6 +998,7 @@ async def has_own_id_as_device_id(db: AsyncSession, organization_id: uuid.UUID) 
     """
     from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.inventory.asset_owners import HAND_SOURCES
 
     keys = await db.execute(
         select(Ident.value).where(Ident.organization_id == organization_id, Ident.kind == "device_id").distinct()
@@ -1006,9 +1007,7 @@ async def has_own_id_as_device_id(db: AsyncSession, organization_id: uuid.UUID) 
     if not device_ids:
         return False
     ids = await db.execute(
-        select(Rec.external_id).where(
-            Rec.organization_id == organization_id, Rec.source.not_in(identity.HAND_SOURCES)
-        )
+        select(Rec.external_id).where(Rec.organization_id == organization_id, Rec.source.not_in(HAND_SOURCES))
     )
     return any(identity.normalize_identifier("device_id", external_id) in device_ids for external_id in ids.scalars())
 
