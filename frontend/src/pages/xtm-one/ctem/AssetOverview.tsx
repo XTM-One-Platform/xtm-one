@@ -21,7 +21,7 @@ import { InfoTip } from "@/components/ui/info-tip";
 import { Tip } from "@/components/ui/tooltip";
 import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
 import { useAuth } from "@/hooks/useAuth";
-import type { AssetFieldOrigin, AssetPerson, AssetSourceRecord, CanonicalAssetDetail } from "@/hooks/api/useInventoryApi";
+import type { AssetFieldOrigin, AssetPerson, AssetSourceRecord, CanonicalAssetDetail, DerivedCriticality } from "@/hooks/api/useInventoryApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
@@ -187,6 +187,28 @@ export function fieldText(fields: Record<string, AssetFieldOrigin> | undefined, 
   return text.toLowerCase() === "unknown" ? "" : text;
 }
 
+/** Where a derived criticality comes from, per security need (#7321). @i18n-keys */
+const DERIVED_FROM_LABELS = {
+  availability: "Derived from the availability need of {names}",
+  integrity: "Derived from the integrity need of {names}",
+  confidentiality: "Derived from the confidentiality need of {names}",
+  traceability: "Derived from the traceability need of {names}",
+} as const;
+
+/** Primary assets named on the line of a derived criticality; the others are counted. */
+const DERIVED_NAMES_SHOWN = 2;
+
+/** The line under a criticality its source derived: the security need and the primary assets behind it; empty when it is declared. */
+export function derivedCriticalityLine(derived: DerivedCriticality | null | undefined, t: (text: string, values?: Record<string, string | number>) => string): string {
+  if (!derived) return "";
+  const sentence = (DERIVED_FROM_LABELS as Readonly<Record<string, string>>)[derived.criterion];
+  const shown = derived.primary_assets.slice(0, DERIVED_NAMES_SHOWN);
+  if (!sentence || !shown.length) return t("Derived");
+  const names = shown.join(", ");
+  const count = derived.primary_assets_total - shown.length;
+  return t(sentence, { names: count > 0 ? t("{names} and {count, plural, one {# more} other {# more}}", { names, count }) : names });
+}
+
 /**
  * The EDR records of the asset whose sensor is silent (#5617): the EDR still sees the device check in (its
  * `last_seen`), but the sensor sends no activity (Defender `NoSensorData`). `since` is the sensor's last known
@@ -264,7 +286,16 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
     ["environment", "layers", "Environment"],
   ] as const) {
     const text = assetFieldLabel(t_i18n, name, fieldText(fields, name));
-    if (text) facts.push(<Fact key={name} icon={icon} label={t_i18n(label)} values={[text]} hint={origin(name)} />);
+    if (!text) continue;
+    const derived = name === "criticality" ? derivedCriticalityLine(fields?.[name]?.derived, t_i18n) : "";
+    const values: ReactNode[] = [text];
+    if (derived)
+      values.push(
+        <span className="whitespace-normal font-normal text-default-secondary" data-testid="ctem-asset-criticality-derived">
+          {derived}
+        </span>,
+      );
+    facts.push(<Fact key={name} icon={icon} label={t_i18n(label)} values={values} hint={origin(name)} />);
   }
   facts.push(<AssetOwnerFact key="owner" assetId={asset.id} />);
   // The asset owner and the device user (#5583): who is accountable and who uses it, informational, never routed to.

@@ -25915,5 +25915,9 @@
   "No device of the case is left to act on.": "No device of the case is left to act on.",
   "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.": "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.",
   "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}": "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}",
-  "Assets still open": "Assets still open"
+  "Assets still open": "Assets still open",
+  "Derived from the availability need of {names}": "Derived from the availability need of {names}",
+  "Derived from the confidentiality need of {names}": "Derived from the confidentiality need of {names}",
+  "Derived from the integrity need of {names}": "Derived from the integrity need of {names}",
+  "Derived from the traceability need of {names}": "Derived from the traceability need of {names}"
 }

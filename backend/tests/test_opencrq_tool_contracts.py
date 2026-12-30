@@ -913,7 +913,7 @@ READS = {
         ("supportingAssets.getEvidencesForCve",),
         (
             "Assets affected by CVE-2026-9999 (page 1, showing 2 of 6):",
-            "workstation-01 (host, criticality unknown): applicable - Reported by Microsoft Defender "
+            "workstation-01 (host, criticality high (derived; declared: unknown)): applicable - Reported by Microsoft Defender "
             "(evidence id: 01a13a4b-2704-73ae-b9f5-0b8a3f24303b)",
             "workstation-02 (host, criticality unknown)",
         ),

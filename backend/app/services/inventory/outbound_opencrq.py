@@ -36,7 +36,7 @@ from urllib.parse import quote, urlsplit
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.inventory.outbound import OutboundPlan, outbound_row_matches
-from app.services.organization.profile import upgrade_legacy_owner
+from app.services.organization.profile import stated_criticality, upgrade_legacy_owner
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +203,7 @@ def push_body(
     subcategory = _first(own, "subcategory")
     if subcategory and category:
         body["subcategoryId"] = subcategory
-    criticality = _first(own, "criticality", skip=("", "unknown"))
+    criticality = _first([{"criticality": stated_criticality(r)} for r in own], "criticality", skip=("", "unknown"))
     if criticality in CRITICALITIES:
         body["criticality"] = criticality
     exposure = _first(own, "internet_facing", skip=("", "unknown"))

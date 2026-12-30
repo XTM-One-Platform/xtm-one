@@ -2773,13 +2773,12 @@ def decide(
     # Scope criticality: assets, their primary assets, the risk scenarios holding them.
     sources: list[dict[str, str]] = []
     for asset in resolution.assets:
-        if asset.criticality in ASSET_TO_SCOPE:
-            sources.append({"from": "asset", "name": asset.name, "criticality": ASSET_TO_SCOPE[asset.criticality]})
-            continue
-        # #1773: an asset of unknown criticality takes the one its groups give their members.
-        inherited = effective_criticality(profile, asset)
-        if inherited in ASSET_TO_SCOPE:
-            sources.append({"from": "asset_group", "name": asset.name, "criticality": ASSET_TO_SCOPE[inherited]})
+        # #1773: an asset of unknown criticality takes the one its groups give their members; #7321: so does one
+        # whose derived criticality is lower.
+        level = effective_criticality(profile, asset)
+        if level in ASSET_TO_SCOPE:
+            given_by = "asset" if level == asset.criticality else "asset_group"
+            sources.append({"from": given_by, "name": asset.name, "criticality": ASSET_TO_SCOPE[level]})
     threat_path = facts.trigger_path in THREAT_PATHS
     pa_rows = _primary_assets_of(profile, resolution, threat=threat_path)
     chains: dict[str, list[dict[str, Any]]] = {}

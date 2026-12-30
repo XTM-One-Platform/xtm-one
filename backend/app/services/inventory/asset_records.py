@@ -155,7 +155,7 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
     """
     from pydantic import ValidationError
 
-    from app.services.organization.profile import AssetEntry
+    from app.services.organization.profile import CRITICALITY_DERIVED, AssetEntry
 
     data = dict(row)
     software = data.pop("software", None)
@@ -168,6 +168,8 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
         first = exc.errors()[0]
         where = ".".join(str(p) for p in first.get("loc", ())) or "asset"
         raise RecordError(f"{where}: {first.get('msg', 'invalid value')}") from None
+    if value[CRITICALITY_DERIVED] is None:  # left out: a record stored before #7321 is no changed row at its next sync
+        del value[CRITICALITY_DERIVED]
     if isinstance(software, list):
         kept = [store._jsonable(dict(s)) for s in software[:MAX_INLINE_SOFTWARE] if isinstance(s, Mapping)]
         if kept:
@@ -1007,6 +1009,16 @@ def _synced_change(record: OrganizationAssetRecord, after: Mapping[str, Any]) ->
     )
 
 
+def _changed_row(before: Mapping[str, Any], changes: Mapping[str, Any], origin: str) -> dict[str, Any]:
+    """*before* with *changes* (``source`` and ``external_id`` never move); a level a person sets is no derived one."""
+    from app.services.organization.profile import CRITICALITY_DERIVED
+
+    row = {**before, **{k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}}
+    if _is_hand(origin) and origin != "restore" and row.get("criticality") != before.get("criticality"):
+        row.pop(CRITICALITY_DERIVED, None)
+    return row
+
+
 async def _check_group(db: AsyncSession, organization_id: uuid.UUID, value: Mapping[str, Any]) -> None:
     name = str(value.get("group") or "").strip()
     if not name:
@@ -1091,8 +1103,7 @@ async def update_record(
     if if_match is not None and if_match != record.row_version:
         raise StaleRowError(f"the asset record changed since version {if_match} (now {record.row_version})")
     before = record_row(record)
-    merged = {**before, **{k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}}
-    value = validate_asset(merged)
+    value = validate_asset(_changed_row(before, changes, origin))
     if _is_hand(origin):
         locked = _synced_change(record, value)
         if locked:
@@ -1142,7 +1153,6 @@ async def update_records(
             )
         )
         found.update({r.id: r for r in rows.scalars().all()})
-    patch = {k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}
     written: list[OrganizationAssetRecord] = []
     changed: list[OrganizationAssetRecord] = []
     refused: list[dict[str, str]] = []
@@ -1154,7 +1164,7 @@ async def update_records(
             continue
         before = record_row(record)
         try:
-            value = validate_asset({**before, **patch})
+            value = validate_asset(_changed_row(before, changes, origin))
             if _is_hand(origin):
                 locked = _synced_change(record, value)
                 if locked:
