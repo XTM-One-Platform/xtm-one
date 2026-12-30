@@ -10,7 +10,7 @@
  * has no validation, no gate A event and no scenario (#2786), unless OpenAEV is
  * not connected: then it says so, with Connect.
  */
-import { Icon, type IconName } from "@filigran/design-system";
+import { Icon, Link, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -131,16 +131,15 @@ const BEFORE_REOPENING_HINT = {
 function PersonReference({ reference }: { reference: string }) {
   const { t_i18n } = useFormatter();
   const href = safeExternalUrl(reference);
-  const text = <TruncatedText text={t_i18n("Reference: {ref}", { ref: reference })} />;
+  const text = t_i18n("Reference: {ref}", { ref: reference });
   return (
     <span className="flex min-w-0" data-testid="ctem-case-validation-reference">
       {href ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 text-accent hover:underline">
+        <Link href={href} external externalLabel={t_i18n("(opens in a new tab)")} className="break-all">
           {text}
-          <Icon name="external-link" size={16} className="shrink-0" aria-hidden />
-        </a>
+        </Link>
       ) : (
-        text
+        <TruncatedText text={text} />
       )}
     </span>
   );

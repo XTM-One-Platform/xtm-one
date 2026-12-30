@@ -216,6 +216,12 @@ export function validationReasonText(event: Pick<CtemCaseEvent, "kind" | "reason
   return ref ? t("Still exposed, reference {ref}", { ref }) : null;
 }
 
+/** Where the version of a `fixed_version` event was read, labelled (#7345): the store keeps it as the event's reason. Null for any other event. */
+export function fixedVersionSource(event: Pick<CtemCaseEvent, "kind" | "reason">, t: Translate): string | null {
+  const source = event.kind === "fixed_version" ? (event.reason ?? "").trim() : "";
+  return source ? t("Read in: {source}", { source }) : null;
+}
+
 /** The stored reason of a set-apart note (`product_fix_repair.SET_APART_REASON`), its `to` the device names or `none` (#4331, #7056). */
 const SET_APART_NOTE = "set apart #4331:";
 

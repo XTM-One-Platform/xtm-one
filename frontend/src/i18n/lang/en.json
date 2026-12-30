@@ -26037,6 +26037,7 @@
   "A connected source already names the fixed version: {version}.": "A connected source already names the fixed version: {version}.",
   "Enter a version number, for example 1.27.4.": "Enter a version number, for example 1.27.4.",
   "Record the fixed version, so the devices can be compared with it.": "Record the fixed version, so the devices can be compared with it.",
+  "Read in: {source}": "Read in: {source}",
   "Reference: {ref}": "Reference: {ref}",
   "Still exposed, reference {ref}": "Still exposed, reference {ref}",
   "The case cannot hold another fixed version for this product.": "The case cannot hold another fixed version for this product.",

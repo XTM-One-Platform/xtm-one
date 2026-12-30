@@ -98,6 +98,12 @@ describe("CaseEventDialog", () => {
     expect(within(dialog).queryByTestId("ctem-case-event-evidence")).toBeNull();
   });
 
+  it("never calls the product of a recorded fixed version evidence (UX round 2 on #7374, B9)", () => {
+    const dialog = open(row(ev({ kind: "fixed_version", to: "1.27.4", reason: "Vendor advisory 2026-12", evidence: "nginx" })), "Recorded the fixed version");
+    expect(within(dialog).getByTestId("ctem-case-event-what")).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("ctem-case-event-evidence")).toBeNull();
+  });
+
   it("renders a note as markdown and never runs its HTML (#4361)", () => {
     const dialog = open(row(ev({ kind: "note", reason: "**Done**\n- a\n- b\n\n<script>alert(1)</script>" })), "Added a note");
     const note = within(dialog).getByTestId("ctem-case-event-note");

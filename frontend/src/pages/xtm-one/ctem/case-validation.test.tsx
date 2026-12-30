@@ -117,7 +117,10 @@ describe("CaseValidation", () => {
     expect(screen.queryByRole("link")).toBeNull();
     unmount();
     renderWithProviders(<CaseValidation caseId="c1" validations={[mine("https://example.com/r/12")]} history={[]} />);
-    expect(screen.getByRole("link")).toHaveAttribute("href", "https://example.com/r/12");
+    // The design system link: it says that it opens a new tab, and holds the whole address (UX round 2, B8).
+    const link = screen.getByRole("link", { name: "Reference: https://example.com/r/12 (opens in a new tab)" });
+    expect(link).toHaveAttribute("href", "https://example.com/r/12");
+    expect(link).toHaveAttribute("target", "_blank");
   });
 
   it("never prints a group the run names only by its raw id (#4805)", () => {

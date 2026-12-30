@@ -70,7 +70,7 @@ import { CaseAcceptedRiskCard } from "./ctem/CaseAcceptedRiskCard";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
-import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep, isRetestFinished, personReference, retestPlatform, setApartNote, setApartNoteText, validationReasonText } from "./ctem/case-events";
+import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep, fixedVersionSource, isRetestFinished, personReference, retestPlatform, setApartNote, setApartNoteText, validationReasonText } from "./ctem/case-events";
 import {
   PQC_DEADLINE_RISK_LABELS,
   PQC_REQUIREMENT_LABELS,
@@ -491,7 +491,7 @@ export default function CtemCaseDetail() {
   const renderEvent = (e: CtemCaseEvent) => {
     const why = e.kind === "gate" ? gateReason(e.reason, e.to) : null;
     const known = reasonLabel(e);
-    const reasonText = validationReasonText(e, t_i18n) ?? (known ? t_i18n(known) : personReason(e));
+    const reasonText = validationReasonText(e, t_i18n) ?? fixedVersionSource(e, t_i18n) ?? (known ? t_i18n(known) : personReason(e));
     const reference = personReference(e);
     return (
       <>
@@ -513,7 +513,7 @@ export default function CtemCaseDetail() {
         )}
         {e.to && e.kind === "state" && <span>{t_i18n(CASE_STATE_LABEL[e.to as keyof typeof CASE_STATE_LABEL] ?? e.to)}</span>}
         {e.kind === "retargeted" && keyVersion(e.to) && <span>{keyVersion(e.to)}</span>}
-        {e.kind === "fixed_version" && e.to && <span className="font-medium">{e.to}</span>}
+        {e.kind === "fixed_version" && <span className="min-w-0 break-words font-medium">{caseEventSubject(e, t_i18n)}</span>}
         {e.to && e.kind === "validation" && <span>{t_i18n(VALIDATION_RESULT_LABEL[e.to] ?? e.to)}</span>}
         {e.to && e.kind === "source_event" && (
           <span data-testid="ctem-case-source-event">{isRetestFinished(e) ? retestPlatform(e) : t_i18n(SOURCE_EVENT_LABEL[e.to] ?? e.to)}</span>
@@ -531,7 +531,7 @@ export default function CtemCaseDetail() {
           ? (e.headline ?? e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-headline">{setApartNoteText(e, t_i18n) ?? e.headline ?? e.reason}</span>
           : e.kind !== "gate" &&
             reasonText && (
-              <span className="text-default-secondary" data-testid="ctem-audit-reason">
+              <span className="min-w-0 break-words text-default-secondary" data-testid="ctem-audit-reason">
                 {reasonText}
               </span>
             )}
@@ -549,7 +549,7 @@ export default function CtemCaseDetail() {
         )}
         {/* What a person's validation rests on, as they gave it (#7345). */}
         {reference && <span className="min-w-0 break-words text-default-secondary">{t_i18n("Reference: {ref}", { ref: reference })}</span>}
-        {e.evidence && !reference && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && !isRetestFinished(e) && (
+        {e.evidence && !reference && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && e.kind !== "fixed_version" && !isRetestFinished(e) && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>
