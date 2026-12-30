@@ -52,7 +52,7 @@ import hashlib
 import ipaddress
 import re
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from heapq import merge
 from itertools import islice, pairwise
@@ -64,6 +64,7 @@ from app.services.organization.profile import (
     CRITICALITY_DERIVED,
     HAND_SOURCES,
     PLATFORM_SOURCES,
+    SET_BY_PERSON,
     stated_criticality,
 )
 
@@ -972,6 +973,34 @@ def _raising_record(
     )
 
 
+def _person_apart(records: Sequence[SourceRecord]) -> list[SourceRecord]:
+    """*records* with what a person typed on a synced one as a hand record of its own (#7355).
+
+    The synced record is left with what its source sends, so the precedence weighs the two as it does two records.
+    """
+    out: list[SourceRecord] = []
+    for record in records:
+        held = record.fields.get(SET_BY_PERSON)
+        if not held:
+            out.append(record)
+            continue
+        sent = {k: v for k, v in record.fields.items() if k != SET_BY_PERSON}
+        hand: dict[str, Any] = {}
+        if held.get("criticality") not in _EMPTY:
+            hand["criticality"] = held["criticality"]
+            sent["criticality"] = held.get("source_criticality") or "unknown"
+            sent.pop(CRITICALITY_DERIVED, None)
+            if held.get("source_derived"):
+                sent[CRITICALITY_DERIVED] = held["source_derived"]
+        if held.get("tags"):
+            hand["tags"] = sent.get("tags") or held["tags"]  # the row's: the source's and the ones added
+        out.append(replace(record, fields=sent))
+        out.append(
+            SourceRecord(source="manual", external_id=record.external_id, fields=hand, last_seen=record.last_seen)
+        )
+    return out
+
+
 def resolve_fields(
     records: Sequence[SourceRecord],
     *,
@@ -996,6 +1025,7 @@ def resolve_fields(
     *precedence* gives for the criticality is followed as it is, derived or not.
     """
     replaced = replaced_refs(records)
+    records = _person_apart(records)
     table = {**DEFAULT_PRECEDENCE, **(precedence or {})}
     local = set(local_fields)
     # The subcategory is resolved first: its default precedence may differ (a code repository, #2703).

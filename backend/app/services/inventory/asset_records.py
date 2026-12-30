@@ -57,6 +57,7 @@ from app.models.organization_asset_record import (
 )
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_store as store
+from app.services.inventory import person_values
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +156,7 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
     """
     from pydantic import ValidationError
 
-    from app.services.organization.profile import CRITICALITY_DERIVED, AssetEntry
+    from app.services.organization.profile import CRITICALITY_DERIVED, SET_BY_PERSON, AssetEntry
 
     data = dict(row)
     software = data.pop("software", None)
@@ -168,8 +169,10 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
         first = exc.errors()[0]
         where = ".".join(str(p) for p in first.get("loc", ())) or "asset"
         raise RecordError(f"{where}: {first.get('msg', 'invalid value')}") from None
-    if value[CRITICALITY_DERIVED] is None:  # left out: a record stored before #7321 is no changed row at its next sync
-        del value[CRITICALITY_DERIVED]
+    # Left out when empty: a record stored before #7321 or #7355 is no changed row at its next sync.
+    for name in (CRITICALITY_DERIVED, SET_BY_PERSON, "description"):
+        if not value[name]:
+            del value[name]
     if isinstance(software, list):
         kept = [store._jsonable(dict(s)) for s in software[:MAX_INLINE_SOFTWARE] if isinstance(s, Mapping)]
         if kept:
@@ -987,20 +990,16 @@ def _hand_delete(origin: str) -> bool:
     return _is_hand(origin) and origin != "restore"
 
 
-def _local_fields() -> frozenset[str]:
-    from app.services.inventory.platform_import import SOURCED_FIELDS
-
-    return frozenset(SOURCED_FIELDS["assets"][3]) | {"criticality", "tags", "description"}
-
-
 def _synced_change(record: OrganizationAssetRecord, after: Mapping[str, Any]) -> list[str]:
     """The fields a hand write changes on a synced record that the #1367 lock keeps (empty: allowed)."""
-    from app.services.organization.profile import is_platform_source
+    from app.services.inventory.platform_import import person_fields
+    from app.services.organization.profile import CRITICALITY_DERIVED, SET_BY_PERSON
 
-    if not is_platform_source(record.source) or not record.external_id:
+    if not _is_synced_row(record.source, record.external_id):
         return []
     before = record_row(record)
-    free = _local_fields() | set(_PROVENANCE)
+    # The last two are written with the level (``person_values``), never taken from the caller.
+    free = {*person_fields("assets"), *_PROVENANCE, CRITICALITY_DERIVED, SET_BY_PERSON}
     # A field a later release added is absent of an older record: its empty default changes nothing (#6627).
     return sorted(
         k
@@ -1009,14 +1008,48 @@ def _synced_change(record: OrganizationAssetRecord, after: Mapping[str, Any]) ->
     )
 
 
-def _changed_row(before: Mapping[str, Any], changes: Mapping[str, Any], origin: str) -> dict[str, Any]:
-    """*before* with *changes* (``source`` and ``external_id`` never move); a level a person sets is no derived one."""
-    from app.services.organization.profile import CRITICALITY_DERIVED
+def _changed_row(
+    before: Mapping[str, Any],
+    changes: Mapping[str, Any],
+    origin: str,
+    precedence: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, Any]:
+    """*before* with *changes* (``source`` and ``external_id`` never move).
 
+    What a person types on a synced row is kept beside what its source sends (#7355); a restore puts the row back.
+    """
     row = {**before, **{k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}}
-    if _is_hand(origin) and origin != "restore" and row.get("criticality") != before.get("criticality"):
-        row.pop(CRITICALITY_DERIVED, None)
-    return row
+    if not _is_hand(origin):
+        return person_values.keep(before, row, precedence)
+    if origin == "restore":
+        return row
+    for name in ("criticality", "tags"):
+        if name in changes:  # read as the row holds them: "High" or a tag typed twice is no other value
+            row[name] = validate_asset({**before, name: changes[name]})[name]
+    return person_values.typed(before, row, precedence)
+
+
+async def person_precedence(
+    db: AsyncSession, organization_id: uuid.UUID, rows: Iterable[Mapping[str, Any]]
+) -> dict[str, tuple[str, ...]] | None:
+    """The organization's order of sources, read only when one of *rows* holds a person's value (#7355)."""
+    from app.services.organization.profile import SET_BY_PERSON
+
+    if not any(row.get(SET_BY_PERSON) for row in rows):
+        return None
+    return (await _settings(db, organization_id))[1]
+
+
+#: The fields that decide the level the scope gate reads: a person changing one makes the held signals due (#7355).
+_LEVEL_FIELDS = ("criticality", "group", "tags")
+
+
+def _mark_signals_due(
+    record: OrganizationAssetRecord, before: Mapping[str, Any], after: Mapping[str, Any], origin: str
+) -> None:
+    """The signals held on *record* are due a new decision when a person changed what its level is read from."""
+    if _is_hand(origin) and any((before.get(f) or None) != (after.get(f) or None) for f in _LEVEL_FIELDS):
+        record.signals_due_at = _now()
 
 
 async def _check_group(db: AsyncSession, organization_id: uuid.UUID, value: Mapping[str, Any]) -> None:
@@ -1058,6 +1091,7 @@ async def create_record(
     if not value["external_id"]:
         value["external_id"] = str(uuid.uuid4())
     if _is_hand(origin):
+        value.pop("set_by_person", None)  # written by a change of a synced row, never by a caller (#7355)
         await _check_group(db, organization_id, value)
     taken = (
         await db.execute(
@@ -1103,7 +1137,8 @@ async def update_record(
     if if_match is not None and if_match != record.row_version:
         raise StaleRowError(f"the asset record changed since version {if_match} (now {record.row_version})")
     before = record_row(record)
-    value = validate_asset(_changed_row(before, changes, origin))
+    precedence = (await _settings(db, organization_id))[1] if _is_synced_row(record.source, record.external_id) else None
+    value = validate_asset(_changed_row(before, changes, origin, precedence))
     if _is_hand(origin):
         locked = _synced_change(record, value)
         if locked:
@@ -1114,6 +1149,7 @@ async def update_record(
     if value == before:
         return record
     _apply(record, value, actor)
+    _mark_signals_due(record, before, value, origin)
     await db.flush()
     await _write_identifiers(db, organization_id, [record])
     await _write_memberships(db, organization_id, [record])
@@ -1157,6 +1193,8 @@ async def update_records(
     changed: list[OrganizationAssetRecord] = []
     refused: list[dict[str, str]] = []
     diffs: list[tuple[uuid.UUID, dict[str, Any], dict[str, Any]]] = []
+    synced = any(_is_synced_row(r.source, r.external_id) for r in found.values())
+    precedence = (await _settings(db, organization_id))[1] if synced else None
     for record_id in wanted:
         record = found.get(record_id)
         if record is None:
@@ -1164,7 +1202,7 @@ async def update_records(
             continue
         before = record_row(record)
         try:
-            value = validate_asset(_changed_row(before, changes, origin))
+            value = validate_asset(_changed_row(before, changes, origin, precedence))
             if _is_hand(origin):
                 locked = _synced_change(record, value)
                 if locked:
@@ -1179,6 +1217,7 @@ async def update_records(
         if value == before:
             continue
         _apply(record, value, actor)
+        _mark_signals_due(record, before, value, origin)
         changed.append(record)
         old, new = _diff(before, value)
         diffs.append((record.id, old, new))
@@ -1323,10 +1362,17 @@ async def upsert_records(
     result = WriteResult()
     fresh: list[dict[str, Any]] = []
     changed: list[OrganizationAssetRecord] = []
+    typed = _is_hand(origin) and origin != "restore"
+    if typed and any(_is_synced_row(*ref) for ref in stored):
+        precedence: Mapping[str, Sequence[str]] | None = (await _settings(db, organization_id))[1]
+    else:
+        precedence = await person_precedence(db, organization_id, (r.fields or {} for r in stored.values()))
     for value in values:
         ref = (value["source"], value["external_id"])
         found = stored.get(ref)
         if found is None:
+            if typed:
+                value.pop("set_by_person", None)
             if _is_hand(origin):
                 await _check_group(db, organization_id, value)
             fresh.append(value)  # a duplicate row of the batch is dropped below, the first kept
@@ -1336,6 +1382,10 @@ async def upsert_records(
             # A profile model row carries no inline software: the save keeps the record's own list.
             value["software"] = record.fields["software"]
         before = record_row(record)
+        if typed and before != value:
+            value = validate_asset(person_values.typed(before, value, precedence))
+        elif not _is_hand(origin):
+            value = validate_asset(person_values.keep(before, value, precedence))
         if before == value:
             result.unchanged += 1
             continue
@@ -1347,6 +1397,7 @@ async def upsert_records(
                 )
             await _check_group(db, organization_id, value)
         _apply(record, value, actor)
+        _mark_signals_due(record, before, value, origin)
         old, new = _diff(before, value)
         _log(db, organization_id, "record", record.id, "update", origin=origin, actor=actor, before=old, after=new)
         changed.append(record)

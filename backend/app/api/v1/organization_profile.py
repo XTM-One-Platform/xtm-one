@@ -1390,6 +1390,13 @@ async def _audit_rows(
     )
 
 
+async def _signals_to_check(db: AsyncSession, org: uuid.UUID, written: list[Any]) -> int | None:
+    """How many signals the scope gate decides again after a write on the records *written* (#7355); ``None``: not counted."""
+    from app.services.ctem.scoping.changed_recheck import count_held_on
+
+    return await count_held_on(db, org, [r.id for r in written if r.signals_due_at is not None])
+
+
 def _actor(admin: User) -> str:
     return f"form:{admin.id}"
 
@@ -1413,6 +1420,17 @@ async def create_asset_record(
     await _audit_rows(db, admin, "create", record.id, "asset", f"Asset {record.name} added", {"source": record.source})
     await db.commit()
     return out
+
+
+@router.get("/editable-fields")
+async def list_editable_fields(_user: User = Depends(get_current_user)) -> dict[str, list[str]]:
+    """The fields a person may set on a synced asset or asset group (#7355); a row entered by hand takes them all.
+
+    The one list the form, the bulk edit and the write refusals read.
+    """
+    from app.services.inventory.platform_import import person_fields
+
+    return {"assets_exposure": list(person_fields("assets")), "asset_groups": list(person_fields("asset_groups"))}
 
 
 @router.post("/assets/records/batch")
@@ -1457,7 +1475,7 @@ async def update_asset_record(
     except records.RecordError as exc:
         await db.rollback()
         raise _record_http_error(exc) from None
-    out = records.record_out(record)
+    out = {**records.record_out(record), "signals_to_check": await _signals_to_check(db, org, [record])}
     await _audit_rows(
         db, admin, "update", record.id, "asset", f"Asset {record.name} changed: " + ", ".join(sorted(changes)), {}
     )
@@ -1521,8 +1539,14 @@ async def bulk_update_asset_records(
             f"{len(written)} assets changed: " + ", ".join(sorted(body.patch)),
             {"ids": [str(r.id) for r in written]},
         )
+    to_check = await _signals_to_check(db, org, written)
     await db.commit()
-    return {"written": len(written), "refused": refused, "records": [records.record_out(r) for r in written]}
+    return {
+        "written": len(written),
+        "refused": refused,
+        "records": [records.record_out(r) for r in written],
+        "signals_to_check": to_check,
+    }
 
 
 @router.post("/assets/bulk-delete")

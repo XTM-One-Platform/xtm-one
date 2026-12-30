@@ -64,7 +64,7 @@ from app.services.ctem.risks import accepted_risks as ctem_accepted_risks
 from app.services.ctem.scheduling import attack_surface_pass, case_sweep, evidence_health_pass, inventory_staleness_pass
 from app.services.ctem.scheduling import pass_budget as ctem_pass_budget
 from app.services.ctem.scheduling import pass_runs as ctem_pass_runs
-from app.services.ctem.scoping import acceptance_fill, gate_reads, parked_recheck, pending_events
+from app.services.ctem.scoping import acceptance_fill, changed_recheck, gate_reads, parked_recheck, pending_events
 from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
 from app.services.ctem.signals import signal_inbox as ctem_signal_inbox
 from app.services.ctem.signals import signal_listeners as ctem_signal_listeners
@@ -616,6 +616,24 @@ async def _parked_recheck(deadline: float) -> None:
         logger.info("CTEM unmatched signals re-checked after a profile change: %s", rechecked)
 
 
+async def _changed_recheck(deadline: float) -> None:
+    """#7355: the signals held on the assets whose level a person changed, decided again."""
+    if not changed_recheck.changed_recheck_due() or await _paused():
+        return
+
+    async def _work() -> dict[str, Any]:
+        progress = ctem_scope_gate_store.LookupRetryProgress()
+
+        async def _recheck(db: Any) -> dict[str, int]:
+            return await changed_recheck.recheck_changed(db, deadline=deadline, progress=progress)
+
+        return await _decide_within("changed asset recheck", deadline, progress, _recheck)
+
+    rechecked = await ctem_pass_runs.track("changed_recheck", ctem_pass_runs.changed_recheck_settings(), _work())
+    if rechecked:
+        logger.info("CTEM signals held on changed assets decided again: %s", rechecked)
+
+
 async def _settled_recheck(deadline: float) -> None:
     """#6685, #6703: the signals held on a closed or accepted case before the devices were compared, read once."""
     if not ctem_settled_recheck.settled_recheck_due() or await _paused():
@@ -949,6 +967,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("case sweep", _case_sweep),
     ("score recheck", _score_recheck),
     ("parked recheck", _parked_recheck),
+    ("changed asset recheck", _changed_recheck),
     ("settled recheck", _settled_recheck),
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
