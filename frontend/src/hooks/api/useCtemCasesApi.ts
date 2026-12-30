@@ -6,7 +6,7 @@
  * read (#11613): a case they see nothing of is absent (404 on its page), a
  * member issue they cannot see is a bare `{ restricted: true }` row.
  */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, type CtemStageKey } from "@/lib/constants";
 import { isNetworkError, retryQuery } from "@/lib/query-outage-policy";
@@ -1889,12 +1889,23 @@ export function useStartCtemCaseChat(id: string) {
   });
 }
 
+/**
+ * What a write answers, on the case page at once (#7345). The answer holds less than `GET /ctem-cases/{id}`: no
+ * devices, no next step, a history without its actors' types. It goes over the case held, whose history stays,
+ * and the whole case is read again; a case never read is left to its first read.
+ */
+function keepCaseWritten(qc: QueryClient, id: string, data: CtemCaseDetail) {
+  const queryKey = ["ctem-cases", "case", id];
+  qc.setQueryData<CtemCaseDetail>(queryKey, (held) => held && { ...held, ...data, history: held.history });
+  void qc.invalidateQueries({ queryKey, exact: true });
+}
+
 export function useUpdateCtemCase(id: string) {
   const qc = useQueryClient();
   return useMutation<CtemCaseDetail, Error, CtemCaseUpdate>({
     mutationFn: (body) => api.patch(`/ctem-cases/${id}`, body),
     onSuccess: (data) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
       // A case accepted, corrected or reopened changes its accepted risk (#6744).
       void qc.invalidateQueries({ queryKey: ["ctem-accepted-risks"] });
@@ -1910,7 +1921,7 @@ export function useRecordCtemCaseValidation(id: string) {
     // The dialog draws the refusal itself: no second, global toast.
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });
@@ -1937,7 +1948,7 @@ export function useRelinkCtemCaseTicket(id: string) {
     // The notice draws the refusal as the key field's error: no second, global toast (UX round 2 on #3180, B1).
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });
@@ -1953,7 +1964,7 @@ export function useOpenCtemCaseTicket(id: string) {
     mutationFn: () => api.post(`/ctem-cases/${id}/ticket/open`, {}),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });
@@ -1965,7 +1976,7 @@ export function useMoveCtemCase() {
   return useMutation<CtemCaseDetail, Error, CtemCaseUpdate & { id: string }>({
     mutationFn: ({ id, ...body }) => api.patch(`/ctem-cases/${id}`, body),
     onSuccess: (data, { id }) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });

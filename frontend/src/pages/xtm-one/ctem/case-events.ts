@@ -185,6 +185,8 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 export function caseEventSubject(event: CtemCaseEvent, t: Translate): string | null {
   if (MEMBER_EVENT_KINDS.has(event.kind)) return eventIssueLabel(event, t);
   if (isRetestFinished(event)) return retestPlatform(event);
+  // The product and the version a person recorded (#7345): the first one has no from -> to to say it.
+  if (event.kind === "fixed_version") return [event.evidence, event.to].filter(Boolean).join(" ") || null;
   const step = evidenceRequestStep(event);
   if (step === "closed") return t("Case closed by the platform");
   if (step) return (event.reason ?? "").trim() || null;

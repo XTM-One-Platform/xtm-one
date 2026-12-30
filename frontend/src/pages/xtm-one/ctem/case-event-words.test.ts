@@ -47,6 +47,10 @@ describe("member events name their member (#4352)", () => {
     expect(caseEventSubject(ev({ kind: "signal", issue: "Restricted" }), t)).toBeNull();
   });
 
+  it("names the product and the version a person recorded (#7345)", () => {
+    expect(caseEventSubject(ev({ kind: "fixed_version", evidence: "nginx", to: "1.27.4" }), t)).toBe("nginx 1.27.4");
+  });
+
   it("gives no subject to an event about no member", () => {
     expect(caseEventSubject(ev({ kind: "state", to: "resolved" }), t)).toBeNull();
     expect(caseEventSubject(ev({ kind: "note", reason: "a note", issue: "opencti:CVE-2024-1111" }), t)).toBeNull();
