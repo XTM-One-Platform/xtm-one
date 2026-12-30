@@ -26077,5 +26077,8 @@
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} no envía ninguna criticidad. La que usted defina se conserva en cada sincronización.",
   "{source} sends {level}, which does not apply": "{source} envía {level}, que no se aplica",
   "PIRs need OpenCTI Enterprise Edition": "Los PIR requieren OpenCTI Enterprise Edition",
-  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} usa Community Edition. Cuando se actualice, sus PIR aparecerán aquí en menos de una hora.} other {{integrations} usan Community Edition. Cuando se actualicen, sus PIR aparecerán aquí en menos de una hora.}}"
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} usa Community Edition. Cuando se actualice, sus PIR aparecerán aquí en menos de una hora.} other {{integrations} usan Community Edition. Cuando se actualicen, sus PIR aparecerán aquí en menos de una hora.}}",
+  "Reading the devices of this case": "Leyendo los dispositivos de este caso",
+  "The devices of this case could not be read, trying again": "No se pudieron leer los dispositivos de este caso, se vuelve a intentar",
+  "The last update failed, trying again": "La última actualización falló, se vuelve a intentar"
 }
