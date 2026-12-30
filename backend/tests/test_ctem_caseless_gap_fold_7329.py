@@ -20,6 +20,7 @@ from app.services import assignment_activation_check as gate
 from app.services import detection_desk_gap_reconcile as rec
 from app.services.ctem.cases import caseless_gap_fold as fold
 from app.services.ctem.cases.detection_gap_merge import GAP_PREFIX
+from app.services.decision_artifacts import decision_artifacts
 from app.tools.base import ToolResult
 
 NOW = datetime(2026, 12, 30, 8, 0, tzinfo=UTC)
@@ -230,6 +231,28 @@ def test_each_technique_keeps_its_drafted_rule() -> None:
     assert [(d["technique"], d["rule_draft"]) for d in payload["rule_drafts"]] == [("T1078", "rule two")]
 
 
+@pytest.mark.parametrize("holder", [0, 1, 2])
+def test_a_rule_only_in_a_description_stays_whole_and_under_its_technique(holder: int) -> None:
+    """The text of a rule runs to the end of the description: a gap folded after it must not join the rule."""
+    rule = "title: Valid account\ndetection:\n  condition: selection"
+    cards = [_card(t) for t in TECHNIQUES[:3]]
+    cards[holder].description += f"\n\nDrafted rule (sigma):\n{rule}"
+    kept = _absorbed(cards)
+    [artifact] = decision_artifacts(kept.payload, title=kept.title, description=kept.description)
+    assert (artifact["technique"], artifact["language"], artifact["code"]) == (TECHNIQUES[holder], "sigma", rule)
+    assert rule in kept.description and all(f"Evidence {t}" in kept.description for t in TECHNIQUES[:3])
+    assert _decision(kept) == _decision(_card("T1486"))
+
+
+def test_a_folded_card_that_joins_another_brings_every_rule() -> None:
+    first, other, last = (
+        _card(t, root="unknown", payload={"rule_draft": f"rule {t}", "technique": t}) for t in TECHNIQUES[:3]
+    )
+    kept = _absorbed([first, _absorbed([other, last])])
+    codes = {a["technique"]: a["code"] for a in decision_artifacts(kept.payload, description=kept.description)}
+    assert codes == {t: f"rule {t}" for t in TECHNIQUES[:3]}
+
+
 def test_a_long_list_stays_within_the_card() -> None:
     kept = _absorbed([_card(f"T{1000 + n}.001", n) for n in range(90)])
     assert len(kept.ask["context"]) <= 800 and "more" in kept.ask["context"]
@@ -429,7 +452,7 @@ async def test_the_open_duplicates_fold_once_and_an_answered_card_is_left() -> N
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
         same = [_row(world, _card(t, n), n) for n, t in enumerate(TECHNIQUES)]
-        same[1].description += "\n\nDrafted rule (sigma):\n```yaml\ntitle: rule\n```"
+        same[1].description += "\n\nDrafted rule (sigma):\ntitle: rule"
         other_asset = _row(world, _card("T1059", correlation_key=_key("T1059", asset=OTHER)), 6)
         answered = _row(world, _card("T1486"), -1, needs_human=None, status="open")
         case_key = f"{GAP_PREFIX}{uuid.uuid4()}:{ASSET}:T1059:no_response"

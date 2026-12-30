@@ -78,6 +78,8 @@ _ON_ASSET = re.compile(r"\bon (?!(?:the|this|that|a|an|its|it)\b)([A-Za-z0-9][\w
 _NAME_CHARS = 80
 _TECHNIQUES_CHARS = 420
 _PRIORITIES = ("low", "medium", "high", "urgent")
+#: The heading of a rule a card holds in its description, read there up to the end of the text.
+_RULE_HEADING = re.compile(r"^Drafted rule \(", re.MULTILINE)
 
 
 def caseless_gap(correlation_key: object, payload: object = None) -> tuple[str, str, str] | None:
@@ -286,8 +288,26 @@ def _kept_findings(item: Any, gap: tuple[str, str, str]) -> list[str]:
     return [line for line in rest.strip().splitlines() if line.strip()]
 
 
+def _with_rule(payload: Mapping[str, Any], description: object) -> dict[str, Any]:
+    """*payload* of a card of one gap, with the rule only its *description* holds. Pure.
+
+    A rule in the text ends where the text ends: once another gap is written after it, it would take that
+    gap's evidence, under the technique of the card.
+    """
+    from app.services.decision_artifacts import drafted_rule_block
+
+    data = dict(payload)
+    block = None if data.get("rule_draft") or listed_gaps(data) else drafted_rule_block(description)
+    if block:
+        data.update(rule_draft=block[1], rule_language=data.get("rule_language") or block[0] or None)
+    return data
+
+
 def _evidence(gap: tuple[str, str, str], title: object, description: object, ask: object) -> str:
-    """What a folded card said, whole: its question, context, options and description. Pure."""
+    """What a folded card said, whole: its question, context, options and description. Pure.
+
+    Its rule is on the payload (:func:`_with_rule`), so its text never reads as the rule of the card kept.
+    """
     card = ask if isinstance(ask, Mapping) else {}
     options = "; ".join(
         f"{o.get('label') or o.get('key')}: {_one_line(o.get('effect'))}"
@@ -297,7 +317,7 @@ def _evidence(gap: tuple[str, str, str], title: object, description: object, ask
     lines = [f"Also decides {gap[1]}: {_one_line(title)}", _finding(gap[1], card)[2:]]
     if options:
         lines.append(f"Answers it offered: {options}")
-    lines.append(str(description or "").strip())
+    lines.append(_RULE_HEADING.sub(f"Rule drafted for {gap[1]} (", str(description or "").strip()))
     return "\n".join(line for line in lines if line)
 
 
@@ -317,9 +337,9 @@ def absorb(
     own = caseless_gap(keeper.correlation_key, keeper.payload)
     if own is None:
         return
-    data = dict(payload) if isinstance(payload, Mapping) else {}
-    merged = dict(keeper.payload or {})
-    fix = fix_identity(own[2], merged, keeper.description, keeper.ask)
+    data = _with_rule(payload if isinstance(payload, Mapping) else {}, description)
+    fix = fix_identity(own[2], keeper.payload, keeper.description, keeper.ask)
+    merged = _with_rule(keeper.payload or {}, keeper.description)
     findings = [*_kept_findings(keeper, own), _finding(gap[1], ask)]
     remediation = remediation_of(merged, keeper.description)
     brought = listed_gaps(data) or [_entry(gap, data)]
@@ -335,6 +355,10 @@ def absorb(
         merged["remediation"] = remediation[:1000]
     merged[FIX_KEY] = fix
     refresh_drafted_rule(merged, {**data, "technique": gap[1]}, keeper.description)
+    for draft in data.get("rule_drafts") or []:
+        # A card that was already folded brings the rule of each of its techniques.
+        if isinstance(draft, Mapping):
+            refresh_drafted_rule(merged, dict(draft), keeper.description)
     merged[GAPS_KEY] = list(gaps.values())
     merged["techniques"] = list(dict.fromkeys(str(g.get("technique") or "") for g in merged[GAPS_KEY]))
     merged["injects"] = list(dict.fromkeys(str(g["inject_id"]) for g in merged[GAPS_KEY] if g.get("inject_id")))
