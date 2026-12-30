@@ -25916,8 +25916,8 @@
   "Assets with nothing left to do: fixed, closed on the case, not exposed, not affected or accepted.": "対応が残っていない資産です（修正済み、ケースでクローズ済み、露出なし、影響なし、またはリスク受容）。",
   "{count, plural, one {{shown} device still open on this case, of {total}} other {{shown} devices still open on this case, of {total}}}": "{count, plural, other {このケースの {total} 台中 {shown} 台のデバイスが未解決です}}",
   "Assets still open": "未解決の資産",
-  "Derived from the availability need of {names}": "{names} の可用性ニーズから導出",
-  "Derived from the confidentiality need of {names}": "{names} の機密性ニーズから導出",
-  "Derived from the integrity need of {names}": "{names} の完全性ニーズから導出",
-  "Derived from the traceability need of {names}": "{names} の追跡可能性ニーズから導出"
+  "Derived from the availability need of {names}": "{names}の可用性ニーズから導出",
+  "Derived from the confidentiality need of {names}": "{names}の機密性ニーズから導出",
+  "Derived from the integrity need of {names}": "{names}の完全性ニーズから導出",
+  "Derived from the traceability need of {names}": "{names}の追跡可能性ニーズから導出"
 }
