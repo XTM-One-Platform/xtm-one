@@ -178,4 +178,3 @@ async def record(
     if case.fixed_version and case.fixed_version != before:
         flagged = await decision_recheck.flag_open_decisions(db, case, old=before, new=case.fixed_version, now=now)
         case_topics.queue_retargeted(events, case, old=before, new=case.fixed_version, flagged=flagged)
-

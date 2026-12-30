@@ -294,9 +294,7 @@ def _not_executed_row(raw: Any) -> dict[str, Any] | None:
 
 
 #: Why a passing test leaves a patch or upgrade case open (#7345).
-TEST_PROVES_NO_FIX = (
-    "a passing test does not show that the fix is installed: record evidence_type remediation once it is, on every device"
-)
+TEST_PROVES_NO_FIX = "a passing test does not show that the fix is installed: record evidence_type remediation once it is, on every device"
 
 
 def _judged_again(before: Mapping[str, Any], entry: Mapping[str, Any], *, held: bool) -> bool:

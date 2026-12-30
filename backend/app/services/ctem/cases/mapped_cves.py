@@ -28,7 +28,9 @@ def one_product(left: str | None, right: str | None) -> bool:
     return bool(left and right) and (fold(left) == fold(right) or bool(family and family == systems.bare(right)))
 
 
-def with_fixes(case: Any, mappings: list[dict[str, str]], runs: Iterable[str] = ()) -> tuple[dict[str, Any], str | None]:
+def with_fixes(
+    case: Any, mappings: list[dict[str, str]], runs: Iterable[str] = ()
+) -> tuple[dict[str, Any], str | None]:
     """The ``fixed_versions`` and the one ``fixed_version`` of a patch *case* once *mappings* are folded in (pure)."""
     offered = [(m["product"], m["fixed_version"]) for m in mappings if m.get("product") and m.get("fixed_version")]
     held = dict(case.fixed_versions or {})
