@@ -20825,7 +20825,7 @@
   "{fleet} is set up": "{fleet} está configurada",
   "{count, plural, one {# automation is now on.} other {# automations are now on.}}": "{count, plural, one {# automatización está ahora activa.} other {# automatizaciones están ahora activas.}}",
   "{count, plural, one {# automation stays off until its module is connected.} other {# automations stay off until their modules are connected.}}": "{count, plural, one {# automatización sigue desactivada hasta que se conecte su módulo.} other {# automatizaciones siguen desactivadas hasta que se conecten sus módulos.}}",
-  "{count, plural, one {Connect its module to add # more automation.} other {Connect their modules to add # more automations.}}": "{count, plural, one {Conecte su módulo para añadir # automatización más.} other {Conecte sus módulos para añadir # automatizaciones más.}}",
+  "{count, plural, one {Connect {modules} to add # more automation.} other {Connect {modules} to add # more automations.}}": "{count, plural, one {Conecte {modules} para añadir # automatización más.} other {Conecte {modules} para añadir # automatizaciones más.}}",
   "{count, plural, one {# starts when its module is connected} other {# start when their modules are connected}}": "{count, plural, one {# empieza cuando se conecte su módulo} other {# empiezan cuando se conecten sus módulos}}",
   "Starts when {modules} is connected": "Empieza cuando se conecte {modules}",
   "{count, plural, one {# capability slot is not bound yet.} other {# capability slots are not bound yet.}}": "{count, plural, one {# ranura de capacidad aún no está vinculada.} other {# ranuras de capacidad aún no están vinculadas.}}",
