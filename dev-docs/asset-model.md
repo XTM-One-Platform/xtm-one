@@ -475,6 +475,15 @@ records several sources hold on one thing into one canonical thing; the store of
   of the classes (`CLASS_RANKS`) and the rank a source declares per field in `inventory/source_catalog.py`
   (`InventorySource.ranks`, 1 the most trusted), which also declares its class, its name, its record pages and what
   is pushed to it (#6761).
+- What a person types on a synced record (#7355). `platform_import.person_fields(section)` is the one list of the
+  fields a person may set on a synced row: those its source never sends (`SOURCED_FIELDS`) and, on an asset, its
+  `criticality` and its `tags`. `GET /api/v1/inventory/editable-fields` serves it to the page (the form and the bulk
+  edit hold no copy) and `_synced_change` refuses every other field (422, with the source and the field).
+  `inventory/person_values.py` keeps the typed level and the added tags in the row's `set_by_person`, beside the level
+  the source sends (`source_criticality`, `source_derived`): `typed` on a hand write, `keep` on every sync, whose
+  `unknown` therefore never erases them. The row's own `criticality` is the one the precedence picks between the two,
+  so every reader of a row sees the level that applies; `resolve_fields` weighs the typed value as a record of the
+  hand class (`_person_apart`). `unknown` typed gives the source's level back; a tag the source sends stays.
 - Software: one entry per vendor, product and version across sources, with first and last seen; an unknown
   version is `unknown`, never empty.
 - Endpoint sources (`organization_context_microsoft`): Microsoft Intune (Graph v1.0 `managedDevices`, and beta
@@ -604,7 +613,8 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
 
 - `POST /api/v1/organization-context/assets` (an `AssetEntry` row): 201 with the record (`id`, `asset_id`,
   `row_version`, audit columns); 422 names the bad field or a group that does not exist.
-- `GET /api/v1/organization-context/assets/records/{id}` (any signed-in user): the record and its `row_version`.
+- `GET /api/v1/organization-context/assets/records/{id}` (any signed-in user): the record, its `row_version` and the
+  asset `groups` of its asset with the criticality each gives (#7355).
 - `PATCH /api/v1/organization-context/assets/records/{id}` (the fields to change; `If-Match: <row_version>`
   optional): the record; 409 on a stale `If-Match`, 422 when a hand write changes a field a sync owns (#1367).
 - `DELETE /api/v1/organization-context/assets/records/{id}` (`If-Match` optional): 204.

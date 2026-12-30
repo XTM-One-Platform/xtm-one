@@ -1577,16 +1577,19 @@ async def get_asset_record(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """One asset record with its row version (what ``If-Match`` takes)."""
+    """One asset record with its row version (what ``If-Match`` takes) and the asset groups of its asset (#7355)."""
     from app.services.inventory import asset_records as records
+    from app.services.inventory import asset_store
 
     org = await _built_store(db)
     if org is None:
         raise HTTPException(status_code=404, detail="No asset record with this id")
     try:
-        return records.record_out(await records.get_record(db, org, record_id))
+        record = await records.get_record(db, org, record_id)
     except records.RecordError as exc:
         raise _record_http_error(exc) from None
+    groups = await asset_store.asset_groups(db, org, record.asset_id) if record.asset_id else []
+    return {**records.record_out(record), "groups": groups}
 
 
 @router.get("/asset-groups")

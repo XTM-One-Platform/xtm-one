@@ -1811,7 +1811,7 @@ async def get_asset(
     await _attach_record_ids(db, organization_id, [asset.id], detail_refs)
     return {
         **_summary(asset, names, int(soft_total)),
-        "groups": await _asset_groups(db, organization_id, asset.id),
+        "groups": await asset_groups(db, organization_id, asset.id),
         # #1591 S3: the primary assets the asset supports (directly or through a group), with role and source.
         "primary_assets": await _asset_primary_assets(db, organization_id, asset.id),
         "fields": asset.fields or {},
@@ -1853,7 +1853,7 @@ async def _asset_primary_assets(
     return await asset_primary_assets(db, organization_id, asset_id)
 
 
-async def _asset_groups(db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID) -> list[dict[str, str]]:
+async def asset_groups(db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID) -> list[dict[str, str]]:
     """The asset groups any record of *asset_id* is a member of, each once, by name (#1556)."""
     rec, member, grp = OrganizationAssetRecord, OrganizationAssetGroupMember, OrganizationAssetGroup
     rows = (

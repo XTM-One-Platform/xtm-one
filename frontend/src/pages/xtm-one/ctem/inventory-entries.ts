@@ -4,18 +4,18 @@
  * Entity management of CTEM > Inventory (#1367, point 2; row APIs since #1543): add, update and delete the asset
  * records and asset groups the Inventory lists, one at a time from the row menu or in bulk from the selection. Each
  * write is one row API call addressed by the row's id, never the whole profile. A row a platform sync wrote stays
- * read-only by hand but for its local fields (`LOCAL_FIELDS`, the backend's `SOURCED_FIELDS`), and a synced row is never
- * deleted here: its sync owns it (exclude it from the sync instead). The backend refuses the same changes (422), so
- * this module only spares the person a refusal. Pure, so the page and its tests share it.
+ * read-only by hand but for the fields the backend lists (`useEditableFields`, #7355: no second copy here), and a synced
+ * row is never deleted here: its sync owns it (exclude it from the sync instead). The backend refuses the same changes
+ * (422), so this module only spares the person a refusal. Pure, so the page and its tests share it.
  */
 import type { AssetGroupRow, AssetRow, GroupMembershipRule } from "@/lib/organization-profile";
-import { LOCAL_FIELDS, isPlatformSource } from "@/lib/organization-provenance";
+import { isPlatformSource } from "@/lib/organization-provenance";
 
 /** The lists the Inventory manages (the profile section names the backend's locks use). */
 export type InventorySection = "assets_exposure" | "asset_groups";
 
 /** The fields a person sets on an asset from the Inventory. */
-export type AssetPatch = Partial<Pick<AssetRow, "name" | "category" | "subcategory" | "criticality" | "internet_facing" | "asset_owner" | "environment" | "group">>;
+export type AssetPatch = Partial<Pick<AssetRow, "name" | "category" | "subcategory" | "criticality" | "internet_facing" | "asset_owner" | "environment" | "group" | "tags" | "description">>;
 
 /** The fields a person sets on an asset group from the Inventory. */
 export type AssetGroupPatch = Partial<Pick<AssetGroupRow, "name" | "description" | "environment" | "internet_facing" | "owner" | "criticality" | "membership_rule">>;
@@ -40,9 +40,9 @@ export function isSyncedRow(row: { source?: string; external_id?: string }): boo
   return isPlatformSource(row.source) && Boolean((row.external_id ?? "").trim());
 }
 
-/** Whether the field *key* of *row* of *section* takes a hand edit. */
-export function fieldEditable(section: InventorySection, row: { source?: string; external_id?: string }, key: string): boolean {
-  return !isSyncedRow(row) || (LOCAL_FIELDS[section] as readonly string[]).includes(key);
+/** Whether the field *key* of *row* takes a hand edit: always on a hand row, only one of *editable* on a synced one. */
+export function fieldEditable(row: { source?: string; external_id?: string }, key: string, editable: readonly string[]): boolean {
+  return !isSyncedRow(row) || editable.includes(key);
 }
 
 /** The asset records behind canonical assets (what a row write addresses); a ref of an older API without id is skipped. */
@@ -58,16 +58,16 @@ export function ownerSubjects(section: InventorySection, rows: readonly RowRef[]
   return [...new Set(ids)];
 }
 
-/** The patch of each row: a synced row takes only its local fields; a row where nothing applies counts as locked. */
+/** The patch of each row: a synced row takes only the *editable* fields; a row where nothing applies counts as locked. */
 export function rowPatches<P extends Record<string, unknown>>(
-  section: InventorySection,
   rows: readonly RowRef[],
   patch: P,
+  editable: readonly string[],
 ): { patches: { id: string; patch: Partial<P> }[]; locked: number } {
   const keys = Object.keys(patch).filter((key) => patch[key] !== undefined);
   let locked = 0;
   const patches = rows.flatMap((row) => {
-    const allowed = keys.filter((key) => fieldEditable(section, row, key));
+    const allowed = keys.filter((key) => fieldEditable(row, key, editable));
     if (allowed.length === 0) {
       if (keys.length > 0) locked += 1;
       return [];
@@ -100,8 +100,9 @@ export function newAssetRow(patch: AssetPatch): AssetRow {
     internet_facing: patch.internet_facing ?? "unknown",
     asset_owner: (patch.asset_owner ?? "").trim(),
     group: patch.group ?? "",
+    description: (patch.description ?? "").trim(),
     products: [],
-    tags: [],
+    tags: patch.tags ?? [],
     source: "manual",
     external_id: "",
   };
