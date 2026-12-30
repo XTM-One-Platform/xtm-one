@@ -7551,10 +7551,6 @@ def seed_entities() -> None:
     except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
         skipped["Platform Health"] = str(exc)[:600]
     try:
-        seeded.update(seed_health_findings(token, base))
-    except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
-        skipped["health findings"] = str(exc)[:600]
-    try:
         seeded.update(seed_chat_suggestions(token, base))
     except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
         skipped["chat suggestions"] = str(exc)[:600]
@@ -7826,6 +7822,10 @@ def seed_entities() -> None:
     suite_seeded, suite_skipped = seed_suite_registrations(token, base)
     seeded.update(suite_seeded)
     skipped.update(suite_skipped)
+    try:  # after the registrations: a product nobody registered has no finding (#7330)
+        seeded.update(seed_health_findings(token, base))
+    except Exception as exc:  # noqa: BLE001 - a refused row is skipped, not fatal
+        skipped["health findings"] = str(exc)[:600]
     if live_opencti():
         try:
             seeded["live OpenCTI integration"] = seed_live_opencti(token, base)

@@ -471,7 +471,8 @@ so), and the starts of several replicas sharing one connector id add up.
 | Registration heartbeat, version, licence | registration | as OpenCTI |
 | Platform healthchecks | snapshot of `io.openaev.healthcheck` (types SMTP, IMAP, AGENT_OR_EXECUTOR, SECURITY_SYSTEM_COLLECTOR, INJECT, TEAMS, NMAP, NUCLEI, INJECTOR_CONTRACT, ASSETS, ...; statuses ERROR, WARNING) | ERROR critical, WARNING warning |
 | Injectors, collectors, executors (E) | snapshot | silent > 60 min warning; version behind info |
-| Agents offline or outdated (E) | snapshot | offline > 24 h warning |
+| Agents offline | stored inventory (#7380) | a server offline > 24 h warning |
+| Agents outdated (E) | snapshot | owed |
 | Simulations failing, expectations stuck (E) | snapshot | stuck > 24 h warning |
 | Security platform collectors silent (E) | snapshot | > 24 h warning |
 | Coverage gaps | scenarios vs organization context | info |
@@ -481,13 +482,34 @@ subject `{registration_id}`, healthchecks `{registration_id, type}`, integration
 `{registration_id, integration_id}`, the snapshot read by the OpenCTI helper `_registrations`):
 `openaev.heartbeat` (critical, `is_healthy`, 15 min), `openaev.healthcheck` (one per type
 OpenAEV reports, ERROR critical, WARNING warning), `openaev.integration_silent` (warning,
-injector, collector or executor silent 60 min), `openaev.agents_offline` (warning, over half
-of the agents offline). Snapshot keys added to format 1 (`snapshots.py`): `healthchecks`
+injector, collector or executor silent 60 min), `openaev.agents_offline` (warning, a
+server offline 24 h, below). Snapshot keys added to format 1 (`snapshots.py`): `healthchecks`
 (type, status ERROR or WARNING, count; 100 rows at most), `integrations` (id, name, kind
 injector, collector or executor, updated_at; 500 at most), `agents` (total, offline). Owed:
 version behind, simulations failing and expectations stuck, coverage (their snapshot keys come
 with a later OpenAEV PR), and the version and licence row. Acceptance (c) of section 1.4 is
 pinned by `tests/test_health_openaev_checks_postgres.py`.
+
+`openaev.agents_offline` (#7380) replaced a share of agents offline, which warned every night on an
+estate of laptops and passed with a server down. OpenAEV sends counts only, by design, so the
+verdict comes from the stored records its assets syncs wrote (`services/health/openaev_agents.py`,
+no network call); the snapshot gives `total` and `offline`.
+
+- Read: the `openaev` records of the primary organization whose status says they have an agent
+  (`active` or `inactive`: the last sighting decides, not the status), not missing from their
+  source, each asset once, on its latest OpenAEV sighting.
+- Offline: last seen over 24 h before the last good run of the record's sync started
+  (`awaited_since`), never before now. `source_looks.withheld` leaves out a sync that is off, late,
+  failed or once. No server found while a sync failed or is late is `not_read`: an open warning stays.
+- Kind: the inventory's resolved subcategory. `server`, `hypervisor` and `mainframe` warn (a
+  `virtual_machine` too when OpenAEV reads it as a server); user endpoints and mobile devices are
+  counted; anything else, and a Windows machine only OpenAEV knows, is counted as unknown.
+- Left out: `lifecycle_ended`, and past `attack_surface.stale_after_days` (path 6 covers it).
+- One finding, 10 servers named, `servers_offline` counts them all. A sole tenant keeps its subject;
+  with several the subject is the registration alone and `tenant_known` is false.
+- `agents_offline_max_percent` is gone; a stored value is dropped on load (`settings._read`).
+
+Pinned by `tests/test_health_openaev_agents_7380.py` and its `_postgres` twin.
 
 ### 4.5 OpenCRQ (XTM One mode, automatic)
 
@@ -517,11 +539,10 @@ format 1 (`snapshots.py`, same `schema_version`): each `integrations` and `jobs`
 carry `tenant_id` and `tenant_name` (the name falls back to the id), and `agents` may carry
 `tenants: [{tenant_id, tenant_name, total, offline}]` (200 at most). The checks then read one
 entry per tenant: `tenant_id` joins the subject (`{registration_id, tenant_id,
-integration_id}`, `{registration_id, tenant_id, job}`, `{registration_id, tenant_id}` for the
-agents), so the same injector silent in two tenants gives two findings and a renamed tenant
+integration_id}`, `{registration_id, tenant_id, job}`), so the same injector silent in two tenants gives two findings and a renamed tenant
 keeps its finding; the name is the `tenant` evidence value, the only tenant value a reader is
-shown (`snapshots.tenant_subject`, `snapshots.tenant_evidence`). `agents_offline` reads
-`agents.tenants` when present, the platform totals otherwise. A module sending no tenant
+shown (`snapshots.tenant_subject`, `snapshots.tenant_evidence`). `agents_offline`
+gives one result whatever the tenants (section 4.4): an inventory record names none. A module sending no tenant
 gives the subjects of before, so nothing is duplicated or reopened on upgrade. The findings
 list (`GET /api/v1/health/findings`) takes a repeated `tenant` filter on that name and answers
 `tenants`, the names the other filters match, for the Tenant filter of the page. Pinned by
