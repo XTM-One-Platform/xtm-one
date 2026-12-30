@@ -2304,6 +2304,9 @@ def records_no_exposure(facts: SignalFacts) -> bool:
     return not _cve_ids(facts)
 
 
+#: #4557: what a finding signal is recorded with: its source and the resource type of its evidence.
+FINDING_SOURCE = "openaev"
+FINDING_RESOURCE = "finding"
 #: #4557: the OpenAEV finding types that describe a weakness (``ContractOutputType``): the only ones
 #: that may open a case on their own. Every other type (``text``, ``number``, ``port``, ``ipv4``, an
 #: action output...) is an observation the injector records as a note: context, never a trigger.
@@ -2326,6 +2329,8 @@ FINDING_CLASS_CODES: dict[str, str] = {
     "passive": "finding_passive",
     "note": "finding_note",
 }
+#: #7317: the classes that say why a finding names nothing of the inventory: watched, never an unknown asset.
+UNMATCHED_FINDING_CLASSES: tuple[str, ...] = ("unread", "orphan", "unlinked")
 #: #4557: the reason line of each of them (for agents; the UI draws the code).
 FINDING_CLASS_REASONS: dict[str, str] = {
     "unread": "OpenAEV finding not read yet: held until it is read and decided on its type",
@@ -2345,7 +2350,8 @@ INFERRED_BASIS_UNPROVEN_CAP = "inferred_basis_unproven"
 def is_openaev_finding(facts: SignalFacts) -> bool:
     """#4557: whether the signal was recorded from an OpenAEV ``finding_created`` (pure)."""
     evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
-    return facts.source_provider == "openaev" and str(evidence.get("resource_type") or "").strip().lower() == "finding"
+    named = str(evidence.get("resource_type") or "").strip().lower()
+    return facts.source_provider == FINDING_SOURCE and named == FINDING_RESOURCE
 
 
 def finding_class(facts: SignalFacts, *, host_matched: bool = False) -> str:
@@ -2602,6 +2608,20 @@ def decide(
             code=PIR_DESK_HUNT_CODE,
         )
 
+    def watch_finding(found: str) -> Decision:
+        """#4557: a finding whose class is no weakness of a known host is watched, with the reason of its class."""
+        kind = str(facts.evidence.get("finding_type") or "").strip().lower()
+        record["finding_class"] = found
+        record["policy_checks"].append(
+            {"rule": "finding_class", "value": found, "threshold": "weakness", "passed": False}
+        )
+        return done(
+            "watchlist",
+            FINDING_CLASS_REASONS[found].format(type=kind or "finding"),
+            code=FINDING_CLASS_CODES[found],
+            params={"type": kind} if kind else {},
+        )
+
     if not resolution.resolved:
         from app.services.inventory.connectors import code as code_hosts
 
@@ -2668,6 +2688,11 @@ def decide(
         if resolution.shared_names:
             # #6614: the inventory holds the name, several times: never "not in the inventory".
             return shared_name_hold()
+        unmatched_class = finding_class(facts)
+        if unmatched_class in UNMATCHED_FINDING_CLASSES:
+            # #7317: an address a scan resolved belongs to a provider as often as not: a host to review, never an
+            # asset the inventory misses. A finding that names an asset is none of these and stays unresolved.
+            return watch_finding(unmatched_class)
         # #5579: a source id the listener could not resolve (an Aikido repository id) is named, so the cause reads.
         unresolved_ids = [str(i) for i in facts.evidence.get("unresolved_source_ids") or [] if i]
         # #6136: a bare repository name two inventory repositories carry is named with its candidates.
@@ -2854,14 +2879,7 @@ def decide(
     if found_class:
         record["finding_class"] = found_class
     if found_class in FINDING_CLASS_CODES:
-        kind = str(facts.evidence.get("finding_type") or "").strip().lower()
-        checks.append({"rule": "finding_class", "value": found_class, "threshold": "weakness", "passed": False})
-        return done(
-            "watchlist",
-            FINDING_CLASS_REASONS[found_class].format(type=kind or "finding"),
-            code=FINDING_CLASS_CODES[found_class],
-            params={"type": kind} if kind else {},
-        )
+        return watch_finding(found_class)
     own_severity = finding_severity(facts) if found_class == "weakness" else ""
     floor = policy.vulnerability_severity_min
     if own_severity and floor:

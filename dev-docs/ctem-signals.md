@@ -108,7 +108,11 @@ each decision (`lens_verdict.settled_lens`): `subject_unresolved` is
 `inside`. The Platform Health check `xtm_one.ctem_source_unresolved`
 counts only the signals whose subject names an asset, host, address, repository
 or device id (an `asset` or `code` subject, or an evidence naming assets or an
-unresolved source id); a CVE or threat naming none is never counted.
+unresolved source id); a CVE or threat naming none is never counted. Neither count
+holds a finding its source linked to no asset, nor an asset created since the start
+of the last run of its source's inbound asset sync (#7317): it waits for the next
+run. Nothing is waited from a sync that is off, paused, failed or older than
+`OVERDUE_AFTER` (`inventory/sync.py`, `assets_awaited_since`).
 
 OpenCTI `has` relationship and sighting of a vulnerability (#2524): the signal
 is named by the target's value (the OpenCTI extension's `target_value`, a CVE
@@ -1928,6 +1932,10 @@ retentions):
 - **Watchlist re-decided on every sighting:** a new sighting of a watchlist
   signal runs the scope gate again (`ctem-scope-gate.md` section 1), so it
   rarely reaches its window while it keeps being seen.
+- **A weakness on an unknown host is kept (#7317):** a `finding_unlinked`,
+  `finding_orphan` or `finding_unread` signal whose type is a weakness, or was
+  never read, is not deleted by the watchlist window: it was parked, so never
+  deleted, before it was watched. An address or a note ages out.
 - **Parked signals kept and re-decided whatever their age (#4282, replaces
   #2726):** the sweep never deletes a `to_validate` signal
   (`signal_retention.NEVER_DELETED`; `expired_rules` refuses the state), and

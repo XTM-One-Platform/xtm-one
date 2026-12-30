@@ -24,6 +24,8 @@ will act on. Three windows, keys of ``platform_settings.coordination_retention``
 
 - a person dismissed it (``decision.reason_code`` ``dismissed_by_user``): deleting
   it would bring it back at its next sighting;
+- it is a watched finding that is or may be a weakness and names nothing of the
+  inventory (#7317): it was parked, so never deleted, before it was watched;
 - it is linked to a case: it names one (``case_id``) or a case holds it as a
   ``signal`` member;
 - a purge of the signals runs (the whole sweep is skipped).
@@ -45,6 +47,7 @@ from sqlalchemy import String, cast, delete, exists, or_, select
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.cases import intake_pause
+from app.services.ctem.scoping import watched_findings
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +93,9 @@ def expired_rules(state: str, cutoff: datetime) -> list[Any]:
     rules = [CtemSignal.state == state, CtemSignal.last_seen_at < cutoff, _not_in_a_case()]
     if state in _DISMISSAL_GUARDED:
         rules.append(_not_dismissed())
+    if state == "watchlist":
+        # #7317: a finding on an unknown address ages out; a weakness nobody could place is kept, as when it was parked.
+        rules.append(~watched_findings.possible_weakness())
     return rules
 
 

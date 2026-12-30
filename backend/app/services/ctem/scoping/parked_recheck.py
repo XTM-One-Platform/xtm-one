@@ -6,15 +6,19 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from itertools import chain, zip_longest
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.scoping import gate_reads
+from app.models.ctem_signal import CtemSignal
+from app.services.ctem.scoping import gate_reads, watched_findings
 from app.services.ctem.scoping import scope_gate_store as ctem_scope_gate_store
+from app.services.ctem.signals import gate_clock
 
 
 async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:
@@ -37,6 +41,49 @@ async def _kept_copies(db: AsyncSession) -> dict[uuid.UUID, datetime]:
         if any(copies[org] < changed_at and copies[org] < aged for org, changed_at in saved.all()):
             await gate_reads.refresh_gate_reads()
     return copies
+
+
+def _watched_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime]) -> Any:
+    """#7317: the findings on hosts outside the inventory that are due a decision, oldest attempt first.
+
+    Three reasons, each a selection of its own on the organization and reason indexes, so no index is added for them:
+
+    - an earlier build parked it as an unknown asset: decided once, which moves it;
+    - an asset record written since its decision names its host, whoever wrote it (a sync, a person, an import);
+    - it is a weakness and the profile was saved since its decision, as for a parked signal.
+
+    The pile itself is never decided again. A row tried waits :data:`PARKED_RETRY_SECONDS`.
+    """
+    clock = gate_clock.recheck_clock()
+
+    def due(rule: Callable[[Any], tuple[Any, ...]]) -> Any:
+        saves = ctem_scope_gate_store._last_profile_saves()
+        picked = (
+            select(CtemSignal.id.label("id"))
+            .join(saves, saves.c.organization_id == CtemSignal.organization_id)
+            .where(
+                *rule(saves),
+                clock < at - timedelta(seconds=ctem_scope_gate_store.PARKED_RETRY_SECONDS),
+                ctem_scope_gate_store.not_rolled_back(),
+            )
+            .order_by(clock)
+            .limit(size)
+            .subquery()
+        )
+        return select(picked.c.id)
+
+    before = ctem_scope_gate_store.decided_before
+    ids = union_all(
+        due(lambda _saves: (watched_findings.parked_unmatched_finding(),)),
+        due(lambda _saves: (watched_findings.watched_unlinked(), watched_findings.host_in_inventory(before))),
+        due(
+            lambda saves: (
+                watched_findings.watched_weakness(),
+                before(ctem_scope_gate_store._readable_saves(saves, copies)),
+            )
+        ),
+    )
+    return select(CtemSignal).where(CtemSignal.id.in_(ids)).order_by(clock).limit(size)
 
 
 async def recheck_parked(
@@ -64,6 +111,8 @@ async def recheck_parked(
     days; 0, the default every production caller passes since #4282, takes every parked
     signal whatever its age, so a CVE parked for months is placed once its product is added.
 
+    #7317: the watched findings that are due (:func:`_watched_select`) take turns with them, half of the rows at most.
+
     #6628: the proof that a row is done is its decision (:func:`parked_owed`: the profile copy it was taken on,
     else its ``decided_at``), never ``updated_at``. A row cut at its limit, one whose decision the gate kept
     (:data:`KEPT_DECISION`) and one waiting for OpenCRQ (:data:`SCENARIOS_UNANSWERED`) go behind the others on the
@@ -77,15 +126,19 @@ async def recheck_parked(
     # #6628: the profile and link index this pass decides with may be a kept copy, older than the last save. A row
     # is worth deciding only when its decision is older than that copy too; a fresh copy is asked for beside it.
     copies = await _kept_copies(db)
-    rows = list(
-        (
-            await db.execute(
-                ctem_scope_gate_store._parked_select(
-                    at, size, copies=copies, seen_within_days=max(0, int(seen_within_days))
-                )
+    parked: Any = (
+        await db.execute(
+            ctem_scope_gate_store._parked_select(
+                at, size, copies=copies, seen_within_days=max(0, int(seen_within_days))
             )
-        ).scalars()
+        )
+    ).scalars()
+    watched: list[CtemSignal] = list(
+        (await db.execute(_watched_select(at, max(1, size // 2), copies=copies))).scalars()
     )
+    progress.phases["watched"] = len(watched)
+    turns = chain.from_iterable(zip_longest(watched, parked))
+    rows = list({row.id: row for row in turns if row is not None}.values())[:size]
     progress.selected = len(rows)
     progress.phases["select"] = round(time.monotonic() - selecting, 3)
     progress.phases["select_limit"] = size

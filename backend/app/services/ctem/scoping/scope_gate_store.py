@@ -85,6 +85,7 @@ from app.services.ctem.scoping import (
     open_cases,
     opening_pause,
     read_cache,
+    watched_findings,
 )
 from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
 from app.services.ctem.scoping import scope_gate as gate
@@ -4095,18 +4096,42 @@ def _last_profile_saves() -> Any:
     )
 
 
+def decided_before(moment: Any) -> Any:
+    """#6628: the signal's decision was taken on a profile read before *moment* (an SQL time), or says neither.
+
+    Both are UTC ISO texts, compared as the index ``ix_ctem_signals_parked`` holds them.
+    """
+    since = func.to_char(func.timezone("UTC", moment), 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')
+    return literal_column(PARKED_PROOF) < since
+
+
+def _readable_saves(saves: Any, copies: dict[uuid.UUID, datetime]) -> Any:
+    """#6628: the last save of each organization a pass can decide on: the kept copy's time when it is older.
+
+    The time a copy was read is worked out from its age, so it moves by microseconds between two reads: a second
+    of margin keeps its own rows out.
+    """
+    if not copies:
+        return saves.c.changed_at
+    return case(
+        *(
+            (saves.c.organization_id == org, func.least(saves.c.changed_at, read - timedelta(seconds=1)))
+            for org, read in copies.items()
+        ),
+        else_=saves.c.changed_at,
+    )
+
+
 def parked_owed(organization_id: Any, changed_at: Any) -> tuple[Any, ...]:
     """#6628: the clauses of the parked signals of *organization_id* owed a decision since *changed_at* (SQL values).
 
     Those whose decision was taken on a profile read before it (``decision.profile_read_at``, else ``decided_at``;
-    a decision with neither is owed). Both are UTC ISO texts, compared as the index ``ix_ctem_signals_parked``
-    holds them, so neither the owed rows nor the settled ones have their decision read.
+    a decision with neither is owed): neither the owed rows nor the settled ones have their decision read.
     """
-    since = func.to_char(func.timezone("UTC", changed_at), 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')
     return (
         CtemSignal.organization_id == organization_id,
         text(PARKED_WHERE),
-        literal_column(PARKED_PROOF) < since,
+        decided_before(changed_at),
     )
 
 
@@ -4114,19 +4139,11 @@ def _parked_select(at: datetime, size: int, *, copies: dict[uuid.UUID, datetime]
     """#6628: the selection of :func:`~app.services.ctem.scoping.parked_recheck.recheck_parked`, oldest attempt first, *size* rows at most.
 
     *copies*: when the kept profile of an organization was read; its rows decided since are left for a newer copy.
-    A row tried since the save waits :data:`PARKED_RETRY_SECONDS`. The time a copy was read is worked out from its
-    age, so it moves by microseconds between two reads: a second of margin keeps its own rows out.
+    A row tried since the save waits :data:`PARKED_RETRY_SECONDS`.
     """
-    copies = {org: read - timedelta(seconds=1) for org, read in copies.items()}
     saves = _last_profile_saves()
-    readable: Any = saves.c.changed_at
-    if copies:
-        readable = case(
-            *((saves.c.organization_id == org, func.least(saves.c.changed_at, read)) for org, read in copies.items()),
-            else_=saves.c.changed_at,
-        )
     rules = [
-        *parked_owed(saves.c.organization_id, readable),
+        *parked_owed(saves.c.organization_id, _readable_saves(saves, copies)),
         gate_clock.recheck_clock() < func.greatest(saves.c.changed_at, at - timedelta(seconds=PARKED_RETRY_SECONDS)),
     ]
     if seen_within_days > 0:
@@ -5601,11 +5618,14 @@ def _version_unverified_filter(
     unresolved: bool = False,
     exclude_source: str | None = None,
     until: datetime | None = None,
+    watched: bool = False,
 ) -> tuple[Any, ...]:
     """#5700: the parked ``to_validate`` / ``version_not_verified`` signals of any source, decided before *since*.
 
     #6335: with *unresolved*, the ``to_validate`` / ``subject_unresolved`` signals of any source too, but
     *exclude_source* (the sync's own source, whose unmatched signals :func:`recheck_source_unmatched` took).
+    #7317: with *watched*, the watched weaknesses on a host the inventory does not hold instead, of any source: a
+    selection of its own, so each reads its rows in the order of its index.
 
     #6607: with *until* (the start of a run that goes on with an owed recheck, later than *since*), a signal
     only sighted again after *since* is still read: *since* bounds the last decision (``gate_clock.recheck_clock``)
@@ -5626,10 +5646,10 @@ def _version_unverified_filter(
                 or_(CtemSignal.source_provider.is_(None), CtemSignal.source_provider != exclude_source),
             )
         waiting = or_(waiting, parked)
+    selected = (watched_findings.watched_weakness(),) if watched else (CtemSignal.state == "to_validate", waiting)
     return (
         CtemSignal.organization_id == organization_id,
-        CtemSignal.state == "to_validate",
-        waiting,
+        *selected,
         *undecided,
         not_rolled_back(),  # #6360: #6335's subject_unresolved widening never takes a retracted signal
     )
@@ -5679,9 +5699,9 @@ class VersionRecheckMatcher:
         """Whether one of *refs* (software references or matched products) names one of the products.
 
         #6335: a *reason* ``subject_unresolved`` is matched against every written product, any other against
-        the products read with a running version.
+        the products read with a running version. #7317: a watched unlinked finding as an unresolved one.
         """
-        written = reason == "subject_unresolved" and self.unresolved
+        written = reason in (lens_verdict.UNRESOLVED_REASON, watched_findings.UNLINKED_REASON) and self.unresolved
         seen = self._written_seen if written else self._seen
         for ref in refs:
             text = str(ref or "")
@@ -5752,13 +5772,14 @@ async def _version_recheck_ids(
     ids: list[uuid.UUID] = []
     scanned = 0
     exhausted = False
-    while scanned < VERSION_RECHECK_SCAN and len(ids) < batch:
+
+    def candidates(size: int, *, watched: bool = False) -> Any:
         query = select(
-            CtemSignal.id,
-            CtemSignal.updated_at,
-            reconcile["software_refs"],
-            reconcile["products"],
-            CtemSignal.decision["reason_code"].as_string(),
+            CtemSignal.id.label("id"),
+            CtemSignal.updated_at.label("updated_at"),
+            reconcile["software_refs"].label("software_refs"),
+            reconcile["products"].label("products"),
+            CtemSignal.decision["reason_code"].as_string().label("reason"),
         ).where(
             *_version_unverified_filter(
                 organization_id,
@@ -5766,6 +5787,7 @@ async def _version_recheck_ids(
                 unresolved=matcher.unresolved,
                 exclude_source=matcher.exclude_source,
                 until=until,
+                watched=watched,
             )
         )
         if after is not None:
@@ -5775,8 +5797,16 @@ async def _version_recheck_ids(
                     and_(CtemSignal.updated_at == after[0], CtemSignal.id > after[1]),
                 )
             )
+        return query.order_by(CtemSignal.updated_at, CtemSignal.id).limit(size)
+
+    while scanned < VERSION_RECHECK_SCAN and len(ids) < batch:
         size = min(VERSION_RECHECK_PAGE, VERSION_RECHECK_SCAN - scanned)
-        page = list((await db.execute(query.order_by(CtemSignal.updated_at, CtemSignal.id).limit(size))).all())
+        query = candidates(size)
+        if matcher.unresolved:
+            # #7317: one page of each selection, merged on the same key, so the position holds for both.
+            pages = union_all(select(query.subquery()), select(candidates(size, watched=True).subquery())).subquery()
+            query = select(pages).order_by(pages.c.updated_at, pages.c.id).limit(size)
+        page = list((await db.execute(query)).all())
         if not page:
             exhausted = True
             break

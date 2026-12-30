@@ -213,6 +213,12 @@ class _Db:
 
 async def test_a_source_whose_signals_all_park_unresolved_is_a_health_finding(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services.health import platform_checks as checks
+    from app.services.inventory import sync
+
+    async def no_sync(_db: Any, _now: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(sync, "assets_awaited_since", no_sync)
 
     async def no_close_out(_db: Any, _check_id: str, _results: Any) -> list[Any]:
         return []
