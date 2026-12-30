@@ -15,7 +15,8 @@ import { describe, it, expect } from "vitest";
  * computes the link on the elevation surfaces and the button's label on the hovered fill.
  *
  * The icon of a tertiary button is held beside it, on a dark subtree of a light page: its token,
- * `--icon-highlight`, is declared by the library on `:root` only and inherited as a value.
+ * `--icon-highlight`, is declared by the library on `:root` only and inherited as a value. The
+ * `--text-input-*` family, which paints menu rows and fields, has the same shape.
  */
 
 const FRONTEND = path.resolve(__dirname, "..");
@@ -162,4 +163,20 @@ describe("the highlight icon on a dark subtree of a light page", () => {
       }
     });
   }
+
+  it("has the menu rows and field text of its own mode", async () => {
+    const { library, app } = await sheets();
+    const own = declared(app, FORCED_DARK);
+    const scope = await scopeOf("dark", [".dark", FORCED_DARK]);
+    const root = declared(library, ":root");
+    for (const role of ["label", "value", "placeholder", "helper", "disabled"]) {
+      const token = `text-input-${role}`;
+      expect(own[token], `--${token} follows the library's own alias`).toBe(root[token]);
+    }
+    const row = resolve(own["text-input-value"], scope);
+    for (const layer of [0, 1, 2, 3]) {
+      const panel = resolve(`var(--bg-elevation-highlight-layer-${layer})`, scope);
+      expect(contrast(row, panel), `menu row on layer ${layer}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 });

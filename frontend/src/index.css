@@ -452,10 +452,16 @@
 
    `--icon-highlight` is the library's tertiary button icon ("More actions" in
    the bar). The library derives it from the brand primary on `:root` only, so
-   it needs the same re-declaration here (F51). */
+   it needs the same re-declaration here. So does the `--text-input-*` family,
+   which paints the rows of the menu that button opens and every field (F51). */
 [data-mode="dark"] {
   --color-accent: var(--color-filigran-brand-primary);
   --icon-highlight: var(--color-filigran-brand-primary);
+  --text-input-label: var(--text-default-secondary);
+  --text-input-value: var(--text-default-primary);
+  --text-input-placeholder: var(--text-default-secondary);
+  --text-input-helper: var(--text-default-secondary);
+  --text-input-disabled: var(--text-default-disabled);
 }
 :where([data-theme="xtm-one"]) [data-mode="dark"] {
   --color-accent: var(--color-filigran-ia-primary);
