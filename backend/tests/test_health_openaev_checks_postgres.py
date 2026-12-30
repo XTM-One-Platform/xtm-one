@@ -149,7 +149,6 @@ async def test_an_unhealthy_snapshot_opens_one_finding_per_cause_and_resolves_on
             ("openaev.healthcheck", "smtp"),
             ("openaev.healthcheck", "agent_or_executor"),
             ("openaev.integration_silent", "i-silent"),
-            ("openaev.agents_offline", ""),
         }
         assert found[("openaev.healthcheck", "smtp")].severity == "critical"
         assert found[("openaev.healthcheck", "agent_or_executor")].severity == "warning"
@@ -161,7 +160,7 @@ async def test_an_unhealthy_snapshot_opens_one_finding_per_cause_and_resolves_on
         await _pass(db, T0 + timedelta(minutes=10))
         assert await _open(db) == {}
         rows = (await db.execute(select(HealthCheckFinding))).scalars().all()
-        assert len([r for r in rows if r.status == STATUS_RESOLVED]) == 4
+        assert len([r for r in rows if r.status == STATUS_RESOLVED]) == 3
 
 
 @pytest.mark.asyncio

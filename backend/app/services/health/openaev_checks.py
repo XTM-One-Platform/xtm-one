@@ -23,7 +23,7 @@ Check                               Severity    Category      Fails when
 ``openaev.heartbeat``               critical    availability  no registration heartbeat for 15 minutes
 ``openaev.healthcheck``             warn/crit   availability  OpenAEV reports a failing healthcheck (ERROR critical)
 ``openaev.integration_silent``      warning     availability  an injector, collector or executor silent for 60 minutes (E)
-``openaev.agents_offline``          warning     availability  over half of the agents are offline (E)
+``openaev.agents_offline``          warning     availability  a server is offline for over 24 hours (inventory)
 ==================================  ==========  ============  ==============================================
 
 The heartbeat reads ``PlatformRegistration.is_healthy``. Every other check reads
@@ -38,9 +38,14 @@ edits them in Settings > Platform Health and the next pass reads them (#101 S10b
 
 A multi-tenant OpenAEV sends its entries per tenant (#2992): ``tenant_id`` joins
 the subject (one finding per tenant, kept across a rename) and the tenant name
-is the ``tenant`` evidence value, the only one shown. The agents check then
-reads ``agents.tenants``, one result per tenant. A snapshot without tenant reads
-as before, same subjects.
+is the ``tenant`` evidence value, the only one shown. A snapshot without tenant
+reads as before, same subjects.
+
+The agents check (#7380) takes its counts from the snapshot and its verdict from
+the stored inventory (:mod:`app.services.health.openaev_agents`): only a server
+warns, whatever the share of laptops switched off, and one finding names them
+all. An inventory record names no tenant, so with several tenants the finding is
+the platform's and says so, never one per tenant.
 
 Same gate as the XTM One platform checks: XTM One modes only, AI switched off
 included, no model call, never metered, no network.
@@ -48,14 +53,16 @@ included, no model call, never metered, no network.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.docs_links import docs_url
 from app.services.health.engine import Check, CheckResult, close_out, register_check
+from app.services.health.openaev_agents import OFFLINE_AFTER, OfflineAgents, read_offline_agents
 from app.services.health.opencti_checks import _registrations, not_read, with_restart_grace
 from app.services.health.platform_checks import PLATFORM_CHECK_INTERVAL, _platform_check
 from app.services.health.settings import HealthOpenAEVThresholds, load_health_settings
@@ -82,6 +89,9 @@ CHECKER_TOOLS: tuple[str, ...] = (
     "get_openaev_data_health",
     "get_openaev_error_rate",
 )
+
+#: The most offline servers one finding names; its count holds them all.
+MAX_NAMED_SERVERS = 10
 
 Read = Callable[[Any, dict[str, Any] | None, datetime, HealthOpenAEVThresholds], list[CheckResult]]
 
@@ -192,42 +202,90 @@ def integration_silent(
     return results
 
 
+def _named(servers: Sequence[tuple[str, datetime]]) -> str:
+    """The first servers with the day they were last seen, and how many more there are."""
+    first = [f"{name} (last seen {seen:%Y-%m-%d %H:%M} UTC)" for name, seen in servers[:MAX_NAMED_SERVERS]]
+    more = len(servers) - len(first)
+    return ", ".join(first) + (f" and {more} more" if more else "")
+
+
 def agents_offline(
-    registration: Any, snapshot: dict[str, Any] | None, now: datetime, limits: HealthOpenAEVThresholds = DEFAULTS
+    registration: Any,
+    snapshot: dict[str, Any] | None,
+    now: datetime,
+    limits: HealthOpenAEVThresholds = DEFAULTS,
+    offline: OfflineAgents | None = None,
 ) -> list[CheckResult]:
-    """One result per tenant when OpenAEV counts its agents per tenant, else one for the platform."""
+    """One result for the platform, or for its tenant when it has only one: the servers of *offline*, never a share."""
     agents = (snapshot or {}).get("agents") or {}
-    rows: list[dict[str, Any]] = list(agents.get("tenants") or [])
-    if not rows:
-        if "total" not in agents or "offline" not in agents:
-            return [not_read("openaev.agents_offline", MODULE, registration)]
-        rows = [agents]
+    tenants: list[dict[str, Any]] = list(agents.get("tenants") or [])
+    if not tenants and ("total" not in agents or "offline" not in agents):
+        return [not_read("openaev.agents_offline", MODULE, registration)]
+    found = offline or OfflineAgents()
+    if found.unread and not found.servers:
+        # What was found before stays: a sync that failed is no proof that a server is back.
+        return [not_read("openaev.agents_offline", MODULE, registration)]
+    tenant = tenants[0] if len(tenants) == 1 else {}
+    rows = tenants or [agents]
+    values: dict[str, Any] = {
+        **tenant_evidence(tenant),
+        "total": sum(row["total"] for row in rows),
+        "offline": sum(row["offline"] for row in rows),
+    }
+    recommendation = ""
+    if found.servers:
+        values |= {
+            "servers_offline": len(found.servers),
+            "servers": [
+                {"name": name, "last_seen_at": seen.isoformat()} for name, seen in found.servers[:MAX_NAMED_SERVERS]
+            ],
+            "personal_devices_offline": found.personal,
+            "type_unknown_offline": found.unknown,
+        }
+        recommendation = (
+            f"Start these servers, or restart the agent on them: {_named(found.servers)}. Simulations cannot run on "
+            "them meanwhile. Tag a server that is gone for good as retired in the inventory."
+        )
+        if len(tenants) > 1:
+            values["tenant_known"] = False
+            recommendation += " The inventory does not say which OpenAEV tenant each one belongs to."
     return [
         _result(
             "openaev.agents_offline",
             "warning",
             "availability",
-            row["total"] > 0 and row["offline"] / row["total"] * 100 > limits.agents_offline_max_percent,
-            {**_subject(registration), **tenant_subject(row)},
+            bool(found.servers),
+            {**_subject(registration), **tenant_subject(tenant)},
             evidence={
-                "values": {**tenant_evidence(row), "total": row["total"], "offline": row["offline"]},
-                "threshold": f"{limits.agents_offline_max_percent:g} % offline",
-                "source": SOURCE,
+                "values": values,
+                "threshold": int(OFFLINE_AFTER.total_seconds()),
+                "source": "OpenAEV health snapshot and XTM One inventory",
             },
-            recommendation="Check the endpoints and the agent service: simulations cannot run on offline agents.",
+            recommendation=recommendation,
         )
-        for row in rows
     ]
 
 
-def _check(check_id: str, read: Read) -> Callable[[AsyncSession, datetime], Awaitable[list[CheckResult]]]:
-    """``read`` over every registered OpenAEV with the stored thresholds; a registration or subject gone is closed out."""
+async def _agents_offline(db: AsyncSession, now: datetime) -> Read:
+    """:func:`agents_offline` on what the inventory holds at *now*."""
+    return partial(agents_offline, offline=await read_offline_agents(db, now))
+
+
+def _check(
+    check_id: str, read: Read, prepare: Callable[[AsyncSession, datetime], Awaitable[Read]] | None = None
+) -> Callable[[AsyncSession, datetime], Awaitable[list[CheckResult]]]:
+    """``read`` over every registered OpenAEV with the stored thresholds; a registration or subject gone is closed out.
+
+    *prepare* gives the reader of one pass when it needs more than the registration and its snapshot.
+    """
 
     async def run(db: AsyncSession, now: datetime) -> list[CheckResult]:
         limits = (await load_health_settings(db)).openaev
         results: list[CheckResult] = []
-        for registration, snapshot in await _registrations(db, now, PLATFORM_IDENTIFIER):
-            results.extend(read(registration, snapshot, now, limits))
+        registrations = await _registrations(db, now, PLATFORM_IDENTIFIER)
+        reader = await prepare(db, now) if prepare and registrations else read
+        for registration, snapshot in registrations:
+            results.extend(reader(registration, snapshot, now, limits))
         results = await with_restart_grace(db, now, results, PLATFORM_IDENTIFIER)
         return results + await close_out(db, check_id, results)
 
@@ -236,17 +294,17 @@ def _check(check_id: str, read: Read) -> Callable[[AsyncSession, datetime], Awai
     return run
 
 
-for _check_id, _read in (
-    ("openaev.heartbeat", heartbeat),
-    ("openaev.healthcheck", healthcheck),
-    ("openaev.integration_silent", integration_silent),
-    ("openaev.agents_offline", agents_offline),
+for _check_id, _read, _prepare in (
+    ("openaev.heartbeat", heartbeat, None),
+    ("openaev.healthcheck", healthcheck, None),
+    ("openaev.integration_silent", integration_silent, None),
+    ("openaev.agents_offline", agents_offline, _agents_offline),
 ):
     register_check(
         Check(
             check_id=_check_id,
             module=MODULE,
             interval=PLATFORM_CHECK_INTERVAL,
-            run=_platform_check(_check(_check_id, _read)),
+            run=_platform_check(_check(_check_id, _read, _prepare)),
         )
     )

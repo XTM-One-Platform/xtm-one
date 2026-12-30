@@ -155,7 +155,7 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
     """
     from pydantic import ValidationError
 
-    from app.services.organization.profile import CRITICALITY_DERIVED, AssetEntry
+    from app.services.organization.profile import CRITICALITY_DERIVED, SUBCATEGORY_GUESSED, AssetEntry
 
     data = dict(row)
     software = data.pop("software", None)
@@ -170,6 +170,8 @@ def validate_asset(row: Mapping[str, Any]) -> dict[str, Any]:
         raise RecordError(f"{where}: {first.get('msg', 'invalid value')}") from None
     if value[CRITICALITY_DERIVED] is None:  # left out: a record stored before #7321 is no changed row at its next sync
         del value[CRITICALITY_DERIVED]
+    if not value[SUBCATEGORY_GUESSED]:  # the same for #7380
+        del value[SUBCATEGORY_GUESSED]
     if isinstance(software, list):
         kept = [store._jsonable(dict(s)) for s in software[:MAX_INLINE_SOFTWARE] if isinstance(s, Mapping)]
         if kept:
@@ -995,12 +997,12 @@ def _local_fields() -> frozenset[str]:
 
 def _synced_change(record: OrganizationAssetRecord, after: Mapping[str, Any]) -> list[str]:
     """The fields a hand write changes on a synced record that the #1367 lock keeps (empty: allowed)."""
-    from app.services.organization.profile import is_platform_source
+    from app.services.organization.profile import SUBCATEGORY_GUESSED, is_platform_source
 
     if not is_platform_source(record.source) or not record.external_id:
         return []
     before = record_row(record)
-    free = _local_fields() | set(_PROVENANCE)
+    free = _local_fields() | set(_PROVENANCE) | {SUBCATEGORY_GUESSED}
     # A field a later release added is absent of an older record: its empty default changes nothing (#6627).
     return sorted(
         k
@@ -1010,12 +1012,14 @@ def _synced_change(record: OrganizationAssetRecord, after: Mapping[str, Any]) ->
 
 
 def _changed_row(before: Mapping[str, Any], changes: Mapping[str, Any], origin: str) -> dict[str, Any]:
-    """*before* with *changes* (``source`` and ``external_id`` never move); a level a person sets is no derived one."""
-    from app.services.organization.profile import CRITICALITY_DERIVED
+    """*before* with *changes* (``source`` and ``external_id`` never move); a value a person sets is no guess."""
+    from app.services.organization.profile import CRITICALITY_DERIVED, SUBCATEGORY_GUESSED
 
     row = {**before, **{k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}}
     if _is_hand(origin) and origin != "restore" and row.get("criticality") != before.get("criticality"):
         row.pop(CRITICALITY_DERIVED, None)
+    if row.get("subcategory") != before.get("subcategory") and SUBCATEGORY_GUESSED not in changes:
+        row.pop(SUBCATEGORY_GUESSED, None)
     return row
 
 

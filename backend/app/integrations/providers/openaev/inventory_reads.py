@@ -107,6 +107,8 @@ def openaev_asset(asset: dict[str, Any], batch_type: str = "") -> AssetEntry | N
         name=name[:200],
         category=category,  # type: ignore[arg-type]
         subcategory=subcategory,
+        # #7380: OpenAEV says "Windows" for a Windows Server too, so its platform is a guess, not a statement.
+        subcategory_guessed=_subcategory_guessed(asset, batch_type, subcategory),
         criticality=criticality if criticality in ASSET_CRITICALITIES else "unknown",  # type: ignore[arg-type]
         internet_facing=_yes_no(asset.get("asset_internet_facing")),  # type: ignore[arg-type]
         source="openaev",
@@ -139,6 +141,13 @@ _OPENAEV_LIFECYCLE_STATES: dict[str, str] = {
     "retired": "retired",
     "decommissioned": "decommissioned",
 }
+
+
+def _subcategory_guessed(asset: dict[str, Any], batch_type: str, subcategory: str) -> bool:
+    """Whether *subcategory* was read from the platform (#7380): neither picked for the batch nor OpenAEV's own."""
+    if not subcategory or (batch_type and batch_taxonomy(batch_type)):
+        return False
+    return str(asset.get("asset_subcategory") or "").strip().lower() != subcategory
 
 
 def openaev_lifecycle_tags(asset: dict[str, Any]) -> list[str]:
