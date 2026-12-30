@@ -32,7 +32,7 @@ from app.services.ctem.cases import case_rescope as ctem_case_rescope
 from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.core import system_actor
 from app.services.ctem.risks import case_events
-from app.services.ctem.scoping import case_history, open_cases, pending_events
+from app.services.ctem.scoping import case_history, open_cases, pending_events, person_choice
 from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
@@ -168,7 +168,12 @@ async def rescope(
         if not closes:
             kept.append(str(case.id))
             kept_by_reason[why] += 1
-            ended = ctem_case_rescope.ended_members(why, mine, verdicts)
+            # #7337: a member a person opened the case on ends with the case, never on a verdict.
+            ended = [
+                e
+                for e in ctem_case_rescope.ended_members(why, mine, verdicts)
+                if not person_choice.opened_by_person(e[0])
+            ]
             gone = len(ended)
             if ended and not dry_run:
                 gone = await _close_ended_members(
@@ -196,10 +201,12 @@ async def rescope(
             continue
         lines = [v.evidence for v in verdicts if v.evidence]
         held = await ctem_case_rescope._gate_holds(db, case)
-        if held and not ctem_case_rescope.proven_by_source(verdicts):
+        chosen = person_choice.any_opened_by_person(mine)
+        if chosen or (held and not ctem_case_rescope.proven_by_source(verdicts)):
             # #4201: a gate that waits for a person is never bypassed on a judgement (the sweep's rule,
             # #3802 / #4194): the close is proposed in the case history, the person decides. A close every
-            # member's own source proves resolves through the held gate (#4381).
+            # member's own source proves resolves through the held gate (#4381). #7337: a case a person opened is
+            # never closed here, only proposed.
             proposing.append(str(case.id))
             if not dry_run:
                 await ctem_case_rescope._propose_close(

@@ -24,6 +24,7 @@ from app.services.ctem.scoping import (
     fix_resolution,
     opening_pause,
     pending_events,
+    person_choice,
     scope_gate,
     stale_decisions,
 )
@@ -304,27 +305,34 @@ async def link_signal(
     events: pending_events.PendingEvents | None,
     now: datetime,
     created: bool,
+    by: person_choice.PersonChoice | None = None,
 ) -> bool:
     """Attach *signal* to *case*; whether it folded into an open member. One ``signal`` member and one history row, unless an open member has its identity.
 
     #6301: one case issue per CVE x asset. A joining signal whose source, CVEs and assets an open member
     of the case already has folds into that member as a sighting (``ctem_case_issue_fold``): no new issue
     row, no new "A signal joined the case" row; the signal is still linked to the case. #6580: a finding
-    known by its GHSA id alone folds on its advisory identity.
+    known by its GHSA id alone folds on its advisory identity. *by* (#7337): the person who added the signal and
+    their reason go on the history row, also when it folds or its member opens again.
     """
+    who = by.user_id if by is not None else SYSTEM_ACTOR
     # #7277: the signal joins again the case where a rollback closed its member: the same row opens again.
     own = await advisory_members.member_of(db, signal) if signal.case_id == case.id else None
     member = None if created or own is not None else await advisory_members.open_member_like(db, signal, case.id)
     if own is not None:
         own.open = True
-        reason = "seen again after the rollback, confirmed by the scope gate"
+        reason = by.reason if by is not None else "seen again after the rollback, confirmed by the scope gate"
         issue = f"{SIGNAL_SOURCE}:{own.external_id}"
-        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "issue_reopened", now, issue=issue, reason=reason))
+        db.add(case_events.case_event(case.id, who, "issue_reopened", now, issue=issue, reason=reason))
     elif member is not None:
         advisory_members.fold_into_member(member, signal, now=now)
+        if by is not None:
+            issue = f"{SIGNAL_SOURCE}:{signal.id}"
+            db.add(case_events.case_event(case.id, who, "signal", now, issue=issue, reason=by.reason))
     else:
         db.add(CtemCaseIssue(case_id=case.id, source=SIGNAL_SOURCE, external_id=str(signal.id), open=True))
-        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "signal", now, issue=f"{SIGNAL_SOURCE}:{signal.id}"))
+        issue, why = f"{SIGNAL_SOURCE}:{signal.id}", by.reason if by is not None else None
+        db.add(case_events.case_event(case.id, who, "signal", now, issue=issue, reason=why))
     signal.state = "case_opened"
     signal.case_id = case.id
     signal.updated_at = now

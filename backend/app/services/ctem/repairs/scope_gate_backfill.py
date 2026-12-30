@@ -31,7 +31,7 @@ from app.services.ctem.cases import case_rescope as rescope
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import system_actor
 from app.services.ctem.risks import case_events
-from app.services.ctem.scoping import case_history, open_cases, pending_events, same_upgrade
+from app.services.ctem.scoping import case_history, open_cases, pending_events, person_choice, same_upgrade
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals import case_link
@@ -423,7 +423,8 @@ async def apply(
                     continue
                 outcome, why = verdict
                 lines = [evidence_line(row.id, d.record) for row, d in decisions]
-                if await retire._gate_holds(db, case):
+                # #7337: the policy never closes a case a person opened over it.
+                if person_choice.any_opened_by_person(rows) or await retire._gate_holds(db, case):
                     # #3802: a gate that waits for a person is never bypassed: the close is proposed once,
                     # #4644: as the recommended option of the open decision, so the person closes it in one answer.
                     proposed.append(str(case.id))
