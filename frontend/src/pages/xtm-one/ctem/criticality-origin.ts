@@ -66,14 +66,14 @@ export interface CriticalityOrigin {
 /** The origin of the criticality of one asset, from the value each of its sources gives. */
 export function assetCriticality(fields: CanonicalAssetDetail["fields"] | undefined): CriticalityOrigin {
   const field = fields?.criticality;
-  const values = Object.entries(field?.values ?? (field?.source ? { [field.source]: field.value } : {}));
-  const sent = values.flatMap(([source, value]) => {
+  const values = field?.candidates ?? (field?.source ? [{ source: field.source, value: field.value }] : []);
+  const sent = values.flatMap(({ source, value }) => {
     const known = level(value);
     return source !== "manual" && known ? [{ source, level: known }] : [];
   });
   return {
     applied: level(field?.value),
-    typed: level(values.find(([source]) => source === "manual")?.[1]),
+    typed: level(values.find(({ source, value }) => source === "manual" && level(value))?.value),
     // The source whose level applies, else the first that sends one.
     sent: sent.find(({ source }) => source === field?.source) ?? sent[0],
     derived: field?.derived,

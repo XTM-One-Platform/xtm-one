@@ -993,7 +993,9 @@ def _person_apart(records: Sequence[SourceRecord]) -> list[SourceRecord]:
             if held.get("source_derived"):
                 sent[CRITICALITY_DERIVED] = held["source_derived"]
         if held.get("tags"):
-            hand["tags"] = sent.get("tags") or held["tags"]  # the row's: the source's and the ones added
+            # The person's value is the row's (the source's tags and the ones added); the source keeps what it sends.
+            hand["tags"] = sent.get("tags") or held["tags"]
+            sent["tags"] = [t for t in sent.get("tags") or [] if t not in held["tags"]]
         out.append(replace(record, fields=sent))
         out.append(
             SourceRecord(source="manual", external_id=record.external_id, fields=hand, last_seen=record.last_seen)

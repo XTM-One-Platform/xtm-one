@@ -76,10 +76,14 @@ def test_a_row_entered_by_hand_holds_its_values_itself() -> None:
 
 
 def test_the_asset_names_the_person_as_the_origin_and_both_values() -> None:
-    row = _typed(_row(criticality="low"), criticality="high", description="Runs payments")
+    row = _typed(_row(criticality="low", tags=["edr"]), criticality="high", description="Runs payments", tags=["pci"])
     fields = {k: v for k, v in row.items() if k not in ("source", "external_id", "sync_id")}
     picked = identity.resolve_fields([identity.SourceRecord(source="defender", external_id="d-1", fields=fields)])
     assert (picked["criticality"].value, picked["criticality"].source) == ("high", "manual")
+    # What the asset page reads: each record's own value, the person's apart.
+    given = {name: {c["source"]: c["value"] for c in picked[name].candidates} for name in ("criticality", "tags")}
+    assert given["criticality"] == {"defender": "low", "manual": "high"}
+    assert given["tags"] == {"defender": ["edr"], "manual": ["edr", "pci"]}
     assert picked["description"].value == "Runs payments"
     assert "set_by_person" not in picked
 

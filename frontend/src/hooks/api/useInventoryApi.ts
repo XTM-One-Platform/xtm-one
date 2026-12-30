@@ -14,7 +14,8 @@ import { api } from "@/lib/api";
 export interface AssetFieldOrigin {
   value: unknown;
   source?: string | null;
-  values?: Record<string, unknown>;
+  /** The value each record gives, a person's (`manual`) beside the one its source sends (#7355). */
+  candidates?: { source: string; external_id?: string; value: unknown }[];
   /** Set on a criticality its source derived instead of declaring (#7321): the security need and the primary assets behind it. */
   derived?: DerivedCriticality | null;
 }

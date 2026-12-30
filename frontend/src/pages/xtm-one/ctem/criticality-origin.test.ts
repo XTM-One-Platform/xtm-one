@@ -43,9 +43,18 @@ describe("the origin of a criticality", () => {
     expect(ofAsset({ value: "unknown", source: "intune" })).toEqual([]);
   });
 
-  it("reads the same words from the asset, whose sources each give a value", () => {
-    expect(ofAsset({ value: "high", source: "manual", values: { manual: "high", intune: "unknown" } })).toEqual(["Set by a person"]);
-    expect(ofAsset({ value: "low", source: "opencrq", values: { manual: "high", intune: "medium", opencrq: "low" } })[0]).toBe("Sent by OpenCRQ");
+  it("reads the same words from the asset, whose records each give a value", () => {
+    // The shape `GET /inventory/assets/{id}` answers: one candidate per record, a person's apart.
+    const given = (...values: [string, string][]) => values.map(([source, value]) => ({ source, external_id: "x-1", value }));
+    expect(ofAsset({ value: "high", source: "manual", candidates: given(["intune", "unknown"], ["manual", "high"]) })).toEqual(["Set by a person"]);
+    expect(ofAsset({ value: "high", source: "manual", candidates: given(["intune", "low"], ["manual", "high"]) })).toEqual([
+      "Set by a person",
+      "Microsoft Intune sends Low, which does not apply",
+    ]);
+    expect(ofAsset({ value: "low", source: "opencrq", candidates: given(["intune", "medium"], ["manual", "high"], ["opencrq", "low"]) })).toEqual([
+      "Sent by OpenCRQ",
+      "High, set by a person, does not apply",
+    ]);
     expect(ofAsset({ value: "low", source: "intune" })).toEqual(["Sent by Microsoft Intune"]);
   });
 });
