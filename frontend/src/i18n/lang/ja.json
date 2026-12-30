@@ -19858,6 +19858,7 @@
   "Released by the platform's claim sweep; if it persists, read the item's last run.": "プラットフォームのクレーム整理で解放されます。解消しない場合は、アイテムの最後の実行を確認してください。",
   "Hand the agent to an active owner or disable it.": "エージェントを有効な所有者に引き渡すか、無効にしてください。",
   "A due slot did not fire: check the scheduler and the activation gate.": "予定された実行枠が起動しませんでした。スケジューラーと実行条件を確認してください。",
+  "Check the endpoints and the agent service: simulations cannot run on offline agents.": "エンドポイントとエージェントサービスを確認してください。オフラインのエージェントではシミュレーションを実行できません。",
   "Open the scenarios and simulations OpenAEV flags for this check and fix the service, agent, collector or content it names.": "このチェックで OpenAEV が示すシナリオとシミュレーションを開き、指摘されたサービス、エージェント、コレクター、コンテンツを修正してください。",
   "Check that OpenAEV is running and reaches XTM One (the XTM One URL and token on the OpenAEV side, PLATFORM_REGISTRATION_TOKEN here).": "OpenAEV が稼働し XTM One に到達できることを確認してください（OpenAEV 側の XTM One の URL とトークン、こちらの PLATFORM_REGISTRATION_TOKEN）。",
   "Restart the injector, collector or executor, or check its logs; it has stopped reporting.": "インジェクター、コレクター、エグゼキューターを再起動するか、ログを確認してください。報告が止まっています。",
