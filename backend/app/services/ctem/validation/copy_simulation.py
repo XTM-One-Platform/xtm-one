@@ -26,6 +26,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database import release_db_connection_before_loop
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services.ctem.cases import decision_notes, decision_recheck, gate_keys, openaev_events
 from app.services.ctem.decisions import validation_leads
@@ -373,12 +374,17 @@ async def _connected_integrations(db: AsyncSession) -> list[str]:
 
 
 async def read_scenario(db: AsyncSession, simulation_id: str) -> str | None:
-    """The scenario *simulation_id* ran, read from the first connected OpenAEV that answers. Never raises."""
+    """The scenario *simulation_id* ran, read from the first connected OpenAEV that answers. Never raises.
+
+    *db*'s connection is given back before OpenAEV is called (#7325): call it before anything is written.
+    """
     simulation = str(simulation_id or "").strip()
     if not simulation:
         return None
     try:
-        for integration_id in await _connected_integrations(db):
+        integration_ids = await _connected_integrations(db)
+        await release_db_connection_before_loop(db)
+        for integration_id in integration_ids:
             found = await openaev_events.simulation_scenario(integration_id, simulation)
             if found:
                 return found
