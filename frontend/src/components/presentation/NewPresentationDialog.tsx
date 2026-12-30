@@ -35,7 +35,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  *                            one or none).
  *
  * A person who saved a usual template and theme (Profile) starts on them, and
- * is not offered "let my assistant ask": the assistant would not ask.
+ * is not offered "let my assistant ask": the assistant would not ask. With no
+ * theme saved, the form starts on the theme the preselected template opens in.
  *
  * `templateId` pre-selects a template — the "Create a presentation with this
  * template" action on the Templates pages lands here with the pick made.
@@ -74,6 +75,7 @@ import { createWithAssistantPrompt } from "./assistant-handoff";
 import { useDeckAgents } from "./deck-agents";
 import { DECK_THEMES, fitThemeToSchemes } from "./previewSpec";
 import { useSchemeLabel } from "./scheme-label";
+import { templateOwnTheme } from "./template-deck-defaults";
 import { ThemeSchemePicker } from "./ThemeSchemePicker";
 import { Spinner } from "@filigran/design-system";
 
@@ -118,8 +120,10 @@ export function NewPresentationDialog({
     if (canAsk) return ASK;
     return rows.length === 1 ? rows[0].id : NONE;
   };
+  const startTemplate = rows.find((row) => row.id === initialPick());
+  const startTheme: PresentationTheme = usualTheme ?? (startTemplate ? templateOwnTheme(startTemplate) : "dark");
   const [pick, setPick] = useState<string>(initialPick);
-  const [theme, setTheme] = useState<PresentationTheme>(usualTheme ?? "dark");
+  const [theme, setTheme] = useState<PresentationTheme>(startTheme);
   const [topic, setTopic] = useState("");
 
   // Who writes it: the assistants that carry the deck tool, defaulting the way
@@ -138,12 +142,12 @@ export function NewPresentationDialog({
   useEffect(() => {
     if (!open) return;
     setPick(initialPick());
-    if (usualTheme) setTheme(usualTheme);
+    setTheme(startTheme);
     setTopic("");
     setWriterPick(null);
     // `initialPick` reads `rows`/`templateId`/`usual`, which are what this keys on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, templateId, rows.length, usual?.id, usualTheme]);
+  }, [open, templateId, rows.length, usual?.id, startTheme]);
 
   const picked = rows.find((row) => row.id === pick);
   const supported: readonly PresentationThemeScheme[] = picked ? picked.supported_schemes : DECK_THEMES;
