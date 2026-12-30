@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app.integrations.providers import credly, github, hubspot, metabase, microsoft, notion, recorded_future
+from app.integrations.providers import credly, github, hubspot, microsoft, notion, recorded_future
 from app.tools.base import CallableToolExecutor, ToolCall
 
 _EVENT = {
@@ -22,14 +22,6 @@ _EVENT = {
     "end": {"dateTime": "2026-10-07T18:00:00", "timeZone": "UTC"},
 }
 _NO_LINK_YET = {"value": [{**_EVENT, "isOnlineMeeting": True, "onlineMeeting": None}]}
-_DASHBOARD = {
-    "id": 1,
-    "name": "Sales",
-    "dashcards": [
-        {"id": 10, "card_id": None, "card": None, "visualization_settings": {"text": "A heading"}},
-        {"id": 11, "card_id": 5, "card": {"id": 5, "name": "Revenue"}},
-    ],
-}
 _AGENTS = {"data": {"repository": {"suggestedActors": {"nodes": [{"id": "BOT1", "login": "copilot-swe-agent"}]}}}}
 _BADGE = {"data": {"id": "B1", "issued_to": "Ada Lovelace", "badge_template": None}}
 
@@ -72,15 +64,6 @@ _CASES = [
         {"id": "M1", "subject": "Quarter close", "flag": None, "body": {"content": "Hello"}},
         "Quarter close",
         id="email-flag",
-    ),
-    pytest.param(
-        metabase,
-        "https://metabase.example.com||key",
-        "read_metabase_dashboard",
-        {"dashboard_id": 1},
-        _DASHBOARD,
-        "Revenue (Card ID: 5",
-        id="dashboard-text-card",
     ),
     pytest.param(
         hubspot,
@@ -190,10 +173,3 @@ async def test_a_null_object_never_costs_the_answer(
 
     assert not result.is_error, result.content
     assert expected in result.content
-
-
-def test_a_text_card_keeps_its_place_when_a_dashboard_is_saved() -> None:
-    """Metabase wants every card back on a save, those with no question behind them included."""
-    kept = metabase._serialize_dashcard({"id": 10, "card_id": None, "card": None, "row": 3})
-
-    assert (kept["id"], kept["card_id"], kept["row"]) == (10, None, 3)

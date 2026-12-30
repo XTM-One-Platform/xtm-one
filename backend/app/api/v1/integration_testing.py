@@ -488,9 +488,14 @@ async def test_provider_connectivity(
         base_url = extra.get("base_url", "").rstrip("/")
         if not base_url:
             return {"status": "error", "message": "Missing base_url in extra config"}
-        checks["metabase"] = (
-            f"{base_url}/api/session/properties",
-            {"X-Api-Key": token},
+        # A session for the person testing is what every tool call needs.
+        from app.integrations.providers.metabase import check_connection
+
+        return await check_connection(
+            base_url,
+            token or "",
+            acting_user_id or "",
+            allow_local_accounts=str(extra.get("allow_local_accounts", "")).strip().lower() == "true",
         )
     elif provider == "grafana":
         base_url = extra.get("base_url", "").rstrip("/")

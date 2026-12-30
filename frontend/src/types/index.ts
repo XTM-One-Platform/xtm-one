@@ -1648,6 +1648,8 @@ export interface ProviderCatalogItem {
   /** Which extra fields belong to which answer: {field: {control: [values]}}.
    *  A field whose condition is unmet is hidden and omitted when saving. */
   extra_field_visible_when?: Record<string, Record<string, string[]>> | null;
+  /** The name of a credential field where the generic one would mislead. */
+  field_labels?: Record<string, string> | null;
   /** The typed control of an extra field (a domain list as tags, a bounded number); absent, a text input. */
   extra_field_inputs?: Record<string, ExtraFieldInputSpec> | null;
   description: string | null;

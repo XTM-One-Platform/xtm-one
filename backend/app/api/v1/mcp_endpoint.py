@@ -74,6 +74,7 @@ from app.api.v1.mcp_transport import (
 from app.api.v1.mcp_transport import jsonrpc_error as _jsonrpc_error
 from app.api.v1.mcp_transport import jsonrpc_response as _jsonrpc_response
 from app.core.database import get_db
+from app.core.present_person import bind_present_person
 from app.core.redaction import known_secrets_scoped, redact_known_secrets_for_display
 from app.core.security import bcrypt_checkpw_async
 from app.core.utils import format_exception_message
@@ -137,6 +138,7 @@ async def _authenticate_global_endpoint(request: Request, db: AsyncSession) -> t
     user = await try_oauth_token(raw_token, db, "mcp/global", require_audience=is_modern_request(request))
     if user:
         bind_acting_user(user.id)  # as on /mcp/user
+        bind_present_person(user.id)
         return ps, str(user.id)
 
     # 2) Fall back to mcp- API key

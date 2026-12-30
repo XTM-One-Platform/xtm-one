@@ -6558,53 +6558,41 @@ PROVIDER_CATALOG = {
     },
     "metabase": {
         "name": "Metabase",
-        "description": "Business Intelligence: Dashboards, Questions, Exports (CSV / XLSX / JSON), SQL Queries, Schema Introspection, Collections, Alerts, Analytics",
+        "description": "Business Intelligence with each person's own Metabase rights: Dashboards and filters, Questions built with the query builder, Schema Introspection, Collections",
         "logo": "/logos/metabase.svg",
         "category": "integration",
         "integration_category": "business_operations",
         "integration_types": [],
         "auth_type": "api_key",
         "fields": ["api_key"],
-        "extra_fields": {"base_url": "Metabase instance URL (e.g. https://metabase.company.com)"},
+        "field_labels": {"api_key": "JWT signing key"},
+        "extra_fields": {
+            "base_url": "Metabase instance URL (e.g. https://metabase.company.com)",
+            "allow_local_accounts": "Accounts without SSO (testing only)",
+        },
+        "extra_field_options": {
+            "allow_local_accounts": [
+                {"value": "false", "label": "Refused (recommended)"},
+                {"value": "true", "label": "Allowed, their email is not verified"},
+            ],
+        },
         "setup_guide": {
-            "title": "Metabase API Setup",
-            "url": "https://www.metabase.com/docs/latest/api",
+            "title": "Metabase JWT SSO Setup",
+            "url": "https://www.metabase.com/docs/latest/people-and-groups/authenticating-with-jwt",
             "steps": [
-                "Log in to Metabase as an admin.",
-                "Go to Settings > Authentication > API Keys.",
-                "Create a new API key and name it '{APP_NAME}'.",
-                "Assign appropriate permissions (read + write access to collections, dashboards, and questions).",
-                "Copy the API key.",
+                "In Metabase, as an admin, go to Settings > Authentication > JWT and enable it.",
+                "Set the identity provider URI (required by Metabase; your {APP_NAME} URL will do) and generate the signing key.",
+                "Turn user provisioning and group sync off, so no account or membership is created by {APP_NAME}.",
+                "Copy it into the JWT signing key field.",
                 "Enter your Metabase instance URL in the 'Base URL' field.",
-                "Paste the API key in the API Key field.",
             ],
             "permissions": [
                 {
-                    "scope": "Dashboards",
-                    "description": "Read, create, update, and delete dashboards",
-                },
-                {
-                    "scope": "Questions/Cards",
-                    "description": "Read, create, update, delete, run, and export (download results) saved questions",
-                },
-                {
-                    "scope": "Databases",
-                    "description": "List databases, browse schemas and tables, run native queries",
-                },
-                {
-                    "scope": "Collections",
-                    "description": "Browse, create, update, and organize content",
-                },
-                {
-                    "scope": "Alerts",
-                    "description": "List and create alerts on questions",
-                },
-                {
-                    "scope": "Search",
-                    "description": "Search across all Metabase content",
+                    "scope": "Each person's own",
+                    "description": "Every call runs with the Metabase account that has the email of the person signed in",
                 },
             ],
-            "notes": "For Metabase, the API key format is: enter your Metabase base URL in the extra config field, and the API key in the API Key field. The tools will use both to connect to your instance. For full functionality, ensure the API key has write permissions.",
+            "notes": "Anyone holding the JWT signing key can sign in to Metabase as any account, administrators included: keep this integration editable by administrators only.",
         },
     },
     "odoo": {

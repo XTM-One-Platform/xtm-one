@@ -670,7 +670,7 @@ export default function NewIntegration() {
                         </div>
                       )}
                       {credentialFields.includes("api_key") && (
-                        <SecretField label={t_i18n("API key")} placeholder={t_i18n("Paste API key...")} value={form.api_key || ""} onChange={(api_key) => setForm({ ...form, api_key })} helperText={credentialHelp} />
+                        <SecretField label={selected.field_labels?.api_key ?? t_i18n("API key")} placeholder={selected.field_labels?.api_key ?? t_i18n("Paste API key...")} value={form.api_key || ""} onChange={(api_key) => setForm({ ...form, api_key })} helperText={credentialHelp} />
                       )}
                     </>
                   )}

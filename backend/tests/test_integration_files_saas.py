@@ -1,8 +1,8 @@
 """Business SaaS integration files: link, download, inline, pipe.
 
 HiBob employee documents, HubSpot files and record attachments, Ashby resumes
-and candidate files, Perk invoice PDFs, Metabase question exports, Grafana
-panel images, YouTrack issue attachments and Concord agreement documents.
+and candidate files, Perk invoice PDFs, Grafana panel
+images, YouTrack issue attachments and Concord agreement documents.
 Each provider API is a fake transport shaped like its documented answers;
 nothing reaches a real provider.
 """
@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import json
 import socket
-from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -24,7 +23,6 @@ from app.integrations.providers import (
     grafana,
     hibob,
     hubspot,
-    metabase,
     perk,
     youtrack,
 )
@@ -801,54 +799,6 @@ async def test_perk_invoices_carry_their_pdf_and_the_pdf_is_stored():
     assert (name, content_type) == ("INV-01-9.pdf", "application/pdf")
     assert sent[-1].headers["authorization"] == "ApiKey perk-key"
     assert sent[-1].headers["api-version"] == "1"
-
-
-# ---------------------------------------------------------------------------
-# Metabase question exports
-# ---------------------------------------------------------------------------
-
-
-def _metabase(request: httpx.Request) -> httpx.Response:
-    path = _path(request)
-    if path == "/api/card/42/query/csv":
-        return httpx.Response(
-            200,
-            content=b"region,total\nEU,12\n",
-            headers={"content-type": "text/csv", "content-disposition": 'attachment; filename="sales_2026.csv"'},
-        )
-    if path == "/api/card/43/query/xlsx":
-        return httpx.Response(202, json={"status": "failed", "error": "Column 'x' not found"})
-    return httpx.Response(404, json={})
-
-
-@pytest.mark.asyncio
-async def test_metabase_exports_a_question_as_a_stored_file():
-    persist = RecordingPersist()
-    executor = _executor(metabase.build_tools, "https://mb.example||mb-key", persist)
-    params = '[{"type":"category","value":"EU","target":["variable",["template-tag","region"]]}]'
-    with fake_api(_metabase) as sent:
-        result = await call(executor, "export_metabase_question", card_id=42, parameters=params)
-    _, name, content_type = _stored(result, persist, b"region,total\nEU,12\n")
-    assert (name, content_type) == ("sales_2026.csv", "text/csv")
-    assert "Web URL: https://mb.example/question/42" in result.content
-    (export,) = sent
-    assert export.headers["content-type"] == "application/x-www-form-urlencoded"
-    assert export.headers["x-api-key"] == "mb-key"
-    form = parse_qs(export.content.decode())
-    assert form["format_rows"] == ["false"]
-    assert json.loads(form["parameters"][0])[0]["value"] == "EU"
-
-
-@pytest.mark.asyncio
-async def test_metabase_a_failed_export_is_an_error_not_a_file():
-    persist = RecordingPersist()
-    executor = _executor(metabase.build_tools, "https://mb.example||mb-key", persist)
-    with fake_api(_metabase):
-        failed = await call(executor, "export_metabase_question", card_id=43, export_format="xlsx")
-        bad = await call(executor, "export_metabase_question", card_id=42, export_format="pdf")
-    assert failed.is_error and "Column 'x' not found" in failed.content
-    assert bad.is_error and "csv, xlsx, json" in bad.content
-    assert persist.calls == []
 
 
 # ---------------------------------------------------------------------------

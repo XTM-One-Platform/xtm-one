@@ -970,6 +970,7 @@ async def list_provider_catalog(
                 company_managed_only=bool(val.get("company_managed_only")),
                 variant_selector=val.get("variant_selector"),
                 variants=variants,
+                field_labels=val.get("field_labels"),
                 extra_fields=val.get("extra_fields"),
                 extra_field_options=extra_field_options,
                 extra_field_visible_when=val.get("extra_field_visible_when"),

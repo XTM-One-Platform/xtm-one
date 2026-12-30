@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## Metabase acts with each person's own rights
+
+**No migration. Action needed if you use the Metabase integration: it no longer takes an API key.**
+
+- **What changes**: the integration takes the instance URL and the JWT signing key of Metabase, and every call runs with the Metabase account whose email is that of the person signed in. Runs with nobody signed in (public widget, webhook, schedule) are refused.
+- **What to do**: enable JWT authentication in Metabase (a paid plan), turn user provisioning and group sync off, then edit each Metabase integration and replace the API key with the signing key.
+- **Tools**: the tools changed. Questions are built with the query builder; native SQL, exports, alerts and deletions are no longer offered. Check the tool allow and deny lists of your agents.
+
 ## Upgrade to 1.261228.1 first if your platform runs an older release
 
 **No migration. Action needed only if you use CTEM and your platform runs a release older than 1.261228.1.**
