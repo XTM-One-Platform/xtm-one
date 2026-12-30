@@ -569,9 +569,9 @@ async def live_prerequisites(
     integration is a bound, connected one.
     """
     from app.api.v1.helpers import get_user_group_ids
+    from app.core.suite_products import PRODUCT_IDS
     from app.models.agent import Agent
     from app.models.agent_account import AgentAccount
-    from app.core.suite_products import PRODUCT_IDS
     from app.models.integration import Integration
     from app.models.knowledge_base import KnowledgeBase
     from app.models.mcp_server import MCPServer
