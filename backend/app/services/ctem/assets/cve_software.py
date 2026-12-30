@@ -39,9 +39,6 @@ MAX_CVES = 20
 #: Seconds the whole OpenCTI read of one signal may take; past it the gate decides without it.
 LOOKUP_TIMEOUT_SECONDS = 15.0
 
-#: #7333: the ``source_provider`` of the signals whose vulnerability :func:`vulnerability_record` reads by its id.
-RECORD_SOURCE = cve_reads.SOURCE_PROVIDER
-
 LOOKUP_READ = "read"
 LOOKUP_NO_READER = "no reader"
 LOOKUP_NO_ACCESS = "no OpenCTI access"
@@ -49,8 +46,6 @@ LOOKUP_NO_ACCESS = "no OpenCTI access"
 LOOKUP_NOT_CONNECTED = "not connected"
 #: #7323: the lookups of a connected OpenCTI nobody could be found to read, or that refuses the reader.
 ACCOUNT_LOOKUPS: tuple[str, ...] = (LOOKUP_NO_READER, LOOKUP_NO_ACCESS)
-#: The OpenCTI reads a decision records (``reconcile``), #7333's by the id of a vulnerability last.
-OPENCTI_LOOKUPS: tuple[str, ...] = ("cve_lookup", "threat_lookup", "fix_lookup", "vulnerability_lookup")
 LOOKUP_FAILED = "OpenCTI did not answer"
 #: #6221: a bulk read that never reached OpenCTI because its read deadline had passed: not an OpenCTI timeout.
 LOOKUP_NOT_READ = "not read, the pass deadline passed"
@@ -111,8 +106,6 @@ ACCESS_MEMO_MAX = 256
 _access_memo: dict[str, tuple[float, tuple[str, Any] | None]] = {}
 #: #7323: the most seconds the check that OpenCTI accepts a reader may take; past them the reader is used.
 ACCEPT_CHECK_SECONDS = 5.0
-#: #7323: what every read of the gate needs the right to ask.
-_GATE_READ = "query XtmOneGateAccess { vulnerabilities(first: 1) { edges { node { id } } } }"
 
 
 async def cves_bulk(
@@ -331,14 +324,13 @@ async def _refused(base_url: str, headers: Any) -> bool:
     timeout = read_timeout()
     if timeout is None:
         return False
-    from app.integrations.providers.opencti.capabilities import attach_probe, unsent_reason
 
     async def asked() -> bool:
         token = str(headers.get("Authorization") or "").removeprefix("Bearer ")
         state = await module_account.probe_identity("opencti", base_url, token)
         if state != "present":
             return state == "missing"
-        return await unsent_reason(attach_probe(headers, base_url), _GATE_READ) is not None
+        return not await cve_reads.may_read(base_url, headers)
 
     try:
         return await asyncio.wait_for(asked(), timeout=min(timeout, ACCEPT_CHECK_SECONDS))
@@ -533,19 +525,3 @@ async def cve_software(
     if found is None:
         return (), LOOKUP_FAILED
     return tuple(found), LOOKUP_READ
-
-
-async def vulnerability_record(
-    db: AsyncSession, reader: uuid.UUID | None, vulnerability: str, *, release: bool = False
-) -> tuple[cve_reads.VulnerabilityRecord, str]:
-    """#7333: ``((CVE ids, software), how the read went)`` of the vulnerability OpenCTI holds under this id.
-
-    *release* as :func:`cve_software`.
-    """
-    found, how = await _read_with_access(
-        db, reader, [vulnerability], cve_reads.read_vulnerability_records, release=release, what="vulnerability record"
-    )
-    record = found.get(vulnerability) if isinstance(found, dict) else None
-    if record is None:
-        return ((), ()), LOOKUP_FAILED if how == LOOKUP_READ else how
-    return record, how

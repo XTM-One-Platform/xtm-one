@@ -400,7 +400,8 @@ The sensor causes roll up per cause (#6393), as `version_unknown` and
 device joins one case keyed `restore_coverage:cause/xtm_one/no_sensor`
 ("Restore EDR coverage: no sensor reports on N devices") and every
 `sensor_silent` device one keyed `restore_coverage:cause/xtm_one/sensor_silent`,
-never one case per device. The coverage sweep (`merge_coverage_cases`) folds
+never one case per device. A control reading of a silent sensor joins that last
+case too (#7319, `ctem-cases.md`). The coverage sweep (`merge_coverage_cases`) folds
 the per-device cases opened before the fix into the cause case (merged, their
 Loop work cancelled, no notification), and closing a cause case with no
 action sets its waiting blind spots aside under either key layout. The daily
@@ -739,7 +740,8 @@ listener row of section 2 has no source row.
 | `pir_playbook` | the OpenCTI PIR playbook (CTEM-05), delivered through the OpenCTI listener (paths 1, 2) | an enabled platform source holds a provisioned playbook whose last check passed (section 4bis) |
 
 `status`, one per path, the one its sources say (UX round 1 on #2442):
-`error` (a source XTM One provisions is in error on one of its integrations,
+`error` (a source is in error on one of its integrations: XTM One could not
+provision it, or its findings reader last ended on an error, below;
 `error_count` on the source, and per integration in `errors` its `reason`,
 `reason_code`, `last_attempt_at` (the last check) and `fix` / `fix_route`
 (#2637); critical tone, the chip says "N sources in
@@ -748,8 +750,8 @@ connected provider and not taken off it, is on; low tone) or `partly_enabled`
 (one bound, another used source off or not set up; medium tone), never
 `connected`: the status reads the sources' on/off state, never the integration
 connection alone (#2436, Sam 26 Nov 2026; a provisioned source whose platform
-source exists switched off reads `off` on the source, and an assignment trigger
-left on that integration never turns it back on), `not_set_up` (none bound, a
+source exists switched off reads `off` on the source, and the trigger an
+assignment holds on that platform never turns a source on, #7331), `not_set_up` (none bound, a
 source XTM One provisions has its provider connected but is switched on
 nowhere, `not_set_up` on the source; neutral tone, action "Set up"), `off`
 (none bound, one source `off`: its provider is connected, the source does not
@@ -759,6 +761,17 @@ integration of the provider is connected), `agents_api` (no automatic source:
 agents and the API only, never read as connected). In the path panel the
 source row of a provisioned source reads its platform status (Off, Connected
 or Error), the same word as its lines.
+
+A read the source refuses is the source's error (#7331, `signal_sources.read_errors`):
+when the last findings read of a connected integration ended on an error, every
+source that reader reads is in error there (`reason_code` `read_failed`), and the
+Sources tab shows the same state, until a read succeeds. A 403 names the permission
+to grant (Defender, CrowdStrike Spotlight). An integration taken off the source, one
+whose intake is off and a provider that is not connected say nothing. On a path, a
+reader who cannot change the integration is told to ask an administrator, with no
+link (`read_failed_ask`), and one who cannot open it reads that it failed, never the
+error's text (`read_failed_untold`). The Sources tab gives `last_run`, its error
+included, to every CTEM right, as before.
 
 An opened source row is its configuration panel (#2740,
 `frontend/src/pages/xtm-one/ctem/loop/SourceConfigPanel.tsx`), one skeleton
@@ -1254,11 +1267,11 @@ once (`adopted_from`).
 
 ## 4quater. The inventory evaluation of path 6 (#2642)
 
-`services/ctem/cases/inventory_staleness.py` evaluates the inventory records of the primary organization as they stand: a record whose `last_seen_at` is older than `attack_surface.stale_after_days` (14 by default) is `unseen`, a record whose `sync_id` names a sync that no longer exists is `orphaned`. A record of a sync whose last run failed or that paused itself is withheld and counted (`withheld_sync_failed`): its age is the sync's failure. Each finding is recorded through `record_signal` (source `xtm_one:pass`, dedupe `stale_asset:xtm_one:<detail>:<record id>`). It runs daily on the autonomous tick (Redis slot `ctem:inventory-staleness:pass`) and once in the resync step of a purge (`resync_passes`); the source is always on and can be taken off the path like any other.
+`services/ctem/cases/inventory_staleness.py` evaluates the inventory records of the primary organization as they stand: a record whose `last_seen_at` is older than `attack_surface.stale_after_days` (14 by default) is `unseen`, a record whose `sync_id` names a sync that no longer exists is `orphaned`. A record of a sync whose last run failed or that paused itself is withheld and counted (`withheld_sync_failed`): its age is the sync's failure. So is a record nobody looked for since it was last seen (#7327, `services/ctem/assets/source_looks.py`): its sync runs once (`withheld_sync_once`: one read never proves an absence), is off (`withheld_sync_off`), or has no good run within `OVERDUE_AFTER` for its frequency, or none that started after the record's `last_seen_at` (`withheld_sync_late`). Switching a sync off writes no `paused_reason`, so `enabled` is read. A finding (`exposure_findings`, matched on the asset, not held) or a signal (matched on the asset's name, any path but `stale_asset`, `blind_spot` and `control_decay`) of the record's own source seen within the threshold is a sighting too (`seen_in_findings`). Once the sync runs again its records are judged as before. A record with no sync and an orphaned one are judged whatever the syncs do. `silent_reason` answers `upstream_sync_off`, `upstream_sync_late` or `upstream_sync_once` when records were withheld for it. At its end the pass takes back what was raised that way (`withdraw_unlooked`, `withdrawn: {signals, cases}` in its outcome): the case-less signals are discarded and the cases whose every member is one of them close, with the re-scope's reasons `source_not_read` and `seen_in_findings` and no other. `never_looked` judges the sync at the date the signal was raised, so a sync that goes off, late or failed after a good read takes nothing back. Each finding is recorded through `record_signal` (source `xtm_one:pass`, dedupe `stale_asset:xtm_one:<detail>:<record id>`). It runs daily on the autonomous tick (Redis slot `ctem:inventory-staleness:pass`) and once in the resync step of a purge (`resync_passes`); the source is always on and can be taken off the path like any other.
 
 **A new build runs the passes once (#4996).** `services/ctem/scheduling/pass_release.py` gives the cadence slots of the attack surface, evidence health and inventory staleness passes back once per build, so pass logic a build ships reaches the open cases at the next tick instead of after the remaining window. `platform_builds.record_running_build` schedules it on the `platform.release.deployed` that says `rollout_complete: true` (the release, else the follow-up of a mixed rollout, #4701); a release with `rollout_complete: false` gives nothing back. The build is claimed once (`SET NX` on `ctem:pass-release:<version>:<git_sha>`, 30 days), so a second boot or refresh of the same build releases nothing; nothing is released while a purge runs (its resync runs the passes); a pass that is running is waited for (30 s polls, 30 minutes at most, else its slot is kept), and the next tick's `SET NX` on the slot still serialises the run when two builds serve at once. Only the slot is deleted: the inventory cursor of a run cut by its deadline (#3578) stays and the next tick resumes from it.
 
-On the background loop the evaluation honours the pass deadline (#3578): records are handled in batches of 100, each batch's findings recorded, committed and published, then a keyset cursor is kept (`ctem:inventory-staleness:cursor`: organization, the run's `at`, last record id, counts so far, the inputs it was judged on: `stale_after_days`, the ids of every sync and the ids of the failed syncs; 2 days). A cursor whose inputs differ from the current ones is dropped and the run starts again from the first record, so one run never mixes two thresholds, and a sync deleted with its rows left (which turns them into orphans) restarts the run too. A run that reaches the deadline stops between two batches, answers `complete: false, deferred: true` and gives the daily slot back, so the next cycle resumes from the cursor with the same `at` and counts (`resumed` counts the cycles). The slot is kept, the cursor cleared and the outcome kept only once the cursor reaches the end. A run that fails or is cancelled past its budget (`asyncio.CancelledError`) also gives the slot back. The purge resync and `run_ctem_pass` pass no deadline: they evaluate the whole inventory from the first record.
+On the background loop the evaluation honours the pass deadline (#3578): records are handled in batches of 100, each batch's findings recorded, committed and published, then a keyset cursor is kept (`ctem:inventory-staleness:cursor`: organization, the run's `at`, last record id, counts so far, the inputs it was judged on: `stale_after_days`, the ids of every sync, the ids of the failed syncs and, when there is one, the syncs that run once, off or late at the run's `at` (`unread_syncs`, #7327); 2 days). A cursor whose inputs differ from the current ones is dropped and the run starts again from the first record, so one run never mixes two thresholds, and a sync deleted with its rows left (which turns them into orphans) restarts the run too. A run that reaches the deadline stops between two batches, answers `complete: false, deferred: true` and gives the daily slot back, so the next cycle resumes from the cursor with the same `at` and counts (`resumed` counts the cycles). The slot is kept, the cursor cleared and the outcome kept only once the cursor reaches the end. A run that fails or is cancelled past its budget (`asyncio.CancelledError`) also gives the slot back. The purge resync and `run_ctem_pass` pass no deadline: they evaluate the whole inventory from the first record.
 
 The final part honours the same deadline and keeps its position in the same cursor (#6834). Once the inventory is read whole (or left out, path 6 excluded), `_coverage_passes` runs three steps: `sensor_coverage`, `blind_spot_rescope`, `coverage_cases`. The cursor then carries `final`: `inventory_read`, `truncated`, the `results` of the steps that ended and the `position` of the current one (last id handled, counts so far); its last record id is `null` when no record was read. Each step commits a unit of work, then keeps the position: a page of 100 device records for sensor coverage (the deadline is checked between two pages), the cases read in the seconds left for the re-scope (the deadline is checked between two cases, never its own 60 seconds) and one case for the settling. A run stopped there answers `complete: false` with the partial counts of the step under its name, and the next one goes on in that step; one cancelled in the middle of a unit does that unit again. The devices already judged are read back from the records up to the position, not kept in Redis, so a device whose records fall on both sides of a stop is judged once. In the final part only the threshold restarts the evaluation: a sync that fails or recovers does not, since the final part does not use the failed syncs. The outcome is kept before the slot is, so a cancellation in the last step (`close_observed_code_repositories`) loses its count alone, never the outcome.
 
@@ -1431,7 +1444,7 @@ none. What the read could not read for one source (#7158) is that source's
 `read_gaps` (integration, `reason`, `count`, `names`, `permission`), under the
 page's visibility rule. `reader_failing` of the path is the field to check: true
 when a `last_run` there ended on an error, or when a source used on the path has
-a gap. `status` is the page's and says neither.
+a gap. `status` is the page's: it says a failed read (#7331), never a gap.
 
 `list_ctem_signals` and `count_ctem_signals` take a `reason_code` filter
 (`decision.reason_code`, `signals.reason_code_condition`) and a `cve`
@@ -1935,8 +1948,7 @@ retentions):
 - **A weakness on an unknown host is kept (#7317):** a `finding_unlinked`,
   `finding_orphan` or `finding_unread` signal whose type is a weakness, or was
   never read, is not deleted by the watchlist window: it was parked, so never
-  deleted, before it was watched. An address or a note ages out. A vulnerability
-  watched `no_product_named` (#7333) is kept the same way.
+  deleted, before it was watched. An address or a note ages out.
 - **Parked signals kept and re-decided whatever their age (#4282, replaces
   #2726):** the sweep never deletes a `to_validate` signal
   (`signal_retention.NEVER_DELETED`; `expired_rules` refuses the state), and

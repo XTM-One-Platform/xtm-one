@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from typing import Any
 
 import httpx
@@ -21,9 +20,6 @@ from app.integrations.providers.opencti.cvss import Cvss, highest_cvss, opencti_
 from app.integrations.providers.opencti.filters import filter_group
 
 logger = logging.getLogger(__name__)
-
-#: The ``source_provider`` of the signals these reads answer for by the id of their vulnerability (#7333).
-SOURCE_PROVIDER = "opencti"
 
 #: Most ``has`` relations read for those CVEs.
 MAX_RELATIONS = 200
@@ -139,6 +135,17 @@ def highest_scores(nodes: list[dict[str, Any]]) -> tuple[float | None, float | N
     return (highest_cvss_of(nodes).score, max(epss) if epss else None, kev)
 
 
+#: #7323: what every read of the gate needs the right to ask.
+_GATE_READ = "query XtmOneGateAccess { vulnerabilities(first: 1) { edges { node { id } } } }"
+
+
+async def may_read(base_url: str, headers: Any) -> bool:
+    """#7323: whether the account of *headers* holds the rights the gate's reads need (its capability probe)."""
+    from app.integrations.providers.opencti.capabilities import attach_probe, unsent_reason
+
+    return await unsent_reason(attach_probe(headers, base_url), _GATE_READ) is None
+
+
 async def read_cve_scores(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
 ) -> tuple[float | None, float | None, bool, str | None] | None:
@@ -193,7 +200,7 @@ _OCTI_CVE_SOFTWARE_BY_CVE = """
 query CtemGateCveSoftwareByCve($to: [String], $first: Int, $after: ID) {
   stixCoreRelationships(toId: $to, relationship_type: ["has"], fromTypes: ["Software"], first: $first, after: $after) {
     pageInfo { hasNextPage endCursor }
-    edges { node { from { ... on Software { name cpe } } to { ... on Vulnerability { id name } } } }
+    edges { node { from { ... on Software { name cpe } } to { ... on Vulnerability { name } } } }
   }
 }
 """
@@ -363,85 +370,6 @@ async def _page_on(
 def _add_software(names: list[str], relations: list[dict[str, Any]]) -> None:
     """#5972: the Software names of *relations* added to *names*, each once (in place)."""
     names[:] = dict.fromkeys([*names, *software_names(relations)])
-
-
-# #7333: a vulnerability another catalogue than CVE names (an EUVD id, a common name), read by its id.
-_OCTI_VULN_RECORDS = """
-query CtemGateVulnerabilityRecords($filters: FilterGroup, $first: Int) {
-  vulnerabilities(filters: $filters, first: $first) {
-    edges { node { id standard_id x_opencti_stix_ids name x_opencti_aliases } }
-  }
-}
-"""
-
-_CVE_ID = re.compile(r"CVE-\d{4}-\d{4,19}", re.IGNORECASE)
-
-#: #7333: what OpenCTI holds on one vulnerability: the CVE ids among its name and aliases, and its Software.
-type VulnerabilityRecord = tuple[tuple[str, ...], tuple[str, ...]]
-
-
-async def read_vulnerability_records(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
-) -> dict[str, VulnerabilityRecord | None] | None:
-    """#7333: per id asked (internal or STIX), the :data:`VulnerabilityRecord` OpenCTI holds, in two round trips.
-
-    An id OpenCTI does not hold is answered empty. ``None`` for one whose Software a cut page may have left out,
-    and for the whole answer when OpenCTI fails.
-    """
-    wanted = {str(i).strip().lower() for i in ids}
-    variables: dict[str, Any] = {"filters": filter_group([{"key": ["ids"], "values": ids}]), "first": len(ids) * 2}
-    data, err = await _common._graphql(client, base_url, headers, _OCTI_VULN_RECORDS, variables)
-    if err:
-        logger.info("CTEM scope gate: OpenCTI vulnerability records unavailable: %s", err)
-        return None
-    held: dict[str, str] = {}
-    cves: dict[str, tuple[str, ...]] = {}
-    for edge in ((data or {}).get("vulnerabilities") or {}).get("edges") or []:
-        node = (edge or {}).get("node") or {}
-        own = str(node.get("id") or "")
-        if not own:
-            continue
-        for name in (own, node.get("standard_id"), *(node.get("x_opencti_stix_ids") or [])):
-            if (key := str(name or "").strip().lower()) in wanted:
-                held[key] = own
-        names = [str(n or "").strip().upper() for n in (node.get("name"), *(node.get("x_opencti_aliases") or []))]
-        cves[own] = tuple(dict.fromkeys(n for n in names if _CVE_ID.fullmatch(n)))
-    software: dict[str, tuple[str, ...]] | None = {}
-    if held:
-        software = await _software_by_id(client, base_url, headers, sorted(set(held.values())))
-    if software is None:
-        return None
-    out: dict[str, VulnerabilityRecord | None] = {}
-    for asked in ids:
-        own = held.get(str(asked).strip().lower(), "")
-        if not own:
-            out[asked] = ((), ())
-        else:
-            out[asked] = (cves[own], software[own]) if own in software else None
-    return out
-
-
-async def _software_by_id(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
-) -> dict[str, tuple[str, ...]] | None:
-    """#7333: the Software related by ``has`` to each vulnerability of *ids*; ``None`` when OpenCTI fails.
-
-    An id with none is absent when the page was cut before every relation was read.
-    """
-    first = min(BULK_MAX_RELATIONS, MAX_RELATIONS * len(ids))
-    variables = {"to": ids, "first": first}
-    data, err = await _common._graphql(client, base_url, headers, _OCTI_CVE_SOFTWARE_BY_CVE, variables)
-    if err:
-        logger.info("CTEM scope gate: OpenCTI vulnerability software unavailable: %s", err)
-        return None
-    relations = _relations(data)
-    whole = len(relations) < first
-    if not whole and (paged := await _page_on(client, base_url, headers, variables, data, relations)) is not None:
-        relations, whole = paged, True
-    by_id: dict[str, list[dict[str, Any]]] = {}
-    for rel in relations:
-        by_id.setdefault(str(((rel or {}).get("to") or {}).get("id") or ""), []).append(rel)
-    return {i: tuple(software_names(by_id.get(i, []))) for i in ids if whole or i in by_id}
 
 
 async def read_scores_bulk(

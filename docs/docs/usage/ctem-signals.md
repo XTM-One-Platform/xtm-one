@@ -12,7 +12,7 @@ The top of the page shows a summary strip: the signals of the last 30 days, the 
 
 ## Filter the list
 
-- **State**: the buttons above the table filter on the signal's place in the loop, each with its count: `All`, `New`, `Confirmed`, `Unmatched` (the signal does not match an asset in your scope yet), `Discarded`, `Watchlist` and `Case opened`. A vulnerability named by another catalogue than CVE (an EUVD id, for example) is read as its CVE when OpenCTI knows one; with no CVE and no affected product known yet, it stays in `Watchlist` and is decided again once OpenCTI names one.
+- **State**: the buttons above the table filter on the signal's place in the loop, each with its count: `All`, `New`, `Confirmed`, `Unmatched` (the signal does not match an asset in your scope yet), `Discarded`, `Watchlist` and `Case opened`.
 - **Trigger path** and **Source**: the filters of the table keep one or more trigger paths (see below) or one or more sources, for example `Shodan`.
 - **Search**: the search box looks in the subject of the signal, its trigger path and its source.
 
@@ -50,6 +50,8 @@ The trigger path says what kind of change the signal is. There are twelve:
 | 12 | Blind spot or coverage gap | Inside | An asset that supports a risk scenario with no evidence at all |
 
 The trigger path is shown on every row of the list and in the loop trace. Paths 5, 6 and 7 come from the attack surface pass (for example Shodan); paths 1 and 2 mostly from OpenCTI; paths 4 and 8 from OpenAEV; paths 9 and 12 from OpenCRQ.
+
+An inventory asset raises path 6 only when its own sync looked for it again and did not find it. While that sync is off, failed or has not run on schedule, its assets are not judged stale; they are judged again after its next successful run. A sync set to run once never shows that an asset is gone: set it to repeat to be told. An asset on which the same source gave a finding or a signal within the threshold is not stale either. A signal raised before for one of these reasons is withdrawn by the daily check.
 
 Wiz feeds four paths once a Wiz integration is connected and its source is turned on (each is off by default): path 1 from a vulnerability finding with a CVE on a cloud workload, reported by a Wiz automation rule or found by a read every 6 hours; path 3 from a cloud configuration finding; path 5 from an issue saying a resource is reachable from the internet; path 10 from a secret found on a workload, whose value is never read. A finding resolved, rejected or deleted in Wiz closes what it opened. Wiz threat detection issues are incidents, not exposure: they feed no path.
 

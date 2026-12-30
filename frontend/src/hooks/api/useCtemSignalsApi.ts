@@ -460,7 +460,7 @@ export interface CtemSignalPath {
 }
 
 /** The codes `silent_reason` answers on `GET /ctem-signals/paths` (#2642). */
-export type CtemSilentReasonCode = "never_evaluated" | "no_asset_past_threshold" | "upstream_sync_failed" | "listener_never_fired" | "inventory_truncated";
+export type CtemSilentReasonCode = "never_evaluated" | "no_asset_past_threshold" | "upstream_sync_failed" | "upstream_sync_off" | "upstream_sync_late" | "upstream_sync_once" | "listener_never_fired" | "inventory_truncated";
 
 /** Why a path that is on records nothing, with the last inventory evaluation of path 6 when there is one (#2642). */
 export interface CtemSignalPathSilentReason {
@@ -472,6 +472,9 @@ export interface CtemSignalPathSilentReason {
     stale_after_days?: number;
     failed_syncs?: number;
     withheld_sync_failed?: number;
+    withheld_sync_off?: number;
+    withheld_sync_late?: number;
+    withheld_sync_once?: number;
   };
 }
 
@@ -594,6 +597,9 @@ export type CtemPlatformSourceReasonCode =
   | "organization_context_missing"
   | "objects_not_removed"
   | "not_provisioned_yet"
+  | "read_failed"
+  | "read_failed_ask"
+  | "read_failed_untold"
   | "provider_error";
 
 /** One platform signal source on one integration (`GET /ctem-signals/sources`, dev-docs/ctem-signals.md 4bis). */
@@ -1152,6 +1158,8 @@ export interface CtemAddedSource {
   findings_close?: "read" | "check" | "none" | "";
   /** #6858: the last hourly check of its findings; null when none ran. */
   last_check?: { finished_at: string; error: string } | null;
+  /** #7332: the last daily read of its cryptographic inventory; `reason`: why it was not made, when the page has its own words for it. Null when none ran. */
+  crypto_read?: { finished_at: string; error: string; reason?: "" | "no_account" | "outdated" | "unexpected" } | null;
 }
 
 /** #5219: a source's "Assets from findings" option. */
@@ -1459,7 +1467,7 @@ export function useStartCtemSignalPurge() {
 }
 
 /** A dimension `GET /ctem-signals/counts` groups by (`COUNT_DIMENSIONS` of `services/ctem/signals/signals.py`). */
-export type CtemSignalCountDimension = "trigger_path" | "state" | "source" | "lens" | "recorded_day" | "recorded_hour";
+export type CtemSignalCountDimension = "trigger_path" | "state" | "reason_code" | "source" | "lens" | "recorded_day" | "recorded_hour";
 
 /**
  * One row of the counts: the value of each dimension asked, and its count. Grouped by source, `providers` names each
@@ -1467,8 +1475,11 @@ export type CtemSignalCountDimension = "trigger_path" | "state" | "source" | "le
  */
 export type CtemSignalCountRow = Partial<Record<CtemSignalCountDimension, string | null>> & { count: number; providers?: string[] };
 
-/** The signals the caller sees, counted by the dimensions given (the home exposure funnel, #4492). */
-export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recordedSince?: string) {
+/**
+ * The signals the caller sees, counted by the dimensions given (the home exposure funnel, #4492). `poll: false` reads
+ * once and again on a signal update only (the empty Cases page, #7336).
+ */
+export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recordedSince?: string, { poll = true }: { poll?: boolean } = {}) {
   const params = groupBy.map((d) => `group_by=${d}`);
   if (recordedSince) params.push(`recorded_since=${encodeURIComponent(recordedSince)}`);
   const query = params.join("&");
@@ -1476,7 +1487,7 @@ export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recorde
     queryKey: ["ctem-signals", "counts", ...groupBy, recordedSince ?? ""],
     queryFn: () => api.get(`/ctem-signals/counts?${query}`),
     retry: ctemCasesRetry,
-    refetchInterval: (q) => ctemCasesPollInterval(q.state.status, q.state.error),
+    refetchInterval: (q) => poll && ctemCasesPollInterval(q.state.status, q.state.error),
     placeholderData: keepPreviousData,
     throwOnError: false,
   });

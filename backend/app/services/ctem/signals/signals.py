@@ -1675,7 +1675,6 @@ _ROW_SUMMARY: dict[str, Any] = {
     "threat_lookup": CtemSignal.decision[("reconcile", "threat_lookup")].as_string(),
     "cve_lookup": CtemSignal.decision[("reconcile", "cve_lookup")].as_string(),
     "fix_lookup": CtemSignal.decision[("reconcile", "fix_lookup")].as_string(),
-    "vulnerability_lookup": CtemSignal.decision[("reconcile", "vulnerability_lookup")].as_string(),
     "link": CtemSignal.evidence["link"].as_string(),
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
     # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
@@ -1695,7 +1694,7 @@ def _row_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
     incomplete = summary.get("incomplete")
     if incomplete is not None:
         decision["incomplete"] = str(incomplete).lower() == "true"
-    reconcile = {k: summary[k] for k in cve_software.OPENCTI_LOOKUPS if summary.get(k) is not None}
+    reconcile = {k: summary[k] for k in ("threat_lookup", "cve_lookup", "fix_lookup") if summary.get(k) is not None}
     if reconcile:
         decision["reconcile"] = reconcile
     # No reason and no outcome: the gate has not decided (the row reads "Waiting for reconcile").
@@ -2310,7 +2309,7 @@ _WAITING_FOR_OPENCTI = "opencti"
 
 def lacks_opencti_account() -> Any:
     """#7323: the clause of a decision waiting because no account could read OpenCTI for it. Never NULL."""
-    keys = cve_software.OPENCTI_LOOKUPS
+    keys = ("cve_lookup", "threat_lookup", "fix_lookup")
     lookups = (func.coalesce(CtemSignal.decision[("reconcile", key)].as_string(), "") for key in keys)
     return or_(*(lookup.in_(cve_software.ACCOUNT_LOOKUPS) for lookup in lookups))
 
@@ -2694,6 +2693,9 @@ SILENT_REASONS: dict[str, str] = {
     "never_evaluated": "The inventory has not been evaluated yet; it is evaluated daily",
     "no_asset_past_threshold": "No asset is past the threshold and every synced asset still has its sync",
     "upstream_sync_failed": "An inventory sync failed: the assets it owns are not judged stale until it reads again",
+    "upstream_sync_once": "An inventory sync runs once: the assets it owns are not judged stale until it repeats",
+    "upstream_sync_off": "An inventory sync is off: the assets it owns are not judged stale until it reads again",
+    "upstream_sync_late": "An inventory sync has no recent run: the assets it owns are not judged stale until it reads again",
     "inventory_truncated": "No evaluated asset is past the threshold, but the inventory is larger than one evaluation reads",
     "listener_never_fired": "No source of this path has sent an event yet",
 }
@@ -2703,7 +2705,7 @@ def silent_reason(row: dict[str, Any], evaluation: dict[str, Any] | None = None)
     """Why a path that is on recorded no signal in 30 days, or ``None`` when it did or is not on (#2642).
 
     *evaluation* is the last outcome of the path's own evaluation (``inventory_staleness.last_outcome``
-    for path 6): it tells a sync failure from an inventory with nothing past the threshold.
+    for path 6): it tells a sync that does not read from an inventory with nothing past the threshold.
     """
     if row.get("status") not in signal_sources.LIVE_PATH_STATUSES or int(row.get("count_30d") or 0) > 0:
         return None
@@ -2712,13 +2714,25 @@ def silent_reason(row: dict[str, Any], evaluation: dict[str, Any] | None = None)
             code = "never_evaluated"
         elif int(evaluation.get("withheld_sync_failed") or 0) or int(evaluation.get("failed_syncs") or 0):
             code = "upstream_sync_failed"
+        elif why := next((w for w in ("off", "late", "once") if int(evaluation.get(f"withheld_sync_{w}") or 0)), ""):
+            code = f"upstream_sync_{why}"
         elif int(evaluation.get("truncated") or 0):
             code = "inventory_truncated"
         else:
             code = "no_asset_past_threshold"
         out: dict[str, Any] = {"code": code, "detail": SILENT_REASONS[code]}
         if evaluation:
-            keys = ("at", "evaluated", "truncated", "stale_after_days", "failed_syncs", "withheld_sync_failed")
+            keys = (
+                "at",
+                "evaluated",
+                "truncated",
+                "stale_after_days",
+                "failed_syncs",
+                "withheld_sync_failed",
+                "withheld_sync_off",
+                "withheld_sync_late",
+                "withheld_sync_once",
+            )
             out["evaluation"] = {k: evaluation[k] for k in keys if k in evaluation}
         return out
     if not any(s.get("last_signal_at") for s in row.get("sources") or []) and not row.get("last_signal_at"):

@@ -1,5 +1,4 @@
 services/ctem/assets/cve_software.py opencti.capabilities.attach_probe
-services/ctem/assets/cve_software.py opencti.capabilities.unsent_reason
 services/ctem/assets/cve_software.py opencti.cve_reads
 services/ctem/assets/threat_software.py opencti.capabilities.attach_probe
 services/ctem/assets/threat_software.py opencti.threat_reads
@@ -60,7 +59,6 @@ services/ctem/scoping/exposure_hold.py openaev.asset_reads
 services/ctem/scoping/exposure_hold.py openaev.paths
 services/ctem/scoping/exposure_rescan.py openaev.asset_reads
 services/ctem/scoping/exposure_rescan.py openaev.paths
-services/ctem/scoping/scope_gate_store.py opencrq._common._resolve_tenant
 services/ctem/scoping/scope_gate_store.py opencrq.risk_scenarios
 services/ctem/scoping/scope_gate_store.py opencti.cve_reads
 services/ctem/scoping/scope_gate_store.py opencti.threat_reads
@@ -70,7 +68,6 @@ services/ctem/signals/signal_inbox.py opencti.deliveries.software_fold
 services/ctem/signals/signal_listeners.py github.deliveries.dependabot_signal_name
 services/ctem/sources/evidence_health.py opencrq._common._headers
 services/ctem/sources/evidence_health.py opencrq._common._plain_segments
-services/ctem/sources/evidence_health.py opencrq._common._resolve_tenant
 services/ctem/sources/evidence_health.py opencrq.risk_scenarios
 services/ctem/validation/execution_failure_link.py openaev.scenario_reads
 services/ctem/validation/threat_package_live.py opencti.package_reads
