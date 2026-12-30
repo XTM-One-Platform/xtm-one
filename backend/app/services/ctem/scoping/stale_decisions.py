@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.services.ctem.scoping import case_history, loop_requests, open_cases
+from app.services.ctem.scoping import case_history, commit_events, loop_requests, open_cases
 
 logger = logging.getLogger(__name__)
 
@@ -149,8 +149,9 @@ async def request_recheck(
 
     What a retarget does with ``queue_retargeted`` (#3882), for a join: no state moves (a second join of the
     burst still flags the decision), and joins within ``loop_requests.JOIN_BURST_WINDOW`` of a request ask
-    once. The caller publishes *events* after its commit. Never fails the join it rides on: the stall sweep
-    raises a case left with an outdated decision (``ctem_case_stall``).
+    once. The caller publishes *events* after its commit; without them (a background pass, the scope gate at a
+    recording) the request is raised when the transaction commits (``commit_events.on_commit``). Never fails
+    the join it rides on: the stall sweep raises a case left with an outdated decision (``ctem_case_stall``).
     """
     if getattr(case, "demo", False):
         return False
@@ -161,7 +162,7 @@ async def request_recheck(
             ids = ", ".join(str(getattr(item, "id", "")) for item in decisions)
             return loop_requests.request_loop(
                 db,
-                events,
+                events if events is not None else commit_events.on_commit(db),
                 case,
                 actor="system",
                 reason=(

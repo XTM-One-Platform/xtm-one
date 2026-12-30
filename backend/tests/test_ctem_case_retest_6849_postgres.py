@@ -8,12 +8,12 @@ import json
 import time
 import uuid
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.work_item import WorkItem
 from app.services.builtin_tools.ctem_retest import RETEST_TOOL, build_retest_tools
@@ -215,7 +215,7 @@ async def test_a_finished_run_raises_one_event_and_writes_no_verdict(
         return True
 
     monkeypatch.setattr("app.services.platform_events.publish", _publish)
-    monkeypatch.setattr("app.core.config.settings", SimpleNamespace(is_copilot_like=False))
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(retest, "read_result", _read)
     monkeypatch.setattr(retest, "_due", _yes)
     monkeypatch.setattr(case_events, "first_move", _yes)

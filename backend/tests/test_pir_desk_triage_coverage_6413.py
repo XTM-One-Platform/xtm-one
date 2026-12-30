@@ -125,5 +125,6 @@ def test_the_seeded_prompt_bounds_the_verdict_to_the_rows_reviewed() -> None:
     assert "A triage verdict covers only the rows you reviewed" in text
     assert "rows_total, rows_reviewed and rows_not_reviewed" in text
     assert "verdict_scope partial" in text
+    assert "always write threat_seen too, a JSON boolean and never text: false when no row" in text
     assert f"{desk.HITS_PREFIX} followed by the rule's OpenCTI id, the rows not reviewed as its reason" in text
     assert "Never write all rows" in text

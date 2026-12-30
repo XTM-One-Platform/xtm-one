@@ -441,6 +441,10 @@ PIR_DESK_TRIAGE_SUFFIX = ":triage"
 _PIR_DESK_HITS_PREFIX = "pir-desk:hits:"
 #: #6413: the evidence value of a triage verdict that covers only the rows reviewed.
 PARTIAL_VERDICT_SCOPE = "partial"
+#: #6580: the evidence of a triage verdict that says whether a reviewed row shows the hunted threat (a boolean).
+THREAT_SEEN_EVIDENCE = "threat_seen"
+#: #6580: the evidence keys under which a triage names what the hunt left unexplained.
+_TRIAGE_NAMED_KEYS = ("hostnames", "hosts", "assets", "asset", "ips", "urls", "accounts")
 
 
 def _row_count(value: object) -> int | None:
@@ -474,6 +478,25 @@ def pir_desk_triage_rule_key(dedupe_key: object) -> str | None:
         return None
     rule = key[: -len(PIR_DESK_TRIAGE_SUFFIX)]
     return rule if len(rule) > len(_PIR_DESK_HITS_PREFIX) else None
+
+
+def clean_triage(dedupe_key: object, evidence: object) -> bool:
+    """#6580: whether a PIR desk triage says every row was reviewed and none shows the hunted threat (pure).
+
+    Read from its structured evidence, never from the words of its verdict: ``threat_seen`` is the boolean
+    false, the counts are there and leave no row, the verdict is not partial, and no host, address or account is
+    named. Anything missing or written another way is not clean, and neither is the rule's own hits signal.
+    """
+    if pir_desk_triage_rule_key(dedupe_key) is None or not isinstance(evidence, dict):
+        return False
+    if evidence.get(THREAT_SEEN_EVIDENCE) is not False:
+        return False
+    if str(evidence.get("verdict_scope") or "").strip().lower() == PARTIAL_VERDICT_SCOPE:
+        return False
+    total, reviewed, missing = _rows_not_reviewed(evidence)
+    if total is None or reviewed is None or reviewed < total or missing != 0:
+        return False
+    return not any(evidence.get(key) for key in _TRIAGE_NAMED_KEYS)
 
 
 def triage_coverage_refusal(triage_evidence: object, hits_evidence: object) -> str | None:

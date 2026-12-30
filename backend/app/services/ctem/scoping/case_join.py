@@ -296,8 +296,9 @@ async def flag_decisions_on_join(
     ``ctem:`` decisions were asked on: each gets a stamped note naming the signal
     and ``stale_evidence`` in its payload, as a retarget flags them (#3484), so
     the case page shows it and a close answered on it is not applied. #6580: a join
-    that flags one asks the loop to run at once, one ask per burst of joins; the
-    callers skip a signal that folded into a member, which brings no new fact.
+    that flags one asks the loop to run at once, one ask per burst of joins, raised
+    after the commit whether or not the caller publishes *events*; the callers skip
+    a signal that folded into a member, which brings no new fact.
 
     #7328: nor does a signal that repeats what the members already say (:mod:`join_facts`): it is on the case and in
     its history, and the decisions stand. *urgency_moved*: the join raised the severity or moved the deadline, a new
@@ -308,7 +309,7 @@ async def flag_decisions_on_join(
     if not urgency_moved and not await join_facts.brings_new_fact(db, signal, case):
         return []
     flagged = await stale_decisions.flag_on_join(db, case, signal_id=str(signal.id), now=now)
-    if flagged and events is not None:
+    if flagged:
         await stale_decisions.request_recheck(db, case, events, signals=[str(signal.id)], decisions=flagged, now=now)
     return flagged
 

@@ -99,6 +99,7 @@ from app.core.docs_links import docs_url
 from app.services.health.engine import (
     Check,
     CheckResult,
+    Measure,
     apply_grace,
     close_out,
     in_startup_grace,
@@ -478,6 +479,7 @@ async def kb_indexing_stalled(db: AsyncSession, now: datetime) -> list[CheckResu
             True,
             subject={"knowledge_base_id": str(kb_id)},
             evidence={"values": {"documents": count}, "threshold": "1 hour"},
+            measure=Measure(count),
             recommendation="Check that the background worker runs, then reprocess the stalled documents.",
         )
         for kb_id, count in rows
@@ -570,6 +572,7 @@ async def quota_near_ceiling(db: AsyncSession, now: datetime) -> list[CheckResul
             row["used"] >= QUOTA_WARNING_RATIO * row["limit"],
             subject={"period": row["period"]},
             evidence={"values": dict(row), "threshold": "90 %"},
+            measure=Measure(row["used"] / row["limit"] * 100, percent=True),
             recommendation=(
                 "Agentic runs stop for everyone once the ceiling is reached: raise it with Filigran "
                 "or reduce the scheduled and event-driven runs."
@@ -659,6 +662,7 @@ async def trace_backlog(db: AsyncSession, now: datetime) -> list[CheckResult]:
             "capacity",
             waiting > TRACE_BACKLOG_WARNING,
             evidence={"values": {"waiting": waiting}, "threshold": TRACE_BACKLOG_WARNING, "source": OVERFLOW_KEY},
+            measure=Measure(waiting),
             recommendation="Check the trace store: traces are queued until it accepts them again.",
         )
     ]
@@ -716,6 +720,7 @@ async def worker_saturated(db: AsyncSession, now: datetime) -> list[CheckResult]
                 "threshold": worker_presence.SATURATED_LAG_SECONDS,
                 "source": "worker presence",
             },
+            measure=Measure(values["loop_lag_seconds"]) if busy else None,
             recommendation=(
                 "Give the worker more CPU or another replica, and read its logs for the stalls the event-loop "
                 "watchdog names: the worker is alive but its work waits behind a busy loop."
@@ -746,6 +751,7 @@ async def worker_restarts(db: AsyncSession, now: datetime) -> list[CheckResult]:
             "availability",
             starts > WORKER_RESTARTS_PER_HOUR or unclean > 0,
             evidence={"values": values, "threshold": WORKER_RESTARTS_PER_HOUR, "source": worker_memory.RESTARTS_KEY},
+            measure=Measure(starts),
             recommendation=(
                 "Read the worker's container events: an OOMKilled worker needs a higher memory limit or a lower "
                 "WORKER_CONCURRENCY; read its memory for a leak."
@@ -789,6 +795,7 @@ async def worker_memory_high(db: AsyncSession, now: datetime) -> list[CheckResul
                 "threshold": WORKER_MEMORY_HIGH_SECONDS,
                 "source": worker_memory.MEMORY_HIGH_KEY,
             },
+            measure=Measure(values["memory_percent"], percent=True) if lasting else None,
             recommendation=(
                 "Give the worker a higher memory limit or a lower WORKER_CONCURRENCY, and read its memory over the "
                 "last hours for a leak: it keeps claiming work whatever its memory."
@@ -812,6 +819,7 @@ async def runs_lost_unstarted(db: AsyncSession, now: datetime) -> list[CheckResu
             "availability",
             bool(lost),
             evidence={"values": values, "runs": samples, "source": "assignment runs"},
+            measure=Measure(len(lost)),
             recommendation=(
                 "Each run listed names its trigger, assignment and correlation key or event: re-run it if its "
                 "trigger still holds, or re-drive it from its fleet, then check that the workers claim."
@@ -837,6 +845,7 @@ async def assignment_dispatch_lag(db: AsyncSession, now: datetime) -> list[Check
                 "threshold": DISPATCH_LAG_WARNING_SECONDS,
                 "source": "assignment dispatch",
             },
+            measure=Measure(oldest),
             recommendation=(
                 "Check that the workers run and are not restarting (the worker restarts finding), then raise the "
                 "worker count or MAX_CONCURRENT_RUNS if they are only busy."
@@ -922,6 +931,7 @@ async def provider_error_rate(db: AsyncSession, now: datetime) -> list[CheckResu
                 "threshold": "5 %",
                 "source": "traces of the last hour",
             },
+            measure=Measure(failed / total * 100, percent=True),
             recommendation="Check the provider's status and the model's credentials, or switch the agents to another model.",
         )
         for model, total, failed in await _model_trace_counts(db, now - PROVIDER_ERROR_WINDOW)
@@ -1131,6 +1141,7 @@ async def ctem_source_unresolved(db: AsyncSession, now: datetime) -> list[CheckR
                 failing,
                 subject={"source": str(provider)},
                 evidence={"values": {"source": str(provider), "signals": total, "unresolved": parked}},
+                measure=Measure(parked / total * 100, percent=True) if total else None,
                 recommendation=CTEM_SOURCE_UNRESOLVED_RECOMMENDATION,
             )
         )
@@ -1152,6 +1163,7 @@ async def ctem_reader_missing(db: AsyncSession, now: datetime) -> list[CheckResu
             "configuration",
             waiting > 0,
             evidence={"values": {"signals": waiting}},
+            measure=Measure(waiting),
             recommendation=CTEM_OPENCTI_NO_ACCOUNT_RECOMMENDATION,
         )
     ]

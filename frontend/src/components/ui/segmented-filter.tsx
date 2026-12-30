@@ -89,6 +89,8 @@ interface SegmentedFilterProps<T extends string> {
   onChange: (key: T) => void;
   /** Accessible label for the group. */
   ariaLabel?: string;
+  /** The id of a helper line about the choice, read with the group (`settingsFieldHintId`). */
+  ariaDescribedBy?: string;
   className?: string;
   /** `sm`: the switch of a chart or card header (LLM Analytics), 24 px with 12 px text (the type floor); `md`: a 36 px group beside 36 px form controls. */
   size?: "default" | "sm" | "md";
@@ -116,6 +118,7 @@ export function SegmentedFilter<T extends string>({
   value,
   onChange,
   ariaLabel,
+  ariaDescribedBy,
   className,
   size = "default",
   dense = false,
@@ -162,6 +165,7 @@ export function SegmentedFilter<T extends string>({
       <div data-testid={testId} data-collapsed="true" className={cn("shrink-0", className)}>
         <SearchableSelect
           aria-label={ariaLabel}
+          aria-describedby={ariaDescribedBy}
           className={cn("h-8 w-[170px] content-compact", collapsedClassName)}
           searchable="auto"
           sort={false}
@@ -182,7 +186,7 @@ export function SegmentedFilter<T extends string>({
     <div
       role={radio ? "radiogroup" : "group"}
       aria-label={ariaLabel}
-      aria-describedby={hints.length > 0 ? hintId : undefined}
+      aria-describedby={[ariaDescribedBy, hints.length > 0 && hintId].filter(Boolean).join(" ") || undefined}
       data-testid={testId}
       data-dense={dense ? "true" : undefined}
       data-overflow={fitted.enabled ? "menu" : undefined}
