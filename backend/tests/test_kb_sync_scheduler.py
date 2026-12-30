@@ -5,6 +5,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -36,6 +37,24 @@ class _FakeNested:
 
     async def __aexit__(self, *exc):
         return False
+
+
+async def _tick_and_run(monkeypatch: pytest.MonkeyPatch, db: Any) -> int:
+    """One tick whose started syncs run at once on *db*, as the worker's jobs do; how many ran."""
+    ran = 0
+
+    async def _free(_db: object) -> bool:
+        return True
+
+    async def _start(source_id: str, _due_at: datetime, _timeout_secs: int) -> bool:
+        nonlocal ran
+        ran += await kb_sync_scheduler._run_due_sync(db, uuid.UUID(source_id))
+        return True
+
+    monkeypatch.setattr(kb_sync_scheduler, "_sync_slot_free", _free)
+    monkeypatch.setattr(kb_sync_scheduler, "_start_sync", _start)
+    await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    return ran
 
 
 def test_kb_sync_timeout_secs_is_clamped(monkeypatch):
@@ -184,7 +203,17 @@ async def test_process_scheduled_kb_syncs_uses_configured_timeout(monkeypatch):
         source_type="github_public",
         sync_next_retry_at=None,
     )
-    current_source = SimpleNamespace(id=source_id, source_type="github_public", last_sync_status=None)
+    current_source = SimpleNamespace(
+        id=source_id,
+        enabled=True,
+        knowledge_base_id=kb_id,
+        user_id=None,
+        source_type="github_public",
+        sync_interval="6h",
+        last_synced_at=None,
+        last_sync_status=None,
+        sync_next_retry_at=None,
+    )
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
     timed_out_source = SimpleNamespace(
         id=source_id,
@@ -221,7 +250,7 @@ async def test_process_scheduled_kb_syncs_uses_configured_timeout(monkeypatch):
     monkeypatch.setattr(kb_sync_scheduler.asyncio, "wait_for", _fake_wait_for)
     monkeypatch.setattr(kb_sync_scheduler, "execute_sync_source", AsyncMock())
 
-    count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    count = await _tick_and_run(monkeypatch, db)
 
     assert count == 1
     assert observed_timeouts == [1200]
@@ -246,8 +275,14 @@ async def test_process_scheduled_kb_syncs_prefers_source_timeout_override(monkey
     )
     current_source = SimpleNamespace(
         id=source_id,
+        enabled=True,
+        knowledge_base_id=kb_id,
+        user_id=None,
         source_type="github_public",
+        sync_interval="6h",
+        last_synced_at=None,
         last_sync_status=None,
+        sync_next_retry_at=None,
         config={"timeout_secs": 2400},
     )
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
@@ -286,7 +321,7 @@ async def test_process_scheduled_kb_syncs_prefers_source_timeout_override(monkey
     monkeypatch.setattr(kb_sync_scheduler.asyncio, "wait_for", _fake_wait_for)
     monkeypatch.setattr(kb_sync_scheduler, "execute_sync_source", AsyncMock())
 
-    count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    count = await _tick_and_run(monkeypatch, db)
 
     assert count == 1
     assert observed_timeouts == [2400]
@@ -631,7 +666,17 @@ async def test_error_source_retries_on_backoff_not_interval(monkeypatch):
         source_type="github_public",
         sync_next_retry_at=now - timedelta(seconds=5),  # retry is due
     )
-    current_source = SimpleNamespace(id=source_id, source_type="github_public", last_sync_status="error")
+    current_source = SimpleNamespace(
+        id=source_id,
+        enabled=True,
+        knowledge_base_id=kb_id,
+        user_id=None,
+        source_type="github_public",
+        sync_interval="daily",
+        last_synced_at=None,
+        last_sync_status="error",
+        sync_next_retry_at=None,
+    )
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
 
     db = SimpleNamespace(
@@ -655,7 +700,7 @@ async def test_error_source_retries_on_backoff_not_interval(monkeypatch):
     exec_mock = AsyncMock(return_value=[])
     monkeypatch.setattr(kb_sync_scheduler, "execute_sync_source", exec_mock)
 
-    count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    count = await _tick_and_run(monkeypatch, db)
 
     assert count == 1
     assert exec_mock.await_count == 1
@@ -689,7 +734,7 @@ async def test_error_source_skipped_until_backoff_due(monkeypatch):
     exec_mock = AsyncMock()
     monkeypatch.setattr(kb_sync_scheduler, "execute_sync_source", exec_mock)
 
-    count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    count = await _tick_and_run(monkeypatch, db)
 
     assert count == 0
     assert exec_mock.await_count == 0
@@ -717,7 +762,17 @@ async def test_timeout_schedules_backoff_retry(monkeypatch):
         source_type="github_public",
         sync_next_retry_at=None,
     )
-    current_source = SimpleNamespace(id=source_id, source_type="github_public", last_sync_status=None)
+    current_source = SimpleNamespace(
+        id=source_id,
+        enabled=True,
+        knowledge_base_id=kb_id,
+        user_id=None,
+        source_type="github_public",
+        sync_interval="6h",
+        last_synced_at=None,
+        last_sync_status=None,
+        sync_next_retry_at=None,
+    )
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
     timed_out_source = SimpleNamespace(
         id=source_id,
@@ -751,7 +806,7 @@ async def test_timeout_schedules_backoff_retry(monkeypatch):
     monkeypatch.setattr(kb_sync_scheduler.asyncio, "wait_for", _fake_wait_for)
     monkeypatch.setattr(kb_sync_scheduler, "execute_sync_source", AsyncMock())
 
-    count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    count = await _tick_and_run(monkeypatch, db)
 
     assert count == 1
     assert timed_out_source.last_sync_status == "error"
@@ -789,7 +844,17 @@ async def test_timeout_emits_sync_failed_activity(monkeypatch):
         source_type="notion",
         sync_next_retry_at=None,
     )
-    current_source = SimpleNamespace(id=source_id, source_type="notion", last_sync_status=None)
+    current_source = SimpleNamespace(
+        id=source_id,
+        enabled=True,
+        knowledge_base_id=kb_id,
+        user_id=scheduled_source.user_id,
+        source_type="notion",
+        sync_interval="6h",
+        last_synced_at=None,
+        last_sync_status=None,
+        sync_next_retry_at=None,
+    )
     kb = SimpleNamespace(id=kb_id, name="KB", user_id=None)
     timed_out_source = SimpleNamespace(
         id=source_id,
@@ -827,7 +892,7 @@ async def test_timeout_emits_sync_failed_activity(monkeypatch):
     monkeypatch.setattr(kb_sync_scheduler.asyncio, "wait_for", _fake_wait_for)
     monkeypatch.setattr(kb_sync_scheduler, "execute_sync_source", AsyncMock())
 
-    count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    count = await _tick_and_run(monkeypatch, db)
 
     assert count == 1
     sync_failed = [c for c in log_activity.await_args_list if c.args[2] == "sync_failed"]
@@ -1302,7 +1367,7 @@ async def test_concurrent_pickup_skipped_when_row_locked(monkeypatch):
     exec_mock = AsyncMock()
     monkeypatch.setattr(kb_sync_scheduler, "execute_sync_source", exec_mock)
 
-    count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    count = await _tick_and_run(monkeypatch, db)
 
     assert count == 0, "source locked by another worker must not be synced"
     assert exec_mock.await_count == 0, "execute_sync_source must not be called"
@@ -1351,7 +1416,7 @@ async def test_concurrent_pickup_skipped_when_already_syncing_on_refetch(monkeyp
     exec_mock = AsyncMock()
     monkeypatch.setattr(kb_sync_scheduler, "execute_sync_source", exec_mock)
 
-    count = await kb_sync_scheduler.process_scheduled_kb_syncs(db)
+    count = await _tick_and_run(monkeypatch, db)
 
     assert count == 0, "already-syncing source must not be re-launched"
     assert exec_mock.await_count == 0

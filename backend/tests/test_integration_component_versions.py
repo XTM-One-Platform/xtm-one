@@ -247,4 +247,6 @@ async def test_only_a_registered_platform_is_read_behind_the_capability_probe(
 def test_the_autonomous_tick_runs_the_step():
     from app.services import autonomous
 
-    assert "await component_versions_tick()" in inspect.getsource(autonomous._run_autonomous_tick_inner)
+    assert "off_tick.start(wall_clock_schedule.COMPONENT_VERSIONS" in inspect.getsource(
+        autonomous._run_autonomous_tick_inner
+    )
