@@ -4,7 +4,7 @@
 // not-found page, never an empty case.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { QueryClient } from "@tanstack/react-query";
@@ -29,8 +29,7 @@ const state = vi.hoisted(() => ({
   resolutionKind: "closed_by_decision" as string | null,
   // The work card draws nothing here (no automation read); a stub stands in where its place on the page is checked (#2956).
   stubWorkCard: false,
-  // The rows a check of the case leaves in the History (#7377).
-  checkRows: [] as { to: string; reason: string }[],
+  dismissed: false,
 }));
 
 vi.mock("./ctem/CaseWorkCard", async (importOriginal) => {
@@ -133,10 +132,9 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
             ],
             history: [
               { at: "2026-11-13T10:00:00Z", actor: "system", kind: "issue_added", issue: "Restricted", from: null, to: null, reason: null, evidence: null },
-              ...state.checkRows.map((row) => ({
-                at: "2026-11-13T11:00:00Z", actor: "system", actor_type: "system", kind: "case_check", issue: null, from: null, ...row,
-                evidence: '{"read": false, "read_at": "2026-11-13T11:00:00+00:00", "source": "Scanner"}',
-              })),
+              ...(state.dismissed
+                ? [{ at: "2026-11-14T10:00:00Z", actor: "u1", actor_type: "person", kind: "state", issue: null, from: "new", to: "resolved", reason: "Test server, removed today.", evidence: null }]
+                : []),
             ],
           },
         },
@@ -285,6 +283,14 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     state.stubWorkCard = false;
   });
 
+  it("shows in the History table the reason a person gave for a move (#7345)", () => {
+    state.notFound = false;
+    state.dismissed = true;
+    page();
+    expect(screen.getByText("Changed the state to Resolved: Test server, removed today.")).toBeInTheDocument();
+    state.dismissed = false;
+  });
+
   // #5128: the four-tile row (Open issues, KEV, Max CVSS, Assets) is gone; the why panel draws the case's facts with a value only.
   it("draws no tile row of its own on a closed case: the status chip says it is closed (#5128)", () => {
     state.notFound = false;
@@ -348,30 +354,6 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     state.notFound = true;
     page();
     expect(screen.getByText("Case not found")).toBeInTheDocument();
-  });
-});
-
-describe("the details of a check in the History (#7377)", () => {
-  const ID = "8b6f1c2e-0f4a-4d5b-9c3d-1a2b3c4d5e6f";
-
-  it.each([
-    ["source_read", "Read the control at its source"],
-    ["read", "Recorded what the check read"],
-    ["failed", "The check failed"],
-  ])("says the row's sentence for %s, never its stored record or an id", async (to, label) => {
-    state.notFound = false;
-    state.checkRows = [{ to, reason: `The scanner lists two devices (case ${ID}). Then get_ctem_case_assets answered.` }];
-    try {
-      page();
-      fireEvent.click((await screen.findAllByText(label))[0]);
-      const what = within(await screen.findByTestId("ctem-case-event-dialog")).getByTestId("ctem-case-event-what");
-      expect(what).toHaveTextContent("The scanner lists two devices");
-      expect(what).not.toHaveTextContent(ID);
-      expect(what).not.toHaveTextContent("get_ctem_case_assets");
-      expect(what).not.toHaveTextContent("read_at");
-    } finally {
-      state.checkRows = [];
-    }
   });
 });
 

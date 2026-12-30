@@ -30,7 +30,12 @@ from app.agents.ctem_ai_security import AI_SECURITY_AGENTS, AI_SECURITY_ASSIGNME
 from app.agents.ctem_third_party_risk import THIRD_PARTY_RISK_AGENTS, THIRD_PARTY_RISK_ASSIGNMENTS
 from app.agents.cti_skills import CTI_SKILLS
 from app.agents.fimi_skills import FIMI_SKILLS
-from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST, SEEDED_FLEET_OPT_IN
+from app.agents.fleet_opt_in import (
+    ENABLED_BY_DEFAULT_ALLOWLIST,
+    REQUIRES_MODULES_KEY,
+    SEEDED_FLEET_OPT_IN,
+    seeded_required_modules,
+)
 from app.agents.gate_answered import (
     GATE_ANSWERED,
     GATE_REMINDER_PREFIX,
@@ -42,6 +47,7 @@ from app.agents.gate_answered import (
 from app.agents.openaev_detection_desk import DETECTION_DESK_AGENTS, DETECTION_DESK_ASSIGNMENTS
 from app.agents.opencrq_risk_budget_desk import RISK_BUDGET_DESK_AGENTS, RISK_BUDGET_DESK_ASSIGNMENTS
 from app.agents.opencti_pir_desk import PIR_DESK_AGENTS, PIR_DESK_ASSIGNMENTS
+from app.agents.optional_modules import OPTIONAL_MODULES_RULE
 from app.agents.output_schema import NlqOutputSchema, cti_stix_transformer_schema
 from app.agents.retest_end_of_run import (
     RETEST_END_OF_RUN_RULE,
@@ -2961,6 +2967,7 @@ CTEM_SEED_GUARDRAILS = (
     + CTEM_LEARNED_SKILL_CONSOLIDATION_RULE
     + CTEM_FRICTION_CLASSIFICATION_RULE
     + CTEM_TICKET_PATH_RULE
+    + f"\n- {OPTIONAL_MODULES_RULE}"
 )
 
 for _ctem_agent in BUILTIN_AGENTS:
@@ -3831,7 +3838,7 @@ CTEM_EXPOSURE_PROOF_RULE = (
 
 
 #: #5564: the options are priced when a figure is at hand, never gated on the Risk step. A
-#: decision filed without pricing is accepted, and the card says the Risk step was skipped.
+#: decision filed without pricing is accepted; with OpenCRQ connected, the card says the Risk step was skipped.
 CTEM_PRICE_OPTIONS_RULE = (
     "Before decide_ctem_case_remediation, price the options when a figure is at hand; the Risk "
     "step may be skipped. When an OpenCRQ figure is already read for the case (a risk record on "
@@ -3839,7 +3846,8 @@ CTEM_PRICE_OPTIONS_RULE = (
     "option its expected loss before and after with its source; the Risk Quantifier delegation is "
     "optional, never a precondition to filing the decision. Without a figure, file the decision "
     "unpriced: the tool prices the recommended option from the case's own risk record when one "
-    "exists, and the card says the Risk step was skipped. Never estimate a cost or an expected loss."
+    "exists, and the card says the Risk step was skipped. Never estimate a cost or an expected loss. "
+    "Without OpenCRQ connected, file the options with no price and no mention of one."
 )
 
 
@@ -4219,59 +4227,6 @@ def _released_item_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
     )
 
 
-#: The automation that runs the check a person asks for on one open case (#7377).
-CTEM_CASE_CHECK_ASSIGNMENT_NAME = "Case check requested"
-
-
-def _case_check_assignment(common: dict[str, Any], *, owner_filter: dict[str, Any]) -> dict[str, Any]:
-    """The "Case check requested" listener of a case fleet (#7377); *owner_filter* as in :func:`_case_assignment`.
-
-    What its runs may do is held by the server (``ctem/cases/case_check_limit.py``); the prompt only says it.
-    """
-    return {
-        **common,
-        "name": CTEM_CASE_CHECK_ASSIGNMENT_NAME,
-        "description": (
-            "Reads the source again for one open case when a person asks for a check from its page, and records "
-            "what it says. It launches nothing: the loop does what the case needs next."
-        ),
-        "trigger_type": "platform_event",
-        "trigger_config": {
-            "event": ["ctem_case.check_requested"],
-            "filter": {"all": [CTEM_CASE_PRESENT_FILTER, owner_filter]},
-            "scope": "all",
-            "max_concurrent_runs": CTEM_CASE_LISTENER_CONCURRENCY,
-            "ordering_key": CTEM_CASE_ORDERING_KEY,
-        },
-        # Takes the case listener's switch: a fleet already on gets it on upgrade.
-        INHERIT_SWITCH_FROM_KEY: CTEM_CASE_ASSIGNMENT_NAME,
-        "max_iterations": 40,
-        "timeout_seconds": 900,
-        "prompt": (
-            "A person asked for a check of the open CTEM case named by case_id in the trigger below. Read the source "
-            "again now and record what it says; this run launches nothing. Read the case with get_ctem_case. On a "
-            "control case the platform already read the control live: its answer is the newest case_check row of the "
-            "history. That read alone never proves a recovery. "
-            "Read every open device of the case itself, at the source that reported it, with your read tools; when "
-            "another member holds that source, delegate the read with spawn_background_task and wait for it, at most "
-            "ten minutes in all. A cached answer, the inventory's record or an earlier note is not a read. "
-            "Then record it once with update_ctem_case check_result: status read, the source's name, read_at (the "
-            "time of the read), devices (one entry per device read: name, and open true while the source still "
-            "reports the finding on it) and summary, one or two short plain sentences a person reads on the case "
-            "page, with no tool name, field name or id. A source that is not connected, refuses or does not answer "
-            "is status failed with no devices, the summary saying why: a failed read is never zero devices. "
-            "When that read shows every open device fixed, close the case by the evidence rules as the case loop "
-            "would (record_ctem_case_validation, or state resolved with its evidence). When it is not closed, leave "
-            "the state as it is. A decision already waiting stays as it is. When a fact of the case changed (the "
-            "devices, the exposure, a decision's basis) or it now needs a simulation, a ticket, a message to its "
-            "owner or a change, call update_ctem_case with request_loop true and the reason: the loop does it under "
-            "its usual approvals. When a person must decide something new that you can state now, file one decision "
-            "card on the case. Never arm or cancel a timer: the planned next check stays. End with the case id, "
-            "what was read and when, and whether the loop was asked to go on."
-        ),
-    }
-
-
 CTEM_F2_CASE_ASSIGNMENT: dict[str, Any] = _case_assignment(
     _CTEM_F2_COMMON,
     fleet_key=CTEM_F2_CASE_KEY,
@@ -4279,11 +4234,6 @@ CTEM_F2_CASE_ASSIGNMENT: dict[str, Any] = _case_assignment(
 )
 CTEM_F2_ASSIGNMENTS.append(CTEM_F2_CASE_ASSIGNMENT)
 BUILTIN_ASSIGNMENTS.append(CTEM_F2_CASE_ASSIGNMENT)
-CTEM_F2_CASE_CHECK_ASSIGNMENT: dict[str, Any] = _case_check_assignment(
-    _CTEM_F2_COMMON, owner_filter={"owner_fleet": {"eq": CTEM_VULN_CASE_FLEET}}
-)
-CTEM_F2_ASSIGNMENTS.append(CTEM_F2_CASE_CHECK_ASSIGNMENT)
-BUILTIN_ASSIGNMENTS.append(CTEM_F2_CASE_CHECK_ASSIGNMENT)
 CTEM_F2_GATE_ASSIGNMENT: dict[str, Any] = _gate_answered_assignment(_CTEM_F2_COMMON, fleet_key=CTEM_F2_CASE_KEY)
 CTEM_F2_ASSIGNMENTS.append(CTEM_F2_GATE_ASSIGNMENT)
 BUILTIN_ASSIGNMENTS.append(CTEM_F2_GATE_ASSIGNMENT)
@@ -4596,16 +4546,14 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
     },
 ]
 
-# The cases routed to the loop, and an event with no owner stamped (the routing
-# was unreadable): never a case another fleet (a fork included) owns (#1966).
-_F1_OWNER_FILTER: dict[str, Any] = {
-    "any": [{"owner_fleet": {"eq": CTEM_LOOP_CASE_FLEET}}, {"owner_fleet": {"exists": False}}]
-}
 CTEM_F1_CASE_ASSIGNMENT: dict[str, Any] = _case_assignment(
-    _F1_RUN, fleet_key=CTEM_F1_CASE_KEY, owner_filter=_F1_OWNER_FILTER
+    _F1_RUN,
+    fleet_key=CTEM_F1_CASE_KEY,
+    # The cases routed to the loop, and an event with no owner stamped (the routing
+    # was unreadable): never a case another fleet (a fork included) owns (#1966).
+    owner_filter={"any": [{"owner_fleet": {"eq": CTEM_LOOP_CASE_FLEET}}, {"owner_fleet": {"exists": False}}]},
 )
 CTEM_F1_ASSIGNMENTS.append(CTEM_F1_CASE_ASSIGNMENT)
-CTEM_F1_ASSIGNMENTS.append(_case_check_assignment(_F1_RUN, owner_filter=_F1_OWNER_FILTER))
 CTEM_F1_ASSIGNMENTS.append(_gate_answered_assignment(_F1_RUN, fleet_key=CTEM_F1_CASE_KEY))
 CTEM_F1_ASSIGNMENTS.append(_released_item_assignment(_F1_RUN, fleet_key=CTEM_F1_CASE_KEY))
 
@@ -4791,6 +4739,7 @@ CTEM_HUNT_ASKS = "Hunt asks"
 CTEM_HUNT_ASKS_ASSIGNMENT: dict[str, Any] = {
     "agent_slug": CTEM_HUNT_CREATOR,
     **SEEDED_FLEET_OPT_IN,
+    REQUIRES_MODULES_KEY: ("opencti",),
     "name": CTEM_HUNT_ASKS,
     "description": (
         "A hunt package an agent asked for and could not wait on (a consult cut at its caller's "
@@ -4890,6 +4839,23 @@ def builtin_assignment_write_allowed(agent: Any, assignment: Any, written: Any, 
 #: outside the 1.261102.0 allowlist, so the hourly indicator decay re-check
 #: keeps its own run-as rule (``app.services.fleet_run_as``, #9188).
 FLEET_OPT_IN_ASSIGNMENTS: frozenset[tuple[str, str]] = ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS - ENABLED_BY_DEFAULT_ALLOWLIST
+
+#: The modules each seeded fleet automation cannot start without (#7339), from its
+#: trigger and its own declaration (``REQUIRES_MODULES_KEY``), never from what its
+#: agent can read. Empty: it runs with whatever is connected, no module included.
+FLEET_REQUIRED_MODULES: dict[tuple[str, str], tuple[str, ...]] = {
+    (a["agent_slug"], a["name"]): seeded_required_modules(a)
+    for a in BUILTIN_ASSIGNMENTS
+    if (a["agent_slug"], a["name"]) in FLEET_OPT_IN_ASSIGNMENTS
+}
+
+# The desks of the loop and every agent a fleet automation runs, tagged ``ctem`` or not, carry the same
+# rule for an absent module as the CTEM agents (``CTEM_SEED_GUARDRAILS``).
+for _fleet_agent in BUILTIN_AGENTS:
+    if _fleet_agent["slug"] in {*CTEM_LOOP_DESK_AGENT_SLUGS, *(slug for slug, _name in FLEET_OPT_IN_ASSIGNMENTS)}:
+        _own = _fleet_agent.get("guardrails") or ""
+        if OPTIONAL_MODULES_RULE not in _own:
+            _fleet_agent["guardrails"] = f"{_own}\n- {OPTIONAL_MODULES_RULE}".lstrip()
 
 
 def is_fleet_opt_in_assignment(agent, assignment) -> bool:

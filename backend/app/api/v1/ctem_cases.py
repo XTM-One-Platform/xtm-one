@@ -27,11 +27,11 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_admin, require_agentic_ai
+from app.api.deps import get_current_user, require_admin
 from app.core.config import settings
 from app.core.database import async_session, get_db, release_db_connection_before_loop
 from app.core.redis import redis_client
@@ -47,6 +47,7 @@ from app.services.ctem.cases import (
     case_routing,
     case_stall,
     manual_opening,
+    person_fix,
     recompute_answer,
     remediation_preconditions,
     validation_record,
@@ -64,7 +65,7 @@ from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.reporting import loop_measures as measures
 from app.services.ctem.reporting.case_chat import CaseChatTarget
 from app.services.ctem.risks import accepted_risks
-from app.services.ctem.scoping import pending_events, person_choice
+from app.services.ctem.scoping import named_updates, pending_events, person_choice
 from app.services.ctem.signals import signals as signal_store
 from app.services.ctem.ticketing import ticketing
 from app.services.organizations import get_primary
@@ -110,8 +111,13 @@ class CaseValidation(BaseModel):
     observed_at: datetime | None = None
 
 
-class CaseUpdate(BaseModel):
-    """A change of one case; a state change carries its reason or evidence."""
+class CaseChange(BaseModel):
+    """A change of one or several cases; a state change carries its reason or evidence.
+
+    A field it does not know is refused with its name (#7345), never dropped behind a 200.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     state: CaseState | None = None
     owner_user_id: uuid.UUID | None = None
@@ -131,9 +137,25 @@ class CaseUpdate(BaseModel):
     resolution_kind: str | None = Field(default=None, max_length=40)
 
     @model_validator(mode="after")
-    def _one_owner(self) -> CaseUpdate:
+    def _one_owner(self) -> CaseChange:
         if self.owner_group_id is not None and (self.owner_user_id is not None or self.clear_owner):
             raise ValueError("give the owner as a person (owner_user_id) or a team (owner_group_id), not both")
+        return self
+
+
+class CaseUpdate(CaseChange):
+    """A change of one case."""
+
+    #: The fixed version a person read somewhere no connected source did (#7345), with where, and of which product
+    #: (the case's own when absent).
+    fixed_version: str | None = Field(default=None, min_length=1, max_length=100)
+    fixed_version_source: str | None = Field(default=None, max_length=500)
+    fixed_version_product: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def _whole_fix(self) -> CaseUpdate:
+        if self.fixed_version is None and (self.fixed_version_source or self.fixed_version_product):
+            raise ValueError("fixed_version_source and fixed_version_product go with fixed_version")
         return self
 
 
@@ -204,7 +226,7 @@ class CaseTicketDetach(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
-class CaseBulkUpdate(CaseUpdate):
+class CaseBulkUpdate(CaseChange):
     """One change applied to several cases; each case is checked and changed on its own."""
 
     case_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
@@ -921,6 +943,17 @@ async def _apply_update(
             no_end_date=body.no_end_date and body.accepted_until is None,
         ),
     )
+    if body.fixed_version is not None:
+        await person_fix.record(
+            db,
+            case,
+            version=body.fixed_version,
+            product=body.fixed_version_product,
+            source=body.fixed_version_source,
+            actor=str(user.id),
+            now=datetime.now(UTC),
+            events=events,
+        )
 
 
 #: The refusal of a team that cannot take a case (#5246): none of its members or managers is active.
@@ -1829,10 +1862,6 @@ async def get_ctem_case(
     body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
     # The list's own reading of what the case waits on (#7226): a card the viewer may not read is said, never named.
     body["waits_on"] = case_waits.reading(body, waits, datetime.now(UTC))
-    # The last check a person asked for, and whether one can be asked now (#7377).
-    from app.services.ctem.cases import case_check
-
-    body["check"] = await case_check.check_view(db, case, events, datetime.now(UTC))
     timing = view_of.server_timing(phases)
     response.headers["Server-Timing"] = timing
     # #6303: the same phases in the logs, as the list writes its own: a slow open names its phase.
@@ -1984,7 +2013,10 @@ async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewe
         )
         # The open decisions keyed outside the gate catalog (#2782): drawn with the same card, never twice.
         others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id, open_keys=open_keys)
-    return {**audit, "gates": gate_records, "other_decisions": others, **await _waits_of(db, rendered)}
+        # #7356: the open cases that fix one of its CVEs with another update, on another product line.
+        same_flaw = await named_updates.same_flaw_cases(db, case)
+    trail = {**audit, "gates": gate_records, "other_decisions": others, "same_flaw_cases": same_flaw}
+    return {**trail, **await _waits_of(db, rendered)}
 
 
 async def _running_versions_of(case: Any) -> dict[str, Any] | None:
@@ -2181,50 +2213,13 @@ async def update_ctem_case(
     try:
         await _apply_update(db, case, rows, body, user, vertical, pending)
     except rules.CaseRuleError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=person_fix.refused_detail(exc)) from exc
     await db.commit()
     await case_publish.publish_pending(pending)
     refreshed = await visible_case(db, case_id, str(user.id), vertical)
     if refreshed is None:  # deleted by a concurrent writer between the commit and the read
         raise HTTPException(status_code=404, detail="Case not found")
     return refreshed[1]
-
-
-@router.post("/{case_id}/check", status_code=202)
-async def check_ctem_case_now(
-    case_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-    _agentic_gate: None = Depends(require_agentic_ai),
-) -> dict[str, Any]:
-    """Ask for a check of one open case now (#7377); answers the ``check`` of the case page.
-
-    Same right as any other change of the case. 409 on a closed case, and when a check runs, one was asked in
-    the last 10 minutes, or no active automation would hear it: never a silent no-op.
-    """
-    _require_xtm_one()
-    from app.services.ctem.cases import case_check
-    from app.services.ctem.scoping import case_history, loop_requests
-
-    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
-    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
-    if shown is None or demo_hidden_from(shown[0][0], user):
-        raise HTTPException(status_code=404, detail="Case not found")
-    (case, rows, _), _ = shown
-    await require_acts_on(db, user, rows, vertical)
-    if case.state not in OPEN_STATES:
-        raise HTTPException(status_code=409, detail=f"This case is closed ({case.state}): reopen it to check it again")
-    now = datetime.now(UTC)
-    history = (await case_history.events_of(db, [case.id])).get(case.id, [])
-    unavailable = await case_check.unavailable_now(db, case, history, now)
-    if unavailable is not None:
-        raise HTTPException(status_code=409, detail=case_check.UNAVAILABLE_WORDS[unavailable["reason"]])
-    pending = pending_events.PendingEvents()
-    loop_requests.request_loop(db, pending, case, actor=str(user.id), reason="", history=history, now=now, check=True)
-    await db.commit()
-    await case_publish.publish_pending(pending)
-    history = (await case_history.events_of(db, [case.id])).get(case.id, [])
-    return await case_check.check_view(db, case, history, now)
 
 
 @router.post("/{case_id}/validations")

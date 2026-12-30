@@ -6,7 +6,7 @@
  * read (#11613): a case they see nothing of is absent (404 on its page), a
  * member issue they cannot see is a bare `{ restricted: true }` row.
  */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, notFoundIsOrdinary } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, type CtemStageKey } from "@/lib/constants";
 import { isNetworkError, retryQuery } from "@/lib/query-outage-policy";
@@ -1098,29 +1098,7 @@ export interface CtemCaseProvenance {
   total: number;
 }
 
-/** The check a person asks for on an open case (#7377, backend `case_check.check_view`). */
-export interface CtemCaseCheck {
-  /** The last check asked for; null when none was. The read facts are absent while it runs or when it ended with no result. */
-  last: {
-    state: "running" | "read" | "failed";
-    requested_at: string;
-    source?: string | null;
-    read_at?: string | null;
-    devices_read?: number | null;
-    devices_open?: number | null;
-    devices_not_read?: number | null;
-    summary?: string | null;
-  } | null;
-  /** Why none can be asked now, `until` when it can again; null when one can. */
-  unavailable: { reason: "running" | "recent" | "no_fleet" | "no_automation"; until: string | null } | null;
-}
-
-/** The read period of a case while its check runs. */
-const CTEM_CASE_CHECK_POLL_MS = 5_000;
-
 export interface CtemCaseDetail extends CtemCaseSummary {
-  /** #7377; absent on an older API. */
-  check?: CtemCaseCheck;
   keys: string[];
   /** #5151: the case owner cannot decide; its decision cards go down the fallback chain. Absent on an older API. */
   owner_cannot_decide?: boolean;
@@ -1132,6 +1110,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   more_assets_not_in_inventory?: number;
   issues: CtemCaseIssue[];
   history: CtemCaseEvent[];
+  /** #7345: absent on an older API. */
+  fixed_version_entry?: CtemCaseFixedVersionEntry;
   /** The phases of the audit trail in CTEM order (#1490); absent on an API older than #1494. */
   phases?: CtemCasePhase[];
   current_phase?: string | null;
@@ -1200,6 +1180,15 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   owner_basis?: CtemCaseOwnerBasis | null;
   /** The other asset group owners who contribute (#2560); `group` is absent on an API older than #2571. */
   owner_contributors?: CtemCaseOwnerContributor[];
+  /** The other open cases that fix a CVE of this one with another update (#7356); absent on an older API. */
+  same_flaw_cases?: CtemCaseSameFlaw[];
+}
+
+/** An open case that shares CVEs with the one shown, under another update (#7356). */
+export interface CtemCaseSameFlaw {
+  id: string;
+  title: string;
+  cves: string[];
 }
 
 /** An agent that wrote to a case (#5355), with how many events it wrote and when last. */
@@ -1281,6 +1270,8 @@ export interface CtemCaseGateRecord {
   deadline: string | null;
   answered_at: string | null;
   answered_by: { id: string; name: string | null } | null;
+  /** Who gave the answer on that person's behalf, on a decision card alone (#7396). */
+  acted_by?: { id: string; name: string | null } | null;
   /** The channel the answer came from (`decision_router.SURFACES`). */
   surface: string | null;
   option: { key: string; label: string | null } | null;
@@ -1320,6 +1311,12 @@ export interface CtemCaseDecisionCard {
   /** True while the card waits for a person; false once answered and not yet done or cancelled. */
   waiting: boolean;
   asked_at: string | null;
+  /** When a card that no longer waits was answered (#7396); absent on an older API. */
+  answered_at?: string | null;
+  /** The person whose answer it is; `name` null when only a raw id is known. */
+  answered_by?: { id: string; name: string | null } | null;
+  /** Who gave the answer on that person's behalf; null when the person answered. */
+  acted_by?: { id: string; name: string | null } | null;
   deadline: string | null;
   overdue?: boolean;
   /** A PIR desk card's scope (#5875): `hunt` is a decision of its hunting case; `filing` decides a filing outside cases. */
@@ -1375,6 +1372,39 @@ export interface CtemCaseUpdate {
   reason?: string;
   evidence?: string;
   accepted_until?: string;
+  note?: string;
+  /** How a move to resolved closes the case: "dismissed" is a person's own (#2252). */
+  resolution_kind?: string;
+  /** One case only (#7345): the fixed version a person read, of which product and where. */
+  fixed_version?: string;
+  fixed_version_product?: string;
+  fixed_version_source?: string;
+}
+
+/** Why no fixed version can be recorded on a case by hand (`person_fix.refusal`, #7345); null when one can. */
+export type CtemCaseFixRefusal = "not_by_version" | "closed" | "named_by_source";
+
+/** The `detail` of a refused fixed version (`person_fix.refused_detail`, #7345); `fix`: the version a source names. */
+export interface CtemCaseFixRefused {
+  code: CtemCaseFixRefusal | "invalid_version" | "limit";
+  message: string;
+  fix: string | null;
+}
+
+/** The fixed version a person recorded and what the sources name beside it (`person_fix.view`, #7345). */
+export interface CtemCaseFixedVersionEntry {
+  refusal: CtemCaseFixRefusal | null;
+  person: { version: string; product: string | null; source: string | null; by: string; at: string } | null;
+  named_by_sources: string[];
+}
+
+/** A validation a person records on a case (`POST /ctem-cases/{id}/validations`, #7345). */
+export interface CtemCaseValidationInput {
+  provider: string;
+  kind: string;
+  ref: string;
+  result: "passed" | "failed";
+  evidence_type: "remediation" | "validation";
   note?: string;
 }
 
@@ -1827,10 +1857,7 @@ export function useCtemCase(id: string | undefined) {
     queryKey: ["ctem-cases", "case", id],
     queryFn: () => api.get(`/ctem-cases/${id}`),
     enabled: Boolean(id),
-    refetchInterval: (query) =>
-      query.state.data?.check?.last?.state === "running"
-        ? CTEM_CASE_CHECK_POLL_MS
-        : ctemCasePollInterval(query.state.data, query.state.status, Date.now()),
+    refetchInterval: (query) => ctemCasePollInterval(query.state.data, query.state.status, Date.now()),
     // An unknown case, or one the caller sees nothing of (#11613), is a 404
     // the page shows as NotFoundState, never the ErrorBoundary.
     ...notFoundIsOrdinary,
@@ -1892,24 +1919,42 @@ export function useStartCtemCaseChat(id: string) {
   });
 }
 
-/** Ask for a check of an open case now (#7377); read again whatever the answer, so a refusal shows its reason. */
-export function useCheckCtemCase(id: string) {
-  const qc = useQueryClient();
-  return useMutation<CtemCaseCheck, Error, void>({
-    mutationFn: () => api.post(`/ctem-cases/${id}/check`, {}),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] }),
-  });
+/**
+ * What a write answers, on the case page at once (#7345). The answer holds less than `GET /ctem-cases/{id}`: no
+ * devices, no next step, a history without its actors' types. It goes over the case held, whose history stays,
+ * and the whole case is read again; a case never read is left to its first read.
+ */
+function keepCaseWritten(qc: QueryClient, id: string, data: CtemCaseDetail) {
+  const queryKey = ["ctem-cases", "case", id];
+  qc.setQueryData<CtemCaseDetail>(queryKey, (held) => held && { ...held, ...data, history: held.history });
+  void qc.invalidateQueries({ queryKey, exact: true });
 }
 
-export function useUpdateCtemCase(id: string) {
+/** `drawsErrors`: the caller draws every refusal itself, so no second, global toast (#7345). */
+export function useUpdateCtemCase(id: string, { drawsErrors = false }: { drawsErrors?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<CtemCaseDetail, Error, CtemCaseUpdate>({
     mutationFn: (body) => api.patch(`/ctem-cases/${id}`, body),
+    meta: { suppressGlobalErrorToast: drawsErrors },
     onSuccess: (data) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
       // A case accepted, corrected or reopened changes its accepted risk (#6744).
       void qc.invalidateQueries({ queryKey: ["ctem-accepted-risks"] });
+    },
+  });
+}
+
+/** Record a validation on a case (#7345); the answer is the case it left, resolved or not. */
+export function useRecordCtemCaseValidation(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseDetail, Error, CtemCaseValidationInput>({
+    mutationFn: (body) => api.post(`/ctem-cases/${id}/validations`, body),
+    // The dialog draws the refusal itself: no second, global toast.
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: (data) => {
+      keepCaseWritten(qc, id, data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });
 }
@@ -1935,7 +1980,7 @@ export function useRelinkCtemCaseTicket(id: string) {
     // The notice draws the refusal as the key field's error: no second, global toast (UX round 2 on #3180, B1).
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });
@@ -1951,7 +1996,7 @@ export function useOpenCtemCaseTicket(id: string) {
     mutationFn: () => api.post(`/ctem-cases/${id}/ticket/open`, {}),
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });
@@ -1963,7 +2008,7 @@ export function useMoveCtemCase() {
   return useMutation<CtemCaseDetail, Error, CtemCaseUpdate & { id: string }>({
     mutationFn: ({ id, ...body }) => api.patch(`/ctem-cases/${id}`, body),
     onSuccess: (data, { id }) => {
-      qc.setQueryData(["ctem-cases", "case", id], data);
+      keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });
