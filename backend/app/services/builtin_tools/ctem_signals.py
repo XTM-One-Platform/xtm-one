@@ -52,11 +52,11 @@ LIST_TIMED_OUT = (
 )
 #: #2171: what the gate reads of ``evidence``; any other key is stored but never reconciled.
 EVIDENCE_DESCRIPTION = (
-    "Facts and a link. Matched keys (str or list): assets, hostnames/hosts, urls, ips; "
+    "Facts, a link. Matched keys (str or list): assets, hostnames/hosts, urls, ips; "
     "software, products, cpe (CPE 2.3); cve, cves. Version facts: fixed_version, running_version, "
     "affected_package, fixes [{product, fixed_version, running_versions}]; version_basis: inferred if "
-    "not read. A new_vulnerability row naming hosts with no running_version and no version_basis is a "
-    "candidate to validate, never a case. Others are text."
+    "not read. A new_vulnerability row naming hosts without running_version or version_basis is a "
+    "candidate to validate, not a case. pir-desk triage: threat_seen (bool). Others: text."
 )
 #: #2883: the version facts the case loop reads from ``evidence``; versions in any other key stay text.
 VERSION_FACT_KEYS: tuple[str, ...] = (

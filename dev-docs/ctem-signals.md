@@ -1526,6 +1526,11 @@ and published after the commit, `recorded` ahead of the case events of the
 same sighting. Event ids are stable (one per signal for `recorded`, one per
 verdict change for `triaged`).
 
+The gate run by a recording or a background pass gets no event list, so it raises
+no `triaged`. When it joins a signal to a case that waits for a decision, the re-check
+it asks for (`ctem_case.rescope_requested`, #6580) is kept on the session and raised
+after the commit (`scoping/commit_events.py`, [ctem-cases.md](ctem-cases.md)).
+
 **Payload: ids and routing only.** `signal_id`, `trigger_path`, `lens`,
 `source_provider`, `subject_kind`, `verdict`, `case_id`, `pir_floor_met`,
 `facts`, plus `previous_verdict` on `triaged`. These are the filter keys.

@@ -11,7 +11,9 @@ platform applies the recorded answer as the person gave it. Every condition is r
 - a relevance record newer than the last join names every joined signal in its ``signals`` and scores the
   threat under its bar;
 - the joined signals bring no new advisory, package or installed version, asset, file or branch, and nothing
-  was recorded on the case since the first join that weighs on relevance (:func:`_history_changes`).
+  was recorded on the case since the first join that weighs on relevance (:func:`_history_changes`). A hunt
+  result has none of these fields: a clean triage (``signals.clean_triage``) brings nothing, any other hunt
+  result recorded since the decision was filed keeps the close held, flagged at its join or not.
 
 What is not known counts as changed. A branch is known in two ways: the source entry (repository or branch id)
 is one an earlier signal of the case carries, or the re-check names the signal's branch and the last score
@@ -46,12 +48,22 @@ from app.services.ctem.core.card_leads import PREVIOUS_ANSWER_LEAD
 from app.services.ctem.decisions import decision_retarget
 from app.services.ctem.decisions.decision_retarget import NOT_APPLIED_EVIDENCE
 from app.services.ctem.risks import case_events, close_reasons, new_facts
-from app.services.ctem.scoping import advisory_members, case_history, case_relevance, settled_relevance, stale_decisions
+from app.services.ctem.scoping import (
+    advisory_members,
+    case_history,
+    case_relevance,
+    scope_gate,
+    settled_relevance,
+    stale_decisions,
+)
 from app.services.ctem.scoping.stale_decisions import DECISION_PREFIX, JOINED_AT_KEY, joined_signals
 from app.services.ctem.signals import case_link
+from app.services.ctem.signals import signals as signal_rules
 
 logger = logging.getLogger(__name__)
 
+#: What a hunt result that is no clean triage brings: rows about the threat, unexplained or not reviewed.
+_HUNT_NOT_CLEARED = "a hunt result that does not clear the threat"
 #: The payload key of the held answer a new card replaces, with what changed since.
 PREVIOUS_ANSWER_KEY = "previous_answer"
 #: Changes a card line names; the rest are counted.
@@ -133,8 +145,28 @@ def _assets(signal: Any) -> set[str]:
     return {_text(a) for a in (*primary_assets.decision_assets(getattr(signal, "decision", None)), *named) if _text(a)}
 
 
+def _hunt_result(signal: Any) -> bool:
+    """Whether *signal* is what a PIR desk hunt found, its hits or their triage (pure)."""
+    return scope_gate.pir_desk_hits(
+        getattr(signal, "source_provider", None),
+        getattr(signal, "subject_kind", None),
+        getattr(signal, "dedupe_key", None),
+    )
+
+
+def _clears_the_threat(signal: Any) -> bool:
+    return signal_rules.clean_triage(getattr(signal, "dedupe_key", None), _evidence(signal))
+
+
 def signal_changes(signal: Any, earlier: Sequence[Any]) -> list[str]:
     """What *signal* brings that no *earlier* signal of the case carried, its branch left aside (pure)."""
+    fact = new_facts.new_relevance_fact(
+        signal,
+        settled_relevance.known_facts((s.evidence, s.decision, s.trigger_path, s.source_provider) for s in earlier),
+    )
+    if _hunt_result(signal):
+        found = [] if _clears_the_threat(signal) else [_HUNT_NOT_CLEARED]
+        return [*found, fact] if fact else found
     changes: list[str] = []
     ids = advisory_members.advisory_ids(signal)
     new = sorted(ids - {i for s in earlier for i in advisory_members.advisory_ids(s)})
@@ -152,10 +184,6 @@ def signal_changes(signal: Any, earlier: Sequence[Any]) -> list[str]:
     file = _text(_evidence(signal).get("affected_file"))
     if file not in {_text(_evidence(s).get("affected_file")) for s in earlier}:
         changes.append(f"new file {file}" if file else "a file that is not known")
-    fact = new_facts.new_relevance_fact(
-        signal,
-        settled_relevance.known_facts((s.evidence, s.decision, s.trigger_path, s.source_provider) for s in earlier),
-    )
     return [*changes, fact] if fact else changes
 
 
@@ -192,6 +220,20 @@ def _history_changes(history: Iterable[Any], *, since: datetime) -> list[str]:
     if affected_now and not affected_before:
         changes.append("the exposure is now proven")
     return list(dict.fromkeys(changes))
+
+
+def _uncleared_since(filed: datetime, signals: dict[str, Any], history: Iterable[Any]) -> bool:
+    """Whether a hunt result that is no clean triage joined, or was recorded again, since *filed* (pure).
+
+    Read on every signal of the case: one that repeats what the members say flags no decision (#7328), and a
+    triage recorded again on the same key joins nothing.
+    """
+    joined = {str(e.issue).partition(":")[2] for e in history if case_link.signal_joined(e) and _utc(e.at) >= filed}
+    return any(
+        (sid in joined or s.last_seen_at is None or _utc(s.last_seen_at) >= filed) and not _clears_the_threat(s)
+        for sid, s in signals.items()
+        if _hunt_result(s)
+    )
 
 
 async def assess(db: Any, item: Any) -> Assessment | None:
@@ -251,7 +293,9 @@ async def assess(db: Any, item: Any) -> Assessment | None:
     uncounted = tuple(sid for sid in joined if sid not in counted)
     changes = [c for sid in joined for c in signal_changes(signals[sid], earlier)]
     changes += _history_changes(history, since=first)
-    unplaced = [sid for sid in joined if _entry(signals[sid]) not in entries]
+    if _uncleared_since(min(first, _utc(item.created_at or first)), signals, history):
+        changes.append(_HUNT_NOT_CLEARED)
+    unplaced = [sid for sid in joined if _entry(signals[sid]) not in entries and not _hunt_result(signals[sid])]
     open_question = bool(uncounted) and not changes and (not unplaced or bool(covered))
     if not uncounted:
         for sid in unplaced:
@@ -388,7 +432,7 @@ async def refuse_withdrawal(db: Any, item: Any, *, by_agent: bool) -> None:
     raise ValueError(
         f'this decision holds "{held.get("label") or held.get("option")}", answered by '
         f"{held.get('answered_by') or 'a person'}: re-score the case before cancelling it. Write the scoping note with "
-        "update_ctem_case, its relevance naming in signals each joined signal with its branch: "
+        "update_ctem_case, its relevance naming in signals each joined signal, with its branch when it has one: "
         f"{', '.join(found.uncounted)}. The platform applies the answer when nothing changed; otherwise cancel this "
         "decision and file one new card"
     )

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services.ctem.cases import case_announce, case_demo, case_routing, view_generation
 from app.services.ctem.core import loop_stream
-from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import commit_events, pending_events
 
 #: Most never-announced cases one sweep announces.
 ANNOUNCE_BATCH = 200
@@ -87,3 +87,11 @@ async def publish_pending(events: pending_events.PendingEvents | None) -> int:
             published += 1
     events.items.clear()
     return published
+
+
+async def _publish_committed(events: pending_events.PendingEvents) -> None:
+    """The events a transaction owed (:mod:`commit_events`), now that it committed."""
+    await publish_pending(events)
+
+
+commit_events.publish_with(_publish_committed)
