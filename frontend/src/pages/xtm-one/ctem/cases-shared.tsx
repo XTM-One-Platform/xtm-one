@@ -237,8 +237,8 @@ function reasonSentence(t_i18n: (key: string, values?: Record<string, string>) =
 }
 
 /**
- * The sentence of an empty Cases list or board (#12139): "No open exposure"
- * is an all-clear only when every product answered the read. When the list
+ * The sentence of an empty Cases list or board (#12139): "No open case" (#7336)
+ * only when every product answered the read. When the list
  * carries `details_unavailable`, the sentence names each product that could
  * not be read and why (#1852: `reasons`, one sentence per known reason; the
  * products with no known reason share the ICU plural sentence), and `unread`
@@ -250,7 +250,7 @@ export function useCasesEmptyLabel(
 ): { label: string; unread: boolean } {
   const { t_i18n, intl } = useFormatter();
   const products = detailsUnavailable ?? [];
-  if (products.length === 0) return { label: t_i18n("No open exposure on your software"), unread: false };
+  if (products.length === 0) return { label: t_i18n("No open case"), unread: false };
   // The API sends product ids ("openaev"): show their display names.
   const name = (p: string) => CTEM_PRODUCT_INFO[p]?.name ?? p;
   const sentences: string[] = [];

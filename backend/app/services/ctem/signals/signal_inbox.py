@@ -946,7 +946,8 @@ async def dead_letters(db: Any, *, limit: int = 50) -> dict[str, Any]:
     """#4280: the dead-lettered deliveries, newest first, and their count (sets the gauge). Read only.
 
     Each row: id, provider, integration, event key, attempts, accepted and dead-lettered times, the
-    last error. The payload is not answered (a delivery can be large); a replay records it as is.
+    last error, and the type and id of the OpenAEV object it is about (#7373; ``None`` for another
+    provider). The payload is not answered (a delivery can be large); a replay records it as is.
     """
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
 
@@ -972,6 +973,7 @@ async def dead_letters(db: Any, *, limit: int = 50) -> dict[str, Any]:
                 "provider": row.provider,
                 "integration_id": row.integration_id,
                 "event_key": row.event_key,
+                **_openaev_resource(row.payload),
                 "attempts": row.attempts,
                 "accepted_at": row.created_at,
                 "dead_lettered_at": row.dead_lettered_at,
@@ -980,6 +982,13 @@ async def dead_letters(db: Any, *, limit: int = 50) -> dict[str, Any]:
             for row in rows
         ],
     }
+
+
+def _openaev_resource(payload: Any) -> dict[str, str | None]:
+    """#7373: the type and id of the object an OpenAEV delivery names, ``None`` each when it names none. Pure."""
+    event = payload.get("_openaev_event") if isinstance(payload, Mapping) else None
+    named = event if isinstance(event, Mapping) else {}
+    return {key: str(named.get(key) or "")[:200] or None for key in ("resource_type", "resource_id")}
 
 
 def readable_error(stored: str | None) -> str | None:
@@ -1066,9 +1075,15 @@ async def _give_back(row_ids: list[Any]) -> None:
         await db.commit()
 
 
-async def _retry(row_id: Any, error: str) -> None:
+def _payload_read(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """#7373: the column a failed recording writes besides its error: the payload with what it had read, if any."""
+    return {} if payload is None else {"payload": payload}
+
+
+async def _retry(row_id: Any, error: str, *, payload: dict[str, Any] | None = None) -> None:
     """#4280: a recording that raised or timed out: one attempt spent, the error kept; #5235: the row is
-    held out of the claim for :data:`RETRY_BACKOFF_SECONDS` (``claimed_until`` ahead), never claimable at once."""
+    held out of the claim for :data:`RETRY_BACKOFF_SECONDS` (``claimed_until`` ahead), never claimable at once.
+    *payload* (#7373): the delivery with the facts read for it, which its next attempt does not read again."""
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox
 
@@ -1080,13 +1095,15 @@ async def _retry(row_id: Any, error: str) -> None:
                 attempts=CtemSignalInbox.attempts + 1,
                 claimed_until=datetime.now(UTC) + timedelta(seconds=RETRY_BACKOFF_SECONDS),
                 last_error=(error or "")[:LAST_ERROR_MAX] or None,
+                **_payload_read(payload),
             )
         )
         await db.commit()
 
 
-async def _dead_letter(row_id: Any, error: str) -> None:
-    """#4280: a delivery past an attempt cap is kept out of the drain with its error, never deleted."""
+async def _dead_letter(row_id: Any, error: str, *, payload: dict[str, Any] | None = None) -> None:
+    """#4280: a delivery past an attempt cap is kept out of the drain with its error, never deleted;
+    *payload* as in :func:`_retry`, for its replay."""
     from app.core.database import async_session
     from app.models.ctem_signal_inbox import CtemSignalInbox
 
@@ -1099,6 +1116,7 @@ async def _dead_letter(row_id: Any, error: str) -> None:
                 claimed_until=None,
                 dead_lettered_at=datetime.now(UTC),
                 last_error=(error or "")[:LAST_ERROR_MAX] or None,
+                **_payload_read(payload),
             )
         )
         await db.commit()

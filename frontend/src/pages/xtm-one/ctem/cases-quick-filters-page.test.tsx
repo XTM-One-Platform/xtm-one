@@ -116,6 +116,6 @@ describe("the cases list's quick toggles (#3319)", () => {
     fireEvent.click(chip("Unassigned"));
     await waitFor(() => expect(screen.queryByText("Critical nginx")).toBeNull());
     expect(screen.getByTestId("data-table-no-results")).toHaveTextContent("No case matches these filters");
-    expect(screen.queryByText("No open exposure on your software")).toBeNull();
+    expect(screen.queryByText("No open case")).toBeNull();
   });
 });

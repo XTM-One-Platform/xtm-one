@@ -1465,6 +1465,8 @@ async def case_backed(db: AsyncSession, organization_id: uuid.UUID, findings: It
             .where(
                 S.organization_id == organization_id,
                 S.case_id.is_not(None),
+                # #7344: bound by themselves too, so ix_ctem_signals_case_external answers, never a read of every signal.
+                S.source_external_id.in_(list(dict.fromkeys(issue for _, issue in batch))),
                 tuple_(func.lower(S.source_provider), S.source_external_id).in_(batch),
             )
             .distinct()
@@ -1930,6 +1932,9 @@ async def all_cases_of_findings(
             .where(
                 S.organization_id == organization_id,
                 C.organization_id == organization_id,
+                # #7344: both clauses for ix_ctem_signals_case_external, as in case_backed.
+                S.case_id.is_not(None),
+                S.source_external_id.in_(list(dict.fromkeys(issue for _, issue in batch))),
                 tuple_(func.lower(S.source_provider), S.source_external_id).in_(batch),
             )
             .order_by(C.updated_at.desc())
@@ -2026,6 +2031,40 @@ async def findings_of_case(
     return {"findings": [with_asset(r, names) for r in page], "total": len(rows)}
 
 
+async def _source_total(db: AsyncSession, organization_id: uuid.UUID, flt: FindingFilter) -> int:
+    """Every finding *flt* keeps.
+
+    #7344: a filter on the source, the integration, the kind and open or not is answered by the counts kept on write
+    (``exposure_finding_counts``, metric ``first_seen``: every finding once), a handful of rows whatever the number
+    of findings. Any other filter counts the findings.
+    """
+    from app.models.exposure_finding import FINDING_STATES
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.models.exposure_finding import ExposureFindingCount as C
+    from app.services.exposure_finding_counts import METRIC_FIRST_SEEN
+
+    counted = {
+        frozenset[str](): C.findings,
+        frozenset(FINDING_STATES): C.findings,
+        frozenset({"open"}): C.findings - C.closed,
+        frozenset(FINDING_STATES) - {"open"}: C.closed,
+    }.get(frozenset(flt.states))
+    keyed = FindingFilter(
+        providers=flt.providers, integration_ids=flt.integration_ids, kinds=flt.kinds, states=flt.states
+    )
+    if counted is None or flt != keyed:
+        clauses = filter_clauses(organization_id, flt)
+        return int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
+    kept = [C.organization_id == organization_id, C.metric == METRIC_FIRST_SEEN]
+    if flt.providers:
+        kept.append(C.source_provider.in_(provider_keys(flt.providers)))
+    if flt.integration_ids:
+        kept.append(C.integration_id.in_([i.lower() for i in flt.integration_ids]))
+    if flt.kinds:
+        kept.append(C.kind.in_(flt.kinds))
+    return int((await db.execute(select(func.sum(counted)).where(*kept))).scalar() or 0)
+
+
 async def list_source_findings(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -2061,8 +2100,7 @@ async def list_source_findings(
     cases = await cases_of_findings(db, organization_id, page)
     for finding in page:
         finding["case"] = cases.get(finding["id"])
-    total = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
-    return {"findings": page, "total": total}
+    return {"findings": page, "total": await _source_total(db, organization_id, flt)}
 
 
 def parse_cursor(raw: str | None) -> tuple[datetime, uuid.UUID] | None:

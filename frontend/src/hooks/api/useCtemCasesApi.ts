@@ -304,6 +304,8 @@ interface CtemCaseValidation {
   evidence_type?: string;
   at: string;
   mitigation_only?: boolean;
+  /** #7343: the case was reopened after this pass, at `at`: it proves nothing of `devices`, or of the whole case without them. */
+  before_reopening?: { at: string; devices?: string[] };
   note?: string | null;
   /** CTEM-12: the target asset groups in the order they were tested. */
   run_order?: string[];
