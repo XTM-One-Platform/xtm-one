@@ -25945,5 +25945,6 @@
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "CTEM > シグナル > 設定 > ソース を開いてください。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。待機中のシグナルはその後自動的に判定されます。",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "{time} 以降: {count, plural, other {{shown} 件のシグナル}}が「新規」で待機しています。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "{time} 以降: {count, plural, other {{shown} 件のシグナル}}が「新規」で待機しています。XTM One に OpenCTI を読み取れるアカウントを付与するよう、管理者に依頼してください。",
-  "No OpenCTI account": "OpenCTI アカウントなし"
+  "No OpenCTI account": "OpenCTI アカウントなし",
+  "{count, plural, one {Another open case fixes the same CVE with a different update:} other {Other open cases fix the same CVEs with different updates:}}": "{count, plural, other {同じ CVE を別の更新プログラムで修正する未完了のケース:}}"
 }
