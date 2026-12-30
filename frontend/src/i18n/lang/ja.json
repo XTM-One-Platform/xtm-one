@@ -24353,6 +24353,7 @@
   "{name} chose {option}": "{name} が {option} を選択",
   "{name} answered in their own words": "{name} が自由記述で回答",
   "Answered by {name}": "{name} が回答",
+  "Answered by {actor} on behalf of {name}": "{name} に代わって {actor} が回答",
   "Asked of {who}": "依頼先: {who}",
   "Waiting {wait}": "待機中: {wait}",
   "Deadline {date}": "期限: {date}",
