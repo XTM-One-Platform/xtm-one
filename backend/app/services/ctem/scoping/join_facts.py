@@ -20,7 +20,7 @@ from app.services.ctem.assets import settled_devices, signal_facts
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.risks import decision_subject, new_facts
 from app.services.ctem.risks import signal_facts as own_facts
-from app.services.ctem.scoping import advisory_members, exposed_service, resolved_sighting
+from app.services.ctem.scoping import advisory_members, exposed_service, surface_source
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def new_fact(signal: Any, members: Iterable[Any]) -> str:
             return "finding, device or version"
     if added := _said(signal) - said:
         return sorted(added)[0][0]
-    if not resolved_sighting.is_passive(signal) and all(resolved_sighting.is_passive(m) for m in held):
+    if not surface_source.is_passive(signal) and all(surface_source.is_passive(m) for m in held):
         return "active read"
     weights = [_weight(m) for m in held]
     facts, before = _weight(signal), new_facts.add_up(weights)

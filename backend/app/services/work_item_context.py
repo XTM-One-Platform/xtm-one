@@ -441,7 +441,7 @@ class _Lookup:
                 self.visible_flows = set(visible.scalars().all())
         return self
 
-    async def _load_kept(self, db, items: Sequence[dict]) -> None:
+    async def _load_kept(self, db: Any, items: Sequence[dict[str, Any]]) -> None:
         """The open items of the page the retention sweep keeps whatever their last activity."""
         from app.models.work_item import WorkItem
         from app.services.ctem.cases.decision_due import waits_on_case_or_person

@@ -87,7 +87,7 @@ async def test_the_retention_sweep_keeps_the_items_of_an_open_case_and_a_waiting
             await session.flush()
             person = await _make_user(session, email="person@example.com")
             agent = await _make_agent(session)
-            items = {
+            items: dict[str, dict[str, Any]] = {
                 "loop": {"correlation_key": f"ctem:f1:case:{case.id}"},
                 "linked": {"correlation_key": "pir-desk:x", "payload": {"ctem_case_id": str(case.id)}},
                 "asked": {"correlation_key": "ctem:other", "needs_human": True, "ask": _ask()},
@@ -208,7 +208,9 @@ async def test_the_sweep_dates_the_decisions_filed_before_and_never_makes_one_ov
         assert await decision_due.follow_open(session, now=NOW) == 0, "a second pass writes nothing"
         case.sla_due_at, item.due_at, item.payload = NOW - DAY, None, {}
         await session.flush()
-        assert await decision_due.follow_open(session, now=NOW) == 1 and item.due_at > NOW
+        assert await decision_due.follow_open(session, now=NOW) == 1
+        dated = await session.get(WorkItem, item.id)
+        assert dated is not None and dated.due_at is not None and dated.due_at > NOW
 
 
 # --- 4. every run that worked on the case ----------------------------------------------------------------------------

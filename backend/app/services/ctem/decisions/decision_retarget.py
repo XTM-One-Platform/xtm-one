@@ -44,7 +44,14 @@ from app.services.ctem.cases import (
     threat_package,
 )
 from app.services.ctem.core import clock
-from app.services.ctem.scoping import case_history, loop_requests, open_cases, pending_events, stale_decisions
+from app.services.ctem.scoping import (
+    case_history,
+    join_facts,
+    loop_requests,
+    open_cases,
+    pending_events,
+    stale_decisions,
+)
 from app.services.ctem.signals import case_link
 
 logger = logging.getLogger(__name__)
@@ -241,7 +248,6 @@ def join_not_applied_note(signals: list[str]) -> str:
 async def _with_new_facts(db: Any, case: Any, late: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
     """The signals of *late* that bring *case* a fact its earlier members did not carry (#7328); one unread is kept."""
     from app.models.ctem_signal import CtemSignal
-    from app.services.ctem.scoping import join_facts
 
     beside = {signal for _, signal in late}
     kept = []
