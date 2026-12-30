@@ -720,7 +720,7 @@ read reached its end (or `MAX_FINDINGS`); a read Wiz refused holds it
 `last_signal_at` (the reader's visibility, as the signal list). Each source
 also carries its own `count_30d` and `last_signal_at` (#2436): every system
 recording point stamps `evidence.xtm_source_key` with the source key
-(`provider:kind[:name]`), and `activity_by_source` groups on it; a signal
+(`provider:kind[:name]`), and `path_activity` groups on it; a signal
 recorded before the stamp counts under its provider, credited to that
 provider's unnamed source only when the path has exactly one. Additive: the
 former fields are unchanged. The table lives in
@@ -1017,7 +1017,7 @@ PIR matches (`pir`) are merged by PIR id with the highest `score_at_delivery`
 kept, `pir_floor_met` is the stored value OR the new one (a sighting with no
 PIR data never downgrades it, and the listener writes no floor without PIR
 data), and every source key that saw the signal is kept in `xtm_sources`
-(written once two sources saw it), so `activity_by_source` counts the signal
+(written once two sources saw it), so `path_activity` counts the signal
 under each of them. The result stays under 8,000 characters (the lowest PIR
 scores dropped first).
 
@@ -1128,8 +1128,8 @@ The Signals page reads one page at a time; it never downloads every signal.
   published", through the inside lens "New vulnerability on a running
   version"; the filter options keep the path's own label. No dedupe key and
   no setting change.
-- **`facets=true`.** `facets` beside the page (`signal_facets`, three
-  GROUP BY queries): `trigger_path` counts under every filter but the path,
+- **`facets=true`.** `facets` beside the page (`signal_facets`, one
+  GROUP BY query, #7344): `trigger_path` counts under every filter but the path,
   `source` under every filter but the source (the faceted count of the
   Filters panel: a value with count N keeps N rows), `state` under the base
   filters alone (lens, case, since), so the state tabs keep their totals
@@ -1138,9 +1138,9 @@ The Signals page reads one page at a time; it never downloads every signal.
   id)` read backward for the default order, `(organization_id,
   first_seen_at, id)`, `(organization_id, source_provider)`,
   `(organization_id, case_id)`.
-- **`/paths`.** Its per-source activity parses the evidence of every signal
-  (`activity_by_source`); `cached_activity_by_source` keeps it 60 s per
-  organization and reader.
+- **`/paths`.** The counts by state, the activity per path and the activity per
+  source come from one grouped read of the signals (`path_activity`, #7344),
+  never one read each. It is not cached: the counts follow the caller's rights.
 - **Browser.** `useCtemSignalPage`: one query per page, `keepPreviousData`
   while the next loads, 30 s stale time so a visited tab draws at once; the
   coalesced `ctem_signal_update` frame refetches the page on screen only.
@@ -1467,7 +1467,7 @@ the reason code uses these helpers, not `decision ->> 'reason_code'`.
 
 The same trigger keeps `source_keys` (#6303), the sources that saw the signal:
 `xtm_sources` of the evidence, else `xtm_source_key`, else `source_provider`.
-`activity_by_source`, behind `GET /ctem-signals/paths` on every CTEM screen,
+`path_activity`, behind `GET /ctem-signals/paths` on every CTEM screen,
 counts by it: on the evidence, one read of 260,000 signals went through about
 16 GB of pages and slowed every read beside it. A read over all the signals
 never names `evidence` or `decision`: derive the key it needs here.
