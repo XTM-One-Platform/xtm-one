@@ -25993,5 +25993,16 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, other {#件のケースに追加}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, other {#件の未解決のケースに追加します}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, other {#件のケースを作成}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, other {#件のケースを作成します}}",
+  "Once AI is available on this platform, {agent} goes on with your answer.": "このプラットフォームでAIが利用可能になると、{agent}があなたの回答をもとに処理を続けます。",
+  "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.": "回答するとエージェントが起動しますが、お使いのグループではAIが無効です。必要な場合は管理者に依頼してください。",
+  "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.": "回答するとエージェントが起動しますが、このプラットフォームではAIが無効です。管理者がAIを有効にすると回答できます。",
+  "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.": "回答するとエージェントが起動しますが、エージェントにはEnterprise Editionが必要です。Enterprise Editionが有効になると回答できます。",
+  "Could not dismiss the decision": "終了できませんでした",
+  "Decision dismissed": "回答せずに終了しました",
+  "Dismissing cancels the flow run.": "回答せずに終了すると、フロー実行がキャンセルされます。",
+  "Dismissing cancels the work item.": "回答せずに終了すると、ワークアイテムがキャンセルされます。",
+  "Dismissing ends the run with no action taken.": "回答せずに終了すると、アクションを行わずに実行が終了します。",
+  "Try again, or reload the page if it changed.": "もう一度お試しいただくか、変更されている場合はページを再読み込みしてください。",
+  "Dismiss decision": "回答せずに終了"
 }
