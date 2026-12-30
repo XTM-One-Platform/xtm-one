@@ -867,11 +867,18 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
             if state == evidence_pass.PASS_ON
             else None
         )
+        # #7326: a pass that could not read OpenCRQ, or one of its tenants, says why until it reads it.
+        attempt: dict[str, Any] | None = None
+        if state == evidence_pass.PASS_ON and not refusal:
+            attempt = await evidence_pass.unread(profile.evidence_health, picked)
+            if attempt is not None:
+                refusal = str(attempt["unread"])
+        checked = {"checked_at": attempt.get("at")} if attempt is not None else None
         for provider in source_paths.EVIDENCE_HEALTH_PROVIDERS:
             if refusal and picked in platform.get(provider, set()):
                 bound.error[(provider, "pass")] = 1
                 bound.error_details[(provider, "pass")] = [
-                    source_status.error_detail(picked, refusal, None, enabled=True)
+                    source_status.error_detail(picked, refusal, checked, enabled=True)
                 ]
             elif state == evidence_pass.PASS_ON and picked in platform.get(provider, set()):
                 bound.add((provider, "pass"))

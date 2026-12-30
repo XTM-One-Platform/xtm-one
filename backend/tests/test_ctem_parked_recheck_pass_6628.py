@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from app.integrations.providers.opencrq import _common as opencrq
+from app.integrations.providers.opencrq import risk_scenarios
 from app.services.ctem.cases import duplicate_merge
 from app.services.ctem.core import pass_records
 from app.services.ctem.scheduling import background_passes as passes
@@ -131,8 +131,8 @@ async def test_the_scenarios_are_read_a_few_at_a_time_and_a_partial_index_says_s
     under_way = [0, 0]
     failing: dict[str, Any] = {}
 
-    async def tenant(*_a: Any, **_k: Any) -> tuple[str, None]:
-        return "t", None
+    async def tenants(*_a: Any, **_k: Any) -> tuple[list[dict[str, str]], None]:
+        return [{"id": "t", "name": "T"}], None
 
     async def trpc(_url: str, _headers: Any, name: str, *_a: Any, input: dict[str, Any], **_k: Any) -> tuple[Any, Any]:
         if name.endswith("Overview"):
@@ -144,7 +144,7 @@ async def test_the_scenarios_are_read_a_few_at_a_time_and_a_partial_index_says_s
         ref = input["riskScenarioId"]
         return (None, failing[ref]) if ref in failing else ({"items": [{"supportingAssetId": f"a-{ref}"}]}, None)
 
-    monkeypatch.setattr(opencrq, "_resolve_tenant", tenant)
+    monkeypatch.setattr(risk_scenarios, "tenants", tenants)
     stub_trpc(monkeypatch, trpc)
     whole = await store._scenario_index("https://crq.test", {})
     assert whole.connected and not whole.unanswered and len(whole.by_asset_id) == 12

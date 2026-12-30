@@ -633,6 +633,31 @@ def _client_only_hint(err: str) -> str:
     )
 
 
+async def accessible_tenants(
+    base_url: str,
+    headers: dict[str, str],
+    *,
+    client: httpx.AsyncClient | AutoRefreshClient | None = None,
+) -> tuple[list[dict[str, str]], str | None]:
+    """Every tenant the calling user can read, as ``({"id", "name"} rows, error)``.
+
+    An account with no tenant, or a tenant OpenCRQ returned without an id, is an error: a blank id
+    would silently drop the x-tenant-id header and make every later call fail confusingly.
+    """
+    tenants, err = await _trpc(base_url, headers, "tenants.getTenants", "list tenants", client=client)
+    if err:
+        return [], err
+    if not tenants:
+        return [], "Error: No OpenCRQ tenants are accessible with this account."
+    rows = [{"id": str(t.get("id") or "").strip(), "name": _one_line(t.get("name"), 120, "?")} for t in tenants]
+    if not all(row["id"] for row in rows):
+        return [], (
+            "Error: OpenCRQ returned a tenant without an id - cannot scope the "
+            "call. Check the OpenCRQ tenants configuration."
+        )
+    return rows, None
+
+
 async def _resolve_tenant(
     base_url: str,
     headers: dict[str, str],
@@ -651,23 +676,12 @@ async def _resolve_tenant(
     tenant_id = (tenant_id or "").strip()
     if tenant_id:
         return tenant_id, None
-    tenants, err = await _trpc(base_url, headers, "tenants.getTenants", "list tenants", client=client)
+    tenants, err = await accessible_tenants(base_url, headers, client=client)
     if err:
         return None, err
-    tenants = tenants or []
-    if not tenants:
-        return None, "Error: No OpenCRQ tenants are accessible with this account."
     if len(tenants) == 1:
-        sole_id = str(tenants[0].get("id") or "").strip()
-        if not sole_id:
-            # A blank id would silently drop the x-tenant-id header and make
-            # every subsequent call fail confusingly - surface it instead.
-            return None, (
-                "Error: OpenCRQ returned a tenant without an id - cannot scope the "
-                "call. Check the OpenCRQ tenants configuration."
-            )
-        return sole_id, None
-    listing = ", ".join(f"{_one_line(t.get('name'), 120, '?')} (id: {t.get('id')})" for t in tenants[:20])
+        return tenants[0]["id"], None
+    listing = ", ".join(f"{t['name']} (id: {t['id']})" for t in tenants[:20])
     return None, (f"Error: Multiple OpenCRQ tenants are accessible - specify tenant_id. Available tenants: {listing}")
 
 
@@ -1216,5 +1230,6 @@ __all__ = [
     "_text",
     "_trpc",
     "_untrusted",
+    "accessible_tenants",
     "logger",
 ]

@@ -17,7 +17,7 @@ from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services import exposure_findings_push as findings_push
-from app.services.ctem.cases import case_open, coverage_cases, member_close
+from app.services.ctem.cases import case_open, coverage_cases, evidence_gap_signals, member_close
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import coverage_causes, pending_events
 from app.services.ctem.sources import evidence_health as health
@@ -298,11 +298,15 @@ async def test_a_case_that_counted_signals_is_corrected_once_with_its_history() 
 @pytest.mark.integration
 @pytest.mark.usefixtures("_quiet")
 async def test_the_next_pass_takes_over_an_existing_case() -> None:
-    """An old row is met under its own key: no second member, no case reopened, the fixed device leaves."""
+    """The old rows fold first: no second member, no case reopened, the fixed device leaves."""
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)
         case, readings = await _roll_up_of_signals(session, org_id)
         # a0 is still read without a version on its last evidence date; OpenCRQ now reads a1's.
+        folded = await evidence_gap_signals.fold_copies(
+            session, organization_id=org_id, provider="opencrq", sole_tenant="t1", now=NOW + timedelta(days=3)
+        )
+        assert folded == 2
         gap = {**_asset("a0"), "lastEvidenceAt": (NOW + timedelta(days=2)).isoformat()}
         result = await health.run_pass(
             session,
@@ -314,7 +318,7 @@ async def test_the_next_pass_takes_over_an_existing_case() -> None:
         )
         await session.flush()
         assert result["counts"]["recorded"] == 1 and result["counts"]["new"] == 0
-        assert result["counts"]["version_read_closed"] == 1 and result["counts"]["replaced"] == 2
+        assert result["counts"]["version_read_closed"] == 1 and "replaced" not in result["counts"]
         assert [c.id for c in await _open_cases(session, org_id)] == [case.id]
         assert case.title == "Restore OpenCRQ coverage: OS version unreadable on 1 device"
         assert await _open_members(session, case) == {str(readings[2].id)}

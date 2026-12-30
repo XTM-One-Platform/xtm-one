@@ -29,7 +29,7 @@ class _Db:
 
 @pytest.fixture
 def opencrq(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    from app.integrations.providers.opencrq import _common
+    from app.integrations.providers.opencrq import risk_scenarios
     from app.services.inventory import opencrq_primary_assets
 
     state: dict[str, Any] = {
@@ -45,9 +45,9 @@ def opencrq(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["connections"] += 1
         return state["connection"]
 
-    async def tenant(base_url: str, headers: Any, tenant_id: str, **kw: Any) -> tuple[Any, Any]:
+    async def tenants(base_url: str, headers: Any, **kw: Any) -> tuple[Any, Any]:
         state["tenants"] += 1
-        return (None, state["tenant_error"]) if state["tenant_error"] else ("t1", None)
+        return ([], state["tenant_error"]) if state["tenant_error"] else ([{"id": "t1", "name": "T"}], None)
 
     async def trpc(
         base_url: str, headers: Any, procedure: str, action: str, *, input: Any = None, tenant_id: str = "", **kw: Any
@@ -58,7 +58,7 @@ def opencrq(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return (state["rows"][cve], None) if cve in state["rows"] else (None, "not found")
 
     monkeypatch.setattr(opencrq_primary_assets, "_opencrq_connection", connection)
-    monkeypatch.setattr(_common, "_resolve_tenant", tenant)
+    monkeypatch.setattr(risk_scenarios, "tenants", tenants)
     stub_trpc(monkeypatch, trpc)
     return state
 

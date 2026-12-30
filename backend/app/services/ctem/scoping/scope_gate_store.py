@@ -793,31 +793,53 @@ SCENARIOS_TIMED_OUT = "OpenCRQ not read: the read timed out"
 
 
 async def _scenario_index(base_url: str, headers: dict[str, str]) -> gate.ScenarioIndex:
-    """The OpenCRQ calls of :func:`read_scenarios`, once its connection is resolved; never raises."""
+    """The OpenCRQ calls of :func:`read_scenarios`, once its connection is resolved; never raises.
+
+    #7326: every tenant the account can read is read, each scenario named with its tenant. A tenant OpenCRQ
+    refuses gives none of its scenarios; one that does not answer makes the index partial, never complete.
+    """
     from app.integrations.providers.opencrq import risk_scenarios
-    from app.integrations.providers.opencrq._common import _resolve_tenant
 
     try:
-        tenant, err = await _resolve_tenant(base_url, headers, "")
+        tenants, err = await risk_scenarios.tenants(base_url, headers)
         if err:
             return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}", unanswered=risk_scenarios.unanswered(err))
-        scenarios, err = await risk_scenarios.overview(base_url, headers, tenant or "")
-        if err:
-            return gate.ScenarioIndex(note=f"OpenCRQ not read: {err}", unanswered=risk_scenarios.unanswered(err))
-        index = gate.ScenarioIndex(connected=True, note="")
-        refs = [
-            gate.RiskScenarioRef(
-                id=sid, name=str(scenario.get("name") or sid)[:200], criticality=_scenario_criticality(scenario)
-            )
-            for scenario in (scenarios or [])[:MAX_SCENARIOS]
-            if (sid := str(scenario.get("id") or ""))
-        ]
+        refs: list[gate.RiskScenarioRef] = []
+        failed: list[str] = []
         at_once = asyncio.Semaphore(SCENARIO_CALLS_AT_ONCE)
+
+        async def _overview(tenant: str) -> tuple[Any, Any]:
+            async with at_once:
+                return await risk_scenarios.overview(base_url, headers, tenant)
+
+        overviews = await asyncio.gather(*(_overview(t["id"]) for t in tenants))
+        for tenant, (scenarios, err) in zip(tenants, overviews, strict=True):
+            if err:
+                failed.append(err)
+                continue
+            refs += [
+                gate.RiskScenarioRef(
+                    id=sid,
+                    name=str(scenario.get("name") or sid)[:200],
+                    criticality=_scenario_criticality(scenario),
+                    tenant=tenant["id"],
+                )
+                for scenario in (scenarios or [])[:MAX_SCENARIOS]
+                if (sid := str(scenario.get("id") or ""))
+            ]
+        silent = [err for err in failed if risk_scenarios.unanswered(err)]
+        if len(failed) == len(tenants):
+            return gate.ScenarioIndex(note=f"OpenCRQ not read: {(silent or failed)[0]}", unanswered=bool(silent))
+        index = gate.ScenarioIndex(connected=True, note="")
+        if silent:
+            index.unanswered = True
+            index.note = f"OpenCRQ read in part: {len(silent)} of {len(tenants)} tenants did not answer"
+            logger.warning("CTEM scope gate: %s", index.note)
 
         async def _assets(ref: gate.RiskScenarioRef) -> tuple[Any, Any]:
             async with at_once:
                 return await risk_scenarios.derived_supporting_assets(
-                    base_url, headers, tenant or "", ref.id, limit=SCENARIO_ASSETS_PAGE
+                    base_url, headers, ref.tenant, ref.id, limit=SCENARIO_ASSETS_PAGE
                 )
 
         # #6628: a few scenarios at a time, then indexed in OpenCRQ's order.
@@ -1925,7 +1947,6 @@ async def read_opencrq_scores(
 
     try:
         from app.integrations.providers.opencrq import risk_scenarios
-        from app.integrations.providers.opencrq._common import _resolve_tenant
         from app.services.inventory.opencrq_primary_assets import _opencrq_connection
 
         timeout = ctem_cve_software.read_timeout()
@@ -1956,8 +1977,9 @@ async def read_opencrq_scores(
             return found if not error and isinstance(found, dict) else None
 
         async def tenant_of() -> tuple[str | None, str | None]:
-            tenant, err = await _resolve_tenant(base_url, headers, "")
-            return (None, str(err)) if err else (tenant or "", None)
+            # #7326: the CVE knowledge base is one for every tenant, so any tenant of the account reads it.
+            tenants, err = await risk_scenarios.tenants(base_url, headers)
+            return (None, str(err)) if err else (tenants[0]["id"], None)
 
         async def read() -> tuple[str | None, list[Any]]:
             mark = time.monotonic()

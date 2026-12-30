@@ -79,6 +79,8 @@ def test_another_blind_spot_keeps_its_own_fix() -> None:
 
 
 class _Reader:
+    tenant, tenant_name = "t1", ""
+
     def __init__(self, assets: list[dict[str, Any]]):
         self.assets = assets
 
@@ -101,7 +103,7 @@ def _asset(asset_id: str, state: str = "version_unknown") -> dict[str, Any]:
 
 
 def _patch(monkeypatch: pytest.MonkeyPatch, *, opens: bool) -> dict[str, Any]:
-    from app.services.ctem.cases import case_topics, signal_admission, signal_record
+    from app.services.ctem.cases import case_topics, evidence_gap_signals, signal_admission, signal_record
 
     seen: dict[str, Any] = {"recorded": [], "gated": 0, "covered": set()}
 
@@ -126,6 +128,8 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, opens: bool) -> dict[str, Any]:
     monkeypatch.setattr(member_close, "close_first_measured", _zero)
     monkeypatch.setattr(member_close, "close_covered", _zero)
     monkeypatch.setattr(coverage_cases, "settle_coverage_members", _zero)
+    monkeypatch.setattr(evidence_gap_signals, "free_resolved", _zero)
+    monkeypatch.setattr(evidence_gap_signals, "end_gaps", _zero)
     return seen
 
 
