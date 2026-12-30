@@ -233,9 +233,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             )
 
         # #7319: a device known silent is dated by the data its sensor sent, never by an active status.
-        activity = await proven_activity.of_read(
-            db, organization_id, provider, integration_id, bearer, read.activity
-        )
+        activity = await proven_activity.of_read(db, organization_id, provider, integration_id, bearer, read.activity)
         done = await ctem_code_findings.record_findings(
             db,
             findings,

@@ -632,13 +632,13 @@ def _decide_blind_spot(
             return Verdict(True, NOT_READABLE)
         before = _instant(evidence.get("sensor_last_seen_at"))
         sighting = _instant(getattr(signal, "first_seen_at", None))
-        if device in coverage.silent_sensors and (before is None or seen > before):
+        newer = before is None or seen > before
+        if newer and device in coverage.silent_sensors and sighting is not None and seen <= sighting:
             # #7319: a silent sensor is back once it sent data after the finding was first seen, not before.
-            if sighting is not None and seen <= sighting:
-                return Verdict(True, STILL_STALE)
+            return Verdict(True, STILL_STALE)
         return Verdict(
             False,
-            SEEN_AGAIN if before is None or seen > before else UNDER_THRESHOLD,
+            SEEN_AGAIN if newer else UNDER_THRESHOLD,
             f"device {device}: its EDR sensor sent activity {seen.isoformat()}, within the {stale_days}-day threshold",
         )
     asset_host = member_ends.asset_host(key)
@@ -1269,8 +1269,8 @@ async def _control_devices(db: AsyncSession, organization_id: uuid.UUID, signals
     held: dict[tuple[str, str], set[str]] = defaultdict(set)
     for record_id, asset_id, external_id, named in rows.all():
         key = f"asset:{asset_id}" if asset_id else f"record:{record_id}"
-        held[("device", external_id)].add(key)
-        held[("name", named)].add(key)
+        held[("device", str(external_id))].add(key)
+        held[("name", str(named))].add(key)
     return {signal: next(iter(held[on])) for signal, on in wanted.items() if len(held.get(on, ())) == 1}
 
 
@@ -1329,7 +1329,8 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
                     Rec.organization_id == organization_id, Rec.id.in_(record_ids)
                 )
             )
-            for rid, asset_id, source, check_in, fields in rows.all():
+            record_rows: list[Any] = list(rows.all())
+            for rid, asset_id, source, check_in, fields in record_rows:
                 if str(source or "").lower() in sensors:
                     # #5617: the sensor's activity, never a silent sensor's check-in.
                     sensor_seen[f"record:{rid}"], silent = sensor_coverage.sensor_activity(fields, check_in)

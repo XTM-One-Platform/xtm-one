@@ -242,11 +242,15 @@ async def _activity_rows(
         if resp.status_code >= 400:
             return {}, f"{SOURCE_LABEL}: the activity query answered HTTP {resp.status_code}", resp.status_code
         rows = resp.json()["Results"]
-        return {
-            str(row["DeviceId"]).lower(): str(row["LastEvent"])
-            for row in rows
-            if row.get("DeviceId") and row.get("LastEvent")
-        }, "", resp.status_code
+        return (
+            {
+                str(row["DeviceId"]).lower(): str(row["LastEvent"])
+                for row in rows
+                if row.get("DeviceId") and row.get("LastEvent")
+            },
+            "",
+            resp.status_code,
+        )
     except TimeoutError:
         return {}, f"{SOURCE_LABEL}: the activity query took too long", 0
     except Exception as exc:

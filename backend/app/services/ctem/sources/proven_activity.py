@@ -52,7 +52,12 @@ async def _doubtful(db: AsyncSession, organization_id: uuid.UUID, provider: str,
 
 
 def proven(
-    stated: DeviceActivity, event: datetime | None, read: sensor_activity.ActivityRead, *, stale_days: int, now: datetime
+    stated: DeviceActivity,
+    event: datetime | None,
+    read: sensor_activity.ActivityRead,
+    *,
+    stale_days: int,
+    now: datetime,
 ) -> DeviceActivity:
     """*stated* with the activity its source proves (pure): *event*, else none.
 
@@ -91,7 +96,9 @@ async def of_read(
     out = dict(activity)
     async for batch, read in sensor_activity.ask_all(reading, [bearer], ids):
         if read.error:
-            logger.warning("CTEM %s sync: sensor activity of %s device(s) not read: %s", provider, len(batch), read.error)
+            logger.warning(
+                "CTEM %s sync: sensor activity of %s device(s) not read: %s", provider, len(batch), read.error
+            )
         for device in batch:
             name = names[device]
             out[name] = proven(activity[name], read.events.get(device), read, stale_days=stale_days, now=now)

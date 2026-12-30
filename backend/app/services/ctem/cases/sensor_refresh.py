@@ -26,11 +26,13 @@ from typing import Any
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset_record import OrganizationAssetRecord as Rec
 from app.services import sensor_activity
 from app.services.ctem.cases import device_lifecycle, member_ends, sensor_coverage
+from app.services.ctem.core.system_actor import SYSTEM_ACTOR
+from app.services.ctem.risks import case_events, case_keys
 from app.services.ctem.scoping import coverage_causes
 from app.services.ctem.signals import signal_sources
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
@@ -114,7 +116,9 @@ async def findings(db: AsyncSession, organization_id: uuid.UUID, source: str, si
                 out.add(on[1], on[2], found)
             continue
         evidence = row.evidence if isinstance(row.evidence, dict) else {}
-        if source not in (evidence.get("source_read"), row.source_provider) or not coverage_causes.is_silent_sensor(row):
+        if source not in (evidence.get("source_read"), row.source_provider) or not coverage_causes.is_silent_sensor(
+            row
+        ):
             continue
         device = str(evidence.get("device_id") or "").strip().lower()
         if device:
@@ -224,6 +228,63 @@ async def _write_members(db: AsyncSession, found: Findings, devices: Iterable[st
     await db.commit()
 
 
+#: The ``from_value`` of the one note a case keeps about an activity its source refuses to give.
+REFUSED_NOTE = "sensor activity read"
+
+
+async def _note_refusal(
+    db: AsyncSession, organization_id: uuid.UUID, error: str, *, stale_days: int, now: datetime
+) -> None:
+    """Say on the open case of the silent sensors that its source refuses the activity (*error* names the permission).
+
+    One note, refreshed in place; with no *error* a note already written says the activity is read again. Commits.
+    """
+    cases = (
+        await db.execute(
+            select(CtemCase).where(
+                CtemCase.organization_id == organization_id,
+                CtemCase.state.in_(OPEN_STATES),
+                CtemCase.demo.is_(False),
+                CtemCase.remediation_kind.in_(("restore_coverage", "restore_control")),
+            )
+        )
+    ).scalars()
+    held = {case.id for case in cases if case_keys.is_silent_sensor_case(case)}
+    if not held:
+        await db.commit()
+        return
+    notes = {
+        note.case_id: note
+        for note in (
+            await db.execute(
+                select(CtemCaseEvent).where(
+                    CtemCaseEvent.case_id.in_(held),
+                    CtemCaseEvent.kind == "note",
+                    CtemCaseEvent.from_value == REFUSED_NOTE,
+                )
+            )
+        ).scalars()
+    }
+    state = "refused" if error else "read"
+    said = (
+        f"The last activity of the sensors is not read: {error}. Until it is, a device leaves this case once its source "
+        f"has reported it active for {stale_days} days."
+        if error
+        else "The last activity of the sensors is read again."
+    )[:2000]
+    for case_id in sorted(held, key=str):
+        note = notes.get(case_id)
+        if note is None and error:
+            db.add(
+                case_events.case_event(
+                    case_id, SYSTEM_ACTOR, "note", now, from_value=REFUSED_NOTE, to_value=state, reason=said
+                )
+            )
+        elif note is not None and (note.to_value, note.reason) != (state, said):
+            note.to_value, note.reason, note.at = state, said, now
+    await db.commit()
+
+
 async def evaluate(
     db: AsyncSession,
     *,
@@ -257,11 +318,14 @@ async def evaluate(
             if not devices:
                 continue
             bearers = await _bearers(db, source, reading)
+            told: str | None = None
             async for batch, read in sensor_activity.ask_all(reading, bearers, devices):
                 counts["asked"] += len(batch)
                 if read.error:
                     counts["unread"] += len(batch)
-                    logger.warning("CTEM sensor activity of %s %s device(s) not read: %s", len(batch), source, read.error)
+                    logger.warning(
+                        "CTEM sensor activity of %s %s device(s) not read: %s", len(batch), source, read.error
+                    )
                 counts["changed"] += await _write(
                     db,
                     organization_id,
@@ -272,16 +336,21 @@ async def evaluate(
                     now=now,
                 )
                 await _write_members(db, found, (d for d in batch if d in found.members and not by_device[d]), read)
+                refusal = read.error if read.refused else ""
+                if refusal != told and (read.refused or not read.error):
+                    await _note_refusal(db, organization_id, refusal, stale_days=stale_days, now=now)
+                    told = refusal
                 if keep is not None:
                     await keep({"source": source, "after": batch[-1], "counts": counts})
                 if batch[-1] != devices[-1] and device_lifecycle.past(deadline):
                     return {**counts, "complete": False}
     except Exception:
-        logger.warning("CTEM sensor activity of %s not settled; every device keeps its state", organization_id, exc_info=True)
+        logger.warning(
+            "CTEM sensor activity of %s not settled; every device keeps its state", organization_id, exc_info=True
+        )
         try:
             await db.rollback()
         except Exception:
             logger.debug("CTEM sensor activity: rollback after the failed step failed too", exc_info=True)
         return {**counts, "failed": True}
     return counts
-

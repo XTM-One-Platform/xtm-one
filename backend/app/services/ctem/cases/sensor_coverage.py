@@ -669,7 +669,7 @@ async def replaced_devices(
             )
         )
     ).all()
-    matches = await replacing_sensors(db, organization_id, list({asset_id for _x, asset_id in rows}))
+    matches = await replacing_sensors(db, organization_id, list({a for _x, a in rows if a is not None}))
     gone = {key for key, found in matches.items() if replacing_match(found, limit) is not None}
     return {str(external_id).lower() for external_id, asset_id in rows if f"asset:{asset_id}" in gone}
 

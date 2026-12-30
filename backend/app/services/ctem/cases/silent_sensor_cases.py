@@ -86,9 +86,7 @@ async def adopt(db: AsyncSession, case: CtemCase, *, now: datetime) -> bool:
         rekeyed = old[:1] != keys[:1]
         case.keys, case.remediation_kind, case.trigger_path = keys, "restore_coverage", "blind_spot"
         if rekeyed:
-            db.add(
-                case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, to_value=keys[0], reason=MERGE_REASON)
-            )
+            db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, to_value=keys[0], reason=MERGE_REASON))
         await coverage_titles.retitle_coverage_cause(db, case, now=now, rolled_up=rekeyed)
     await coverage_cases.settle_coverage_case(db, case, now=now)
     return changed
@@ -96,7 +94,7 @@ async def adopt(db: AsyncSession, case: CtemCase, *, now: datetime) -> bool:
 
 async def adopt_alone(db: AsyncSession, case: CtemCase, *, now: datetime) -> bool:
     """:func:`adopt` a case no other one folds with, read again under its lock; whether it changed."""
-    kept = (list(case.keys or [""])[0], case.remediation_kind, case.trigger_path)
+    kept = ((case.keys or [""])[0], case.remediation_kind, case.trigger_path)
     if kept == (case_keys.SILENT_SENSOR_KEY, "restore_coverage", "blind_spot"):
         return False
     await open_cases.hold_key_lock(db, case.organization_id, case.vertical, case_keys.SILENT_SENSOR_KEY)
@@ -111,7 +109,7 @@ async def fold_sensor_states(
     A device is matched on its one inventory asset, never on a doubt. A case left with no open member folds.
     """
     silent = next((c for c in cases if case_keys.is_silent_sensor_case(c)), None)
-    others = [c for c in cases if list(c.keys or [""])[0] in case_keys.SENSOR_STATE_CONTROLS]
+    others = [c for c in cases if (c.keys or [""])[0] in case_keys.SENSOR_STATE_CONTROLS]
     folds: list[tuple[CtemCase, list[CtemCase]]] = []
     if silent is None or not others:
         return folds
@@ -144,7 +142,9 @@ async def fold_sensor_states(
                     raise RuntimeError("the fold failed")
                 await adopt(db, survivor, now=now)
         except Exception:
-            logger.warning("CTEM case %s not folded with the silent sensors; the next sweep retries", case.id, exc_info=True)
+            logger.warning(
+                "CTEM case %s not folded with the silent sensors; the next sweep retries", case.id, exc_info=True
+            )
             continue
         folds.append((survivor, [gone]))
         silent = survivor

@@ -133,7 +133,9 @@ async def join_loose_control_signals(
         )
         joined = 0
         matching = [
-            s for s in rows if (named := control_signals.control_fix_of(s)) is not None and _same_fix(named.key, fix.key)
+            s
+            for s in rows
+            if (named := control_signals.control_fix_of(s)) is not None and _same_fix(named.key, fix.key)
         ]
         if not matching:
             return 0
@@ -515,7 +517,9 @@ async def _reopen_silent_members(
             if refreshed != evidence:
                 signal.evidence = refreshed
     closed = {name: found for name, found in held.items() if not any(member.open for _signal, member in found)}
-    latest = await _latest_reasons(db, case, [f"{SIGNAL_SOURCE}:{s.id}" for found in closed.values() for s, _m in found])
+    latest = await _latest_reasons(
+        db, case, [f"{SIGNAL_SOURCE}:{s.id}" for found in closed.values() for s, _m in found]
+    )
     reopened = 0
     for found in closed.values():
         back = next(
