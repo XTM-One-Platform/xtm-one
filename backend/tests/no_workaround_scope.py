@@ -83,6 +83,10 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/agent_accounts/providers/teams_mentions.py",
         "services/agent_accounts/providers/whatsapp.py",
     ),
+    "adapter: how one module says who reads it, reached through module_account.probe_identity and the scope gate": (
+        "services/ctem/assets/opencti_reader.py",
+        "services/ctem/core/module_account.py",
+    ),
     "adapter: one inventory source's reader, reached through inventory.connectors": (
         "services/inventory/connectors/aws.py",
         "services/inventory/connectors/azure.py",
