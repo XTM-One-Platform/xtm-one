@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import Role, product_for
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationSoftware
 from app.services.ctem.assets import (
     ambiguous_names,
@@ -73,6 +74,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: #7338: the product whose findings name a CVE and never say whether it is known exploited.
+_NO_KEV_SOURCE = product_for(Role.EXPOSURE_VALIDATION).id
 #: The sources a fixed version is looked for in, in order, named when none answered.
 FIXED_VERSION_SOURCES: tuple[str, ...] = (
     "OpenCTI Software that remediates the vulnerabilities",
@@ -2180,7 +2183,7 @@ def _issue_kev(issue: Mapping[str, Any]) -> bool | None:
     """
     if issue.get("kev"):
         return True
-    if issue.get("details_unavailable") or (issue.get("source") == "openaev" and issue.get("cve")):
+    if issue.get("details_unavailable") or (issue.get("source") == _NO_KEV_SOURCE and issue.get("cve")):
         return None
     return None if issue.get("kev", False) is None else False
 
@@ -2221,7 +2224,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         cve = str(issue.get("cve") or "").strip().upper()
         if not cve:
             continue
-        if issue.get("source") != "openaev" or issue.get("kev"):
+        if issue.get("source") != _NO_KEV_SOURCE or issue.get("kev"):
             cve_kev[cve] = fold_kev(cve_kev.get(cve, False), _issue_kev(issue))
         cvss = issue.get("cvss")
         if isinstance(cvss, int | float) and cvss > cve_cvss.get(cve, -1.0):
