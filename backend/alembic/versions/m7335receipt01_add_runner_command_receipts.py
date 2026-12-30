@@ -23,7 +23,7 @@ their lease, built by ``create_index_in_place`` in an autocommit block (no row
 matches it yet, so the build is one scan of the table).
 
 Revision ID: m7335receipt01
-Revises: z3275runstate1
+Revises: a7330notcheck1
 """
 
 from collections.abc import Sequence
@@ -39,7 +39,7 @@ from app.core.migration_ddl import (
 
 # revision identifiers, used by Alembic.
 revision: str = "m7335receipt01"
-down_revision: str | None = "z3275runstate1"
+down_revision: str | None = "a7330notcheck1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

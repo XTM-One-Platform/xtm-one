@@ -24,6 +24,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.api.v1 import runners as runners_api
+from app.core import redis as core_redis
 from app.core.config import settings
 from app.models.runner import Runner, RunnerCommand
 from app.services import runner_flow_events, runner_transport
@@ -77,6 +78,19 @@ async def runner(maker) -> SimpleNamespace:
         db.add(row)
         await db.commit()
         return SimpleNamespace(id=row.id)
+
+
+@pytest.fixture(autouse=True)
+async def own_redis_pool(monkeypatch):
+    """Subscriptions (a result wait, a long poll) on a pool of this test's event loop.
+
+    The shared pool may hold connections an earlier test opened on its own loop,
+    closed since: subscribing on one raises "Event loop is closed".
+    """
+    _client, pool = core_redis._build_standalone()
+    monkeypatch.setattr(core_redis, "_pool", pool)
+    yield
+    await pool.disconnect()
 
 
 class _Socket:
