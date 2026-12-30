@@ -26011,5 +26011,8 @@
   "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}": "{count, plural, other {# 行に適用されます。同期された行はソースが送信する露出を保持します。}}",
   "{level}, set by a person, does not apply": "担当者が設定した「{level}」は適用されません",
   "{source} sends no criticality. The one you set is kept at each sync.": "{source}は重要度を送信しません。設定した値は同期のたびに保持されます。",
-  "{source} sends {level}, which does not apply": "{source}が送信する「{level}」は適用されません"
+  "{source} sends {level}, which does not apply": "{source}が送信する「{level}」は適用されません",
+  "Reading the devices of this case": "このケースのデバイスを読み込んでいます",
+  "The devices of this case could not be read, trying again": "このケースのデバイスを読み込めませんでした。再試行しています",
+  "The last update failed, trying again": "前回の更新に失敗しました。再試行しています"
 }
