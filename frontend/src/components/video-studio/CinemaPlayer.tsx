@@ -955,12 +955,13 @@ export function CinemaPlayer({
       aria-roledescription={t_i18n("Video player")}
       tabIndex={0}
       // A video plays on black: the dark token set whatever the app mode, for
-      // the controls, their tooltips and their menus (`index.css`).
+      // the controls, their tooltips and their menus (`index.css`). `layer-0`
+      // resolves the menu surfaces here, or they keep the light page's.
       data-mode="dark"
       data-idle={playing && idle ? "true" : undefined}
       data-testid={testId}
       className={cn(
-        "cinema-player dark relative isolate select-none overflow-hidden text-on-scrim outline-none",
+        "cinema-player dark layer-0 relative isolate select-none overflow-hidden text-on-scrim outline-none",
         layout === "inline" ? "w-full rounded-sm focus-visible:ring-2 focus-visible:ring-focus" : "h-full w-full",
         className,
       )}

@@ -1111,6 +1111,26 @@ default), and toasts kept out of an open dialog's header.
 
 ---
 
+### F51 — `--icon-highlight` and `--text-input-*` do not follow a nested theme class · major
+
+Found in the UX review of xtm-one #7416 (2026-12-30), fixed on the host in
+#7420. `tokens/theme.css` declares `--icon-highlight:
+var(--color-filigran-brand-primary)` on `:root` only. The value is resolved
+there and inherited, so an element that carries `dark` inside a light page gets
+the dark brand primary but keeps the light highlight icon. On a deck presented
+from a light account, the tertiary `IconButton` read rgb(101,31,229) on black,
+**2.88:1**, under the 3:1 an icon needs. The `--text-input-*` aliases have the
+same shape: the rows of the `Menu` that button opens read #18191b on #182a4e,
+**1.24:1**.
+
+XTM One declares these tokens again on `[data-mode="dark"]` (`src/index.css`),
+and `tests_unit/brand-hover-contrast.test.ts` holds them. The ask: declare the
+semantic tokens that read a themed token on `.light` and `.dark` too, as the
+brand family already is. The other `--icon-*` tokens of the `:root` block have
+the same shape.
+
+---
+
 ### F41 — product design rules that were stricter than the library · minor
 
 XTM One's own review standards had grown rules the library does not carry.
