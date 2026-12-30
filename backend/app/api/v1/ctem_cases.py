@@ -33,7 +33,7 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_admin, require_agentic_ai
 from app.core.config import settings
 from app.core.database import async_session, get_db, release_db_connection_before_loop
 from app.core.redis import redis_client
@@ -1899,6 +1899,10 @@ async def _assembled(
     body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
     # The list's own reading of what the case waits on (#7226): a card the viewer may not read is said, never named.
     body["waits_on"] = case_waits.reading(body, waits, datetime.now(UTC))
+    # The last check a person asked for, and whether one can be asked now (#7377).
+    from app.services.ctem.cases import case_check
+
+    body["check"] = await case_check.check_view(db, case, events, datetime.now(UTC))
 
 
 @router.get("/{case_id}/findings")
@@ -2323,6 +2327,43 @@ async def update_ctem_case(
     if refreshed is None:  # deleted by a concurrent writer between the commit and the read
         raise HTTPException(status_code=404, detail="Case not found")
     return refreshed[1]
+
+
+@router.post("/{case_id}/check", status_code=202)
+async def check_ctem_case_now(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    _agentic_gate: None = Depends(require_agentic_ai),
+) -> dict[str, Any]:
+    """Ask for a check of one open case now (#7377); answers the ``check`` of the case page.
+
+    Same right as any other change of the case. 409 on a closed case, and when a check runs, one was asked in
+    the last 10 minutes, or no active automation would hear it: never a silent no-op.
+    """
+    _require_xtm_one()
+    from app.services.ctem.cases import case_check
+    from app.services.ctem.scoping import case_history, loop_requests
+
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    (case, rows, _), _ = shown
+    await require_acts_on(db, user, rows, vertical)
+    if case.state not in OPEN_STATES:
+        raise HTTPException(status_code=409, detail=f"This case is closed ({case.state}): reopen it to check it again")
+    now = datetime.now(UTC)
+    history = (await case_history.events_of(db, [case.id])).get(case.id, [])
+    unavailable = await case_check.unavailable_now(db, case, history, now)
+    if unavailable is not None:
+        raise HTTPException(status_code=409, detail=case_check.UNAVAILABLE_WORDS[unavailable["reason"]])
+    pending = pending_events.PendingEvents()
+    loop_requests.request_loop(db, pending, case, actor=str(user.id), reason="", history=history, now=now, check=True)
+    await db.commit()
+    await case_publish.publish_pending(pending)
+    history = (await case_history.events_of(db, [case.id])).get(case.id, [])
+    return await case_check.check_view(db, case, history, now)
 
 
 @router.post("/{case_id}/validations")
