@@ -4,7 +4,8 @@
 
 A discovery source that states its cryptography apart from any finding declares the module reading it
 (``register_signal_sources(crypto_read=...)``): its ``read_crypto(token)`` answers a :class:`CryptoRead` and
-never raises. It is read here with the platform's connected integrations, read-only. The components a
+never raises; a module that picks who reads exposes ``read_integration(integration_id)`` too, used instead.
+It is read here with the platform's connected integrations, read-only. The components a
 scanner's export states ride on the scanner sync instead (``ctem_scanner_findings``).
 
 Each source is one daily pass (a Redis slot per provider, a backoff after a read that did not
@@ -21,10 +22,12 @@ import importlib
 import logging
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import exposure_findings
 from app.services.ctem.signals.signal_sources import CRYPTO_READERS
 from app.services.ctem.surface import connected as ctem_connected
 from app.services.ctem.surface import crypto_store as ctem_crypto_store
@@ -39,6 +42,8 @@ CADENCE_HOURS = 24
 BACKOFF_SECONDS = 3600
 #: Graph entities and external assets read per integration at most (past it the read is cut).
 MAX_ENTITIES = 20000
+#: Where the last read of an integration is kept on its intake row (``exposure_findings.record_run``).
+RUN_KEY = "crypto_read"
 
 
 @dataclass
@@ -49,35 +54,57 @@ class CryptoRead:
     error: str = ""
     #: The read was cut by a cap: its components are stored, but as a partial read that erases nothing.
     partial: bool = False
+    #: Not one identity the platform can read as has an account on the source: ``error`` says it.
+    no_account: bool = False
 
 
 # ── the pass ────────────────────────────────────────────────────────────
 
 
+async def _read_source(reader: Any, source: ctem_connected.Connected) -> CryptoRead:
+    """The read of one integration: by its id when the reader picks who reads, else with its owner's credential."""
+    read: CryptoRead
+    if hasattr(reader, "read_integration"):
+        read = await reader.read_integration(source.integration_id)
+    elif source.token:
+        read = await reader.read_crypto(source.token)
+    else:
+        read = CryptoRead(error="no credential")
+    return read
+
+
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
-    """Read every connected integration of *provider* and store its components once; the counts. Commits."""
-    counts = {"read": 0, "failed": 0, "components": 0}
+    """Read every connected integration of *provider* and store its components once; the counts. Commits.
+
+    What each read did is kept on its integration (:data:`RUN_KEY`), so its source says why one was not made.
+    ``no_account`` counts the integrations nobody has an account on: a retry within the hour would be refused
+    the same way, so they wait for the next daily read and are no failure of the pass (#7332).
+    """
+    counts = {"read": 0, "failed": 0, "no_account": 0, "components": 0}
     components: list[Any] = []
     partial = False
     reader = importlib.import_module(CRYPTO_READERS[provider])
     async for source in ctem_connected.walk(db, provider, organization_id):
-        if not source.token:
-            counts["failed"] += 1
-            continue
-        read: CryptoRead = await reader.read_crypto(source.token)
+        started = datetime.now(UTC).isoformat()
+        read = await _read_source(reader, source)
+        run = exposure_findings.run_status(started, read=len(read.components), error=read.error)
+        await exposure_findings.record_run(
+            db, source.integration_id, provider, {**run, "no_account": read.no_account}, key=RUN_KEY
+        )
         if read.error:
             logger.info("CTEM %s crypto read unread on %s: %s", provider, source.integration_id, read.error)
-            counts["failed"] += 1
+            counts["no_account" if read.no_account else "failed"] += 1
             continue
         counts["read"] += 1
         partial = partial or read.partial
         components.extend(read.components)
     counts["components"] = len(components)
-    if not counts["read"] and counts["failed"]:
+    unread = counts["failed"] + counts["no_account"]
+    if not counts["read"] and unread:
         return counts
     try:
         stored = await ctem_crypto_store.store_inventory(
-            db, organization_id, provider, components, complete=counts["failed"] == 0 and not partial
+            db, organization_id, provider, components, complete=not unread and not partial
         )
         await db.commit()
         logger.info("CTEM %s crypto inventory: %s", provider, stored)

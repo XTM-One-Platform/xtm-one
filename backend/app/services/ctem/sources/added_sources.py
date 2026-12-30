@@ -40,6 +40,7 @@ from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.signal_sources import OAUTH_DEFAULT_INTEGRATION
 from app.services.ctem.signals.source_paths import INVENTORY_PASS, PATH_SOURCES
 from app.services.ctem.signals.stored_routes import SourceRef
+from app.services.ctem.surface import crypto_sync
 
 #: The provider of a custom webhook source (``webhook_sources.PROVIDER``).
 WEBHOOK_PROVIDER = "webhook"
@@ -564,6 +565,7 @@ async def list_sources(
     from app.services.exposure_finding_states import RUN_KEY, closes_by
 
     checks = await last_runs(db, key=RUN_KEY)
+    crypto_reads = await last_runs(db, key=crypto_sync.RUN_KEY)
     options = await modes(db)
     readers = reader_providers()
     kinds_of = provider_kinds()
@@ -614,6 +616,10 @@ async def list_sources(
                 # #6858: how its findings close: a read of them all, the hourly check (its last run), or nothing.
                 "findings_close": closes_by(source.provider, readers),
                 "last_check": checks.get((source.integration_id or "").lower()),
+                # #7332: the last daily read of its cryptographic inventory, said while the integration is connected.
+                "crypto_read": crypto_reads.get((source.integration_id or "").lower())
+                if integration_status == "connected"
+                else None,
             }
         )
     ordered = sort_rows(out, sort)

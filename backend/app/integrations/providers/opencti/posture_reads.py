@@ -147,21 +147,33 @@ query CtemThreatTechCodes($filters: FilterGroup, $cursor: ID) {
 # The Discovery stage page (#11998): the threats using the most techniques, and the
 # sectors and countries those threats target. Distributions capped by ``limit``
 # (a top-N list, never a total), so the 100-bucket aggregation cap does not bite.
+# One request per list, by the fact it fills: OpenCTI refuses a request that makes more
+# than two calls of one query (``batching_protection``, its default), aliases included (#7332).
 _THREAT_TYPES = ["Intrusion-Set", "Malware", "Campaign", "Threat-Actor-Group"]
 
-_OCTI_DISCOVERY_TOPS = """
-query CtemDiscoveryTops($threats: [String]) {
-  topThreats: stixRelationshipsDistribution(relationship_type: ["uses"], fromTypes: $threats, toTypes: ["Attack-Pattern"], field: "internal_id", isTo: false, operation: count, limit: 8) {
+OCTI_DISCOVERY_TOPS: dict[str, str] = {
+    "top_threats": """
+query CtemDiscoveryTopThreats($threats: [String]) {
+  top: stixRelationshipsDistribution(relationship_type: ["uses"], fromTypes: $threats, toTypes: ["Attack-Pattern"], field: "internal_id", isTo: false, operation: count, limit: 8) {
     label value entity { ... on StixDomainObject { entity_type } ... on IntrusionSet { name } ... on Malware { name } ... on Campaign { name } ... on ThreatActorGroup { name } }
   }
-  sectors: stixRelationshipsDistribution(relationship_type: ["targets"], fromTypes: $threats, toTypes: ["Sector"], field: "internal_id", isTo: true, operation: count, limit: 5) {
+}
+""",
+    "target_sectors": """
+query CtemDiscoverySectors($threats: [String]) {
+  top: stixRelationshipsDistribution(relationship_type: ["targets"], fromTypes: $threats, toTypes: ["Sector"], field: "internal_id", isTo: true, operation: count, limit: 5) {
     label value entity { ... on Sector { name } }
   }
-  countries: stixRelationshipsDistribution(relationship_type: ["targets"], fromTypes: $threats, toTypes: ["Country"], field: "internal_id", isTo: true, operation: count, limit: 5) {
+}
+""",
+    "target_countries": """
+query CtemDiscoveryCountries($threats: [String]) {
+  top: stixRelationshipsDistribution(relationship_type: ["targets"], fromTypes: $threats, toTypes: ["Country"], field: "internal_id", isTo: true, operation: count, limit: 5) {
     label value entity { ... on Country { name } }
   }
 }
-"""
+""",
+}
 
 # Sightings = how often tracked indicators were actually OBSERVED in the
 # environment - real activity vs theoretical intel (Prioritization signal).
@@ -480,23 +492,16 @@ def _dist_rows(rows: list[Any] | None) -> list[dict[str, Any]]:
     return out
 
 
-async def _octi_discovery_tops(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str]
-) -> dict[str, list[dict[str, Any]]]:
-    """Top threats by technique count, and the sectors and countries they target.
-
-    Each list is a top-N (never a total); an unreadable answer is an empty dict, so
-    the page shows the cards it can and never a zero presented as a measure.
-    """
-    data, err = await _common._graphql(client, base_url, headers, _OCTI_DISCOVERY_TOPS, {"threats": _THREAT_TYPES})
-    if err:
-        return {}
-    data = data or {}
-    return {
-        "top_threats": _dist_rows(data.get("topThreats")),
-        "target_sectors": _dist_rows(data.get("sectors")),
-        "target_countries": _dist_rows(data.get("countries")),
-    }
+async def _octi_discovery_top(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], fact: str
+) -> list[dict[str, Any]] | None:
+    """One top-N list of :data:`OCTI_DISCOVERY_TOPS` (never a total); ``None`` when OpenCTI did not answer it."""
+    data, err = await _common._graphql(
+        client, base_url, headers, OCTI_DISCOVERY_TOPS[fact], {"threats": _THREAT_TYPES}
+    )
+    if err or not isinstance((data or {}).get("top"), list):
+        return None
+    return _dist_rows((data or {})["top"])
 
 
 async def _octi_playbooks(client: httpx.AsyncClient, base_url: str, headers: dict[str, str]) -> tuple[int, int] | None:

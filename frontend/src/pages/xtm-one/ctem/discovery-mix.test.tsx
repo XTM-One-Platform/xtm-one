@@ -1,6 +1,6 @@
 // The Discovery stage page's mixed views (#11998): every module combination draws
 // cards, never an empty frame; a missing module is a gap filler marked Sample with
-// its Connect action; a list OpenCTI did not answer is not drawn.
+// its Connect action; a list OpenCTI did not answer says so.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 import { renderWithProviders } from "@/testing/providers";
@@ -51,12 +51,32 @@ describe("DiscoveryMix", () => {
     expect(screen.getAllByRole("button", { name: /^Connect / })).toHaveLength(3);
   });
 
-  it("draws no gap filler when all three are connected, and skips a list OpenCTI did not answer", () => {
+  it("draws no gap filler when all three are connected, and skips a list OpenCTI answered empty", () => {
     renderWithProviders(<DiscoveryMix viz={{ techniques_by_tactic: VIZ.techniques_by_tactic }} connected={all} onConnect={() => {}} />);
     expect(screen.getByTestId("ctem-discovery-tactics")).toBeTruthy();
     expect(screen.queryByTestId("ctem-discovery-threats")).toBeNull();
     expect(screen.queryByTestId("ctem-discovery-targeting")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Connect / })).toBeNull();
+  });
+
+  it("says a list OpenCTI did not answer is not available, and keeps the others (#7332)", () => {
+    const viz = { ...VIZ, target_sectors: undefined, discovery_unread: ["target_sectors"] };
+    const { unmount } = renderWithProviders(<DiscoveryMix viz={viz} connected={all} onConnect={() => {}} />);
+    expect(screen.getByTestId("ctem-discovery-sectors-unread").textContent).toContain("Not available");
+    expect(screen.getByTestId("ctem-discovery-countries-bars").textContent).toContain("France");
+    expect(screen.getByTestId("ctem-discovery-threats-bars").textContent).toContain("APT-Example");
+    unmount();
+    renderWithProviders(<DiscoveryMix viz={{ discovery_unread: ["top_threats"] }} connected={all} onConnect={() => {}} />);
+    expect(screen.getByTestId("ctem-discovery-threats-unread").textContent).toContain("OpenCTI did not answer");
+    expect(screen.queryByTestId("ctem-discovery-targeting")).toBeNull();
+  });
+
+  it("says nothing is unavailable when OpenCTI is not connected (#7332)", () => {
+    renderWithProviders(
+      <DiscoveryMix viz={{ discovery_unread: ["top_threats"] }} connected={{ opencti: false, openaev: true, opencrq: true }} onConnect={() => {}} />,
+    );
+    expect(screen.queryByTestId("ctem-discovery-threats-unread")).toBeNull();
+    expect(screen.getByRole("button", { name: "Connect OpenCTI" })).toBeTruthy();
   });
 
   it("lays the data cards on one row and the gap fillers on their own row (UX round 1 of #12027, B1)", () => {

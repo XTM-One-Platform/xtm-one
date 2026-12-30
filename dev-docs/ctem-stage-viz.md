@@ -169,6 +169,13 @@ Validation matrix.
 
 ### 3.2 Discovery: tested vs untested threat techniques over time
 
+**The lists read from OpenCTI (#7332).** The top threats and the sectors and countries they
+target are three requests (`posture_reads.OCTI_DISCOVERY_TOPS`), one per list: OpenCTI refuses a
+request that makes more than two calls of one query, aliases included (its
+`batching_protection` default). Any other OpenCTI query written here keeps to that limit. A list
+OpenCTI did not answer is named in `discovery_unread` and its card says it is not available; an
+answered list that is empty is not drawn; a module that is not connected keeps its gap filler.
+
 - **Question:** of the techniques the threats tracking us use, how many do we
   test, and is the gap closing?
 - **Viz (B5):** a 100% stacked area over 30 or 90 days (the period control of

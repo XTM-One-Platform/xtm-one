@@ -301,7 +301,13 @@ reports are deleted (a decommissioned host, an output no longer emitted, an
 integration taken off the source), so a gone component never stays in the
 readiness roll-up. A failed or cut read never reaches the store: a pass with
 one integration unread only replaces the refs it read and keeps the rest, so it
-never erases an inventory. An asset ref
+never erases an inventory. The OpenAEV read is made as the first identity OpenAEV
+accepts (`openaev_events.reader_ids`, the resolution of the finding reads, #4292):
+`crypto.read_integration`, which the sync uses instead of `read_crypto(token)` when a
+reader exposes it. Each read is kept on its integration (`exposure_findings.record_run`,
+key `crypto_read`), and the source's page says when it was made or why it was not. When
+no identity has an account (`no_account`), the pass is no failure: the next daily read
+tries again, not the one-hour backoff (#7332). An asset ref
 read for the first time is a baseline. On a ref read before, a new
 quantum-vulnerable component on a business-critical declared asset records one
 `new_exposure` signal (dedupe `new_exposure:<source>:<asset>:cbom_drift`,

@@ -6090,6 +6090,8 @@ export interface CtemStageViz {
   target_sectors?: CtemNamedCount[];
   /** Discovery: the countries the tracked threats target (top-N). */
   target_countries?: CtemNamedCount[];
+  /** Discovery (#7332): the lists above OpenCTI did not answer, by their field name. */
+  discovery_unread?: string[];
   /** Scoping (#11998): the most frequent observable types in OpenCTI (top-N). */
   observables_by_type?: CtemNamedCount[];
   /** Scoping: the vulnerabilities OpenCTI tracks, by CVSS base severity. */

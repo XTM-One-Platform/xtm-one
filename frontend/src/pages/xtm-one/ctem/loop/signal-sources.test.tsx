@@ -439,6 +439,27 @@ describe("the findings reader of a source (#5219)", () => {
       </MemoryRouter>,
     );
 
+  it("says when the cryptographic inventory was last read, or why it was not (#7332)", async () => {
+    const finished_at = "2026-12-27T10:00:00Z";
+    readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "" } }]);
+    const read = renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-crypto-read")).toHaveTextContent("Last read of the cryptographic inventory");
+    expect(screen.queryByTestId("ctem-signal-source-crypto-error")).toBeNull();
+    read.unmount();
+    readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "refused", no_account: true } }]);
+    const refused = renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("this source accepts no account or credential of XTM One");
+    refused.unmount();
+    readSources([{ ...DEFENDER, crypto_read: { finished_at, error: "HTTP 502" } }]);
+    const failed = renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-crypto-error")).toHaveTextContent("Last read failed: HTTP 502");
+    failed.unmount();
+    readSources([{ ...DEFENDER, crypto_read: null }]);
+    renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-page")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-signal-source-crypto-read")).toBeNull();
+  });
+
   it("says how the findings of a source read one by one close, or that nothing closes them (#6858)", async () => {
     const last_check = { finished_at: "2026-12-27T10:00:00Z", error: "HTTP 401" };
     readSources([{ ...DEFENDER, findings_reader: false, findings_close: "check", last_check }]);
