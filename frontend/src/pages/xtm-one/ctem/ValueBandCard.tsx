@@ -150,7 +150,11 @@ export function ValueBandCard(props: ValueBandProps) {
               </button>
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="h-8">
-                  <MiniTrend values={props.history} />
+                  {props.history.filter((v) => v != null).length >= 2 ? (
+                    <MiniTrend values={props.history} />
+                  ) : (
+                    <p className="content-caption text-default-secondary">{t_i18n("Trend after 2 days of history")}</p>
+                  )}
                 </div>
                 {delta != null && (
                   <p className={cn("flex items-center gap-1 content-compact tabular-nums", delta >= 0 ? "text-feedback-success-primary" : "text-feedback-error-primary")}>

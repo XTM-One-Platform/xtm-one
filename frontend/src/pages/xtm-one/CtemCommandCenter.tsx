@@ -1034,6 +1034,7 @@ export default function CtemCommandCenter({
         openUrl={deep?.url}
         openLabel={deep?.label}
         scoreHistory={stageScoreHistories[key]}
+        simulationsUrl={simulationsUrl}
         onConnect={handleConnectProduct}
         onOpenAgent={handleOpenAgent}
         onOpen={stageOpenHandlers[key]}
@@ -1289,7 +1290,7 @@ export default function CtemCommandCenter({
                     {/* Composite posture trend - placed by the sync status (between the
                         subtitle and the product pills) so the orbit column stays compact
                         with no blank space. */}
-                    {d.syncDetails && (
+                    {d.syncDetails && compositeHistory.filter((v) => v != null).length >= 2 && (
                       <div className="flex items-center gap-1.5">
                         <div className="w-[72px] h-5">
                           <MiniTrend values={compositeHistory} color="var(--color-accent)" />

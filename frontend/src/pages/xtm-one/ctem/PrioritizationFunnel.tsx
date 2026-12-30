@@ -46,6 +46,7 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { usePrefersReducedMotion } from "@/hooks/usePrefersReducedMotion";
 import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
 import { formatTimeAgoLine } from "@/lib/relative-time";
 import { CTEM_OPEN_CASE_STATES, useCtemCases, useCtemCasesOverview } from "@/hooks/api/useCtemCasesApi";
 import { useRecentCtemSignals, type CtemSignalList } from "@/hooks/api/useCtemSignalsApi";
@@ -360,7 +361,7 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
       );
     }
     if (layer.key === "policy") {
-      const names = (rules: readonly string[]) => rules.map((rule) => funnelRuleLabel(rule, t_i18n)).join(", ");
+      const names = (rules: readonly string[]) => formatList(rules.map((rule) => funnelRuleLabel(rule, t_i18n)), intl.locale);
       const parts: string[] = [];
       if (layer.rules?.length) {
         parts.push(t_i18n("{count, plural, one {# policy rule applied} other {# policy rules applied}}: {rules}.", { count: layer.rules.length, rules: names(layer.rules) }));

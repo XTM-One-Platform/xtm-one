@@ -234,8 +234,32 @@ describe("PrioritizationFunnel", () => {
     // #7354: every saved rule is named, the ones only the gate can apply apart.
     fireEvent.focus(screen.getByRole("group", { name: /^After policy, 7/ }));
     expect((await screen.findByTestId("ctem-funnel-scope-policy")).textContent).toBe(
-      "2 policy rules applied: CVSS minimum, Accepted risks. Applied when a case opens, not in this count: Scope minimum criticality.",
+      "2 policy rules applied: CVSS minimum and Accepted risks. Applied when a case opens, not in this count: Scope minimum criticality.",
     );
+  });
+
+  // UX round 1 B3 on #7393: both lists are joined in the viewer's language.
+  it.each([
+    ["en", "CVSS minimum, Accepted risks, and ", false],
+    ["ja", "、", true],
+  ])("joins the policy rules of the tooltip in %s", async (locale, joined, noComma) => {
+    const rules = ["cvss_min", "accepted_risks", "vulnerability_severity_min"];
+    const live: CtemFunnel = {
+      ...SAMPLE_FUNNEL,
+      layers: SAMPLE_FUNNEL.layers.map((layer) =>
+        layer.key === "policy" ? { ...layer, count: 7, drop: 5, state: "live", category: null, rules, gate_rules: rules } : layer,
+      ),
+    };
+    renderWithProviders(
+      <MemoryRouter>
+        <PrioritizationFunnel variant="stage" funnel={live} />
+      </MemoryRouter>,
+      { locale },
+    );
+    fireEvent.focus(screen.getByRole("group", { name: /, 7(,|$)/ }));
+    const text = (await screen.findByTestId("ctem-funnel-scope-policy")).textContent ?? "";
+    expect(text.split(joined).length - 1).toBeGreaterThanOrEqual(2);
+    if (noComma) expect(text).not.toContain(", ");
   });
 
   it("says a configured layer has no software inventory instead of not configured", () => {
