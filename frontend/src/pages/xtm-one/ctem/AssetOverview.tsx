@@ -291,7 +291,7 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
     const values: ReactNode[] = [text];
     if (derived)
       values.push(
-        <span className="whitespace-normal font-normal text-default-secondary" data-testid="ctem-asset-criticality-derived">
+        <span className="whitespace-normal break-words font-normal text-default-secondary" data-testid="ctem-asset-criticality-derived">
           {derived}
         </span>,
       );
