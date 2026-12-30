@@ -3985,7 +3985,30 @@ a blank `template_id`, OR one the model picked on its own after a
 `search_templates` — returns `format_template_choice(options, proposed=...)` as
 a non-error result and creates NOTHING: the agent relays the list (it may
 recommend what it picked, the text says so) and the user's answer is the next
-call's `template_id`. An opt-out
+call's `template_id`.
+
+Before that question, two things settle it (`choose_without_asking`,
+`services/presentation_preference.py`, #7413):
+
+- **The person's usual template and theme**
+  (`users.preferred_presentation_template_id`, `preferred_presentation_theme`),
+  written by them (`PUT /settings/preferences`, the profile card
+  `UsualPresentationCard.tsx`) or by an agent they asked to
+  (`save_presentation_preference`), both through `save_preference`: a template
+  they can see, a theme it supports. A new deck in a fresh conversation takes
+  it, and the result says so. A template the message names wins; a `template_id`
+  the call passes on its own does not, unless it declares
+  `template_choice="requested"` (asked for earlier in the conversation). That
+  declaration never replaces the question of somebody who saved nothing. The
+  saved theme fills a call without one, before the template's own default. No
+  foreign key: a saved template that is gone, hidden, or no longer dresses the
+  saved theme is said in the result (`preference_problem`) and the question is
+  asked. Automations never read it.
+- **The choice handed over** ("choose for me"): the call declares
+  `template_choice="delegated"`, and gets the template it names, else the saved
+  one, else the first option (the platform default). No list of phrases.
+
+An opt-out
 (`template_id` 'none') is answered the same way the first time, and the text
 says to call again with 'none' when the user asked for no template: the model
 reads the request, in any language, instead of a list of phrases (#6761).

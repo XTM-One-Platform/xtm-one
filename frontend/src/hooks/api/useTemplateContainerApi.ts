@@ -62,12 +62,19 @@ function buildFilterQuery(filters?: TemplateContainerFilters): string {
 const TEMPLATES_KEY = ["template-containers"] as const;
 
 /** The templates list; `{ scope: "all" }` is every template for an admin (a deck's Design panel). */
-export function useTemplateContainers(filters?: TemplateContainerFilters, options?: EntityListOptions) {
+export function useTemplateContainers(
+  filters?: TemplateContainerFilters,
+  options?: EntityListOptions & {
+    /** `false` on a surface that draws the failure itself, instead of the page's error boundary. */
+    throwOnError?: false;
+  },
+) {
   const scope = useEntityListScope(options);
   return useQuery<TemplateContainer[]>({
     // Filters are part of the key so each filter combination caches separately.
     queryKey: entityListKey([...TEMPLATES_KEY, filters ?? null], scope),
     queryFn: () => api.get(entityListPath(`/template-containers${buildFilterQuery(filters)}`, scope)),
+    ...(options?.throwOnError === false ? { throwOnError: false, retry: false } : {}),
   });
 }
 

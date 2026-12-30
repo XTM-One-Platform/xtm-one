@@ -764,7 +764,7 @@ function DefaultPresentationTemplateCard({
         id={selectId}
         label={t_i18n("Template")}
         helper={t_i18n("Only company-managed presentation templates are listed.")}
-        info={t_i18n("Used when a deck is generated without a template: by automations, and in chats where the assistant cannot ask. In a chat, a user who can see several templates is asked which one to use. When set to the seeded brand template, decks wear the product brand.")}
+        info={t_i18n("Used when a deck is generated without a template: by automations, and in chats where the assistant cannot ask. In a chat, a user who can see several templates is asked which one to use, unless they saved their usual one in their profile. When set to the seeded brand template, decks wear the product brand.")}
       >
         <SearchableSelect
           id={selectId}

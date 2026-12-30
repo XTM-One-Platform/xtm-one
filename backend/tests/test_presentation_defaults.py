@@ -941,13 +941,14 @@ def _option(name: str, *, schemes=("dark", "light"), default=False, company=True
     )
 
 
-def _offer(monkeypatch, options, *, already_asked: bool = False):
+def _offer(monkeypatch, options, *, already_asked: bool = False, usual=None):
     """Stand in for ``list_template_options`` and record whether it was consulted.
 
     Also replaces the Redis-backed "asked in this conversation" marker with an
     in-memory one (``already_asked`` seeds it), recording every conversation the
-    tool marks under ``calls.asked``."""
-    from app.services import presentations
+    tool marks under ``calls.asked``. ``usual`` is the ``(template id, theme)``
+    the user saved (none by default)."""
+    from app.services import presentation_preference, presentations
 
     class _Consulted(list):
         asked: list[str | None] = []
@@ -965,6 +966,10 @@ def _offer(monkeypatch, options, *, already_asked: bool = False):
     async def _was_asked(conversation_id):
         return already_asked or conversation_id in calls.asked
 
+    async def _usual(db, user_id):
+        return presentation_preference.PresentationPreference(*(usual or (None, None)))
+
+    monkeypatch.setattr(presentation_preference, "load_preference", _usual)
     monkeypatch.setattr(presentations, "list_template_options", _fake)
     monkeypatch.setattr(presentations, "mark_template_choice_asked", _mark)
     monkeypatch.setattr(presentations, "template_choice_asked", _was_asked)
@@ -1341,6 +1346,196 @@ def test_a_chat_turn_delegated_from_an_assignment_run_is_an_automation(monkeypat
     assert calls == []
     assert session.added[0].template_container_id == configured
     assert "platform default: no template was named" in result.content
+
+
+# -- The usual template and theme a person saved (#7413) -----------------------
+
+TWO_SCHEMES = {"light": LIGHT_VARIANT}
+
+
+def _usual_deck(monkeypatch, *, results, options, usual, request_text="a deck about the roadmap", **arguments):
+    """One ``generate_presentation`` in a FRESH conversation of a user who saved *usual*."""
+    import app.core.database as database
+
+    session = _FakeSession(results=results)
+    monkeypatch.setattr(database, "async_session", _session_factory(session))
+    calls = _offer(monkeypatch, options, usual=usual)
+    _defs, executor = _build_tools(conversation_id=str(uuid.uuid4()), request_text=request_text)
+    result = _run_tool(executor, "generate_presentation", {"title": "D", "slides": _slides(1), **arguments})
+    assert not result.is_error, result.content
+    return session, calls, result.content
+
+
+@pytest.mark.parametrize("passed", ["nothing", "the saved id"])
+def test_the_saved_template_and_theme_dress_a_new_deck_without_a_question(monkeypatch, passed):
+    mine = _option("Mine")
+    row = _template_row(mine.id, name="Mine", theme_variants=TWO_SCHEMES, deck_defaults={"theme": "dark"})
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=[*_template_lookup(row), *_template_lookup(row)],
+        options=[_option("Brand", default=True), mine],
+        usual=(mine.id, "light"),
+        **({"template_id": str(mine.id)} if passed == "the saved id" else {}),
+    )
+    assert calls.asked == []
+    assert session.added[0].template_container_id == mine.id
+    assert session.added[0].theme == "light"  # the person's, not the template's default
+    assert "Template: Mine" in content and "theme: light" in content
+    assert "the user's saved template, used without asking" in content
+    assert "both can be changed" in content
+
+
+def test_a_template_the_agent_picked_does_not_replace_the_saved_one(monkeypatch):
+    mine, brand = _option("Mine"), _option("Brand", default=True)
+    row = _template_row(mine.id, name="Mine")
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=[*_template_lookup(row), *_template_lookup(row)],
+        options=[brand, mine],
+        usual=(mine.id, None),
+        template_id=str(brand.id),
+    )
+    assert calls.asked == []
+    assert session.added[0].template_container_id == mine.id
+    assert f"instead of the template_id you passed ({brand.id})" in content
+
+
+def test_the_request_wins_over_the_saved_template(monkeypatch):
+    mine, brand = _option("Mine"), _option("Brand", default=True)
+    # Named in the message of this turn.
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=_template_lookup(_template_row(brand.id, name="Brand")),
+        options=[brand, mine],
+        usual=(mine.id, None),
+        request_text="a deck about the roadmap in the Brand template",
+        template_id=str(brand.id),
+    )
+    assert session.added[0].template_container_id == brand.id and calls.asked == []
+    # Asked for in an earlier message: the call declares it.
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=[*_template_lookup(_template_row(mine.id)), *_template_lookup(_template_row(brand.id, name="Brand"))],
+        options=[brand, mine],
+        usual=(mine.id, None),
+        template_id=str(brand.id),
+        template_choice="requested",
+    )
+    assert session.added[0].template_container_id == brand.id and calls.asked == []
+    assert "asked for by the user, instead of their saved template" in content
+    # Named in the message while the call passes none: the saved one does not take over.
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=_template_lookup(_template_row(mine.id)),
+        options=[brand, mine],
+        usual=(mine.id, None),
+        request_text="a deck about the roadmap in the Brand template",
+    )
+    assert session.added == [] and "No deck was created yet" in content
+
+
+def test_a_theme_the_call_names_wins_and_the_saved_one_is_recalled(monkeypatch):
+    mine = _option("Mine")
+    row = _template_row(mine.id, name="Mine", theme_variants=TWO_SCHEMES)
+    session, _calls, content = _usual_deck(
+        monkeypatch,
+        results=[*_template_lookup(row), *_template_lookup(row)],
+        options=[_option("Brand"), mine],
+        usual=(mine.id, "light"),
+        theme="dark",
+    )
+    assert session.added[0].theme == "dark"
+    assert "saved theme is 'light' and this call asked for 'dark'" in content
+
+
+@pytest.mark.parametrize(
+    ("row", "said"),
+    [
+        (None, "no longer exists, or is no longer shared with them"),
+        ("dark only", "'Mine' does not support their saved theme (light)"),
+    ],
+)
+def test_a_saved_template_that_cannot_be_used_is_said_and_the_question_asked(monkeypatch, row, said):
+    gone = uuid.uuid4()
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=_template_lookup(_template_row(gone, name="Mine") if row else None),
+        options=[_option("A"), _option("B")],
+        usual=(gone, "light"),
+    )
+    assert session.added == [] and len(calls.asked) == 1
+    assert content.startswith("Tell the user first: the user's saved template")
+    assert said in content
+    assert "Ask the user which template to use" in content
+
+
+def test_the_only_template_is_used_and_a_saved_one_that_is_gone_is_said(monkeypatch):
+    only = _option("Only")
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=[*_template_lookup(None), *_template_lookup(_template_row(only.id, name="Only"))],
+        options=[only],
+        usual=(uuid.uuid4(), None),
+    )
+    assert session.added[0].template_container_id == only.id and calls.asked == []
+    assert "Tell the user: the user's saved template no longer exists" in content
+
+
+@pytest.mark.parametrize("passed", ["nothing", "a pick"])
+def test_a_choice_handed_over_never_leads_to_the_question(monkeypatch, passed):
+    """The agent declares it (``template_choice``): no word of the message is read for it."""
+    default, other = _option("Brand", default=True), _option("Other")
+    expected = other if passed == "a pick" else default
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=_template_lookup(_template_row(expected.id, name=expected.name)),
+        options=[default, other],
+        usual=None,
+        request_text="choisis pour moi",
+        template_choice="delegated",
+        **({"template_id": str(other.id)} if passed == "a pick" else {}),
+    )
+    assert calls.asked == []
+    assert session.added[0].template_container_id == expected.id
+    assert "the user left the choice to you" in content
+
+
+def test_a_declared_request_does_not_replace_the_question_when_nothing_is_saved(monkeypatch):
+    a = _option("Alpha")
+    session, calls, content = _usual_deck(
+        monkeypatch,
+        results=[],
+        options=[a, _option("Beta")],
+        usual=None,
+        template_id=str(a.id),
+        template_choice="requested",
+    )
+    assert session.added == [] and len(calls.asked) == 1
+    assert content.startswith("No deck was created yet")
+    assert "save_presentation_preference" in content
+
+
+def test_an_automation_never_reads_the_saved_template(monkeypatch):
+    import app.core.database as database
+    from app.services import presentation_preference
+
+    async def _never(db, user_id):
+        raise AssertionError("an automation takes the platform default")
+
+    configured = uuid.uuid4()
+    session = _FakeSession(
+        results=[
+            _Result(one=_settings_row(configured)),
+            _Result(one=configured),
+            *_template_lookup(_template_row(configured)),
+        ]
+    )
+    monkeypatch.setattr(database, "async_session", _session_factory(session))
+    monkeypatch.setattr(presentation_preference, "load_preference", _never)
+    _defs, executor = _build_tools()
+    result = _run_tool(executor, "generate_presentation", {"title": "D", "slides": _slides(1)})
+    assert not result.is_error, result.content
+    assert session.added[0].template_container_id == configured
 
 
 @pytest.mark.parametrize(

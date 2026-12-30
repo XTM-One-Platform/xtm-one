@@ -261,6 +261,10 @@ class UserResponse(BaseModel):
     default_agent_id: str | None = None
     # The custom dashboard shown on /dashboard instead of the platform's (null: the platform's).
     home_dashboard_id: str | None = None
+    # The usual presentation template and theme (null: ask / the template's own).
+    # The id is served as stored, also when that template is gone.
+    preferred_presentation_template_id: str | None = None
+    preferred_presentation_theme: str | None = None
     # Per-user General Assistant overrides (null = use platform defaults)
     ga_builtin_tool_ids: list[str] | None = None
     ga_custom_tool_ids: list[str] | None = None
@@ -1172,6 +1176,11 @@ async def me(
             if getattr(user, "home_dashboard_id", None) and is_feature_enabled("DASHBOARD_STUDIO")
             else None
         ),
+        # getattr like the fields below: User-like stubs predating the columns read as none.
+        preferred_presentation_template_id=(
+            str(usual) if (usual := getattr(user, "preferred_presentation_template_id", None)) else None
+        ),
+        preferred_presentation_theme=getattr(user, "preferred_presentation_theme", None),
         ga_builtin_tool_ids=user.ga_builtin_tool_ids,
         ga_custom_tool_ids=user.ga_custom_tool_ids,
         ga_integration_bindings=user.ga_integration_bindings,

@@ -124,6 +124,7 @@ NOT_CHECKED: dict[tuple[type, str], str] = {
     (UserPreferencesRequest, "theme"): "normalized to a known value by the route",
     (UserPreferencesRequest, "language"): "normalized to a known value by the route",
     (UserPreferencesRequest, "ctem_vertical"): "normalized to a known value by the route",
+    (UserPreferencesRequest, "preferred_presentation_theme"): "dark or light, checked by save_preference",
     (LintRequest, "language"): "lints the code, writes nothing",
     (MCPConfigPreviewRequest, "url"): "a preview, writes nothing",
     (MCPOAuthDiscoveryRequest, "url"): "discovery, writes nothing",

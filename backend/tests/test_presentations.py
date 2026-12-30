@@ -2486,6 +2486,7 @@ def test_builtin_catalog_advertises_every_sub_tool():
         "search_presentation_text",
         "duplicate_presentation",
         "delete_presentation",
+        "save_presentation_preference",
         *_ALWAYS_OFFERED_TAIL,
         "export_presentation",
     ]
@@ -2591,6 +2592,7 @@ def test_the_export_tool_is_offered_whatever_the_request_says(request_text):
         "search_presentation_text",
         "duplicate_presentation",
         "delete_presentation",
+        "save_presentation_preference",
         *_ALWAYS_OFFERED_TAIL,
         "export_presentation",
     ]
