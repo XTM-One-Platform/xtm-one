@@ -25993,5 +25993,8 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Rejoindre # cas} other {Rejoindre # cas}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Rejoint # cas ouvert} other {Rejoint # cas ouverts}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Ouvrir # cas} other {Ouvrir # cas}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Ouvre # cas} other {Ouvre # cas}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Ouvre # cas} other {Ouvre # cas}}",
+  "Reading the devices of this case": "Lecture des appareils de ce cas",
+  "The devices of this case could not be read, trying again": "Les appareils de ce cas n'ont pas pu être lus, nouvel essai en cours",
+  "The last update failed, trying again": "La dernière mise à jour a échoué, nouvel essai en cours"
 }
