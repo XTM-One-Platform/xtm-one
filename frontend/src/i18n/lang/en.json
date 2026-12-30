@@ -24583,6 +24583,7 @@
   "Connect a signal source": "Connect a signal source",
   "Connect OpenCRQ": "Connect OpenCRQ",
   "Waiting for AI": "Waiting for AI",
+  "The answer is recorded. Once AI is available on this platform, {agent} goes on with it: nothing to do.": "The answer is recorded. Once AI is available on this platform, {agent} goes on with it: nothing to do.",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.",
   "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ",
   "Ticket behaviour": "Ticket behaviour",

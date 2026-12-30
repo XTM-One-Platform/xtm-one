@@ -10510,8 +10510,9 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
         ``not_before`` are skipped - they are intentionally deferred, not abandoned
         (they aren't even dispatchable yet), mirroring the dispatch eligibility
         gate so scheduled future work is never silently cancelled. An item a
-        person is asked on, or about an open CTEM case, is kept (#7328): it
-        waits, whatever its last activity.
+        person is asked on, or about an open CTEM case, is kept (#7328), and
+        one whose answer waits for AI (#7346): it waits, whatever its last
+        activity.
       - Purge TERMINAL (done/cancelled) items older than
         ``work_item_resolved_retention_days`` (kept briefly for audit).
 
@@ -10527,6 +10528,7 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
     """
     from app.core.database import async_session
     from app.services.ctem.cases.decision_due import waits_on_case_or_person
+    from app.services.work_item_answer_consumers import holds_an_answer_for_ai
 
     now = datetime.now(UTC)
     cancelled = 0
@@ -10554,6 +10556,7 @@ async def reap_work_items(*, abandon_days: int | None = None, retain_days: int |
                 or_(WorkItem.due_at.is_(None), WorkItem.due_at <= now),
                 WorkItem.action_mode.is_(None),
                 not_(waits_on_case_or_person()),
+                not_(holds_an_answer_for_ai()),
             )
             note = (
                 "Auto-cancelled by the work-item retention sweep: open and "

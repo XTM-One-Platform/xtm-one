@@ -7029,6 +7029,7 @@ export type WorkItemPickupState =
   | "blocked_on_items"
   | "waiting_for_refs"
   | "waiting_for_person"
+  | "waiting_for_ai"
   | "waiting_for_ci"
   | "unassigned"
   | "automatic"

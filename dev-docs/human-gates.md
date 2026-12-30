@@ -341,7 +341,9 @@ platform's AI is on, so the case's agent would start at once. A case answer
 recorded while the platform's AI may not run publishes no answered event and
 starts nothing: it keeps `payload.answer.unapplied_reason` `ai_off`, and the
 platform tick (`apply_answers_held_while_ai_off`, run only while AI is on) hands
-it to the case's agent once AI is back. `POST /decisions/{id}/dismiss` ends a
+it to the case's agent once AI is back. Until then the item's pickup state is
+`waiting_for_ai` (`work_item_context.pickup_state`), and the retention sweep
+never cancels it. `POST /decisions/{id}/dismiss` ends a
 decision without answering it, on any edition: the run ends with no action
 taken, the flow run or the work item is cancelled, each under its engine's own
 access rule.

@@ -74,7 +74,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, cast, false, func, select
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.utils import format_exception_message
 from app.services.work_item_run import ANSWER_ORIGIN, run_tools_refusal
@@ -279,6 +280,21 @@ def hold_for_ai(item: Any, *, person: str | None) -> None:
     if person is not None:
         answer[BY_USER_KEY] = person
     item.payload = {**payload, "answer": answer}
+
+
+def held_for_ai(payload: Any) -> bool:
+    """Whether *payload* keeps an answer the platform applies once AI is available (:data:`AI_OFF`, #7346)."""
+    answer = unapplied_answer(payload)
+    return answer is not None and answer.get(UNAPPLIED_REASON_KEY) == AI_OFF
+
+
+def holds_an_answer_for_ai() -> ColumnElement[bool]:
+    """SQL: the work item keeps such an answer. It waits for AI, so it is never cancelled for inactivity."""
+    from app.core.json_sql import when_json_parseable
+    from app.models.work_item import WorkItem
+
+    reason = cast(WorkItem.payload, JSONB)["answer"][UNAPPLIED_REASON_KEY].astext
+    return func.coalesce(when_json_parseable(WorkItem.payload, reason == AI_OFF), false())
 
 
 def unavailable_owner_text(reason: str, name: str) -> str:
@@ -694,14 +710,9 @@ async def apply_answers_held_while_ai_off() -> int:
     A step of the platform tick, called only while AI is on. An answer whose
     owner cannot run gets that reason instead and leaves this list.
     """
-    from sqlalchemy import cast, false, func
-    from sqlalchemy.dialects.postgresql import JSONB
-
     from app.core.database import async_session
-    from app.core.json_sql import when_json_parseable
     from app.models.work_item import WorkItem
 
-    reason = cast(WorkItem.payload, JSONB)["answer"][UNAPPLIED_REASON_KEY].astext
     async with async_session() as db:
         held = (
             (
@@ -710,7 +721,7 @@ async def apply_answers_held_while_ai_off() -> int:
                     .where(
                         WorkItem.status == "open",
                         WorkItem.claimed_by_agent_id.is_(None),
-                        func.coalesce(when_json_parseable(WorkItem.payload, reason == AI_OFF), false()),
+                        holds_an_answer_for_ai(),
                     )
                     .order_by(WorkItem.created_at.asc())
                     .limit(REPLAY_SCAN)

@@ -245,6 +245,7 @@ function WhoActs({ item, context }: { item: WorkItem; context: WorkItemContext }
           pickup.state === "blocked_on_items" ||
           pickup.state === "waiting_for_refs" ||
           pickup.state === "waiting_for_person" ||
+          pickup.state === "waiting_for_ai" ||
           pickup.state === "waiting_for_ci"
             ? "border-feedback-success-primary/30 bg-feedback-success-primary/5"
             : "border-feedback-alert-primary/30 bg-feedback-alert-primary/5",
@@ -304,7 +305,8 @@ function WhoActs({ item, context }: { item: WorkItem; context: WorkItemContext }
           {t_i18n("Blocked automatically after {count, plural, one {# failed dispatch attempt} other {# failed dispatch attempts}}.", { count: pickup.dispatch_attempts })}
         </p>
       )}
-      {pickup.inboxes.length > 0 && (
+      {/* An answer that waits for AI is handed over by the platform itself, whatever the inboxes take (#7346). */}
+      {pickup.inboxes.length > 0 && pickup.state !== "waiting_for_ai" && (
         <ul className="space-y-1">
           {pickup.inboxes.map((inbox, index) => (
             <InboxLine key={inbox.id ?? `hidden-${index}`} inbox={inbox} />

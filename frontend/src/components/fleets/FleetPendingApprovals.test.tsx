@@ -3,7 +3,7 @@
 // awaiting_human (no run started, no quota), a row unfolding the decision path,
 // an empty state when nothing waits.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import type { AssignmentRunDetail } from "@/types";
@@ -31,15 +31,26 @@ const decisions = vi.hoisted(() => ({
   data: { enabled: false, reason: "off", items: [] as unknown[] } as { enabled: boolean; reason: string | null; items: unknown[] },
   calls: [] as unknown[][],
   answer: vi.fn(async () => undefined),
+  dismiss: vi.fn(async () => undefined),
+  /** Draws the list again when a test replaces `data`, as a new read does. */
+  redraws: new Set<() => void>(),
 }));
-vi.mock("@/hooks/api/useDecisionApi", () => ({
-  useWaitingDecisions: (...args: unknown[]) => {
-    decisions.calls.push(args);
-    return { data: decisions.data, isLoading: false, isError: false, refetch: vi.fn() };
-  },
-  useAnswerDecision: () => ({ mutateAsync: decisions.answer, isPending: false }),
-  useDismissDecision: () => ({ mutateAsync: vi.fn(), isPending: false }),
-}));
+vi.mock("@/hooks/api/useDecisionApi", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (redraw: () => void) => {
+    decisions.redraws.add(redraw);
+    return () => decisions.redraws.delete(redraw);
+  };
+  return {
+    useWaitingDecisions: (...args: unknown[]) => {
+      decisions.calls.push(args);
+      const data = useSyncExternalStore(subscribe, () => decisions.data);
+      return { data, isLoading: false, isError: false, refetch: vi.fn() };
+    },
+    useAnswerDecision: () => ({ mutateAsync: decisions.answer, isPending: false }),
+    useDismissDecision: () => ({ mutateAsync: decisions.dismiss, isPending: false }),
+  };
+});
 
 const decision = (id: string, extra: Record<string, unknown>) => ({
   id,
@@ -180,6 +191,82 @@ describe("FleetPendingApprovals with the decisions read on (#1493)", () => {
     expect(screen.getByText(/You can answer once an administrator enables AI\./)).toBeTruthy();
     expect(screen.getByText("Go").closest("button")).toBeDisabled();
     expect(screen.getByTestId("decision-dismiss")).toHaveTextContent("Dismissing cancels the work item.");
+  });
+
+  describe("focus once a decision is given (#7346, UX r1 B3)", () => {
+    const block = { code: "ai_disabled", scope: "platform" };
+    const asked = (day: number) => `2026-11-${day}T10:00:00Z`;
+    const listed = (...items: unknown[]) => {
+      decisions.data = { enabled: true, reason: null, items };
+      decisions.redraws.forEach((redraw) => redraw());
+    };
+    const toggleOf = (id: string) => screen.getByText(`Question ${id}?`).closest("tr")?.querySelector("button[aria-expanded]");
+    const unfold = (id: string) => fireEvent.click(toggleOf(id)!);
+    // The list is read again without the row before the answer returns, as the mutations do.
+    const leaves = (mock: typeof decisions.answer, ...left: unknown[]) =>
+      mock.mockImplementationOnce(async () => {
+        listed(...left);
+        return undefined;
+      });
+    const press = (name: string) =>
+      act(async () => {
+        const button = screen.getByText(name).closest("button")!;
+        button.focus();
+        fireEvent.click(button);
+      });
+
+    it("moves to the row that takes the place of the dismissed one, then to the last, then to the section", async () => {
+      const [a, b, c] = ["a", "b", "c"].map((id, index) =>
+        decision(id, { asked_at: asked(20 + index), answer_blocked: block, can_dismiss: true }),
+      );
+      listed(a, b, c);
+      renderWithProviders(<MemoryRouter><FleetPendingApprovals fleetId="f1" /></MemoryRouter>);
+      unfold("b");
+      leaves(decisions.dismiss, a, c);
+      await press("Dismiss decision");
+      await waitFor(() => expect(toggleOf("c")).toHaveFocus());
+      unfold("c");
+      leaves(decisions.dismiss, a);
+      await press("Dismiss decision");
+      await waitFor(() => expect(toggleOf("a")).toHaveFocus());
+      unfold("a");
+      leaves(decisions.dismiss);
+      await press("Dismiss decision");
+      await waitFor(() => expect(screen.getByTestId("fleet-pending-approvals")).toHaveFocus());
+    });
+
+    it("does the same after an answer, and lands on the search field when the search leaves no row", async () => {
+      const [a, b, c] = ["alpha", "beta", "gamma"].map((id, index) => decision(id, { asked_at: asked(20 + index) }));
+      listed(a, b, c);
+      renderWithProviders(<MemoryRouter><FleetPendingApprovals fleetId="f1" /></MemoryRouter>);
+      unfold("alpha");
+      leaves(decisions.answer, b, c);
+      await press("Go");
+      await waitFor(() => expect(toggleOf("beta")).toHaveFocus());
+      const search = screen.getByRole("searchbox");
+      fireEvent.change(search, { target: { value: "gamma" } });
+      await waitFor(() => expect(screen.getAllByTestId("fleet-pending-row")).toHaveLength(1));
+      unfold("gamma");
+      leaves(decisions.answer, b);
+      await press("Go");
+      await waitFor(() => expect(search).toHaveFocus());
+    });
+
+    it("never takes the focus of a reader who moved on", async () => {
+      const [a, b] = ["a", "b"].map((id, index) => decision(id, { asked_at: asked(20 + index) }));
+      listed(a, b);
+      renderWithProviders(<MemoryRouter><FleetPendingApprovals fleetId="f1" /></MemoryRouter>);
+      unfold("a");
+      const search = screen.getByRole("searchbox");
+      decisions.answer.mockImplementationOnce(async () => {
+        search.focus();
+        listed(b);
+        return undefined;
+      });
+      await press("Go");
+      await waitFor(() => expect(screen.getAllByTestId("fleet-pending-row")).toHaveLength(1));
+      expect(search).toHaveFocus();
+    });
   });
 
   it("names the source with the inbox cell, never a native title (UX r1 B1 of #1497)", () => {

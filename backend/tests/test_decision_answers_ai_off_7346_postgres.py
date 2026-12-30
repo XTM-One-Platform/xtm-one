@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, true
 
 from app.api.v1 import decisions as decisions_api
 from app.api.v1 import work_items as work_items_api
@@ -27,7 +28,15 @@ from app.models.flow import Flow
 from app.models.flow_run import FlowRun
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services import agentic_gate, decision_ai_gate, decision_inbox, decision_router
+from app.services import (
+    agentic_gate,
+    decision_ai_gate,
+    decision_inbox,
+    decision_router,
+    fleet_health_signals,
+    work_item,
+    work_item_context,
+)
 from app.services import decision_answer_links as answer_links
 from app.services import work_item_answer_consumers as consumers
 from app.services.decision_cards import _refusal_key, held_answer_key
@@ -144,6 +153,16 @@ async def test_a_case_decision_is_answered_and_its_agent_goes_on_once_ai_is_back
         kept = (await session.get(WorkItem, uuid.UUID(item["id"]))).payload["answer"]
     assert (kept["option"], kept["unapplied"], kept["unapplied_reason"]) == ("B", True, consumers.AI_OFF)
 
+    # The page says what is true: it waits for AI, not for someone to ask the agent, and is never missing an automation.
+    stored = await work_item.get_work_item(item["id"], user_id=str(world.person))
+    assert stored is not None
+    [described] = await work_item_context.describe_work_items([stored], viewer=person)
+    assert described["context"]["pickup"]["state"] == "waiting_for_ai"
+    assert described["context"]["pickup"]["auto_cancel_at"] is None
+    async with world.sessions() as session:
+        later = datetime.now(UTC) + timedelta(hours=1)
+        assert await fleet_health_signals._answered_unapplied(session, true(), later) == ([], [])
+
     # Nothing starts while AI is off, whatever asks for the answer to be applied.
     assert await consumers.apply_answers_held_while_ai_off() == 0
     assert (await consumers.apply_unapplied_answers(agent_id=world.agent))["started"] == []
@@ -258,6 +277,32 @@ async def test_a_person_whose_group_has_no_ai_starts_no_agent(
     refused = await _refused(world, f"work_item:{item['id']}")
     assert agentic_gate.refusal_is_personal(refused)
     assert _refusal_key(refused) == "card_decision_ai_disabled_group"
+
+
+async def test_an_answer_that_waits_for_ai_is_never_cancelled_for_inactivity(world: Any) -> None:
+    """Its case may be closed meanwhile: the answer still waits for its agent."""
+    old = datetime.now(UTC) - timedelta(days=30)
+    held = {"answer": {"option": "A", "unapplied": True, "unapplied_reason": consumers.AI_OFF}}
+    applied = {"answer": {"option": "A", "unapplied": False}}
+    ids = {}
+    async with world.sessions() as session:
+        for name, payload in {"held": held, "applied": applied, "none": None}.items():
+            row = WorkItem(
+                id=uuid.uuid4(),
+                user_id=world.person,
+                owner_agent_id=world.agent,
+                title=name,
+                status="open",
+                payload=payload,
+            )
+            row.created_at = row.last_activity_at = old
+            session.add(row)
+            ids[name] = row.id
+        await session.commit()
+    assert (await work_item.reap_work_items(abandon_days=14, retain_days=0))["cancelled"] == 2
+    async with world.sessions() as session:
+        kept = {name for name, wid in ids.items() if (await session.get(WorkItem, wid)).status == "open"}
+    assert kept == {"held"}
 
 
 def test_a_grouped_case_answer_is_kept_with_who_gave_it() -> None:

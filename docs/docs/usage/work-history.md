@@ -47,6 +47,7 @@ A badge says what will act on the item:
 
 - `Picked up automatically`: an inbox (an assignment or a flow triggered by work items) drains the owner agent's queue and takes the item within about a minute. `Picked up once due` is the same for an item with a due date still to come.
 - `No automatic pickup`: no inbox drains the owner agent's queue, so the item waits until someone asks that agent to process its work items, or completes it by hand.
+- `Waiting for AI`: someone answered its decision while AI was not available on the platform. The answer is recorded, and the owner agent goes on with it once AI is available. The item is not cancelled for inactivity while it waits.
 - `Not picked up: filtered out`: the owner agent has an inbox, but its minimum priority or correlation key prefix leaves this item out.
 - `Unassigned: nothing picks it up`: no owner agent is set.
 - `Being worked on` and `Blocked: not picked up`: an agent holds the item, or it was blocked, for example after repeated failed dispatches.
