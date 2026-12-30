@@ -1142,27 +1142,6 @@ explained. A single-platform answer draws the card as before.
   members, the inventory-fixed and not-affected rules. A source signal is as
   visible as its issue (`cases_view.source_signal_members`). A merge moves
   the merged case's signals to the survivor.
-- A person opens a case by hand (#7337), with no model and no source needed, so it works in Community Edition.
-  `POST /api/v1/ctem-cases` (decide right, a reason required) takes either `signal_ids` (100 at most) or a `title`
-  with `severity`, `asset_ids` (50 at most) and an owner. Both go through `open_from_signal(by=PersonChoice)`
-  (`services/ctem/cases/manual_opening.py`): one case per fix, an open case of the same fix is joined. A title is
-  first recorded as a manual signal (`source_provider: manual`, fix key `manual:person/<digest>` of the title and
-  assets), since a case with no signal is visible to nobody; the same title on the same assets is one case, and a new
-  one once that case is closed.
-  - The choice wins over what holds a sighting back on a judgement: a declared drift, nothing to upgrade, a fix
-    already resolved, settled or decided, the opening budget. Three stops stay, each with its code: a paused opening
-    (409 `case_opening_paused`), an accepted risk (`accepted_risk`), assets that do not run the case's product
-    (`asset_not_running_product`). A signal already in a case answers `already_in_case`. From signals, each is listed
-    in `refused` and the others still open.
-  - The decision record keeps the gate's outcome under `opened_by_person` (who, when, why, the previous state and
-    reason) with `reason_code: opened_by_person`; the history rows carry the person and the reason. With no owner
-    chosen, the routing rules give one, else the person who opened the case owns it.
-  - No later pass takes the choice back. A sighting never decides a `case_opened` signal again, and the passes that
-    close on a judgement (the daily rescope, a drift declared since, the unaffected sweep, a retired asset, the policy
-    backfill) propose the close of a case holding such a signal instead of closing it
-    (`person_choice.any_opened_by_person`).
-  - `POST /api/v1/ctem-cases/preview` runs the same opening and rolls it back, so what it announces is what the
-    opening does: the cases created (no id) or joined, and the refused signals.
 - `POST /api/v1/ctem-cases/recompute` stays as an INTERNAL route for agents and
   administrators (no screen calls it): any user, one per minute per user
   (`services/ctem/cases/cases_source.py`). Every path reads OpenCTI and OpenAEV with the
@@ -1555,8 +1534,9 @@ then the existing AI assessment and facts grid unchanged.
   section read error (inline error with Retry, the rest of the page loads),
   no source configured (setup row: "Add your tech stack" to Settings >
   Organization and "Connect OpenAEV" to Integrations, A9), data but no open
-  issue (positive state "No open exposure on your software", last grouping
-  time). The positive state is an all-clear only when every product
+  case ("No open case", then what keeps the signals out of a case, #7336: see
+  the list's empty state; the green mark only when signals were received and
+  none is held or waiting). It is drawn only when every product
   answered: when the list carries `details_unavailable`, the line names the
   products instead ("OpenAEV could not be read, so open exposures there may
   be missing.") with a warning icon (#12139). The API sends product ids
@@ -1857,8 +1837,17 @@ then the existing AI assessment and facts grid unchanged.
   button's tooltip (A7). Every action is reachable by Tab.
 - States: loading (table skeleton, toolbar mounted), read error (table error
   with Retry), empty (no source: the setup row of 7.1; sources but no case:
-  "No open exposure on your software", or the products that could not be read
-  when `details_unavailable` is not empty, #12139), no results (filters match nothing, with
+  "No open case", or the products that could not be read
+  when `details_unavailable` is not empty, #12139; under "No open case" one
+  neutral line, #7336 (`CasesEmptyState.tsx`, `held-signals.ts`): the reason
+  that holds the most watchlist signals, its count (compact from 1,000, the
+  exact one on hover) and one link, to the assets
+  of unknown criticality, the exposure policy or the watchlist; the unmatched
+  signals when none is on the watchlist; "No signal received yet" and the
+  signal sources when there is none. It reads
+  `GET /ctem-signals/counts?group_by=state&group_by=reason_code` only while the
+  empty state is drawn, without polling; not drawn while case opening is off or
+  on a scope other than Open and All), no results (filters match nothing, with
   "Clear all filters").
 - **Filters panel and Signal type** (#2556): the Filters pill opens the
   DataTable's faceted panel (`facetGrid`): the groups in columns of at least

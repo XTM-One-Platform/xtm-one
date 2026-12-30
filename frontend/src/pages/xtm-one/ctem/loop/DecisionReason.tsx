@@ -57,7 +57,6 @@ const SIGNAL_STATE_TONE: Record<CtemSignalFilterState, HotTone> = {
 const REASON_SENTENCE = {
   subject_unresolved: "Not in your inventory",
   dismissed_by_user: "Dismissed by {by}",
-  opened_by_person: "Case opened by {by}: {reason}",
   contradicted_by_evidence: "Contradicted by the verdict of its own source",
   contradicted_by_signals: "Contradicted by {count, plural, one {# other signal} other {# other signals}}",
   excluded_by_policy: "Excluded by the policy ({kind}: {value})",
@@ -267,8 +266,17 @@ const NO_END_KNOWN_EXPLOITED_STEPS: Readonly<Record<string, string>> = {
 };
 
 /** #2542: the lookups that settle a decision (`scope_gate.LOOKUP_SETTLED`); any other one is a read that did not answer. */
-const SETTLED_LOOKUPS = new Set(["read", "not needed", "not applicable"]);
+const SETTLED_LOOKUPS = new Set(["read", "not needed", "not applicable", "not connected"]);
 const FAILED_LOOKUPS = new Set(["OpenCTI did not answer", "no OpenCTI access"]);
+/** #7323: OpenCTI is connected and no account could read it (`cve_software.ACCOUNT_LOOKUPS`): not an outage. */
+const ACCOUNT_LOOKUPS = new Set(["no reader", "no OpenCTI access"]);
+
+/** #7323: whether a decision waits because no account can read OpenCTI, whatever the state of its signal. */
+function lacksOpenctiAccount(decision: CtemDecisionRecord): boolean {
+  if (decision.incomplete !== true) return false;
+  const { threat_lookup, cve_lookup, fix_lookup } = decision.reconcile ?? {};
+  return [threat_lookup, cve_lookup, fix_lookup].some((value) => typeof value === "string" && ACCOUNT_LOOKUPS.has(value));
+}
 
 /**
  * #2542: whether an unmatched decision waits for an OpenCTI software read: "scheduled" (the
@@ -449,6 +457,7 @@ export function decisionSentence(
   formatDay: (iso: string) => string = (iso) => iso,
   figures: SentenceFigures = DEFAULT_FIGURES,
 ): string {
+  if (decision && lacksOpenctiAccount(decision)) return t_i18n("No OpenCTI account");
   if (!decision || (!decision.reason_code && !decision.outcome)) return t_i18n("Waiting for reconcile");
   // #2542: an unmatched decision taken while OpenCTI did not answer is not final, and says so.
   const lookup = lookupRetry(decision);
@@ -495,6 +504,7 @@ export function nextStepSentence(
   formatDay: (iso: string) => string = (iso) => iso,
   unmatchedRetentionDays?: number | null,
 ): string | null {
+  if (decision && lacksOpenctiAccount(decision)) return t_i18n("Decided again once an account can read OpenCTI");
   if (!decision?.reason_code || decision.outcome === "case") return null;
   if (lookupRetry(decision) === "scheduled") return t_i18n("Decided again once OpenCTI answers");
   // #2726: an unmatched signal not seen for the retention window is deleted; 0 keeps the sentence above.

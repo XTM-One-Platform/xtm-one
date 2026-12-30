@@ -24,7 +24,7 @@
  * logos, so the page never reads empty (Sam, 22 Nov 2026).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
@@ -37,7 +37,6 @@ import { SourceBadge, SourceMark, sourceKeys } from "@/components/ui/source-badg
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompactToolbar, useMediaQuery } from "@/hooks/useCompactToolbar";
-import { useCtemRights } from "@/hooks/useCtemRights";
 import { Tip } from "@/components/ui/tooltip";
 import {
   CTEM_SIGNAL_FILTER_STATES,
@@ -56,13 +55,13 @@ import {
   type CtemSignal,
   type CtemSignalFilterState,
 } from "@/hooks/api/useCtemSignalsApi";
+import { ExactCount } from "@/components/ui/exact-count";
 import { FilterClearButton } from "@/components/ui/filter-pill";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
-import { OpenCaseFromSignalsDialog } from "./ctem/OpenCaseDialog";
 import { DecisionReason, decisionSentence, SIGNAL_STATE_LABEL } from "./ctem/loop/DecisionReason";
 import { configurationHref, configurationStatus } from "./ctem/loop/signals-configuration";
 import { SignalsPurgeAction } from "./ctem/loop/SignalsPurgeAction";
@@ -199,9 +198,6 @@ function SignalsTab() {
   const triage = useTriageCtemSignals();
   const addToInventory = useAddCtemSignalsToInventory();
   const { isAdmin } = useAuth();
-  const { decide } = useCtemRights();
-  // The signals a person opens cases from (#7337): the rows picked, never every signal of a filter.
-  const [openingFrom, setOpeningFrom] = useState<string[] | null>(null);
   const busy = triage.isPending || addToInventory.isPending;
   const [selected, setSelected] = useState<string[]>([]);
   const [allMatching, setAllMatching] = useState(false);
@@ -274,10 +270,7 @@ function SignalsTab() {
   // re-check (UX round 1 on #1521, B2). Two show as toolbar buttons (one below 1440 px), the
   // rest in the shared "More actions" menu, so the toolbar keeps one 32 px row at 1080 with a
   // selection (UX rounds 1 and 2 on #1521, B1).
-  const bulkActions: { id: string; label: string; glyph: "plus" | "folder-open" | "eye-off" | "refresh-cw" | "rotate-ccw"; run: () => void }[] = [
-    ...(decide && !allMatching && selected.length > 0
-      ? [{ id: "open-case", label: t_i18n("Open a case"), glyph: "folder-open" as const, run: () => setOpeningFrom(selected) }]
-      : []),
+  const bulkActions: { id: string; label: string; glyph: "plus" | "eye-off" | "refresh-cw" | "rotate-ccw"; run: () => void }[] = [
     ...(isAdmin && anyUnmatched ? [{ id: "add-to-inventory", label: t_i18n("Add to inventory"), glyph: "plus" as const, run: runAddToInventory }] : []),
     ...(anyOpen ? [{ id: "dismiss", label: t_i18n("Dismiss signals"), glyph: "eye-off" as const, run: () => runTriage("dismiss") }] : []),
     ...(anyOpen ? [{ id: "recheck", label: t_i18n("Check again"), glyph: "refresh-cw" as const, run: () => runTriage("recheck") }] : []),
@@ -439,6 +432,13 @@ function SignalsTab() {
     ...(table.filters.source ?? []).filter((s) => !(s in sourceCounts)),
   ];
 
+  // The OpenCTI notices: since when, and how many signals wait (compact, the exact count on hover and focus).
+  const waitValues = (since: string | null | undefined, count: number) => ({
+    time: since ? intl.formatDate(new Date(since), { dateStyle: "medium", timeStyle: "short" }) : "-",
+    count,
+    shown: <ExactCount value={count} />,
+  });
+
   // The row whose trace is open stays in view in the table's own scroller (UX r1 B1 on #1272).
   const tableBox = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -475,15 +475,44 @@ function SignalsTab() {
           severity="warning"
           data-testid="ctem-signals-opencti-wait"
           title={t_i18n("OpenCTI is not answering")}
-          description={t_i18n(
-            "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New for an OpenCTI read. They are read again until OpenCTI answers.",
+          description={intl.formatMessage(
             {
-              time: data.opencti_wait.since
-                ? intl.formatDate(new Date(data.opencti_wait.since), { dateStyle: "medium", timeStyle: "short" })
-                : "-",
-              count: data.opencti_wait.count,
+              id: "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New for an OpenCTI read. They are read again until OpenCTI answers.",
+              defaultMessage:
+                "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New for an OpenCTI read. They are read again until OpenCTI answers.",
             },
+            waitValues(data.opencti_wait.since, data.opencti_wait.count),
           )}
+        />
+      )}
+      {/* #7323: OpenCTI answers and no account can read it: never said as an outage, with where to fix it. */}
+      {!!data?.opencti_wait?.no_account && (
+        <Alert
+          severity="warning"
+          data-testid="ctem-signals-opencti-no-account"
+          title={t_i18n("No account can read OpenCTI")}
+          description={intl.formatMessage(
+            // Only an administrator can change the Run as user: anyone else is told whom to ask.
+            isAdmin
+              ? {
+                  id: "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
+                  defaultMessage:
+                    "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
+                }
+              : {
+                  id: "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.",
+                  defaultMessage:
+                    "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.",
+                },
+            waitValues(data.opencti_wait.no_account_since, data.opencti_wait.no_account),
+          )}
+          action={
+            isAdmin ? (
+              <Button variant="outline" size="sm" asChild>
+                <Link to={configurationHref("sources")}>{t_i18n("View sources")}</Link>
+              </Button>
+            ) : undefined
+          }
         />
       )}
       {/* The trace opens in the side sheet, out of the page flow: the table stays the page's last
@@ -514,7 +543,6 @@ function SignalsTab() {
           </FilterClearButton>
         </div>
       )}
-      {openingFrom && <OpenCaseFromSignalsDialog signalIds={openingFrom} onClose={() => setOpeningFrom(null)} onOpened={() => setSelected([])} />}
       <LoopTraceSheet signalId={view.signal} onClose={() => setParam(SIGNALS_PARAMS.signal, null)} />
       <DataTable
         rows={signals}
