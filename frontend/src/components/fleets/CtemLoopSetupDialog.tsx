@@ -93,6 +93,9 @@ export function CtemLoopSetupDialog({ open, onOpenChange }: { open: boolean; onO
   const facts = stepOf(status.data, step);
   const busy = record.isPending;
 
+  // Automations about a module nobody connected (#7339): never promised, said beside the ones that switch on.
+  const waiting = countFact(facts, "automations_waiting");
+
   const advance = (state: "done" | "skipped") =>
     record.mutate(
       { step, state },
@@ -260,7 +263,13 @@ export function CtemLoopSetupDialog({ open, onOpenChange }: { open: boolean; onO
             )}
             {step === "preview" && (
               <p className="content-compact" data-testid="ctem-loop-setup-preview">
-                {t_i18n("{count, plural, =0 {No automation to switch on} one {# automation switches on} other {# automations switch on}}", { count: countFact(facts, "automations_total") })}
+                {t_i18n("{count, plural, =0 {No automation to switch on} one {# automation switches on} other {# automations switch on}}", { count: countFact(facts, "automations_total") - waiting })}
+                {waiting > 0 && (
+                  <>
+                    {" · "}
+                    {t_i18n("{count, plural, one {# starts when its module is connected} other {# start when their modules are connected}}", { count: waiting })}
+                  </>
+                )}
                 {" · "}
                 {t_i18n("The next step shows the run estimate and lets you leave any automation out.")}
               </p>
@@ -268,7 +277,7 @@ export function CtemLoopSetupDialog({ open, onOpenChange }: { open: boolean; onO
             {step === "enable" && (
               <div className="space-y-2 content-compact" data-testid="ctem-loop-setup-enable">
                 <p>
-                  {t_i18n("{total, plural, one {{enabled} of # automation on} other {{enabled} of # automations on}}", { enabled: countFact(facts, "automations_enabled"), total: countFact(facts, "automations_total") })}
+                  {t_i18n("{total, plural, one {{enabled} of # automation on} other {{enabled} of # automations on}}", { enabled: countFact(facts, "automations_enabled"), total: countFact(facts, "automations_total") - waiting })}
                 </p>
                 <Button type="button" disabled={!fleetId || busy} onClick={() => setEnableOpen(true)} data-testid="ctem-loop-setup-enable-open">
                   {t_i18n("Review and enable")}

@@ -252,6 +252,16 @@ def _assignment(name: str, **kw):
     return SimpleNamespace(**{**base, **kw})
 
 
+def _all_modules_connected(monkeypatch):
+    from app.core.suite_products import PRODUCT_IDS
+    from app.services import fleet_run_as
+
+    async def _connected(_db):
+        return frozenset(PRODUCT_IDS)
+
+    monkeypatch.setattr(fleet_run_as, "connected_modules", _connected)
+
+
 def _active_fleets(monkeypatch):
     """Every agent (and every caller) resolves to an active home fleet: F1 and F4 on."""
     import uuid
@@ -332,6 +342,7 @@ async def test_enable_sets_run_as_to_the_caller(monkeypatch):
         return []
 
     monkeypatch.setattr(fleet_run_as, "missing_providers", _missing)
+    _all_modules_connected(monkeypatch)
     admin = uuid.uuid4()
     orch = _agent("ctem-posture-orchestrator", ["opencti", "openaev", "opencrq"])
     row = _assignment("Monthly board report")
@@ -340,7 +351,20 @@ async def test_enable_sets_run_as_to_the_caller(monkeypatch):
         db, agent=orch, assignment=row, actor_id=admin, was_enabled=False, run_as_changed=False
     )
     assert row.run_as_user_id == admin
-    assert checked == [(admin, ["opencti", "openaev", "opencrq"])]
+    # The modules its agent can read are optional (#7339): none is checked.
+    assert checked == []
+    # An automation about a module checks that module alone.
+    watch = _assignment("Weekly AI threat watch")
+    await fleet_run_as.apply_fleet_run_as(
+        db,
+        agent=_agent("ctem-ai-security-orchestrator", ["opencti", "openaev"]),
+        assignment=watch,
+        actor_id=admin,
+        was_enabled=False,
+        run_as_changed=False,
+    )
+    assert watch.run_as_user_id == admin
+    assert checked == [(admin, ["opencti"])]
     explicit = uuid.uuid4()
     row2 = _assignment("Monthly board report", run_as_user_id=explicit)
     await fleet_run_as.apply_fleet_run_as(
@@ -369,6 +393,7 @@ async def test_enable_refused_without_the_module_token(monkeypatch):
         return [p for p in providers if p == "opencti"]
 
     monkeypatch.setattr(fleet_run_as, "missing_providers", _missing)
+    _all_modules_connected(monkeypatch)
     db: Any = None
     orch = _agent("ctem-threat-response-orchestrator", ["opencti", "openaev"])
     row = _assignment("New relevant threat", trigger_config={"provider": "opencti"})
@@ -378,11 +403,13 @@ async def test_enable_refused_without_the_module_token(monkeypatch):
         )
     assert exc.value.status_code == 400 and "OpenCTI" in exc.value.detail
     # Same check on a run-as change of an enabled one.
-    enabled = _assignment("Weekly threat sweep", run_as_user_id=uuid.uuid4())
-    with pytest.raises(HTTPException):
+    ai_orch = _agent("ctem-ai-security-orchestrator", ["opencti", "openaev"])
+    enabled = _assignment("Weekly AI threat watch", run_as_user_id=uuid.uuid4())
+    with pytest.raises(HTTPException) as changed:
         await fleet_run_as.apply_fleet_run_as(
-            db, agent=orch, assignment=enabled, actor_id=uuid.uuid4(), was_enabled=True, run_as_changed=True
+            db, agent=ai_orch, assignment=enabled, actor_id=uuid.uuid4(), was_enabled=True, run_as_changed=True
         )
+    assert changed.value.status_code == 400 and "OpenCTI" in changed.value.detail
 
 
 async def test_provisioning_skips_a_fleet_automation_without_run_as():

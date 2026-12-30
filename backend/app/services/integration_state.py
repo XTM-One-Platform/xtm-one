@@ -77,6 +77,39 @@ async def any_provider_connected(db: AsyncSession, provider: str) -> bool:
     return row is not None
 
 
+async def connected_modules(db: AsyncSession) -> frozenset[str]:
+    """The modules (OpenCTI, OpenAEV, OpenCRQ) connected on the platform, whoever connected them (#7339).
+
+    An integration connected for everyone who sees it, or one where at least one
+    person connected their own account: both are a module in use. A module outside
+    the answer is absent, which is never an outage: every module is optional.
+    """
+    from sqlalchemy import and_, exists, or_, select
+
+    from app.core.suite_products import PRODUCT_IDS
+    from app.models.integration import Integration
+    from app.models.integration_user_credential import IntegrationUserCredential
+    from app.services.integration_user_credentials import CREDENTIAL_MODE_PER_USER, usable_credential_clause
+
+    rows = await db.execute(
+        select(Integration.provider)
+        .where(
+            Integration.provider.in_(PRODUCT_IDS),
+            or_(
+                Integration.status == INTEGRATION_CONNECTED,
+                and_(
+                    Integration.credential_mode == CREDENTIAL_MODE_PER_USER,
+                    exists().where(
+                        IntegrationUserCredential.integration_id == Integration.id, usable_credential_clause()
+                    ),
+                ),
+            ),
+        )
+        .distinct()
+    )
+    return frozenset(str(p) for p in rows.scalars().all())
+
+
 def replace_oauth_client_id(integration: Integration, client_id: str) -> bool:
     """Store *client_id* as the integration's OAuth app.
 

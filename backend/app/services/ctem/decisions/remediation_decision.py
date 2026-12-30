@@ -808,7 +808,8 @@ def option_effect(option: RemediationOption, *, figures: bool, currency: str = "
     """
     from app.services.decision_ask import MAX_EFFECT_CHARS, fit
 
-    return fit(_effect_line(option, figures=figures, currency=currency), MAX_EFFECT_CHARS) or "no figures given"
+    # *figures* false: OpenCRQ is not there or not readable, so nothing says a price is missing (#7339).
+    return fit(_effect_line(option, figures=figures, currency=currency), MAX_EFFECT_CHARS) or "no details given"
 
 
 def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> str:

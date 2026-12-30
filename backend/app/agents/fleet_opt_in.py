@@ -49,6 +49,24 @@ from __future__ import annotations
 #: Spread into every seeded fleet assignment.
 SEEDED_FLEET_OPT_IN: dict = {"enabled": False, "admin_opt_in": True}
 
+#: The modules a seeded fleet assignment has nothing to do without (#7339): the
+#: ones its subject lives in (the weekly PIR answer is about OpenCTI). The module
+#: whose event starts it is required on its own, with no declaration. What the
+#: agent can also read is never a requirement: every module is optional, and an
+#: automation that declares none runs with whatever is connected.
+REQUIRES_MODULES_KEY = "requires_modules"
+
+
+def seeded_required_modules(data: dict) -> tuple[str, ...]:
+    """The modules the seeded assignment *data* requires: its trigger's, then the ones it declares."""
+    from app.core.suite_products import PRODUCT_IDS
+
+    config = data.get("trigger_config")
+    wanted = {str(config.get("provider") or "")} if isinstance(config, dict) else set()
+    wanted |= {str(module) for module in data.get(REQUIRES_MODULES_KEY) or ()}
+    return tuple(module for module in PRODUCT_IDS if module in wanted)
+
+
 #: (agent slug, stage key) of the five CTEM stage analysts.
 _STAGES = (
     ("ctem-scoping-analyst", "scoping"),

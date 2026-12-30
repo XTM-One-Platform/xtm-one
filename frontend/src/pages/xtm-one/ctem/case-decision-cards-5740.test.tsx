@@ -121,6 +121,44 @@ describe("CaseDecisionCards: state and link", () => {
     expect(screen.getByTestId("ctem-case-decision-card-record-status")).toHaveTextContent("Being applied");
     expect(screen.getByTestId("ctem-case-decision-card-applying")).toBeInTheDocument();
     expect(screen.getByTestId("ctem-case-decision-cards-count")).toHaveTextContent("none waiting for you");
+    // An API older than #7396 serves no answer: the chip stands alone, nobody is named.
+    expect(screen.queryByTestId("ctem-case-decision-card-record-by")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-decision-card-record-at")).toBeNull();
+  });
+
+  it.each([
+    ["the person who answered", { answered_by: { id: "Jane Doe", name: "Jane Doe" } }, "Answered by Jane Doe"],
+    ["a person when only a raw id is known", { answered_by: { id: "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", name: null } }, "Answered by A person"],
+    ["a person when nobody is named", { answered_by: null }, "Answered by A person"],
+    [
+      "who acted on a person's behalf",
+      { answered_by: { id: "Jane Doe", name: "Jane Doe" }, acted_by: { id: "CTEM desk", name: "CTEM desk" } },
+      "Answered by CTEM desk on behalf of Jane Doe",
+    ],
+    [
+      "an agent with no readable name",
+      { answered_by: { id: "Jane Doe", name: "Jane Doe" }, acted_by: { id: "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", name: null } },
+      "Answered by an agent on behalf of Jane Doe",
+    ],
+  ] as const)("writes %s and the date beside Being applied (#7396)", (_who, answer, line) => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDecisionCards decisions={[card({ work_item_id: "w1", waiting: false, answered_at: "2025-12-15T12:00:00Z", ...answer })]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-decision-card-record-status")).toHaveTextContent("Being applied");
+    expect(screen.getByTestId("ctem-case-decision-card-record-by").textContent).toBe(line);
+    expect(screen.getByTestId("ctem-case-decision-card-record-at")).toHaveTextContent(/15.*2025/);
+  });
+
+  it("names no answer on a card that still waits (#7396)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseDecisionCards decisions={[card({ work_item_id: "w1", answered_at: "2025-12-15T12:00:00Z", answered_by: { id: "Jane Doe", name: "Jane Doe" } })]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-decision-card-record-status")).toHaveTextContent("Waiting");
+    expect(screen.queryByTestId("ctem-case-decision-card-record-by")).toBeNull();
   });
 
   it("draws one tab per card, the waiting one first and named waiting to a screen reader (B1)", () => {

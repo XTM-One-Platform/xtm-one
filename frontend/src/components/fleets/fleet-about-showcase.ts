@@ -38,6 +38,8 @@ type StatusHealth = { members: readonly Pick<FleetHealth["members"][number], "ag
 interface AutomationCount {
   on: number;
   total: number;
+  /** The ones that start when a module is connected (#7339), outside `total`; absent when none waits. */
+  waiting?: number;
 }
 
 /**
@@ -60,13 +62,17 @@ export function automationCount(
  * own count, the fleet automations the header pill, the Fleets list and the
  * CTEM loop setup read (`fleet_views.fleet_automation_counts`), so one fleet
  * shows one figure everywhere; the members' assignments only while the health
- * carries no count.
+ * carries no count. `total` holds what can start: an automation waiting for a
+ * module nobody connected is counted apart, as the badge does (#7339).
  */
 export function shownAutomationCount(
-  health: (StatusHealth & { automations?: { enabled: number; total: number } }) | null | undefined,
+  health: (StatusHealth & { automations?: { enabled: number; total: number; waiting?: number } }) | null | undefined,
   assignments: readonly Pick<Assignment, "agent_id" | "enabled">[] | null | undefined,
 ): AutomationCount | null {
-  if (health?.automations) return { on: health.automations.enabled, total: health.automations.total };
+  if (health?.automations) {
+    const { enabled, total, waiting = 0 } = health.automations;
+    return { on: enabled, total: total - waiting, ...(waiting > 0 ? { waiting } : {}) };
+  }
   return automationCount(health, assignments);
 }
 

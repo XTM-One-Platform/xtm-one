@@ -70,6 +70,10 @@ class PullRequestEvent:
     #: workflows are even requested). It can fail a head, never decide its
     #: success alone.
     advisory: bool = False
+    #: ``ci`` only: the id of the group of checks the run reports in (GitHub: its
+    #: check suite), ``None`` when the host does not say. What a live read names
+    #: to tell whether the run carries a check the base branch requires.
+    suite_id: int | None = None
     #: ``closed`` only.
     merged: bool = False
     merge_sha: str | None = None

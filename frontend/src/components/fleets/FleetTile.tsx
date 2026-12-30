@@ -203,6 +203,13 @@ export function FleetTile({
   const runs = ok.reduce((a, b) => a + b, 0) + failed.reduce((a, b) => a + b, 0);
   const failedRuns = failed.reduce((a, b) => a + b, 0);
   const off = tile.offAutomations ?? [];
+  const waiting = tile.automationsWaiting ?? 0;
+  const automationsTip = [
+    off.length > 0 ? t_i18n("Off: {list}", { list: intl.formatList(off, { type: "conjunction" }) }) : null,
+    waiting > 0
+      ? t_i18n("{count, plural, one {# starts when its module is connected} other {# start when their modules are connected}}", { count: waiting })
+      : null,
+  ].filter((line) => line !== null);
   const automations =
     tile.automationsTotal != null ? `${numbers.count(tile.automationsOn ?? 0)}/${numbers.count(tile.automationsTotal)}` : "-";
   // Five sections (header, health, KPIs, runs, last run) on the five rows of the list's subgrid:
@@ -248,7 +255,7 @@ export function FleetTile({
         <Kpi
           label={t_i18n("Automations")}
           value={automations}
-          tip={off.length > 0 ? t_i18n("Off: {list}", { list: intl.formatList(off, { type: "conjunction" }) }) : t_i18n("Every automation is on")}
+          tip={automationsTip.length > 0 ? automationsTip.join(" · ") : t_i18n("Every automation is on")}
           testId="fleet-tile-automations"
         />
         <Kpi

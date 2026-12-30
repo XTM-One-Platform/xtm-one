@@ -463,6 +463,7 @@ async def _respond(db: AsyncSession, user: User, fleets: list[Fleet], user_group
                 enabled=facts[f.id].automations.enabled,
                 paused=facts[f.id].automations.paused,
                 fleet_paused=facts[f.id].automations.fleet_paused,
+                waiting=facts[f.id].automations.waiting,
             ),
             last_run_at=_iso(facts[f.id].last_run_at),
             reset_at=_iso(fleet_reset_at(f)),
@@ -2625,7 +2626,7 @@ async def export_fleet_datasheet_endpoint(
     from app.core.database import release_db_connection_before_loop
     from app.core.utils import build_content_disposition
     from app.services.branding import branding_defaults, get_branding
-    from app.services.fleet_about import evaluate_prerequisites
+    from app.services.fleet_about import evaluate_prerequisites, without_absent_modules
     from app.services.fleet_datasheet import (
         GraphNode,
         PrerequisiteLine,
@@ -2686,11 +2687,11 @@ async def export_fleet_datasheet_endpoint(
         sections=view.sections,
         structured=structured,
         version=view.version,
-        status=datasheet_status(counts.total, counts.enabled, counts.paused),
+        status=datasheet_status(counts.total - counts.waiting, counts.enabled, counts.paused),
         automations_on=counts.enabled,
-        automations_total=counts.total,
+        automations_total=counts.total - counts.waiting,
         nodes=nodes,
-        prerequisites=[PrerequisiteLine(label=s.label, met=s.met) for s in states],
+        prerequisites=[PrerequisiteLine(label=s.label, met=s.met) for s in await without_absent_modules(db, states)],
         generated_on=_datasheet_date(view.updated_at),
         author=datasheet_author(view.updated_by, view.restored_from),
         tool_uses=tool_uses,
@@ -3169,6 +3170,7 @@ async def get_fleet_health(
             enabled=automations.enabled,
             paused=automations.paused,
             fleet_paused=automations.fleet_paused,
+            waiting=automations.waiting,
             off_names=list(automations.off_names),
         ),
         members=[
@@ -3211,7 +3213,11 @@ async def _control_response(db: AsyncSession, fleet: Fleet, changed: int) -> Fle
         fleet_id=str(fleet.id),
         changed=changed,
         automations=FleetAutomationsResponse(
-            total=counts.total, enabled=counts.enabled, paused=counts.paused, fleet_paused=counts.fleet_paused
+            total=counts.total,
+            enabled=counts.enabled,
+            paused=counts.paused,
+            fleet_paused=counts.fleet_paused,
+            waiting=counts.waiting,
         ),
     )
 
@@ -3489,7 +3495,11 @@ async def reset_fleet_to_factory(
         open_gates=int(outcome.before.get("open_gates") or 0),
         open_items=int(outcome.before.get("open_items") or 0),
         automations_state=FleetAutomationsResponse(
-            total=counts.total, enabled=counts.enabled, paused=counts.paused, fleet_paused=counts.fleet_paused
+            total=counts.total,
+            enabled=counts.enabled,
+            paused=counts.paused,
+            fleet_paused=counts.fleet_paused,
+            waiting=counts.waiting,
         ),
     )
 
@@ -3527,10 +3537,10 @@ async def enable_fleet_automations(
     """Enable fleet (#9769 S4b): switch on the automations of the fleet that are off, the
     seeded fleet automations as ``run_as_user_id`` (the caller by default); every one, or
     the ``assignment_ids`` picked in the setup dialog (partial enable, #9173 S5). All or
-    nothing over the pick: refused while the run-as user misses a module a picked automation
-    needs (400), for an empty pick or an id that is not an automation of the fleet that is
-    off (422), when nothing is off or during an emergency stop (409). ``dry_run`` answers
-    the plan, writes nothing."""
+    nothing over the pick: refused while the run-as user has no access to a connected module a
+    picked automation requires (400; one waiting for a module nobody connected is left off, #7339),
+    for an empty pick or an id that is not an automation of the fleet that is off (422), when
+    nothing is off or during an emergency stop (409). ``dry_run`` answers the plan, writes nothing."""
     fleet = await _controllable_fleet(db, user, fleet_id, "enable the automations of")
     owners = None if body.dry_run else await case_owners_before(db, fleet)
     from app.services.module_run_as import MODULES
@@ -3620,6 +3630,7 @@ async def enable_fleet_automations(
                 name=i.name,
                 providers=list(i.providers),
                 missing=list(i.missing),
+                waiting=list(i.waiting),
                 selected=i.selected,
                 runs_per_day=i.runs_per_day,
                 event_driven=i.event_driven,
@@ -3627,7 +3638,11 @@ async def enable_fleet_automations(
             for i in plan.items
         ],
         automations=FleetAutomationsResponse(
-            total=counts.total, enabled=counts.enabled, paused=counts.paused, fleet_paused=counts.fleet_paused
+            total=counts.total,
+            enabled=counts.enabled,
+            paused=counts.paused,
+            fleet_paused=counts.fleet_paused,
+            waiting=counts.waiting,
         ),
         estimate=estimate,
     )
@@ -4046,6 +4061,7 @@ async def get_ctem_loop_setup_status(
             opt_in=opt_in_state(counts),
             automations_total=counts.total,
             automations_enabled=counts.enabled,
+            automations_waiting=counts.waiting,
             waiting_gates=tuple(str(g.get("key") or "") for g in gates if gate_waits(level, g)),
         )
     result = status_mod.setup_status(

@@ -84,6 +84,9 @@ describe("shownAutomationCount", () => {
     expect(shownAutomationCount(ran, [{ agent_id: "a", enabled: true }])).toEqual({ on: 1, total: 1 });
     expect(shownAutomationCount(undefined, [])).toBeNull();
   });
+  it("counts only what can start, the ones waiting for a module apart (#7339)", () => {
+    expect(shownAutomationCount({ ...ran, automations: { enabled: 14, total: 36, waiting: 22 } }, [])).toEqual({ on: 14, total: 14, waiting: 22 });
+  });
 });
 
 describe("aboutStatus", () => {

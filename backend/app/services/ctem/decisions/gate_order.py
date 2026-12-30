@@ -45,10 +45,10 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.ctem.cases import case_scoping_origin, open_gates, scoping_verdicts
+from app.services.ctem.cases import case_scoping_origin, decision_titles, open_gates, scoping_verdicts
 from app.services.ctem.cases.gate_keys import GATE_ITEM_PREFIXES
 from app.services.ctem.core.evidence_requests import pending_asks, request_key
-from app.services.ctem.decisions import decision_retarget, execution_failure_cases
+from app.services.ctem.decisions import case_gate_records, decision_retarget, execution_failure_cases
 from app.services.ctem.scoping import case_history, case_relevance, settled_relevance
 
 logger = logging.getLogger(__name__)
@@ -227,15 +227,36 @@ def _asks(item: Mapping[str, Any], answered: bool) -> bool:
     """Whether a card read by the readers below is listed: waiting for a person, or answered and open (#5740).
 
     *answered* false (``pending_decisions``) keeps the cards that wait for a person alone; true (the
-    case page, ``ctem_case_decisions``) also keeps a card answered and not yet done or cancelled: the
-    list it reads is ``open_only``, so a finished card is never in it.
+    case page, ``case_decisions``) also keeps a card answered and not yet done or cancelled: the
+    list it reads is ``open_only``, so a finished card is never in it. An open item that waits for
+    nobody and stores no answer is an agent's own work, never a decision (#7396).
     """
-    return bool(item.get("needs_human")) or answered
+    if item.get("needs_human"):
+        return True
+    return answered and decision_titles.stored_answer(item.get("payload")) is not None
+
+
+#: How an answer given by an agent on a person's behalf names it (``decision_delegation.answer_as_delegate``).
+_AGENT_ACTOR = "agent "
 
 
 def _waiting(item: Mapping[str, Any]) -> dict[str, Any]:
-    """``waiting`` and ``asked_at`` of a listed card (#5740): whether it still waits for a person, and since when."""
-    return {"waiting": bool(item.get("needs_human")), "asked_at": item.get("created_at")}
+    """What the case page says of a listed card (#5740): whether it still waits for a person, and since when.
+
+    A card that no longer waits also says when it was answered and by whom (#7396), as the gate records
+    do (``{id, name}``, ``name`` ``None`` for a raw id); ``acted_by`` is who gave the answer on that
+    person's behalf, ``None`` when the person answered.
+    """
+    waiting = bool(item.get("needs_human"))
+    answer = (None if waiting else decision_titles.stored_answer(item.get("payload"))) or {}
+    actor = str(answer.get("actor") or "").removeprefix(_AGENT_ACTOR).strip()
+    return {
+        "waiting": waiting,
+        "asked_at": item.get("created_at"),
+        "answered_at": answer.get("answered_at"),
+        "answered_by": case_gate_records.person_of(answer.get("answered_by"), {}),
+        "acted_by": case_gate_records.person_of(actor, {}),
+    }
 
 
 async def _open_execution_faults(
@@ -279,7 +300,8 @@ async def _open_execution_faults(
         }
         for item in found
         # One fault on one asset lists every case it hits (#5558).
-        if case_id in execution_failure_cases.failure_cases(item.get("correlation_key"), item.get("payload"))
+        if _asks(item, answered)
+        and case_id in execution_failure_cases.failure_cases(item.get("correlation_key"), item.get("payload"))
     ]
 
 
@@ -522,9 +544,9 @@ async def case_decisions(
     ``scope`` (:func:`pir_card_scope`, #5875): a ``hunt`` card is a decision of the case; a ``filing`` card
     decides an OpenCTI filing outside cases, so :func:`decisions_wait` never counts it and the case page
     lists it apart as related intelligence, with a link. Each row is a
-    :func:`pending_decisions` row plus ``family``, ``waiting`` (true while the card waits for a person)
-    and ``asked_at``. A card answered and not yet done or cancelled stays listed with ``waiting`` false: the case page reads it "being applied" until
-    its item finishes. The ``ctem:<x>:<case id>`` cards stay the gate records and ``other_decisions``.
+    :func:`pending_decisions` row plus ``family`` and what :func:`_waiting` says. A card answered and not
+    yet done or cancelled stays listed with ``waiting`` false, who answered and when: the case page reads it
+    "being applied" until its item finishes. An open item that asked nobody is never listed (#7396). The ``ctem:<x>:<case id>`` cards stay the gate records and ``other_decisions``.
     A case in a closed *state* answers ``[]``. Never raises.
     """
     from app.models.ctem_case import CLOSED_STATES

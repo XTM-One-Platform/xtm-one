@@ -27,9 +27,11 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * 4. Run as and automations: one "Act in <module> as" choice per module the
  *    picked automations act in (#2650: the caller by default, an
  *    administrator may pick another user), then the plan (`dry_run`, nothing
- *    written), one row per automation that is off. A row that misses a
- *    module starts unpicked with "Needs <module>": the backend refuses a pick
- *    that misses one, so it never blocks the others.
+ *    written), one row per automation that is off. A row whose module the
+ *    run-as user has no access to starts unpicked with "Needs <module>": the
+ *    backend refuses a pick with one, so it never blocks the others. A row
+ *    about a module nobody connected cannot be picked and says when it starts
+ *    (#7339): every module is optional.
  * 5. Review and enable: what switches on and what is still missing; Confirm
  *    carries the count and makes the one `POST /fleets/{id}/enable` call.
  *
@@ -72,6 +74,7 @@ import {
   WIZARD_STEP_INTROS,
   WIZARD_STEP_TITLES,
   initiallyLeftOut,
+  isWaiting,
   nextWizardStep,
   openingWizardStep,
   pickedLoad,
@@ -143,7 +146,11 @@ export function FleetSetupWizard({
     setCurrent(openingWizardStep(steps, saved, startAt));
   }, [open, current, fleetId, steps, startAt]);
 
-  const items = useMemo(() => plan.data?.items ?? [], [plan.data]);
+  // The rows that can start first, then the ones waiting for a module (#7339).
+  const items = useMemo(() => {
+    const all = plan.data?.items ?? [];
+    return [...all.filter((item) => !isWaiting(item)), ...all.filter(isWaiting)];
+  }, [plan.data]);
   // A new plan (run-as changed) resets the pick to "every row that can run".
   useEffect(() => setLeft(null), [runAsByModule]);
   const modules = useMemo(() => (plan.data?.modules ?? []).filter(isRunAsModule), [plan.data]);
@@ -181,8 +188,11 @@ export function FleetSetupWizard({
       else next.add(id);
       return next;
     });
-  const allState: boolean | "mixed" = count === items.length ? true : count === 0 ? false : "mixed";
-  const toggleAll = () => setLeft(count === items.length ? new Set(items.map((item) => item.id)) : new Set());
+  // A row waiting for a module is never picked (#7339): "every" is every row that can start.
+  const waiting = items.filter(isWaiting);
+  const pickable = items.length - waiting.length;
+  const allState: boolean | "mixed" = count === 0 ? false : count === pickable ? true : "mixed";
+  const toggleAll = () => setLeft(new Set((count === pickable ? items : waiting).map((item) => item.id)));
 
   const confirm = async () => {
     try {
@@ -246,7 +256,9 @@ export function FleetSetupWizard({
         : t_i18n("No estimate written for this fleet");
   const slotTotals = slotCounts(slots.data?.members);
   const blocked = items.filter((item) => item.missing.length > 0);
+  const staysOff = items.filter((item) => isWaiting(item) || item.missing.length > 0).length;
   const modulesOf = (item: FleetEnableItem) => item.missing.map(providerName).join(", ");
+  const waitingModulesOf = (item: FleetEnableItem) => formatList((item.waiting ?? []).map(providerName), intl.locale);
   const membersPath = fleetViewPath(fleetId, "members");
 
   if (open && enabledCount !== null) {
@@ -260,9 +272,9 @@ export function FleetSetupWizard({
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-2 content-base">
-            {blocked.length > 0 && (
+            {staysOff > 0 && (
               <p data-testid="fleet-setup-done-off">
-                {t_i18n("{count, plural, one {# automation stays off until its module is connected.} other {# automations stay off until their modules are connected.}}", { count: blocked.length })}
+                {t_i18n("{count, plural, one {# automation stays off until its module is connected.} other {# automations stay off until their modules are connected.}}", { count: staysOff })}
               </p>
             )}
             {slotTotals.missing > 0 && (
@@ -353,7 +365,7 @@ export function FleetSetupWizard({
               )}
               <div className="space-y-1.5" data-testid="fleet-enable-plan" aria-live="polite">
                 <div className="flex items-center gap-2">
-                  {items.length > 1 && (
+                  {pickable > 1 && (
                     <SelectionBox checked={allState} onToggle={toggleAll} label={t_i18n("Select every automation that is off")} disabled={enable.isPending} />
                   )}
                   <p className="content-compact font-medium text-default-primary">
@@ -369,21 +381,26 @@ export function FleetSetupWizard({
                 {items.length > 0 && (
                   <ul className="max-h-48 space-y-1 overflow-y-auto" data-testid="fleet-enable-items">
                     {items.map((item) => (
-                      <li key={item.id} className="flex items-center gap-2 content-compact" data-selected={!leftOut.has(item.id)} data-missing={item.missing.length > 0}>
+                      <li key={item.id} className="flex items-center gap-2 content-compact" data-selected={!leftOut.has(item.id)} data-missing={item.missing.length > 0} data-waiting={isWaiting(item)}>
                         <SelectionBox
                           checked={!leftOut.has(item.id)}
                           onToggle={() => toggle(item.id)}
                           label={t_i18n("Switch on {name}", { name: item.name })}
-                          disabled={enable.isPending}
+                          disabled={enable.isPending || isWaiting(item)}
                         />
                         <span className="flex shrink-0 items-center gap-1">
                           {item.providers.map((provider) => (
-                            <span key={provider} className={item.missing.includes(provider) ? "flex opacity-40" : "flex"}>
+                            <span key={provider} className={item.missing.includes(provider) || item.waiting?.includes(provider) ? "flex opacity-40" : "flex"}>
                               <FleetModuleMark module={provider as FleetDocModule} className="h-4 w-4" />
                             </span>
                           ))}
                         </span>
                         <span className="min-w-0 truncate">{item.name}</span>
+                        {isWaiting(item) && (
+                          <span className="shrink-0 text-default-secondary" data-testid="fleet-enable-item-waiting">
+                            {t_i18n("Starts when {modules} is connected", { modules: waitingModulesOf(item) })}
+                          </span>
+                        )}
                         {item.missing.length > 0 && (
                           <span className="shrink-0 text-feedback-warning-primary light:text-feedback-warning-tertiary" data-testid="fleet-enable-item-missing">
                             {t_i18n("Needs {modules}", { modules: modulesOf(item) })}
@@ -392,6 +409,14 @@ export function FleetSetupWizard({
                       </li>
                     ))}
                   </ul>
+                )}
+                {waiting.length > 0 && (
+                  <p className="content-compact text-default-secondary" data-testid="fleet-enable-waiting">
+                    {t_i18n("{count, plural, one {Connect {modules} to add # more automation.} other {Connect {modules} to add # more automations.}}", { count: waiting.length, modules: formatList([...new Set(waiting.flatMap((item) => item.waiting ?? []))].map(providerName), intl.locale) })}{" "}
+                    <Link to="/integrations" className="text-accent hover:underline">
+                      {t_i18n("Open Integrations")}
+                    </Link>
+                  </p>
                 )}
                 {pick.missing.length > 0 && (
                   <div role="alert" data-testid="fleet-enable-missing">
@@ -438,6 +463,11 @@ export function FleetSetupWizard({
                 <span>{t_i18n("{count, plural, =0 {No automation picked} one {# automation switches on} other {# automations switch on}}", { count })}</span>
                 {blocked.length > 0 && (
                   <Badge variant="warning">{t_i18n("{count, plural, one {# stays off} other {# stay off}}", { count: blocked.length })}</Badge>
+                )}
+                {waiting.length > 0 && (
+                  <span className="text-default-secondary" data-testid="fleet-setup-review-waiting">
+                    {t_i18n("{count, plural, one {# starts when its module is connected} other {# start when their modules are connected}}", { count: waiting.length })}
+                  </span>
                 )}
               </li>
               {unchosenModules.length > 0 && (
