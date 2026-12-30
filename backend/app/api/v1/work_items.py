@@ -61,6 +61,7 @@ from app.services.company_managed_writes import (
     CompanyManagedWriteRefusedError,
     person_writer,
 )
+from app.services.decision_ai_gate import AnswerBlock, answer_block
 from app.services.scheduled_work_items import ScheduledWorkItemError
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
 
@@ -713,12 +714,15 @@ async def get_work_item(
         }
     access = await work_item_service.person_write_access(work_item_id, user_id=str(user.id), oversight=user.is_admin)
     can_write, read_only_reason = access if access is not None else (False, None)
+    blocked = await _answer_block(work_item_id, user) if described.get("needs_human") else None
     return {
         **described,
         # Whether the reader may change it, and why not (#1845): the dialog
         # disables its write actions instead of answering "not found".
         "can_write": can_write,
         "read_only_reason": read_only_reason,
+        # Why its decision cannot be answered now (#7346): the card is read-only and says it.
+        "answer_blocked": blocked.as_dict() if blocked is not None else None,
         # The decision recipient may cancel without any other write (#1910).
         "can_cancel": can_write
         or (access is not None and await work_item_service.person_may_cancel(work_item_id, user_id=str(user.id))),
@@ -731,6 +735,18 @@ async def get_work_item(
         "ctem_cases": ctem_cases,
         "ctem_no_case": work_item_ctem_case.no_case_block(described, ctem_cases, opencti_url, derived),
     }
+
+
+async def _answer_block(work_item_id: object, user: User) -> AnswerBlock | None:
+    """Why *user* cannot answer the item's decision now (``decision_ai_gate``, #7346), or ``None``."""
+    from app.core.database import async_session
+    from app.core.utils import safe_uuid
+
+    item_id = safe_uuid(str(work_item_id))
+    if item_id is None:
+        return None
+    async with async_session() as db:
+        return await answer_block(db, "work_item", item_id, user.id)
 
 
 async def _note_runs_block(item: dict[str, object], user: User) -> dict[str, dict[str, object]]:
@@ -903,7 +919,13 @@ async def answer_work_item(
     user: User = Depends(get_current_user),
 ) -> dict:
     """Answer the decision an item waits for: recorded, needs_human cleared,
-    the item back in its owner's queue (``work_item.answer_work_item``)."""
+    the item back in its owner's queue (``work_item.answer_work_item``).
+
+    The decisions router's own AI rule (#7346): an answer that hands the item to
+    an agent is refused while AI may not run."""
+    block = await _answer_block(work_item_id, user)
+    if block is not None:
+        block.refuse()
     try:
         item = await work_item_service.answer_work_item(
             work_item_id,

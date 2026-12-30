@@ -19,13 +19,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, api: { ...actual.api, get, post } };
 });
 
-const ai = vi.hoisted(() => ({ off: false }));
-vi.mock("@/hooks/useAiDisabled", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useAiDisabled")>()),
-  useAiActionDisabled: () => ai.off,
-  useAiDisabledReason: () => (ai.off ? "AI is disabled on this platform." : null),
-}));
-
 const t = (s: string) => s;
 
 function row(kind: WaitingDecision["kind"], id: string, extra: Partial<WaitingDecision> = {}): WaitingDecision {
@@ -58,7 +51,6 @@ const FOUR = [row("hitl", "run1"), row("tool_approval", "appr1"), row("flow_ask"
 beforeEach(() => {
   get.mockReset();
   post.mockClear();
-  ai.off = false;
 });
 afterEach(cleanup);
 
@@ -198,18 +190,66 @@ describe("WaitingForYou", () => {
     expect(screen.getByRole("dialog", { name: "Run: Origin run1" })).toBeTruthy();
   });
 
-  it("keeps the card read-only with the reason while AI is off", async () => {
-    ai.off = true;
-    get.mockResolvedValue({ enabled: true, reason: null, items: FOUR });
+  it("keeps a decision that starts an agent read only with its reason, and dismisses it (#7346)", async () => {
+    const blocked = row("flow_ask", "flow1", { answer_blocked: { code: "ai_disabled", scope: "platform" }, can_dismiss: true });
+    get.mockResolvedValue({ enabled: true, reason: null, items: [blocked, row("work_item", "case1")] });
     renderWithProviders(<WaitingForYou />);
     const rows = await screen.findAllByTestId("waiting-for-you-row");
-    fireEvent.click(within(rows[2]).getByText("Question of flow1"));
+    expect(within(rows[0]).getByText("Read only")).toBeTruthy();
+    expect(within(rows[1]).queryByText("Read only")).toBeNull();
+    fireEvent.click(within(rows[0]).getByText("Question of flow1"));
     const panel = await screen.findByTestId("waiting-for-you-panel");
-    expect(within(panel).getByText("AI is disabled on this platform.")).toBeTruthy();
-    const option = within(panel).getByText("Go flow1").closest("button");
-    expect(option?.hasAttribute("disabled")).toBe(true);
+    expect(within(panel).getByText(/AI is disabled on this platform\. You can answer once an administrator enables AI\./)).toBeTruthy();
+    expect(within(panel).getByText("Go flow1").closest("button")?.hasAttribute("disabled")).toBe(true);
     fireEvent.click(within(panel).getByText("Go flow1"));
     expect(post).not.toHaveBeenCalled();
+    expect(within(panel).getByText("Dismissing cancels the flow run.")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Dismiss decision" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/decisions/flow1/dismiss"));
+    expect(await screen.findByText("Decision dismissed")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId("waiting-for-you-panel")).toBeNull());
+  });
+
+  it("keeps the dialog when the dismissal fails, and offers none the reader may not make", async () => {
+    const block = { code: "license_required", scope: "platform" } as const;
+    const rows = [row("hitl", "run1", { answer_blocked: block, can_dismiss: true }), row("flow_ask", "flow1", { answer_blocked: block })];
+    get.mockResolvedValue({ enabled: true, reason: null, items: rows });
+    renderWithProviders(<WaitingForYou />);
+    fireEvent.click(await screen.findByText("Question of run1"));
+    const panel = await screen.findByTestId("waiting-for-you-panel");
+    expect(within(panel).getByText(/You can answer once Enterprise Edition is active\./)).toBeTruthy();
+    post.mockRejectedValueOnce(new Error("boom"));
+    fireEvent.click(within(panel).getByRole("button", { name: "Dismiss decision" }));
+    expect(await screen.findByText("Could not dismiss the decision")).toBeTruthy();
+    expect(screen.getByTestId("waiting-for-you-panel")).toBeTruthy();
+    cleanup();
+    renderWithProviders(<WaitingForYou />);
+    fireEvent.click(await screen.findByText("Question of flow1"));
+    expect(within(await screen.findByTestId("waiting-for-you-panel")).queryByRole("button", { name: "Dismiss decision" })).toBeNull();
+  });
+
+  it("answers a decision that only records a choice, and says its agent goes on later (#7346)", async () => {
+    get.mockResolvedValue({ enabled: true, reason: null, items: [row("work_item", "case1")] });
+    post.mockResolvedValueOnce({ answer_warning: "ai_off", answer_warning_agent: "Analyst" });
+    renderWithProviders(<WaitingForYou />);
+    fireEvent.click(await screen.findByTestId("waiting-for-you-row"));
+    fireEvent.click(within(await screen.findByTestId("waiting-for-you-panel")).getByText("Go case1"));
+    expect(await screen.findByText("Answer recorded")).toBeTruthy();
+    expect(screen.getByText("Once AI is available on this platform, Analyst goes on with your answer.")).toBeTruthy();
+  });
+
+  it("says why on the card when AI went off after the list was read (#7346)", async () => {
+    get.mockResolvedValue({ enabled: true, reason: null, items: [row("hitl", "run1")] });
+    const refused = Object.assign(new Error("refused"), { status: 403, detail: { code: "ai_disabled", scope: "group" } });
+    post.mockRejectedValueOnce(refused);
+    renderWithProviders(<WaitingForYou />);
+    fireEvent.click(await screen.findByTestId("waiting-for-you-row"));
+    const panel = await screen.findByTestId("waiting-for-you-panel");
+    fireEvent.click(within(panel).getByText("Go run1"));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(
+      "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.",
+    );
+    expect(screen.queryByText("Failed to send the answer")).toBeNull();
   });
 
   it("draws nothing while the read switch is off", async () => {

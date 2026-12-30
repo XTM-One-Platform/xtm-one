@@ -38,8 +38,10 @@ import { useEffect, useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Icon, Spinner } from "@filigran/design-system";
 
+import { answerBlockedNote, answerBlockedRefusal } from "@/components/decisions/answer-blocked";
 import { DecisionCard, type DecisionOption, type DecisionView } from "@/components/decisions/DecisionCard";
 import { Button } from "@/components/ui/button";
+import { unappliedAnswerToast } from "@/components/work-items/WorkItemAskAgent";
 import { askOptions } from "@/components/work-items/WorkItemDecisionCard";
 import {
   TEXT_LINK_OPTION,
@@ -48,7 +50,6 @@ import {
   useDecisionLink,
   type DecisionLinkView,
 } from "@/hooks/api/useDecisionLinkApi";
-import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { endDatePassedRefusal, heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
@@ -93,8 +94,12 @@ function linkDecisionView(view: DecisionLinkView, t_i18n: Translate): DecisionVi
   };
 }
 
-/** A refusal the page states as its own state (someone else's, invalid, expired link); any other is said on the card. */
-function isLinkRefusal(error: unknown): boolean {
+/**
+ * A refusal the page states as its own state (someone else's, invalid, expired link); any other is said on the card. An
+ * answer refused because AI may not run is a 403 too (#7346): the link is the reader's, the card says the reason.
+ */
+function isLinkRefusal(error: unknown, t_i18n: Translate): boolean {
+  if (answerBlockedRefusal(t_i18n, error)) return false;
   const status = linkErrorStatus(error);
   return status === 403 || status === 404 || status === 410;
 }
@@ -109,7 +114,7 @@ function answerRefusal(error: unknown, t_i18n: Translate): string {
     return t_i18n("This answer needs the value typed in the text field: type it, then send again.");
   }
   // A link asks no date: the person picks a new one on the decision itself (#7270).
-  return endDatePassedRefusal(t_i18n, error) ?? (message.trim() || t_i18n("Your answer was not recorded. Try again."));
+  return answerBlockedRefusal(t_i18n, error) ?? endDatePassedRefusal(t_i18n, error) ?? (message.trim() || t_i18n("Your answer was not recorded. Try again."));
 }
 
 function refusalOf(error: unknown): Refusal {
@@ -176,6 +181,8 @@ function Decided({ view, now }: { view: DecisionLinkView; now: boolean }) {
   const keepsWaiting = now && view.status === "open";
   // Recorded, held since the case changed (#6580): never told as sent.
   const held = now ? heldAnswerToast(t_i18n, view) : null;
+  // Recorded, its agent goes on with it later (AI off, an agent that cannot run): said under the state (#7346).
+  const later = now && !held ? unappliedAnswerToast(t_i18n, view) : null;
   const answer = decided?.label || decided?.option || decided?.text?.trim() || (keepsWaiting ? view.option_label : null) || null;
   const when = decided?.answered_at ? formatShortDateTimeIntl(intl, decided.answered_at) : null;
   return (
@@ -205,9 +212,9 @@ function Decided({ view, now }: { view: DecisionLinkView; now: boolean }) {
               : t_i18n("This decision is already answered.")}
         </span>
       </div>
-      {held && (
+      {(held ?? later) && (
         <p className="content-compact text-default-secondary" data-testid="decision-link-held">
-          {held.description}
+          {(held ?? later)?.description}
         </p>
       )}
       <Question view={view} />
@@ -282,19 +289,18 @@ export default function DecisionLink() {
   const { t_i18n } = useFormatter();
   const link = useDecisionLink(token);
   const answer = useAnswerDecisionLink(token);
-  // The answer route is AI-gated (FR-018): with AI off the link reads the
-  // decision and says why it cannot answer, it never clicks into a refusal.
-  const aiOff = useAiActionDisabled();
-  const aiReason = useAiDisabledReason();
   // One answer per page load: React's double effect in development and a
   // refetch never send the option twice (the server is single use anyway).
   const sent = useRef(false);
 
   const view = link.data;
+  // An answer that starts an agent while AI may not run (#7346): the link reads the decision and says why, it never
+  // clicks into a refusal.
+  const blocked = view?.answer_blocked ?? null;
   const isOptionLink = !!view && view.option !== TEXT_LINK_OPTION;
   // An option that needs a typed value or a second look opens its panel and waits for Confirm (#5653).
   const panel = view ? panelOption(view, t_i18n) : null;
-  const shouldAnswer = !!view && view.status === "open" && isOptionLink && !panel && !aiOff;
+  const shouldAnswer = !!view && view.status === "open" && isOptionLink && !panel && !blocked;
 
   useEffect(() => {
     if (!shouldAnswer || sent.current) return;
@@ -320,7 +326,7 @@ export default function DecisionLink() {
 
   // Only the link's own refusals (someone else's, invalid, expired) replace the card; any other refusal of the answer
   // (a value missing, a conflict) is said on the card, which stays answerable (#5653).
-  if (answer.isError && isLinkRefusal(answer.error)) {
+  if (answer.isError && isLinkRefusal(answer.error, t_i18n)) {
     return (
       <Frame sourceLink={view.source_link}>
         <Refused
@@ -361,8 +367,8 @@ export default function DecisionLink() {
     <Frame sourceLink={view.source_link} card>
       <DecisionCard
         view={linkDecisionView(view, t_i18n)}
-        canAnswer={!aiOff}
-        readOnlyNote={aiReason ?? undefined}
+        canAnswer={!blocked}
+        readOnlyNote={blocked ? answerBlockedNote(t_i18n, blocked) : undefined}
         pending={recording}
         initialChoice={panel?.key ?? null}
         answerError={answerError}

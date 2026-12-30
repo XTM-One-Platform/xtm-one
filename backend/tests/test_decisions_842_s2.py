@@ -200,6 +200,7 @@ async def test_refusal_is_audited_on_the_decision_row(monkeypatch):
     class _Row:
         id = uuid.uuid4()
         ask = {}
+        status = "open"
 
     added, committed = [], []
 

@@ -12,13 +12,6 @@ import { renderWithProviders } from "@/testing/providers";
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<object>()), api }));
 
-const ai = vi.hoisted(() => ({ off: false }));
-vi.mock("@/hooks/useAiDisabled", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useAiDisabled")>()),
-  useAiActionDisabled: () => ai.off,
-  useAiDisabledReason: () => (ai.off ? "AI is disabled on this platform." : null),
-}));
-
 import DecisionLink from "./DecisionLink";
 
 const ASK = {
@@ -66,7 +59,6 @@ function draw() {
 const refusal = (status: number) => Object.assign(new Error("refused"), { status });
 
 beforeEach(() => {
-  ai.off = false;
   api.get.mockReset();
   api.post.mockReset();
 });
@@ -85,11 +77,28 @@ describe("DecisionLink", () => {
     expect(screen.getByTestId("decision-link-source")).toHaveAttribute("href", "/work-items?item=w-1");
   });
 
-  it("answers nothing and says why when AI is off", async () => {
-    ai.off = true;
+  it("says why on the card when AI went off since the link was read, never that it was sent to someone else (#7346)", async () => {
     api.get.mockResolvedValue(view());
+    api.post.mockRejectedValue(Object.assign(refusal(403), { detail: { code: "license_required" } }));
     draw();
-    expect(await screen.findByText("AI is disabled on this platform.")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("You can answer once Enterprise Edition is active.");
+    expect(screen.queryByText("This answer link was sent to someone else.")).toBeNull();
+  });
+
+  it("says its agent goes on with the answer once AI is available (#7346)", async () => {
+    api.get.mockResolvedValue(view());
+    api.post.mockResolvedValue(
+      view({ status: "answered", decided: DECIDED, answered_now: true, answer_warning: "ai_off", answer_warning_agent: "Analyst" }),
+    );
+    draw();
+    expect(await screen.findByText("Your answer is recorded.")).toBeInTheDocument();
+    expect(screen.getByTestId("decision-link-held")).toHaveTextContent("Once AI is available on this platform, Analyst goes on with your answer.");
+  });
+
+  it("answers nothing and says why when the answer needs an agent and AI is off", async () => {
+    api.get.mockResolvedValue(view({ answer_blocked: { code: "ai_disabled", scope: "platform" } }));
+    draw();
+    expect(await screen.findByText(/You can answer once an administrator enables AI\./)).toBeInTheDocument();
     expect(screen.queryByTestId("decision-link-state")).toBeNull();
     expect(api.post).not.toHaveBeenCalled();
   });

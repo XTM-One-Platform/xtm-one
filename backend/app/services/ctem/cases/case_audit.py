@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
+from app.models.ctem_case import CLOSED_STATES
 from app.services.ctem.cases.case_status import EVIDENCE_WAIT_LEAD
 from app.services.ctem.core.scoring import (
     STAGE_DISCOVERY,
@@ -73,9 +74,6 @@ SYSTEM_ACTOR = "system"
 KIND_PHASE: dict[str, str] = {
     "created": STAGE_DISCOVERY,
     "announced": STAGE_DISCOVERY,
-    "signal": STAGE_DISCOVERY,
-    "issue_added": STAGE_DISCOVERY,
-    "issue_reopened": STAGE_DISCOVERY,
     "exploitation": STAGE_PRIORITIZATION,
     "attack_path": STAGE_PRIORITIZATION,
     # The data behind the case's asset groups and the owner's confirmation (#3879).
@@ -92,7 +90,6 @@ KIND_PHASE: dict[str, str] = {
     # The declared window of a validation or re-test run (#3620).
     "validation_window": STAGE_VALIDATION,
     "retest_requested": STAGE_VALIDATION,
-    "issue_closed": STAGE_VALIDATION,
     # The source said fixed while the code still pins the vulnerable version (#4207).
     "source_contradiction": STAGE_VALIDATION,
     "treatment_plan": STAGE_REMEDIATION,
@@ -139,10 +136,27 @@ CARRY_KINDS: frozenset[str] = frozenset(
         "merge",
         "merged",
         "split",
+        # A signal or a member joining, leaving or returning says nothing of where the work stands (#7398):
+        # a new case is in discovery by its start, a reopened one by the state it goes to (REOPENED_PHASE).
+        "signal",
+        "issue_added",
+        "issue_closed",
+        "issue_reopened",
         # An accepted case's reason edited in a person's words (#6126): reason the new words, evidence the old.
         "accepted_reason",
+        # The fixed version a person recorded (#7345).
+        "fixed_version",
     }
 )
+
+#: The phase a closed case is in once reopened, by the state it goes to (#7398): the phase it was closed
+#: in is over. A state absent here carries that phase, as any other state move does.
+REOPENED_PHASE: dict[str, str] = {
+    "new": STAGE_DISCOVERY,
+    "analyzing": STAGE_PRIORITIZATION,
+    "remediating": STAGE_REMEDIATION,
+    "validating": STAGE_VALIDATION,
+}
 
 #: Kinds that record a change of the case (rendered with from -> to).
 CHANGE_KINDS: frozenset[str] = frozenset(
@@ -165,6 +179,8 @@ CHANGE_KINDS: frozenset[str] = frozenset(
         "title",
         # An accepted case's reason edited (#6126).
         "accepted_reason",
+        # The fixed version a person recorded (#7345).
+        "fixed_version",
     }
 )
 
@@ -198,6 +214,9 @@ ANNOUNCED_HEADLINE: dict[str, str] = {
 ANNOUNCED_DEFAULT = "Announced to the loop"
 
 
+_NO_DATE = datetime.min.replace(tzinfo=UTC)
+
+
 def _parse(at: Any) -> datetime | None:
     if isinstance(at, datetime):
         return at if at.tzinfo else at.replace(tzinfo=UTC)
@@ -227,8 +246,35 @@ def note_phase(text: str | None) -> str | None:
     return None
 
 
+def _reopened_phase(kind: str | None, from_state: str | None, to_state: str | None) -> str | None:
+    """The phase a state move that reopens a closed case puts it in, ``None`` for any other event (#7398)."""
+    if kind != "state" or from_state not in CLOSED_STATES:
+        return None
+    return REOPENED_PHASE.get(to_state or "")
+
+
+def _reading_key(at: datetime | None, *, reopens: bool) -> tuple[datetime, bool]:
+    """Where an event is read in its history: by date, an undated event first, a reopening last of its instant.
+
+    A failed re-test writes its ``validation`` event and the reopening at the same instant, and a
+    history is read oldest first or newest first (#7398): the reopening is read after its cause in
+    both, so the case page and the Cases list agree. Any other tie keeps the order given.
+    """
+    return at or _NO_DATE, reopens
+
+
+def _served_key(event: Mapping[str, Any]) -> tuple[datetime, bool]:
+    """:func:`_reading_key` of a served event."""
+    reopens = _reopened_phase(event.get("kind"), event.get("from"), event.get("to")) is not None
+    return _reading_key(_parse(event.get("at")), reopens=reopens)
+
+
 def own_phase(event: Mapping[str, Any]) -> str | None:
-    """The phase an event belongs to by itself, ``None`` for a kind that carries the case's phase."""
+    """The phase an event belongs to by itself, ``None`` for a kind that carries the case's phase.
+
+    A state move carries it too, but for two: a case going to ``mitigated_watching`` is in
+    validation, and a closed case that reopens is in the phase of the state it goes to (#7398).
+    """
     kind = event.get("kind") or ""
     if kind == "gate":
         return GATE_PHASE.get(event.get("from") or "")
@@ -236,6 +282,8 @@ def own_phase(event: Mapping[str, Any]) -> str | None:
         return note_phase(event.get("reason"))
     if kind == "state" and event.get("to") == "mitigated_watching":
         return STAGE_VALIDATION
+    if kind == "state":
+        return _reopened_phase(kind, event.get("from"), event.get("to"))
     return KIND_PHASE.get(kind)
 
 
@@ -543,16 +591,14 @@ def annotate(
 
     *events* are the viewer's events in any order (``hydrate`` serves them
     newest first); the result keeps that order. A carry kind (state, owner,
-    due, note, SLA) takes the phase the case was in when it happened: the
-    phase of the latest phased event before it, ``discovery`` before any. A
-    waiting gate names its later answer (``answered_at``, ``answered_by``,
+    due, note, SLA, a signal or a member joining or leaving) takes the phase the
+    case was in when it happened: the phase of the latest phased event before it,
+    ``discovery`` before any. A waiting gate names its later answer (``answered_at``, ``answered_by``,
     ``outcome``) and the answer names since when it waited (``waited_since``, its first
     ask): one answer pairs every earlier ask of its gate (:func:`pair_gates`, #4839).
     """
     people = set(people)
-    order = sorted(
-        range(len(events)), key=lambda i: (_parse(events[i].get("at")) or datetime.min.replace(tzinfo=UTC), i)
-    )
+    order = sorted(range(len(events)), key=lambda i: _served_key(events[i]))
     out: list[dict[str, Any]] = [dict(e) for e in events]
     current = STAGE_DISCOVERY
     gates: list[tuple[int, str, str | None]] = []
@@ -603,10 +649,7 @@ def phases(
     on the case, ``{created_at, phase?}``) count in the phase they ran in.
     """
     now = now or datetime.now(UTC)
-    timed = sorted(
-        ((t, e) for e in annotated if (t := _parse(e.get("at"))) is not None),
-        key=lambda pair: pair[0],
-    )
+    timed = [(t, e) for e in sorted(annotated, key=_served_key) if (t := _parse(e.get("at"))) is not None]
     rows: dict[str, dict[str, Any]] = {
         p: {
             "phase": p,
@@ -761,7 +804,6 @@ def stalled_since(events: list[dict[str, Any]]) -> str | None:
     return newest.get("at") if newest.get("kind") == "stalled" else None
 
 
-_NO_DATE = datetime.min.replace(tzinfo=UTC)
 _PHASE_SET: frozenset[str] = frozenset(PHASES)
 
 
@@ -791,8 +833,9 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
     """
     rows = list(events)
     dates = [_parse(row.at) for row in rows]
-    # The order ``annotate`` reads a history in: by date, an undated event first, then as given.
-    order = sorted(range(len(rows)), key=lambda index: (dates[index] or _NO_DATE, index))
+    reopens = [_reopened_phase(row.kind, row.from_value, row.to_value) is not None for row in rows]
+    # The order ``annotate`` reads a history in.
+    order = sorted(range(len(rows)), key=lambda index: _reading_key(dates[index], reopens=reopens[index]))
     current = STAGE_DISCOVERY
     phase: str | None = None
     newest: int | None = None
@@ -810,8 +853,9 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
             # The case's phase is the phase of its newest dated event (``phases``' current).
             if current in _PHASE_SET:
                 phase = current
+            # The first given of its instant, as ``stalled_since`` reads it.
             newest_at = dates[newest] if newest is not None else None
-            if newest_at is None or at > newest_at:
+            if newest is None or newest_at is None or at > newest_at or (at == newest_at and index < newest):
                 newest = index
         if kind == "gate":
             # One answer pairs every earlier ask of its gate (#4839), the derivation ``annotate`` shares.
@@ -856,11 +900,12 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
 def run_phase(created_at: Any, annotated: list[dict[str, Any]]) -> str:
     """The phase the case was in when a fleet run started: the phase of the latest event at or before it."""
     at = _parse(created_at)
-    best: tuple[datetime, str] | None = None
+    best: tuple[tuple[datetime, bool], str] | None = None
     for event in annotated:
         t = _parse(event.get("at"))
         if t is None or at is None or t > at:
             continue
-        if best is None or t >= best[0]:
-            best = (t, event.get("phase") or STAGE_DISCOVERY)
+        key = _served_key(event)
+        if best is None or key >= best[0]:
+            best = (key, event.get("phase") or STAGE_DISCOVERY)
     return best[1] if best else STAGE_DISCOVERY

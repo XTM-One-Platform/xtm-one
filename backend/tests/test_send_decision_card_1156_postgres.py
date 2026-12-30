@@ -184,9 +184,7 @@ async def test_agent_sends_the_card_once_and_it_turns_decided(
     async with sessions() as session:
         person = await session.get(User, alice.id)
         assert person is not None
-        answered = await decisions_api.answer_by_link(
-            token, decisions_api.LinkAnswer(), user=person, db=session, _agentic_gate=None
-        )
+        answered = await decisions_api.answer_by_link(token, decisions_api.LinkAnswer(), user=person, db=session)
     assert answered["answered_now"] is True
     async with sessions() as session:
         decision = (await session.execute(select(Decision).where(Decision.source_id == item.id))).scalar_one()

@@ -341,8 +341,21 @@ async def _take_lease(release: dict[str, Any]) -> bool:
         return False
 
 
+#: What this process's pass waits for, as last logged; ``None`` when it waits for nothing.
+_waiting_for: str | None = None
+
+
+def _wait_for(reason: str) -> None:
+    """Say once what the pass waits for: every scheduler tick asks again, only a change is news (#7347)."""
+    global _waiting_for
+    if reason != _waiting_for:
+        _waiting_for = reason
+        logger.warning("Decision card backfill deferred: %s. It starts by itself once that changes.", reason)
+
+
 async def on_release_deployed(release: dict[str, Any], *, rewriter: Rewriter | None = None) -> BackfillReport | None:
     """The pass of one build, run by one process; ``None`` when it did not run. Never raises."""
+    global _waiting_for
     try:
         from app.core.database import async_session
         from app.services.agentic_gate import agentic_refusal
@@ -360,13 +373,14 @@ async def on_release_deployed(release: dict[str, Any], *, rewriter: Rewriter | N
             refusal = await agentic_refusal(db)
             if refusal is not None:
                 # Not taken: the scheduler tick asks again (:func:`schedule_if_due`).
-                logger.warning("Decision card backfill deferred: agentic AI may not run (%s).", refusal)
+                _wait_for(f"agentic AI may not run ({refusal})")
                 return None
             if rewriter is None:
                 rewriter = await _routing_rewriter(db)
             if rewriter is None:
-                logger.warning("Decision card backfill deferred: no routing model is set.")
+                _wait_for("no routing model is set")
                 return None
+            _waiting_for = None
             if not await _take_lease(release):
                 _done.add(_lease_key(release))
                 logger.debug("Decision card backfill skipped for %s: lease not taken.", _lease_key(release))

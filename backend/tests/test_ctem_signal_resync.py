@@ -238,6 +238,8 @@ async def test_a_pir_the_playbooks_do_not_listen_to_and_a_match_below_its_minimu
     asked: list[str] = []
 
     async def _gql(query: str, variables: dict[str, Any]) -> tuple[dict[str, Any], None]:
+        if "XtmEdition" in query:
+            return {"settings": {"platform_enterprise_edition": {"license_validated": True}}}, None
         if "CtemResyncPirs" in query:
             return {"pirs": {"edges": [{"node": {"id": "pir-on"}}, {"node": {"id": "pir-off"}}]}}, None
         asked.append(variables["pirId"])

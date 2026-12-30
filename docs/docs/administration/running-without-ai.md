@@ -96,6 +96,21 @@ and stay readable, and turning AI back on needs no repair.
     every assignment, and switches AI off in the same move. Lifting it sets the
     switch back to what it was before the stop.
 
+### Decisions left waiting
+
+Questions asked while AI was on stay in `Tasks` → `Work Items`, on the
+`Waiting for me` view.
+
+- **A decision on a case** can be answered. The case moves with your choice, and
+  its agent goes on with the next steps once AI is back on.
+- **A decision that starts an agent** (a paused run, an action to approve, a flow
+  with an AI step) is marked `Read only`. Its card says why, and what brings the
+  answer back. `Dismiss decision` ends it without an answer: the run ends with no
+  action taken, or the flow run or work item is cancelled.
+
+Answer links and the cards sent to chat channels follow the same rule. The same
+applies when an Enterprise Edition licence ends.
+
 ## Setting the deployment default
 
 `PLATFORM_MODE=ai_disabled` starts the platform with AI off, and is the right

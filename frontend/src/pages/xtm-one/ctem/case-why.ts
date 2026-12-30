@@ -16,6 +16,7 @@
 import type { CtemCaseDetail, CtemCaseVisibleIssue } from "@/hooks/api/useCtemCasesApi";
 import { ctemCaseMaxCvss, isClosedCaseState, isRestrictedIssue } from "@/hooks/api/useCtemCasesApi";
 import { cleanHeaderText } from "./case-header-text";
+import { BY_PERSON } from "./case-validation";
 
 export type CaseWhyType = "threat" | "vulnerability" | "misconfiguration" | "other";
 
@@ -258,6 +259,7 @@ export type CaseWhyNowReason =
   | "exposure_checked"
   | "not_detected"
   | "not_stopped"
+  | "still_exposed"
   | "relevant"
   | "relevant_score"
   | "relevant_pir"
@@ -289,6 +291,8 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
   else if (proofs.length > 0) reasons.push("exposure_checked");
   if (caseUndetectedCount(kase) > 0) reasons.push("not_detected");
   else if (failed.some((v) => isAttackSimulation(v))) reasons.push("not_stopped");
+  // A person said so on the case page: no simulation ran (#7345).
+  if (failed.some((v) => v.provider === BY_PERSON && !proofs.includes(v))) reasons.push("still_exposed");
   // The rule that qualified the threat (#5355), never the tile's figures again: the PIR, the exploited
   // and exposed floor, or the score with its decisive factor; "relevant" alone on a record without a rule.
   const rule = scoping?.relevance?.rule;
@@ -314,6 +318,7 @@ export function caseWhyNowReasons(kase: WhyCase, now: number): CaseWhyNowReason[
 
 /** A simulated attack: a detection or behaviour test, or an OpenAEV run that did not say its evidence type. */
 function isAttackSimulation(v: { evidence_type?: string; provider: string }): boolean {
+  if (v.provider === BY_PERSON) return false;
   const evidence = (v.evidence_type ?? "").toLowerCase();
   return evidence === "validation" || (!evidence && v.provider.toLowerCase() === "openaev");
 }

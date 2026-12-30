@@ -8,11 +8,13 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase
+from app.services.ctem.core import clock
 from app.services.ctem.core.database import is_postgres
 from app.services.ctem.risks import case_keys
 from app.services.ctem.scoping import join_keys as ctem_join_keys
@@ -89,6 +91,11 @@ async def read_open_cases(db: AsyncSession, organization_id: uuid.UUID, vertical
     if held is not None:
         held[(organization_id, vertical)] = rows
     return list(rows)
+
+
+def age(case: CtemCase) -> tuple[datetime, str]:
+    """The order of the open cases that hold one key, oldest first (pure)."""
+    return clock.as_utc(case.created_at) or datetime.max.replace(tzinfo=UTC), str(case.id)
 
 
 def forget_open_cases(organization_id: uuid.UUID, vertical: str) -> None:

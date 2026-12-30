@@ -40,6 +40,7 @@ import { caseAttention, caseOpenedAt } from "./case-attention";
 import { cvssCellText } from "./case-cvss-line";
 import { CaseIcon } from "./case-icons";
 import { CaseRelevancePanel } from "./CaseRelevancePanel";
+import { CaseSameFlawCases } from "./CaseSameFlawCases";
 import { RELEVANCE_FACTOR_LABEL } from "./relevance-factor-label";
 import {
   type CaseMisconfigurationWhy,
@@ -96,6 +97,7 @@ const WHY_NOW_REASON = {
   exposure_checked: "a check proved our exposure (why now)",
   not_detected: "{count, plural, one {# attack technique ran undetected in a simulation} other {# attack techniques ran undetected in a simulation}} (why now)",
   not_stopped: "a simulated attack was not stopped (why now)",
+  still_exposed: "a person recorded that it is still exposed (why now)",
   relevant: "relevant to us above the bar (why now)",
   relevant_score: "its relevance score reaches the bar, led by {factor} (why now)",
   relevant_pir: "the intelligence requirement {pir} qualifies it on its own (why now)",
@@ -358,6 +360,7 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
             })}
           </ul>
         )}
+        <CaseSameFlawCases cases={c.same_flaw_cases} />
         <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 content-compact text-default-secondary" data-testid="ctem-case-dates">
           {/* One word for this date, as the cases list says it (UX r1 B2). */}
           <span data-testid="ctem-case-created">

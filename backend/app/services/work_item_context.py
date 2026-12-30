@@ -51,6 +51,7 @@ from app.core.utils import format_exception_message, safe_uuid
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 from app.services.work_item import WorkItemInbox
+from app.services.work_item_answer_consumers import held_for_ai
 from app.services.work_item_blocked_refs import open_refs
 from app.services.work_item_fleet_impact import effective_fleet_impact, impacted_agent_ids
 from app.services.work_item_pull_requests import pull_requests_waiting_for_ci, waiting_for_ci
@@ -66,6 +67,7 @@ PICKUP_STATES: tuple[str, ...] = (
     "blocked_on_items",  # waits for other items; reopens once they are done
     "waiting_for_refs",  # waits for pull requests, issues, deployments or workflow runs; released by itself
     "waiting_for_person",  # waits for a person's answer to its decision card; the answer reopens it
+    "waiting_for_ai",  # its answer is recorded; the platform hands it to its agent once AI is available (#7346)
     "waiting_for_ci",  # open or blocked on a pull request whose CI runs: its end dispatches it
     "unassigned",  # open with no owner agent: nothing routes it
     "automatic",  # open, due, and an inbox takes it on the next tick
@@ -206,6 +208,9 @@ def pickup_state(item: dict, inboxes: Sequence[tuple[WorkItemInbox, bool]], now:
     if status == "blocked" and item.get("blocked_on"):
         # Its blockers decide: the end of a CI never releases it.
         return "blocked_on_items"
+    if status == "open" and item.get("owner_agent_id") and held_for_ai(item.get("payload")):
+        # The platform tick applies the answer once AI is available, whatever inbox the owner has.
+        return "waiting_for_ai"
     if status in ("open", "blocked") and item.get("owner_agent_id") and waiting_for_ci(item) is not None:
         # The end of the CI dispatches it to its owner: not "not picked up".
         return "waiting_for_ci"

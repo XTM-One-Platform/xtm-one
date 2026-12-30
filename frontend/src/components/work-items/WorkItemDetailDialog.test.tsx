@@ -1101,6 +1101,30 @@ describe("the work item detail", () => {
     expect(screen.queryByTestId("work-item-blocked-person")).toBeNull();
   });
 
+  it("says an answer given while AI was off waits for AI, never that nothing picks it up (#7346, UX r1 B1)", () => {
+    openDialog(
+      item({
+        status: "open",
+        payload: { answer: { option: "A", unapplied: true, unapplied_reason: "ai_off", answered_at: "2026-12-30T09:00:00Z" } },
+        context: context({
+          pickup: {
+            ...context().pickup,
+            state: "waiting_for_ai",
+            auto_cancel_at: null,
+            inboxes: [
+              { kind: "assignment", id: "i1", name: "Inbox", accessible: true, accepts: false, priority_min: null, correlation_prefix: null },
+            ],
+          },
+        }),
+      } as Partial<WorkItem>),
+    );
+    expect(screen.getByTestId("work-item-pickup").textContent).toContain("Waiting for AI");
+    expect(screen.getByText(/The answer is recorded\. Once AI is available on this platform, .* goes on with it: nothing to do\./)).toBeTruthy();
+    expect(screen.queryByText(/nothing picks this item up automatically/)).toBeNull();
+    expect(screen.queryByText("leaves this item out")).toBeNull();
+    expect(screen.queryByText(/it is cancelled automatically/)).toBeNull();
+  });
+
   // #864 UX round 1 B1: a person's decision plus an item it waits for keeps
   // the blocker item visible, the person on the "Also waits for" row.
   it("lists the blocker items of an item waiting for a person, the person under Also waits for", () => {

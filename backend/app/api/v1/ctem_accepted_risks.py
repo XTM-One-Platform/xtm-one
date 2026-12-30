@@ -23,7 +23,7 @@ from app.api.v1 import ctem_cases as cases_api
 from app.core.database import get_db
 from app.models.ctem_accepted_risk import REASON_PERSON, VIA_DIRECT, CtemAcceptedRisk
 from app.models.user import User
-from app.services.ctem.cases import acceptance_edit, case_publish
+from app.services.ctem.cases import acceptance_edit, acceptance_leave, case_publish
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core import clock
@@ -98,7 +98,8 @@ class ImpactResponse(BaseModel):
     #: The signals the entry holds now, and those the change sends back to the scope gate.
     held: int
     judged_again: int
-    #: Current signals the change covers from now on, and the open cases they are on; both stay where they are.
+    #: Current signals the change covers from now on, and the open cases they are on. A case stays open; a signal
+    #: leaves the case of an update that has other work left (#7356).
     reaches: int
     reaches_cases: int
     #: Not every signal held, or every current signal, was compared: the counts of each are minimums.
@@ -536,7 +537,9 @@ async def add_accepted_risk(
         actor=str(user.id),
         at=now,
     )
-    await db.flush()
+    pending = pending_events.PendingEvents()
+    await acceptance_leave.leave_open_cases(db, entry, now=now, events=pending)
     await edits.audit(db, user, "create", entry, body.reason)
     await db.commit()
+    await case_publish.publish_pending(pending)
     return await _answer(db, entry, user)
