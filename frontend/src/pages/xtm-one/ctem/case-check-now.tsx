@@ -91,7 +91,8 @@ export function CaseCheckNowButton({ c, canAct }: { c: CheckedCase; canAct: bool
   );
 }
 
-const LINE = "flex min-w-0 basis-full items-start gap-1 content-caption";
+/** A line of the header's fact row: it ends the row a fact wrapped onto when 720 px are left there, else takes its own. */
+const LINE = "flex min-w-0 flex-[1_1_720px] items-start gap-1 content-caption";
 
 /** What parts a sentence from the next one: nothing after a full-width stop (Japanese), else a space. */
 const sentenceGap = (before: string): string => (/[。！？]$/.test(before) ? "" : " ");

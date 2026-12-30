@@ -13,6 +13,16 @@ import { ok, withAdmin } from './helpers';
 const BUDGET_PX = 140;
 const LONG = 'An AI-written description long enough to run well past two lines on a wide screen. '.repeat(12).trim();
 
+/** From the back link to the first block under the header, the gap between them included. */
+async function heightToNextBlock(page: Page): Promise<number> {
+  return page.getByTestId('entity-page-header').evaluate((el) => {
+    const next = el.nextElementSibling as HTMLElement | null;
+    const top = el.getBoundingClientRect().top;
+    const bottom = next ? next.getBoundingClientRect().top : el.getBoundingClientRect().bottom;
+    return Math.round(bottom - top);
+  });
+}
+
 async function headerHeight(page: Page): Promise<number> {
   const header = page.getByTestId('entity-page-header');
   await expect(header).toBeVisible();
@@ -27,12 +37,7 @@ async function headerHeight(page: Page): Promise<number> {
     return Math.round(lineTwoTop - button.getBoundingClientRect().top);
   });
   expect(overlap).toBeLessThanOrEqual(0);
-  return header.evaluate((el) => {
-    const next = el.nextElementSibling as HTMLElement | null;
-    const top = el.getBoundingClientRect().top;
-    const bottom = next ? next.getBoundingClientRect().top : el.getBoundingClientRect().bottom;
-    return Math.round(bottom - top);
-  });
+  return heightToNextBlock(page);
 }
 
 test.describe.serial('Entity page header — height budget at 1440 px', () => {
@@ -162,11 +167,11 @@ test.describe.serial('Entity page header — height budget at 1440 px', () => {
 
 // ---------------------------------------------------------------------------
 // The same budget on a case page (#7377): the result of the last check a person
-// asked for is a row of the header, one line from 1440 px and two below. French
-// and Spanish are the languages where the facts above it already take two rows,
-// so a second line of the result passed the budget (148 px). The case is a real
-// one, opened by hand; only the result of the check is laid over its answer,
-// since no agent runs one here.
+// asked for ends the header's fact row, one line from 1440 px and two below.
+// French and Spanish are the languages where the facts already wrap onto a
+// second row, so a result on a row of its own passed the budget (149 px, UX
+// round 3 B1). The case is a real one, opened by hand; only the result of the
+// check is laid over its answer, since no agent runs one here.
 // ---------------------------------------------------------------------------
 
 test.describe('Case page header: a long check result', () => {
@@ -194,8 +199,8 @@ test.describe('Case page header: a long check result', () => {
     ).catch(() => undefined);
   });
 
-  /** Opens the case in `language` with a check that read its source, and answers the lines its result takes. */
-  async function openCase(page: Page, language: string, width: number): Promise<number> {
+  /** Opens the case in `language` with a long result of its last check, and answers the lines that result takes. */
+  async function openCase(page: Page, language: string, width: number, result: Record<string, unknown> = {}): Promise<number> {
     const at = new Date(Date.now() - 3_600_000).toISOString();
     const last = {
       state: 'read',
@@ -206,6 +211,7 @@ test.describe('Case page header: a long check result', () => {
       devices_open: 1237,
       devices_not_read: 2,
       summary: 'The scanner answered with the state of each device of the case. '.repeat(7).trim(),
+      ...result,
     };
     await page.route('**/api/v1/auth/me', async (route) => {
       const response = await route.fetch();
@@ -221,20 +227,26 @@ test.describe('Case page header: a long check result', () => {
     );
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`/ctem/cases/${caseId}`);
-    const result = page.getByTestId('ctem-case-check-text');
+    const text = page.getByTestId('ctem-case-check-text');
     // The toggle is drawn once the clamp was measured as cutting the text.
-    await expect(result.getByRole('button')).toBeVisible();
-    return result.getByRole('status').evaluate((el) => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)));
+    await expect(text.getByRole('button')).toBeVisible();
+    return text.getByRole('status').evaluate((el) => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)));
   }
 
   for (const language of ['fr-fr', 'es-es']) {
     test(`stays within the budget at 1440 px in ${language}`, async ({ page }) => {
       test.skip(!!caseSkip, caseSkip);
       expect(await openCase(page, language, 1440)).toBe(1);
-      const height = await page.getByTestId('entity-page-header').evaluate((el) => Math.round(el.getBoundingClientRect().height));
-      expect(height).toBeLessThanOrEqual(BUDGET_PX);
+      expect(await heightToNextBlock(page)).toBeLessThanOrEqual(BUDGET_PX);
     });
   }
+
+  test('stays within the budget at 1440 px in fr-fr when the check failed', async ({ page }) => {
+    test.skip(!!caseSkip, caseSkip);
+    const failed = { state: 'failed', read_at: null, devices_read: 0, devices_open: 0, devices_not_read: 0 };
+    expect(await openCase(page, 'fr-fr', 1440, failed)).toBe(1);
+    expect(await heightToNextBlock(page)).toBeLessThanOrEqual(BUDGET_PX);
+  });
 
   test('takes two lines below 1440 px, where one would hide the counts', async ({ page }) => {
     test.skip(!!caseSkip, caseSkip);

@@ -44,10 +44,11 @@
  * `actionsBesideTitle`: the action group shares the title's line only; the
  * description and the meta row run under both at the full width of the
  * header. For a column a docked panel narrowed at 1280 px and above (the
- * fleet page with Modify with AI open at 1440, UX round 4 B1 on #10181): the
+ * fleet page with Modify with AI open at 1440, UX round 4 B1 on #10181), and
+ * for a page whose meta row is long (the case page, #7377): the
  * text keeps the width the buttons would take, so a long meta row or a
  * description never grows the header past its 140 px budget, and no row is
- * added. The title is one line there (`wrapTitle` is the page's to drop).
+ * added. The title is one line unless the page asks for `wrapTitle`.
  */
 import type { ElementType, ReactNode } from "react";
 import { isValidElement } from "react";

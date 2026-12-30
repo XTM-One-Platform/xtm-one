@@ -588,6 +588,7 @@ export default function CtemCaseDetail() {
           }
           title={listed.title}
           wrapTitle
+          actionsBesideTitle
           hint={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
           hintLabel={t_i18n("About cases")}
         />
@@ -952,6 +953,8 @@ export default function CtemCaseDetail() {
         }
         title={kase.title}
         wrapTitle
+        // The facts run under the buttons at full width, so a check result keeps to two rows (#7377).
+        actionsBesideTitle
         hint={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
         hintLabel={t_i18n("About cases")}
         actions={
