@@ -1098,7 +1098,29 @@ export interface CtemCaseProvenance {
   total: number;
 }
 
+/** The check a person asks for on an open case (#7377, backend `case_check.check_view`). */
+export interface CtemCaseCheck {
+  /** The last check asked for; null when none was. The read facts are absent while it runs or when it ended with no result. */
+  last: {
+    state: "running" | "read" | "failed";
+    requested_at: string;
+    source?: string | null;
+    read_at?: string | null;
+    devices_read?: number | null;
+    devices_open?: number | null;
+    devices_not_read?: number | null;
+    summary?: string | null;
+  } | null;
+  /** Why none can be asked now, `until` when it can again; null when one can. */
+  unavailable: { reason: "running" | "recent" | "no_fleet" | "no_automation"; until: string | null } | null;
+}
+
+/** The read period of a case while its check runs. */
+const CTEM_CASE_CHECK_POLL_MS = 5_000;
+
 export interface CtemCaseDetail extends CtemCaseSummary {
+  /** #7377; absent on an older API. */
+  check?: CtemCaseCheck;
   keys: string[];
   /** #5151: the case owner cannot decide; its decision cards go down the fallback chain. Absent on an older API. */
   owner_cannot_decide?: boolean;
@@ -1857,7 +1879,10 @@ export function useCtemCase(id: string | undefined) {
     queryKey: ["ctem-cases", "case", id],
     queryFn: () => api.get(`/ctem-cases/${id}`),
     enabled: Boolean(id),
-    refetchInterval: (query) => ctemCasePollInterval(query.state.data, query.state.status, Date.now()),
+    refetchInterval: (query) =>
+      query.state.data?.check?.last?.state === "running"
+        ? CTEM_CASE_CHECK_POLL_MS
+        : ctemCasePollInterval(query.state.data, query.state.status, Date.now()),
     // An unknown case, or one the caller sees nothing of (#11613), is a 404
     // the page shows as NotFoundState, never the ErrorBoundary.
     ...notFoundIsOrdinary,
@@ -1916,6 +1941,15 @@ export function useCtemCaseChatTarget(id: string | undefined, enabled = true) {
 export function useStartCtemCaseChat(id: string) {
   return useMutation<CtemCaseChatTarget & { conversation_id: string }, Error, void>({
     mutationFn: () => api.post(`/ctem-cases/${id}/chat`, {}),
+  });
+}
+
+/** Ask for a check of an open case now (#7377); read again whatever the answer, so a refusal shows its reason. */
+export function useCheckCtemCase(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseCheck, Error, void>({
+    mutationFn: () => api.post(`/ctem-cases/${id}/check`, {}),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] }),
   });
 }
 

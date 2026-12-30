@@ -1082,7 +1082,8 @@ explained. A single-platform answer draws the card as before.
 ### 4.3 Recompute
 
 - Cases are inferred, never refreshed by hand: the UI has no Recompute button
-  (Sam, 22 Nov 2026). The recompute runs by itself on three paths
+  (Sam, 22 Nov 2026). The recompute stays automatic, and a person may ask for a
+  check of one open case (Sam, 30 Dec 2026, section 4.3.1). The recompute runs by itself on three paths
   (`services/ctem/cases/cases_refresh.py`), rules only, no model call, no run, no quota:
   - the scheduler tick, once per `cases_recompute.interval_minutes` of the
     organization profile (default 15, minimum 5, a Redis slot
@@ -1334,6 +1335,38 @@ explained. A single-platform answer draws the card as before.
   event parts (package, gate, scenario, plan, risk) are not copied a second
   time; tickets and validations still are. The tool answer
   carries `inheritance` {`inherit`, `from_cases`, `inherited`, `not_inherited`}.
+
+#### 4.3.1 A check a person asks for (#7377)
+
+"Check now", beside the next check on the page of an open case, starts a check of that one case
+(`POST /ctem-cases/{id}/check`, the right of any other case change). It is the loop's own ask
+(`loop_requests.request_loop(check=True)`: a `loop_requested` row to `check`, whose actor is the person)
+with its own event, `ctem_case.check_requested`, heard by the "Case check requested" automation of the
+fleet that owns the case.
+
+- **When it is refused.** A closed case, a check still running, any request within 10 minutes, no active
+  fleet, or a fleet with no enabled automation on the event (a fork made before it): 409, and the button is
+  disabled with that reason (`check.unavailable` of the case read).
+- **What it may do** is held at the dispatch of every tool call (`services/run_limits.py`,
+  `ctem/cases/case_check_limit.py`), never by the prompt. The limit is bound from the event that started the
+  run and stored in the payload of each background task it spawns. Reads run. Writes are refused except: the
+  result, notes, side findings and close of its own case, one new decision card, the hand-over to the loop.
+  No simulation, ticket, message, production change or timer. An MCP or custom tool that writes is refused.
+- **What it reads.** On a control case the platform reads the control live when the run starts, past the kept
+  answer (`source_control_reads.read_source(fresh=True)`). The run then reads the open devices and records
+  them with `update_ctem_case` `check_result`, whose `read_at` must be after the ask; a failed read carries no
+  device. A close is refused until that read covers every open device of the case and finds none open.
+- **The planned next check** is never written by a check, since it arms and cancels no timer: it stands when the
+  run fails or is cut. Closing the case cancels it (`close_cancel.cancel_on_close`).
+- **What comes next.** `request_loop` from a check is exempt from the 10-minute window, once per check: the
+  normal loop goes on under its usual approvals.
+- **What the page shows** (`check.last`): running, read or failed. A run that ends without a result is recorded
+  failed, and one that never answers reads as failed after 30 minutes. The platform's facts come first (date,
+  source, compact counts with the exact numbers on hover), then the summary of the agent through the header guard
+  (`case-header-text.ts`: no id, no tool name). Two lines at most, one from 1440 px, where the header keeps
+  to 140 px from the back link to the first block (`tests_e2e/entity-header-budget.spec.ts`): the facts run under
+  the buttons at full width and the result ends their second row when it has room. "Read more" opens the rest.
+  The History shows the sentence of a `case_check` row through the same guard, never its stored record.
 
 ## 5. Model (additive, reversible migration)
 
