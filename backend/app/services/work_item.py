@@ -2969,11 +2969,12 @@ async def create_work_item(
                 if found is not None:
                     return {**found, "deduplicated": True, "dedupe_by": "retest_launch"}
         from app.services.ctem.cases import caseless_gap_fold
+        from app.services.ctem.cases.detection_gap_merge import GAP_PREFIX
 
         # Outside a case, one decision per asset and fix (#7329): the gap joins the card that already asks it.
         gap = caseless_gap_fold.caseless_gap(key, payload)
         if gap is not None and grouped is None and not in_partner and status not in WORK_ITEM_TERMINAL_STATUSES:
-            await _lock_dedupe_scope(db, owner_uuid, user_id, f"{caseless_gap_fold.GAP_PREFIX}{gap[0]}")
+            await _lock_dedupe_scope(db, owner_uuid, user_id, f"{GAP_PREFIX}{gap[0]}")
             on_card = await caseless_gap_fold.join_open_gap(
                 db,
                 gap,

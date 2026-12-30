@@ -18,6 +18,7 @@ from app.agents import openaev_detection_desk as desk
 from app.services import assignment_activation_check as gate
 from app.services import detection_desk_gap_reconcile as rec
 from app.services.ctem.cases import caseless_gap_fold as fold
+from app.services.ctem.cases.detection_gap_merge import GAP_PREFIX
 from app.tools.base import ToolResult
 
 NOW = datetime(2026, 12, 30, 8, 0, tzinfo=UTC)
@@ -28,10 +29,12 @@ FIX = "Turn on the prevention settings that cover the detections raised."
 
 
 def _key(technique: str, root: str = "no_response", asset: str = ASSET) -> str:
-    return f"{fold.GAP_PREFIX}{asset}:{technique}:{root}"
+    return f"{GAP_PREFIX}{asset}:{technique}:{root}"
 
 
-def _ask(technique: str, recommendation: str = "done", keys: tuple[str, ...] = ("done", "accept_unmet", "declined")):
+def _ask(
+    technique: str, recommendation: str = "done", keys: tuple[str, ...] = ("done", "accept_unmet", "declined")
+) -> dict[str, Any]:
     return {
         "question": f"Block the {technique} test on srv-1?",
         "context": f"The {technique} test ran and nothing blocked it.",
@@ -85,7 +88,7 @@ def _absorbed(cards: list[Any]) -> Any:
 
 def test_only_a_gap_outside_a_case_is_read() -> None:
     assert fold.caseless_gap(_key("t1059")) == (ASSET, "T1059", "no_response")
-    assert fold.caseless_gap(f"{fold.GAP_PREFIX}{uuid.uuid4()}:{ASSET}:T1059:no_response") is None
+    assert fold.caseless_gap(f"{GAP_PREFIX}{uuid.uuid4()}:{ASSET}:T1059:no_response") is None
     assert fold.caseless_gap(_key("T1059"), {"ctem_case_id": "c"}) is None
     assert fold.caseless_gap(f"{desk.CONFIGURATION_PREFIX}NDR") is None
     assert fold.caseless_gap(None) is None
@@ -115,9 +118,23 @@ def test_the_drafted_rule_is_the_fix_whole() -> None:
 def test_an_unknown_cause_is_one_decision_per_asset_and_an_accepted_gap_one_per_cause() -> None:
     unknown = _decision(_card("T1059", root="unknown", fix="Look at the log source."))
     assert unknown == _decision(_card("T1078", root="unknown", fix="", ask=_ask("T1078", "declined")))
-    accepted = _decision(_card("T1059", ask=_ask("T1059", "accept_unmet")))
-    assert accepted == _decision(_card("T1078", fix="No control fits.", ask=_ask("T1078", "accept_unmet")))
+    accepted = _decision(_card("T1059", fix="", ask=_ask("T1059", "accept_unmet")))
+    assert accepted == _decision(_card("T1078", fix="", ask=_ask("T1078", "accept_unmet")))
     assert accepted != unknown
+
+
+def test_accepted_gaps_that_name_two_fixes_are_two_decisions() -> None:
+    cards = [
+        _card(t, fix=fix, ask=_ask(t, "accept_unmet")) for t, fix in (("T1059", FIX), ("T1078", FIX), ("T1110", "x"))
+    ]
+    first, same, other = (_decision(c) for c in cards)
+    assert first == same and first != other
+    # The same fix recommended for action is not the same advice.
+    assert first != _decision(_card("T1059"))
+    kept = _absorbed(cards[:2])
+    assert kept.ask["question"] == "Accept 2 detection gaps on srv-1 as residual risk?"
+    assert FIX.rstrip(".") in kept.ask["context"] and kept.ask["recommendation"] == "accept_unmet"
+    assert _decision(kept) == first
 
 
 def test_the_last_remediation_line_is_the_cards_own() -> None:
@@ -186,7 +203,7 @@ def test_a_long_list_stays_within_the_card() -> None:
 def _state(card: Any, folded: Any) -> dict[str, Any]:
     entry = {"key": folded.correlation_key, "item_id": str(folded.id), "root_cause": "no_response"}
     own = {"key": card.correlation_key, "item_id": str(card.id), "root_cause": "no_response"}
-    return {rec.OPEN_GAPS: [own, entry]}
+    return {desk.OPEN_GAPS: [own, entry]}
 
 
 @pytest.mark.parametrize("answer", [None, "accept_unmet", "done"])
@@ -205,11 +222,11 @@ def test_a_folded_gap_follows_its_card(answer: str | None) -> None:
         refiled=refiled,
         change_items=changes,
     )
-    assert not value.get(rec.ABANDONED_GAPS)
+    assert not value.get(desk.ABANDONED_GAPS)
     if answer == "accept_unmet":
         assert {g["key"] for g in value[rec.ACCEPTED_GAPS]} == {_key("T1059"), _key("T1078")}
         return
-    gaps = {g["key"]: g for g in value[rec.OPEN_GAPS]}
+    gaps = {g["key"]: g for g in value[desk.OPEN_GAPS]}
     assert {g["item_id"] for g in gaps.values()} == {str(keeper.id)} and len(gaps) == 2
     assert all(bool(g.get(rec.REMEDIATED_AT)) is (answer == "done") for g in gaps.values())
 
@@ -235,7 +252,7 @@ class _Executor:
             for name in names
         ]
         self.injects = injects
-        self.called: list[tuple[str, dict]] = []
+        self.called: list[tuple[str, dict[str, Any]]] = []
 
     def resolve_canonical_name(self, name: str) -> str | None:
         found = self.resolver.resolve(name)
@@ -255,7 +272,7 @@ def _event(integration: str = "") -> dict[str, Any]:
 async def test_a_simulation_with_no_inject_ends_before_any_model_call(injects: int | None, runs: bool) -> None:
     finished = next(a for a in desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")
     check, error, _provided = gate.parse_activation_check(finished["activation_check"])
-    assert error is None
+    assert error is None and check is not None
     executor = _Executor("get_openaev_exercise", injects=injects)
     outcome = await gate.run_activation_check(check, executor, payload=_event())
     assert outcome.passed is runs
@@ -294,7 +311,7 @@ async def _world(session: Any) -> dict[str, Any]:
     from app.models.agent import Agent
     from app.models.user import User
 
-    user = User(id=uuid.uuid4(), email="a@test.local", full_name="A", hashed_password="x", role="admin")  # noqa: S106
+    user = User(id=uuid.uuid4(), email="a@test.local", full_name="A", hashed_password="x", role="admin")
     session.add(user)
     await session.flush()
     agent = Agent(id=uuid.uuid4(), name="Detection desk", user_id=user.id)
@@ -324,6 +341,7 @@ async def test_a_new_simulation_files_one_card_and_a_repeat_adds_none(monkeypatc
     from app.core import database
     from app.models.work_item import WorkItem
     from app.services import work_item
+    from app.services.company_managed_writes import agent_writer
 
     async with _database() as sessions, sessions() as session:
         world = await _world(session)
@@ -342,6 +360,7 @@ async def test_a_new_simulation_files_one_card_and_a_repeat_adds_none(monkeypatc
                 ask=card.ask,
                 dedupe=True,
                 dedupe_by="key",
+                writer=agent_writer(is_company_managed=False, agent_id=world["agent"]),
             )
 
         answers = [await _file(_card(t, n)) for n, t in enumerate(TECHNIQUES)]
@@ -371,7 +390,7 @@ async def test_the_open_duplicates_fold_once_and_an_answered_card_is_left() -> N
         same = [_row(world, _card(t, n), n) for n, t in enumerate(TECHNIQUES)]
         other_asset = _row(world, _card("T1059", correlation_key=_key("T1059", asset=OTHER)), 6)
         answered = _row(world, _card("T1486"), -1, needs_human=None, status="open")
-        case_key = f"{fold.GAP_PREFIX}{uuid.uuid4()}:{ASSET}:T1059:no_response"
+        case_key = f"{GAP_PREFIX}{uuid.uuid4()}:{ASSET}:T1059:no_response"
         of_a_case = _row(world, _card("T1059", correlation_key=case_key), 7)
         session.add_all([*same, other_asset, answered, of_a_case])
         await session.commit()

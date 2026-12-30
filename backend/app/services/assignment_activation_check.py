@@ -674,7 +674,7 @@ def delivering_integration(payload: Any) -> str | None:
     return str(meta.get("integration_id") or "").strip() or None if isinstance(meta, dict) else None
 
 
-def resolve_check_tool(check: dict, executor: Any, *, delivered_by: str | None = None) -> str | None:
+def resolve_check_tool(check: dict[str, Any], executor: Any, *, delivered_by: str | None = None) -> str | None:
     """The registered name of the check's tool on *executor*, ``None`` when it holds none.
 
     With an ``integration_id`` the tool is the one built for that integration
@@ -686,7 +686,7 @@ def resolve_check_tool(check: dict, executor: Any, *, delivered_by: str | None =
     tool = check["tool"]
     integration_id = check.get("integration_id")
     if not integration_id:
-        resolved = executor.resolve_canonical_name(tool)
+        resolved: str | None = executor.resolve_canonical_name(tool)
         if resolved is not None or not delivered_by:
             return resolved
         integration_id = delivered_by

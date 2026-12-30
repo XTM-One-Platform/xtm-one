@@ -2578,8 +2578,9 @@ case already do (#5659). The platform folds, the desk only states the fix:
 - **What makes one decision** (`decision_of`): the asset, the root cause, the
   options, and the drafted rule, else the remediation (`fix_fingerprint`). A gap
   whose cause is `unknown` asks one thing, find the cause: one card per asset. A
-  gap the desk recommends accepting has no fix: one card per asset and root
-  cause. A card that states no fix is never folded.
+  gap the desk recommends accepting is one card per asset and root cause when no
+  fix is named, one per fix when one is. Any other card that states no fix is
+  never folded.
 - **At filing**: `create_work_item` answers `Joined` when the gap was added to an
   open card, or names the card that already lists it. An answered card takes no
   new gap, and keeps the ones it lists until it ends.

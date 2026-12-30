@@ -9,8 +9,9 @@ the platform and not by a prompt:
 
 - :func:`fix_identity` says what a person decides on a card: the drafted rule, else the remediation
   (:func:`app.services.ctem.cases.detection_gap_merge.fix_fingerprint`). A gap whose cause is not
-  established has one thing to do, find the cause, so it is one card per asset; a gap the desk recommends
-  accepting has no fix, so it is one card per asset and root cause. A card that states no fix is never folded;
+  established has one thing to do, find the cause, so it is one card per asset; the gaps the desk recommends
+  accepting with no fix named are one card per asset and root cause, and one per fix when it names one. Any
+  other card that states no fix is never folded;
 - :func:`join_open_gap`: a gap filed while such a card waits joins it (``create_work_item``), and a gap a
   card already lists is that card, answered or not;
 - :func:`fold_open_gaps`: the background twin for the cards filed before: the oldest keeps the decision, the
@@ -51,6 +52,8 @@ from app.services.decision_ask import (
     with_full_context,
 )
 
+#: What two cards share when they are one decision: the asset, the root cause, the fix and the options.
+type Decision = tuple[str, str, str, frozenset[str]]
 #: The payload list of the gaps a folded card decides, one entry per gap.
 GAPS_KEY = "gaps"
 #: The payload field holding what a card decides, written once so a later draft never changes it.
@@ -130,9 +133,11 @@ def fix_identity(root_cause: str, payload: object, description: object, ask: obj
     if rule:
         # The whole rule counts: two rules that open alike are two fixes.
         return fix_fingerprint(hashlib.sha256(rule.encode()).hexdigest())
+    stated = fix_fingerprint(remediation_of(data, description))
     if isinstance(ask, Mapping) and ask.get("recommendation") == "accept_unmet":
-        return ACCEPT
-    return fix_fingerprint(remediation_of(data, description))
+        # Accepting is the advice, the fix it names still tells two decisions apart.
+        return f"{ACCEPT}:{stated}" if stated else ACCEPT
+    return stated
 
 
 def _option_keys(ask: object) -> frozenset[str]:
@@ -140,7 +145,7 @@ def _option_keys(ask: object) -> frozenset[str]:
     return frozenset(str(o.get("key")) for o in options or [] if isinstance(o, Mapping))
 
 
-def decision_of(gap: tuple[str, str, str], payload: object, description: object, ask: object) -> tuple | None:
+def decision_of(gap: tuple[str, str, str], payload: object, description: object, ask: object) -> Decision | None:
     """What makes two caseless gap cards one decision, ``None`` for a card that is never folded. Pure."""
     options = _option_keys(ask)
     if len(options) < 2 or not options <= _OPTIONS:
@@ -177,7 +182,7 @@ def _asset_name(payload: Mapping[str, Any], *texts: object) -> str:
     for text in texts:
         found = _ON_ASSET.findall(_one_line(text))
         if found:
-            return found[-1].rstrip(".-")[:_NAME_CHARS]
+            return str(found[-1]).rstrip(".-")[:_NAME_CHARS]
     return "this asset"
 
 
@@ -211,18 +216,19 @@ def folded_ask(
     recommended = ask.get("recommendation") if shared else "done"
     if fix == FIND_CAUSE:
         question = f"Find out why {n} tested techniques on {asset} were missed?"
-        lead = "The desk could not tell whether the logs are missing or no rule matches."
+        lead = "The desk did not establish the cause; what it found for each is under Full context."
         done = f"You found the cause and fixed it; the desk then re-tests the {n} techniques."
-    elif fix == ACCEPT:
+    elif fix.partition(":")[0] == ACCEPT:
         question = f"Accept {n} detection gaps on {asset} as residual risk?"
-        lead = "The desk recommends no fix for them."
+        note = fit(remediation_of(payload, ""), 280).rstrip(".")
+        lead = f"The desk recommends accepting them. Its note on a fix: {note}." if note else "The desk names no fix."
         done = f"You added a control yourself; the desk then re-tests the {n} techniques."
     else:
         question = f"Make one fix on {asset} that closes {n} detection gaps?"
         remediation = remediation_of(payload, "")
         lead = f"Fix: {fit(remediation, 280).rstrip('.')}." if remediation else "One drafted rule covers them."
         done = gap_done_effect({"techniques": techniques, "control": payload.get("control")}, remediation)
-        if done.endswith(CUT_MARK):
+        if CUT_MARK in done:
             done = f"Confirms the fix is made; the desk then re-tests the {n} techniques."
     effects = {
         "done": done,
@@ -448,7 +454,7 @@ async def fold_open_gaps(db: AsyncSession, *, now: datetime | None = None, limit
         .scalars()
         .all()
     )
-    keepers: dict[tuple, Any] = {}
+    keepers: dict[tuple[Any, ...], Any] = {}
     folded = 0
     for item in rows:
         gap = caseless_gap(item.correlation_key, item.payload)

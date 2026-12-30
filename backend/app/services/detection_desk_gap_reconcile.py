@@ -985,7 +985,12 @@ def should_log_pass(counts: dict[str, Any], *, now: float | None = None) -> bool
     if not counts:
         return False
     at = time.monotonic() if now is None else now
-    if counts.get("rows_changed") or counts.get("cards_folded") or not _last_logged or at - _last_logged >= QUIET_LOG_SECONDS:
+    if (
+        counts.get("rows_changed")
+        or counts.get("cards_folded")
+        or not _last_logged
+        or at - _last_logged >= QUIET_LOG_SECONDS
+    ):
         _last_logged = at
         return True
     return False
