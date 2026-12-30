@@ -20217,7 +20217,7 @@
   "Changed the target version": "Cambió la versión objetivo",
   "Asked the loop to run again": "Pidió relanzar el bucle",
   "Not affected": "No afectado",
-  "Fixed version unknown: OpenCTI has no Software that remediates these issues and no course of action names a version.": "Versión corregida desconocida: OpenCTI no tiene ningún software que corrija estos problemas y ninguna medida de mitigación nombra una versión.",
+  "Fixed version unknown: no source names a fixed version.": "Versión corregida desconocida: ninguna fuente nombra una versión corregida.",
   "Version {version} not known to OpenCTI": "Versión {version} desconocida para OpenCTI",
   "Named by {courseOfAction}": "Indicada por {courseOfAction}",
   "Matched on Software {software}": "Coincidencia con el software {software}",
@@ -22006,8 +22006,8 @@
   "Scope and criticality": "Alcance y criticidad",
   "No score read": "Ninguna puntuación leída",
   "Hold signals with no score": "Retener las señales sin puntuación",
-  "A vulnerability with no CVSS or EPSS to compare waits on the watchlist for validation.": "Una vulnerabilidad sin CVSS ni EPSS que comparar espera en la lista de vigilancia para su validación.",
-  "On: when a minimum is set and no score is read, neither in the signal nor in OpenCTI, the signal is held on the watchlist. Off: it passes that minimum. Both record no score read. Read by the CTEM scope gate.": "Activado: cuando se fija un mínimo y no se lee ninguna puntuación, ni en la señal ni en OpenCTI, la señal queda retenida en la lista de vigilancia. Desactivado: supera ese mínimo. Ambos registran ninguna puntuación leída. Lo lee el filtro de alcance CTEM.",
+  "When a minimum has no EPSS to compare, or neither a CVSS nor a severity, the vulnerability waits on the watchlist for validation.": "Cuando un mínimo no tiene EPSS que comparar, o ni CVSS ni severidad, la vulnerabilidad espera en la lista de vigilancia para su validación.",
+  "A CVSS that no connected module holds is compared through the severity the source gives: below the minimum, the signal goes to the watchlist. This switch applies when there is no severity either, when a connected module did not answer, or when no EPSS is read. On: the signal is held on the watchlist. Off: it passes that minimum. Both record no score read. Read by the CTEM scope gate.": "Un CVSS que ningún módulo conectado tiene se compara mediante la severidad que da la fuente: por debajo del mínimo, la señal pasa a la lista de vigilancia. Esta opción se aplica cuando tampoco hay severidad, cuando un módulo conectado no respondió o cuando no se lee ningún EPSS. Activado: la señal queda retenida en la lista de vigilancia. Desactivado: supera ese mínimo. Ambos registran que no se leyó ninguna puntuación. Lo lee el filtro de alcance CTEM.",
   "{value} ≥ {threshold}": "{value} ≥ {threshold}",
   "{value} < {threshold}": "{value} < {threshold}",
   "{value}, minimum {threshold}": "{value}, mínimo {threshold}",
@@ -25993,5 +25993,10 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Unirse a # caso} other {Unirse a # casos}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Se une a # caso abierto} other {Se une a # casos abiertos}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Abrir # caso} other {Abrir # casos}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}",
+  "A risk scenario is required and OpenCRQ is not connected": "Se exige un escenario de riesgo y OpenCRQ no está conectado",
+  "Becomes a case once OpenCRQ is connected and a risk scenario holds it": "Se convierte en caso cuando OpenCRQ esté conectado y un escenario de riesgo lo contenga",
+  "No CVSS read, severity {value}, minimum {threshold}": "Sin CVSS leído, severidad {value}, mínimo {threshold}",
+  "Severity {value}, with no CVSS read: below the policy minimum of {minimum}": "Severidad {value}, sin CVSS leído: por debajo del mínimo de {minimum} de la política",
+  "{count, plural, one {{products} is no longer connected: the issues it reported stay as they were, without details.} other {{products} are no longer connected: the issues they reported stay as they were, without details.}}": "{count, plural, one {{products} ya no está conectado: los problemas que notificó siguen como estaban, sin detalles.} other {{products} ya no están conectados: los problemas que notificaron siguen como estaban, sin detalles.}}"
 }
