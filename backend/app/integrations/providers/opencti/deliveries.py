@@ -150,6 +150,11 @@ def signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     for key in ("x_opencti_epss_score", "x_opencti_cisa_kev", "source_ref"):
         if data.get(key) not in (None, ""):
             evidence[key.removeprefix("x_opencti_")] = data[key]
+    if kind == "vulnerability" and not listeners.first_cve(ref):
+        # #7333: a vulnerability another catalogue names carries its CVE ids among its aliases.
+        cves = [name.upper() for name in threat_aliases(data) if listeners.first_cve(name) == name.upper()]
+        if cves:
+            evidence["cves"] = cves
     if row.subject_kind == "threat":
         # #4953: the other names of the threat, so an open case keyed on one of them is still joined.
         names = threat_aliases(data)
