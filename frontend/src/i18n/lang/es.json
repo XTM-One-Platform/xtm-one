@@ -26037,6 +26037,7 @@
   "A connected source already names the fixed version: {version}.": "Una fuente conectada ya indica la versión corregida: {version}.",
   "Enter a version number, for example 1.27.4.": "Introduzca un número de versión, por ejemplo 1.27.4.",
   "Record the fixed version, so the devices can be compared with it.": "Registre la versión corregida para poder comparar los dispositivos con ella.",
+  "Read in: {source}": "Leída en: {source}",
   "Reference: {ref}": "Referencia: {ref}",
   "Still exposed, reference {ref}": "Sigue expuesto, referencia {ref}",
   "The case cannot hold another fixed version for this product.": "El caso no puede contener otra versión corregida para este producto.",
