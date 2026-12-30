@@ -1104,6 +1104,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   more_assets_not_in_inventory?: number;
   issues: CtemCaseIssue[];
   history: CtemCaseEvent[];
+  /** #7345: absent on an older API. */
+  fixed_version_entry?: CtemCaseFixedVersionEntry;
   /** The phases of the audit trail in CTEM order (#1490); absent on an API older than #1494. */
   phases?: CtemCasePhase[];
   current_phase?: string | null;
@@ -1347,6 +1349,32 @@ export interface CtemCaseUpdate {
   reason?: string;
   evidence?: string;
   accepted_until?: string;
+  note?: string;
+  /** How a move to resolved closes the case: "dismissed" is a person's own (#2252). */
+  resolution_kind?: string;
+  /** One case only (#7345): the fixed version a person read, of which product and where. */
+  fixed_version?: string;
+  fixed_version_product?: string;
+  fixed_version_source?: string;
+}
+
+/** Why no fixed version can be recorded on a case by hand (`person_fix.refusal`, #7345); null when one can. */
+export type CtemCaseFixRefusal = "not_by_version" | "closed" | "named_by_source";
+
+/** The fixed version a person recorded and what the sources name beside it (`person_fix.view`, #7345). */
+export interface CtemCaseFixedVersionEntry {
+  refusal: CtemCaseFixRefusal | null;
+  person: { version: string; product: string | null; source: string | null; by: string; at: string } | null;
+  named_by_sources: string[];
+}
+
+/** A validation a person records on a case (`POST /ctem-cases/{id}/validations`, #7345). */
+export interface CtemCaseValidationInput {
+  provider: string;
+  kind: string;
+  ref: string;
+  result: "passed" | "failed";
+  evidence_type: "remediation" | "validation";
   note?: string;
 }
 
@@ -1870,6 +1898,20 @@ export function useUpdateCtemCase(id: string) {
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
       // A case accepted, corrected or reopened changes its accepted risk (#6744).
       void qc.invalidateQueries({ queryKey: ["ctem-accepted-risks"] });
+    },
+  });
+}
+
+/** Record a validation on a case (#7345); the answer is the case it left, resolved or not. */
+export function useRecordCtemCaseValidation(id: string) {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseDetail, Error, CtemCaseValidationInput>({
+    mutationFn: (body) => api.post(`/ctem-cases/${id}/validations`, body),
+    // The dialog draws the refusal itself: no second, global toast.
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: (data) => {
+      qc.setQueryData(["ctem-cases", "case", id], data);
+      void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
     },
   });
 }

@@ -24,9 +24,10 @@
  * of the case names (the inventory reads it below the fix, a finding or a validation names it) is listed in a group of
  * its own under the table, open while one of its devices is still to act on, and the closing line names both groups.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "@filigran/design-system";
 import { useSearchParams } from "react-router-dom";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -227,7 +228,7 @@ function CountedText({ write }: { write: (figure: Figure) => string }) {
 }
 
 /** "What closes this case" (#6338): one sentence counted from the rows, and the decision a person owes when no path closes it. */
-function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
+function ClosingLine({ table, onRecordFix }: { table: CtemCaseAssetTable; onRecordFix?: () => void }) {
   const { t_i18n, intl } = useFormatter();
   /** The devices that are not on the case and are still to act on (#6724). */
   const left = table.closing?.added_left ?? 0;
@@ -494,12 +495,31 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           <CountedText write={(n) => t_i18n("Decision needed: {decision}", { decision: decide(n) })} />
         </p>
       )}
+      {onRecordFix && (noFixKnown > 0 || addedNoFix > 0) && (
+        <div className="pt-1">
+          <Button size="sm" variant="outline" onClick={onRecordFix} data-testid="ctem-case-record-fix">
+            {t_i18n("Record the fixed version")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
 /** `titleGap`: the version the case's title names when it is not the recorded fix (#6694); the title itself is never changed. */
-export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAssetTable; titleGap?: CtemCaseTitleVersionGap | null }) {
+export function CaseAssetsCard({
+  table,
+  titleGap = null,
+  onRecordFix,
+  fixEntry,
+}: {
+  table: CtemCaseAssetTable;
+  titleGap?: CtemCaseTitleVersionGap | null;
+  /** #7345: opens the fixed version form, set when the viewer may record one now. */
+  onRecordFix?: () => void;
+  /** #7345: the fixed version a person recorded. */
+  fixEntry?: ReactNode;
+}) {
   const { t_i18n, intl } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [drawerRow, setDrawerRow] = useState<CtemCaseAssetRow | null>(null);
@@ -745,7 +765,8 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
-        {table.rows.length > 0 && <ClosingLine table={own} />}
+        {table.rows.length > 0 && <ClosingLine table={own} onRecordFix={onRecordFix} />}
+        {fixEntry}
         {titleGap && titleGap.fixes.length > 0 && (
           <p data-testid="ctem-case-title-version-gap">
             {t_i18n("The title names {named}; the {product} fix recorded on this case is {fixes}.", {

@@ -122,6 +122,8 @@ import { EntityHeaderMoreActions, EntityPageHeader } from "@/components/ui/entit
 import type { OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { caseActionDef, caseHeaderActions, primaryCaseAction, type CaseActionId } from "./ctem/case-actions";
 import { useCaseActionDialogs } from "./ctem/CasesBulkActions";
+import { useCaseByHandDialogs } from "./ctem/CaseByHandDialogs";
+import { CaseFixedVersionEntry } from "./ctem/CaseFixedVersionEntry";
 import { useCaseDelete } from "./ctem/CasesDeleteAction";
 
 /** A table row: the issue and its place, so restricted rows keep a stable key. */
@@ -349,6 +351,8 @@ export default function CtemCaseDetail() {
     mergeTargetsLoading: mergeAsked && allCases.isPending,
     onMerged: (targetId) => navigate(`/ctem/cases/${targetId}`),
   });
+  // The steps a person writes on the case by hand (#7345), with or without a fleet.
+  const byHand = useCaseByHandDialogs(kase, id);
   // Delete, administrators only, last row of More actions (#1950): the list's dry run and challenge, then back to the list.
   const caseDelete = useCaseDelete(kase ? [kase.id] : [], () => navigate("/ctem/cases"));
   const [picked, setPicked] = useState<string[]>([]);
@@ -501,6 +505,7 @@ export default function CtemCaseDetail() {
         )}
         {e.to && e.kind === "state" && <span>{t_i18n(CASE_STATE_LABEL[e.to as keyof typeof CASE_STATE_LABEL] ?? e.to)}</span>}
         {e.kind === "retargeted" && keyVersion(e.to) && <span>{keyVersion(e.to)}</span>}
+        {e.kind === "fixed_version" && e.to && <span className="font-medium">{e.to}</span>}
         {e.to && e.kind === "validation" && <span>{t_i18n(VALIDATION_RESULT_LABEL[e.to] ?? e.to)}</span>}
         {e.to && e.kind === "source_event" && (
           <span data-testid="ctem-case-source-event">{isRetestFinished(e) ? retestPlatform(e) : t_i18n(SOURCE_EVENT_LABEL[e.to] ?? e.to)}</span>
@@ -833,13 +838,14 @@ export default function CtemCaseDetail() {
   // A CTEM viewer reads the case and chats about it, never acts on it (#5130): no Accept risk, no primary, no menu.
   // #6307: the one asset table, when the API serves it (absent before #6307 PR A).
   const assetTable = kase.asset_table;
-  const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed);
+  const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed, kase.fixed_version_entry?.refusal);
   const primaryKind = (header.buttons[header.buttons.length - 1] ?? primaryCaseAction(kase.state)) as "start" | "resolve" | "reopen";
   const primary = { label: t_i18n(caseActionDef(primaryKind).label), kind: primaryKind };
   const runAction = (action: CaseActionId) => {
     if (action === "merge") setMergeAsked(true);
     if (action === "assign" || action === "due" || action === "merge") caseActions.open(action);
-    else open(action);
+    else if (action === "start" || action === "resolve" || action === "reopen" || action === "accept") open(action);
+    else byHand.open(action);
   };
   const moreActions: OverflowMenuItem[] = header.menu.map(({ id: action, availability }) => {
     const def = caseActionDef(action);
@@ -849,7 +855,7 @@ export default function CtemCaseDetail() {
       onSelect: () => runAction(action),
       disabled: !availability.enabled,
       disabledReason: availability.reason ? t_i18n(availability.reason) : undefined,
-      separatorBefore: action === "merge",
+      separatorBefore: action === "note" || action === "merge",
     };
   });
   // #6307: with the asset table the Issues table leaves the page, so Split moves to More actions; its dialog picks the
@@ -969,6 +975,7 @@ export default function CtemCaseDetail() {
       />
 
       {caseActions.dialogs}
+      {byHand.dialog}
       {caseDelete.dialog}
 
       {/* #3174: a ticket gone from its system is relinked or recreated here, in the body, never in the header row. */}
@@ -1001,6 +1008,8 @@ export default function CtemCaseDetail() {
         <CaseAssetsCard
           table={assetTable}
           titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null}
+          onRecordFix={header.menu.some((m) => m.id === "fix" && m.availability.enabled) ? () => byHand.open("fix") : undefined}
+          fixEntry={<CaseFixedVersionEntry entry={kase.fixed_version_entry} personName={personName} />}
         />
       )}
 

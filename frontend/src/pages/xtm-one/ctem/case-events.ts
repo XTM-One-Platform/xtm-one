@@ -36,6 +36,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   loop_requested: "Asked the loop to run again",
   // An accepted case's reason edited in a person's words, the previous one kept in evidence (#6126, `acceptedReasonFacts`).
   accepted_reason: "Edited the accepted reason",
+  // A fixed version a person read where no connected source did (#7345).
+  fixed_version: "Recorded the fixed version",
   // A post-quantum compliance deadline the case covers is at risk or passed (#3975).
   deadline_risk: "Compliance deadline at risk",
   // How the CVE would be exploited, read from OpenCRQ by triage (CTEM-24-UI, #936).

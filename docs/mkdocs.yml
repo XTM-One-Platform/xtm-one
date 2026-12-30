@@ -228,6 +228,7 @@ nav:
     - Monitor activity:
       - Home dashboard: usage/home-dashboard.md
       - CTEM signals: usage/ctem-signals.md
+      - Work a CTEM case by hand: usage/ctem-cases.md
       - Operations: usage/work-history.md
       - Platform insights: usage/platform-insights.md
       - Platform Health: usage/health.md

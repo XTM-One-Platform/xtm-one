@@ -236,6 +236,7 @@ const CHANGE_KIND: Record<string, "word" | "owner" | "date" | "raw"> = {
   sla: "date",
   // Versions are values, not keys.
   retargeted: "raw",
+  fixed_version: "raw",
 };
 
 /**
