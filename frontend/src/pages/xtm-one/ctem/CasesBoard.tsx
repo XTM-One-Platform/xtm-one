@@ -31,6 +31,7 @@ import { CaseLoopLine, CaseUrgencyChip } from "./case-loop";
 import { CaseNextCheckLine } from "./case-next-check";
 import { CaseTicketChip } from "./case-ticket";
 import { caseDueFlags } from "./cases-due";
+import { CasesBoardEmptyState } from "./CasesEmptyState";
 import { CASE_STATE_LABEL, CaseOwner, CaseStateChip, useCasesEmptyLabel } from "./cases-shared";
 
 const PERIODS = ["7", "30", "90"] as const;
@@ -207,14 +208,14 @@ export function CasesBoard() {
         </div>
 
         {cases.length === 0 ? (
-          <p className="flex items-center gap-2 content-base text-default-secondary" data-testid="ctem-cases-board-empty">
-            {empty.unread ? (
+          empty.unread ? (
+            <p className="flex items-center gap-2 content-base text-default-secondary" data-testid="ctem-cases-board-empty">
               <Icon name="triangle-alert" size={16} className="shrink-0 text-feedback-warning-primary" aria-hidden />
-            ) : (
-              <Icon name="circle-check" size={16} className="shrink-0 text-feedback-success-primary" aria-hidden />
-            )}
-            {empty.label}
-          </p>
+              {empty.label}
+            </p>
+          ) : (
+            <CasesBoardEmptyState label={empty.label} />
+          )
         ) : (
           <div className={cn("grid gap-3", BOARD_GRID)} data-columns={CTEM_CASE_STATES.length}>
             {CTEM_CASE_STATES.map((state) => {

@@ -71,6 +71,10 @@ describe("caseLoopMarks", () => {
     expect(marks).toMatchObject({ closedOnRetest: true, closedAt: "x", closedProvider: "OpenAEV" });
     expect(JSON.stringify(marks)).not.toContain("r1");
   });
+  it("never says a re-test recorded before the reopening closed the case (#7343)", () => {
+    const old = passed.map((v) => ({ ...v, before_reopening: { at: "y" } }));
+    expect(caseLoopMarks({ state: "resolved", validations: old, sla_breached_at: null })).toMatchObject({ closedOnRetest: false, closedAt: null });
+  });
   it("marks a resolved case whose source closed every member as closed at source, not as a re-test (CTEM-25-UI)", () => {
     const rescan = [{ provider: "aikido", kind: "rescan", ref: "42", result: "passed" as const, at: "y" }];
     const marks = caseLoopMarks({ state: "resolved", validations: rescan, sla_breached_at: null });

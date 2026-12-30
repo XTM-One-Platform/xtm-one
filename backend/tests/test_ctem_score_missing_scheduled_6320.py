@@ -50,7 +50,13 @@ def _facts(ref: str = "CVE-2026-1000", **kw: Any) -> gate.SignalFacts:
 
 def _row(ref: str, reader: Any = "reader") -> Any:
     return SimpleNamespace(
-        id=uuid.uuid4(), organization_id=ORG, state="watchlist", ref=ref, reader=reader, updated_at=None
+        id=uuid.uuid4(),
+        organization_id=ORG,
+        state="watchlist",
+        ref=ref,
+        reader=reader,
+        recorded_by="no user",
+        updated_at=None,
     )
 
 
