@@ -92,7 +92,7 @@ async def test_a_closed_case_signal_counts_apart_and_again_once_the_case_reopens
         listed, n_listed, _ = await signals.list_signals(
             session, organization_id=org, recorded_by=None, state="case_opened"
         )
-        by_path = await signals.counts_by_path(session, organization_id=org, recorded_by=None)
+        by_path = (await signals.path_activity(session, organization_id=org, recorded_by=None, since=AT)).counts
         facets = await signals.signal_facets(session, organization_id=org, recorded_by=None)
         _all, by_state = await signals.count_signals(session, organization_id=org, recorded_by=None, group_by=["state"])
         n_open, _ = await signals.count_signals(

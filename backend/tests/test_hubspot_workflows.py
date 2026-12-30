@@ -145,6 +145,7 @@ class _Portal:
     def __init__(self, *flows: dict[str, Any]) -> None:
         self.flows = {f["id"]: copy.deepcopy(f) for f in flows}
         self.writes: list[tuple[str, str, Any]] = []
+        self.batches: list[int] = []
         self.override: dict[tuple[str, str], httpx.Response] = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -165,6 +166,10 @@ class _Portal:
             return httpx.Response(201, json=self.flows["900"])
         if path == "/automation/v4/flows/batch/read":
             wanted = [i["flowId"] for i in body["inputs"]]
+            if len(wanted) > 25:
+                message = f"There are too many flows requested. Flows requested: {len(wanted)}, limit: 25"
+                return httpx.Response(400, json={"message": message, "category": "VALIDATION_ERROR"})
+            self.batches.append(len(wanted))
             return httpx.Response(200, json={"results": [self.flows[i] for i in wanted if i in self.flows]})
         if path.startswith("/automation/v4/flows/"):
             return self._one(method, flow_id, body)
@@ -340,6 +345,25 @@ async def test_workflows_are_found_by_what_they_use(item: str, place: str) -> No
     result = await _run(portal, "list_hubspot_workflows", uses_item=item)
     assert [f["id"] for f in result.structured] == ["77"]
     assert place in result.content
+
+
+async def test_every_workflow_is_searched_when_there_are_more_than_one_request_reads() -> None:
+    unrelated = [_flow(id=str(i), enrollmentCriteria={}, suppressionListIds=[], actions=[]) for i in range(100, 159)]
+    portal = _Portal(*unrelated, _flow())
+    result = await _run(portal, "list_hubspot_workflows", uses_item="form-1")
+    assert not result.is_error, result.content
+    assert [f["id"] for f in result.structured] == ["77"]
+    assert "could not be read" not in result.content
+    assert portal.batches == [25, 25, 10]
+
+
+async def test_the_workflows_one_workflow_names_are_read_within_the_same_limit() -> None:
+    named = [_flow(id=str(i), name=f"Step {i}", actions=[]) for i in range(100, 130)]
+    calls = [_single(str(n), "0-15", {"flow_id": flow["id"]}, str(n + 1)) for n, flow in enumerate(named, 1)]
+    portal = _Portal(_flow(startActionId="1", actions=calls), *named)
+    result = await _run(portal, "get_hubspot_workflow", workflow_ids="77")
+    assert "Step 100" in result.content and "Step 129" in result.content
+    assert portal.batches == [25, 5]
 
 
 def test_what_a_definition_refers_to() -> None:
