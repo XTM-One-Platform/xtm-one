@@ -194,10 +194,32 @@ describe("Signals page", () => {
     expect(row.textContent).not.toMatch(/OpenCTI|retries stopped|Check again/);
   });
 
+  // #7323: OpenCTI answers and nobody can read it: the page and the row say the account is missing, never an outage.
+  it("says that no account can read OpenCTI, not that OpenCTI is down", async () => {
+    const waiting = signal(1, {
+      state: "new",
+      decision: { incomplete: true, waiting_for: "opencti", reconcile: { cve_lookup: "no reader" } } as CtemSignal["decision"],
+    });
+    renderPage("/ctem/signals", {
+      total: 1,
+      counts: { new: 1 },
+      signals: [waiting],
+      opencti_wait: { count: 0, since: null, last_attempt: null, no_account: 1021, no_account_since: "2026-12-20T03:00:00Z" },
+    });
+    const notice = await screen.findByTestId("ctem-signals-opencti-no-account");
+    expect(notice.textContent).toContain("No account can read OpenCTI");
+    expect(notice.textContent).toContain("1,021 signals wait");
+    expect(screen.queryByTestId("ctem-signals-opencti-wait")).toBeNull();
+    const [row] = await screen.findAllByTestId("ctem-signal-row");
+    expect(row.textContent).toContain("No account can read OpenCTI");
+    expect(row.textContent).not.toContain("not answering");
+  });
+
   it("draws no OpenCTI notice when nothing waits for it", async () => {
     renderPage("/ctem/signals", { total: 1, counts: { to_validate: 1 }, signals: [signal(1)], opencti_wait: null });
     await screen.findAllByTestId("ctem-signal-row");
     expect(screen.queryByTestId("ctem-signals-opencti-wait")).toBeNull();
+    expect(screen.queryByTestId("ctem-signals-opencti-no-account")).toBeNull();
   });
 
   it("closes the loop trace on Escape", async () => {

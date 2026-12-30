@@ -506,8 +506,8 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    table and the #4243 cap. The boot repair (version
    `5986`) closes the open cases built only from such signals, as for #4876.
    **A read that did not answer is retried** (#2542): an unresolved decision
-   whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
-   `not applicable` is not a decision (#6237): the signal stays (or goes back
+   whose `cve_lookup` or `threat_lookup` is not `read`, `not needed`,
+   `not applicable` or `not connected` is not a decision (#6237): the signal stays (or goes back
    to) `new` with a pending record (`incomplete: true`, `waiting_for: opencti`,
    `lookup_attempts`, `retry_at`) and the new-signal recheck reads it again on a
    capped backoff (`lookup_backoff`: 5, 10, 20, 40, 80 min, then 80 min,
@@ -516,7 +516,25 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    window whatever the sighting rate (a re-sighting decided on cached reads,
    `remote_reads=False`, never undoes a verdict taken with its reads and never
    counts). The Signals page shows the row as New and says once, at the top,
-   that OpenCTI is not answering and how many signals wait for it. A PIR desk
+   that OpenCTI is not answering and how many signals wait for it.
+   **Every module is optional** (#7323). `module_account.module_connected`
+   answers whether a module is connected, and gives an OpenCTI read three
+   outcomes. Not connected: the lookup is `not connected`, which settles it, so
+   the signal is decided on its evidence, the inventory and the modules present,
+   with no wait, notice or health finding; once OpenCTI is connected,
+   `recheck_lookup_failed` and `recheck_parked` decide those signals again at
+   their own pace. Connected with nobody able to read it (`no reader`,
+   `no OpenCTI access`): the signal waits on the same backoff, and the Signals
+   page, the row and the `xtm_one.ctem_reader_missing` check say that no account
+   can read OpenCTI, never that it is down. Connected and not answering: the
+   wait above.
+   **Who reads OpenCTI for a `system` signal** (`opencti_reader.system_reader`):
+   the run-as user of the source that recorded it, then the identities of
+   `organization.pirs.read_identities` (run-as users of the OpenCTI sources, on
+   or off, administrators, the integration's owner), then the owner of the
+   OpenCRQ asset sync. The first one OpenCTI accepts reads; a refused one gives
+   way to the next. OpenCRQ is always read as its own reader
+   (`default_scenario_reader`). A PIR desk
    hunt is complete without its threat read (its case opens on the threat id,
    reach unproven by design). A failed read is never cached
    as an answer (`_session_cached` keeps only `read` answers), so one miss does

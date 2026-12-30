@@ -91,7 +91,10 @@ class _World:
         cve = f"CVE-2026-{10000 + n}"
         evidence: dict[str, Any] = {"cve": cve, **kw.pop("evidence", {})}
         if integration is not None:
-            evidence |= {signals.INTEGRATION_EVIDENCE: str(integration), signals.SOURCE_KEY_EVIDENCE: "opencti:listener"}
+            evidence |= {
+                signals.INTEGRATION_EVIDENCE: str(integration),
+                signals.SOURCE_KEY_EVIDENCE: "opencti:listener",
+            }
         values: dict[str, Any] = {
             "id": uuid.uuid4(),
             "organization_id": self.org,
@@ -191,7 +194,9 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_World]:
         monkeypatch.setattr(cve_software, "_refused", REFUSED)
         monkeypatch.setattr(module_account, "probe_identity", whoami)
         monkeypatch.setattr("app.integrations.providers.opencti.capabilities.unsent_reason", allowed)
-        monkeypatch.setattr(cve_reads, "read_cves_bulk", answer(lambda cves: {c.upper(): (["nginx"], []) for c in cves}))
+        monkeypatch.setattr(
+            cve_reads, "read_cves_bulk", answer(lambda cves: {c.upper(): (["nginx"], []) for c in cves})
+        )
         monkeypatch.setattr(cve_reads, "read_scores_bulk", answer(lambda cves: {c.upper(): [] for c in cves}))
         monkeypatch.setattr(cve_reads, "read_cve_software", answer(lambda _cves: ["nginx"]))
         monkeypatch.setattr(cve_reads, "read_cve_scores", answer(lambda _cves: (None, None, False, None)))
@@ -286,7 +291,9 @@ async def test_no_account_is_said_as_such_and_an_outage_as_an_outage(world: _Wor
     assert _decided(await world.rows()) and await world.wait() is None
 
 
-@pytest.mark.parametrize("modules", [m for n in range(4) for m in itertools.combinations(("opencti", "openaev", "opencrq"), n)])
+@pytest.mark.parametrize(
+    "modules", [m for n in range(4) for m in itertools.combinations(("opencti", "openaev", "opencrq"), n)]
+)
 async def test_a_scanner_signal_is_decided_with_any_modules(
     world: _World, modules: tuple[str, ...], caplog: pytest.LogCaptureFixture
 ) -> None:
