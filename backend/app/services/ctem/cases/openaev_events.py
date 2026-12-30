@@ -25,9 +25,12 @@ that wait on the simulation.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from collections.abc import Mapping
+from contextlib import nullcontext
+from contextvars import ContextVar, Token
 from datetime import UTC, datetime
 from typing import Any
 
@@ -74,6 +77,87 @@ def delivered(payload: Mapping[str, Any]) -> dict[str, str]:
     return {k: str(v).strip() for k, v in meta.items() if isinstance(v, str | int) and str(v).strip()}
 
 
+class DeliveryReads:
+    """#7373: what one delivery reads in OpenAEV: its account looked up once, the facts a later attempt starts after.
+
+    A context manager around the reads of one delivery. Every :func:`_read_object` under it shares the
+    identities and connections already resolved (held here only, for as long as it is open), and each
+    ``stamp_*`` function puts in :attr:`facts` what it read whole. A failed read is never a fact.
+    """
+
+    def __init__(self, payload: Mapping[str, Any]) -> None:
+        self.facts: dict[str, Any] = {}
+        self.failed = 0
+        self.is_open = False
+        self._payload = payload
+        event = payload.get("_openaev_event")
+        #: The event as it was delivered: a stamp also writes on it what is not to be kept.
+        self._event = dict(event) if isinstance(event, Mapping) else {}
+        self._accounts: dict[str, tuple[str, list[str | None]] | None] = {}
+        self._connections: dict[tuple[str, str | None], tuple[str, Any] | None] = {}
+        self._lookup = asyncio.Lock()
+        self._token: Token[DeliveryReads | None] | None = None
+
+    def __enter__(self) -> DeliveryReads:
+        self.is_open = True
+        self._token = _DELIVERY_READS.set(self)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        # A task started under it keeps this context: closed, it never lends its credential to a later read.
+        self.is_open = False
+        if self._token is not None:
+            _DELIVERY_READS.reset(self._token)
+
+    async def readers(self, integration_id: str) -> tuple[str, list[str | None]] | None:
+        async with self._lookup:
+            if integration_id not in self._accounts:
+                self._accounts[integration_id] = await _readers(integration_id)
+            return self._accounts[integration_id]
+
+    async def connection(self, integration_id: str, user_id: str | None) -> tuple[str, Any] | None:
+        key = (integration_id, user_id)
+        async with self._lookup:
+            if key not in self._connections:
+                self._connections[key] = await reader_connection(integration_id, user_id)
+            return self._connections[key]
+
+    def kept(self) -> dict[str, dict[str, Any]]:
+        """The ``payload`` to store with a recording that was cut or failed; empty when no fact was read."""
+        if not self.facts:
+            return {}
+        return {"payload": {**self._payload, "_openaev_event": {**self._event, **self.facts}}}
+
+
+_DELIVERY_READS: ContextVar[DeliveryReads | None] = ContextVar("openaev_delivery_reads", default=None)
+
+
+def _delivery_reads() -> DeliveryReads | None:
+    """The reads of the delivery being recorded, ``None`` outside one."""
+    reads = _DELIVERY_READS.get()
+    return reads if reads is not None and reads.is_open else None
+
+
+def _write_facts(meta: dict[str, Any], facts: dict[str, Any], *, complete: bool = True) -> None:
+    """Write *facts* on the normalized event, and keep them for a later attempt when they were read whole."""
+    meta.update(facts)
+    reads = _delivery_reads()
+    if complete and reads is not None:
+        reads.facts.update(facts)
+
+
+async def stamp_delivery_facts(event: str, payload: dict[str, Any], *, integration_id: str, verified: bool) -> None:
+    """Write on the normalized event what the scope gate and the inventory resolve its signal on.
+
+    The reachability assertion flag and the inject targets of a degraded scenario (#5318), the host, IP
+    and assets of a finding (#3208), the identity of a created asset (#3509). The queued path and the
+    assignment delivery path both call it. A fact the delivery already carries is not read again (#7373).
+    """
+    with nullcontext() if _delivery_reads() is not None else DeliveryReads(payload):
+        for stamp in (stamp_reachability_assertion, stamp_scenario_targets, stamp_finding_facts, stamp_asset_facts):
+            await stamp(event, payload, integration_id=integration_id, verified=verified)
+
+
 #: The OpenAEV Scenario field that declares a reachability assertion (OpenAEV REST API, "Reachability assertions").
 ASSERTION_FIELD = "scenario_reachability_assertion"
 
@@ -89,7 +173,8 @@ async def stamp_reachability_assertion(
     owner's credential and ``reachability_assertion`` is written on the normalized
     event, so the signal table records an outside-lens exposure (path 5) instead of a
     mitigation regression (path 8). Verified deliveries only; never raises. The flag
-    read, ``None`` when it was not read (the delivery then stays path 8).
+    read, ``None`` when it was not read (the delivery then stays path 8). A delivery that
+    already carries it is not read again (#7373).
     """
     from app.core.config import settings
 
@@ -99,13 +184,16 @@ async def stamp_reachability_assertion(
     scenario_id = str(meta.get("resource_id") or "").strip()
     if str(meta.get("resource_type") or "").upper() != "SCENARIO" or not scenario_id:
         return None
+    carried = meta.get("reachability_assertion")
+    if isinstance(carried, bool):
+        return carried
     try:
         flag = await _read_assertion_flag(integration_id, scenario_id)
     except Exception:
         logger.warning("OpenAEV scenario %s not read for its reachability assertion flag", scenario_id, exc_info=True)
         return None
     if flag is not None:
-        meta["reachability_assertion"] = flag
+        _write_facts(meta, {"reachability_assertion": flag})
     return flag
 
 
@@ -135,6 +223,8 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     finding_id = str(meta.get("resource_id") or "").strip()
     if str(meta.get("resource_type") or "").upper() != "FINDING" or not finding_id or meta.get("finding_type"):
         return False
+    reads = _delivery_reads()
+    failed = reads.failed if reads is not None else 0
     try:
         body = await _read_object(integration_id, paths.finding(finding_id))
     except Exception:
@@ -152,11 +242,12 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     if finding is None or not facts:
         meta["message"] = unread_finding_label(meta.get("message"), finding_id)
         return False
-    meta.update(facts)
     original = str(meta.get("message") or "").strip()
     if original:
-        meta["openaev_message"] = original
-    meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels, finding.name)
+        facts["openaev_message"] = original
+    facts["message"] = finding_label(finding.type, finding.value, finding.asset_labels, finding.name)
+    # #7373: a finding whose inject was not read has no source or protocol yet: a later attempt reads it again.
+    _write_facts(meta, facts, complete=reads is None or reads.failed == failed)
     return True
 
 
@@ -327,13 +418,15 @@ async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_
         return False
     if not facts:
         return False
-    meta.update(facts)
+    _write_facts(meta, facts)
     return True
 
 
 #: #5318: the most inject targets one score degradation reads (assets, then asset groups).
 SCENARIO_TARGET_ASSETS_READ = 20
 SCENARIO_TARGET_GROUPS_READ = 10
+#: #7373: how many of them one delivery reads side by side (the inbox drain records several deliveries at once).
+SCENARIO_TARGET_READS_AT_ONCE = 4
 #: #5318: the normalized-event keys a scenario's targets are written under (read by
 #: ``app.integrations.providers.openaev.deliveries.scenario_target_evidence``).
 SCENARIO_TARGETS_READ = "scenario_targets_read"
@@ -370,10 +463,12 @@ async def stamp_scenario_targets(event: str, payload: dict[str, Any], *, integra
     assets the scenario's injects target: without them the scope gate can never resolve the signal.
     The injects are read once (``/api/scenarios/{id}/injects``) with the identity OpenAEV accepts
     (:func:`_read_object`), then each targeted asset (:func:`read_asset_facts`) and asset group
-    (``/api/asset_groups/{id}``), capped. ``scenario_targets_read`` says whether the injects were read,
-    so the gate states why a regression whose targets resolve nowhere is not a case. A reachability
-    assertion (path 5, :func:`stamp_reachability_assertion` runs first) is left as is. Verified
-    deliveries only; never raises; ``True`` when targets were written.
+    (``/api/asset_groups/{id}``), capped, :data:`SCENARIO_TARGET_READS_AT_ONCE` side by side (#7373). The
+    targets are written together once they are all read, so an attempt cut in the middle writes none, and
+    are kept for a later attempt only when every read answered. ``scenario_targets_read`` says whether
+    the injects were read, so the gate states why a regression whose targets resolve nowhere is not a
+    case. A reachability assertion (path 5, :func:`stamp_reachability_assertion` runs first) is left as
+    is. Verified deliveries only; never raises; ``True`` when targets were written.
     """
 
     from app.core.config import settings
@@ -395,48 +490,64 @@ async def stamp_scenario_targets(event: str, payload: dict[str, Any], *, integra
         meta[SCENARIO_TARGETS_READ] = False
         return False
     asset_ids, group_ids = scenario_target_ids(scenario_inject_rows(body))
-    meta[SCENARIO_TARGETS_READ] = True
     asset_ids, group_ids = asset_ids[:SCENARIO_TARGET_ASSETS_READ], group_ids[:SCENARIO_TARGET_GROUPS_READ]
     if not asset_ids and not group_ids:
+        _write_facts(meta, {SCENARIO_TARGETS_READ: True})
         return False
-    assets: list[dict[str, Any]] = []
-    for asset_id in asset_ids:
-        try:
-            facts = await read_asset_facts(integration_id, asset_id)
-        except Exception:
-            logger.warning("OpenAEV asset %s not read for its scenario target keys", asset_id, exc_info=True)
-            facts = None
-        if facts:
-            assets.append(facts)
-    names: list[str] = []
-    for group_id in group_ids:
-        try:
-            group = await _read_object(integration_id, paths.asset_group(group_id))
-        except Exception:
-            logger.warning("OpenAEV asset group %s not read for its name", group_id, exc_info=True)
-            group = None
-        name = str(group.get("asset_group_name") or "").strip() if isinstance(group, dict) else ""
-        if name:
-            names.append(name[:300])
-    meta[SCENARIO_TARGET_ASSET_IDS] = asset_ids
-    meta[SCENARIO_TARGET_GROUP_IDS] = group_ids
-    if names:
-        meta[SCENARIO_TARGET_GROUP_NAMES] = names
-    if assets:
-        meta[SCENARIO_TARGET_ASSETS] = assets
+    slots = asyncio.Semaphore(SCENARIO_TARGET_READS_AT_ONCE)
+
+    async def asset_keys(asset_id: str) -> dict[str, Any] | None:
+        """The identity keys of one asset, ``None`` when it was not read."""
+        async with slots:
+            try:
+                return await read_asset_facts(integration_id, asset_id)
+            except Exception:
+                logger.warning("OpenAEV asset %s not read for its scenario target keys", asset_id, exc_info=True)
+                return None
+
+    async def group_name(group_id: str) -> str | None:
+        """The name of one asset group, empty when OpenAEV holds none, ``None`` when it was not read."""
+        async with slots:
+            try:
+                group = await _read_object(integration_id, paths.asset_group(group_id))
+            except Exception:
+                logger.warning("OpenAEV asset group %s not read for its name", group_id, exc_info=True)
+                return None
+        if group is None:
+            return None
+        return str(group.get("asset_group_name") or "").strip()[:300] if isinstance(group, dict) else ""
+
+    assets, names = await asyncio.gather(
+        asyncio.gather(*(asset_keys(a) for a in asset_ids)), asyncio.gather(*(group_name(g) for g in group_ids))
+    )
+    targets: dict[str, Any] = {
+        SCENARIO_TARGETS_READ: True,
+        SCENARIO_TARGET_ASSET_IDS: asset_ids,
+        SCENARIO_TARGET_GROUP_IDS: group_ids,
+    }
+    if any(names):
+        targets[SCENARIO_TARGET_GROUP_NAMES] = [n for n in names if n]
+    if any(assets):
+        targets[SCENARIO_TARGET_ASSETS] = [a for a in assets if a]
+    _write_facts(meta, targets, complete=all(read is not None for read in (*assets, *names)))
     return True
 
 
 async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | None:
-
+    """Whether the scenario declares a reachability assertion (one that names none does not); ``None`` when unread."""
     body = await _read_object(integration_id, paths.scenario(scenario_id))
-    value = body.get(ASSERTION_FIELD) if isinstance(body, dict) else None
-    return value if isinstance(value, bool) else None
+    return body.get(ASSERTION_FIELD) is True if isinstance(body, dict) else None
 
 
 #: #4292: the identity OpenAEV last accepted for an integration's receiver reads, by integration id
 #: (process-local): tried first, so a read pays the refused identities once per process.
 _ACCEPTED_READER: dict[str, str | None] = {}
+
+
+def _accepted_first(integration_id: str, ids: list[str | None]) -> list[str | None]:
+    """*ids* with the identity OpenAEV last accepted for the integration in front, when it is one of them."""
+    accepted = _ACCEPTED_READER.get(integration_id)
+    return [accepted, *(i for i in ids if i != accepted)] if accepted in ids else ids
 
 
 async def reader_ids(db: AsyncSession, integration: Any) -> list[str | None]:
@@ -487,12 +598,7 @@ async def reader_ids(db: AsyncSession, integration: Any) -> list[str | None]:
     people = ordered_identities(
         None, [await user(u) for u in dict.fromkeys(sources)], list(admins), await user(integration.user_id)
     )
-    ids: list[str | None] = [str(p.id) for p in people]
-    accepted = _ACCEPTED_READER.get(str(integration.id))
-    if accepted in ids:
-        ids.remove(accepted)
-        ids.insert(0, accepted)
-    return ids
+    return _accepted_first(str(integration.id), [str(p.id) for p in people])
 
 
 async def reader_connection(integration_id: str, user_id: str | None) -> tuple[str, Any] | None:
@@ -542,23 +648,42 @@ MAX_READERS = 5
 
 
 async def _read_object(integration_id: str, path: str, *, method: str = "get", body: Any = None) -> Any:
+    """One OpenAEV object read (:func:`_read_as_accepted`), its failure counted on the delivery being recorded."""
+    reads = _delivery_reads()
+    found: Any = None
+    try:
+        found = await _read_as_accepted(integration_id, path, method=method, body=body, reads=reads)
+        return found
+    finally:
+        if found is None and reads is not None:
+            reads.failed += 1
+
+
+async def _read_as_accepted(
+    integration_id: str, path: str, *, method: str, body: Any, reads: DeliveryReads | None
+) -> Any:
     """One OpenAEV object read with the first identity OpenAEV accepts (:func:`reader_ids`).
 
     ``GONE`` when OpenAEV answers not found, ``None`` when unread for any other reason; an
     identity OpenAEV refuses (401, 403) hands the read to the next one. A read no identity
     could make is logged with the integration and why (#4292: it was silent). *method* and
-    *body* make a search read (a ``post`` with its JSON body, #4558) go the same way.
+    *body* make a search read (a ``post`` with its JSON body, #4558) go the same way. The reads of
+    one delivery (*reads*, #7373) share the identities and connections it resolved.
     """
     from app.integrations.http import is_not_found_error
     from app.integrations.providers.openaev._common import _api
 
-    found = await _readers(integration_id)
+    found = await (reads.readers(integration_id) if reads is not None else _readers(integration_id))
     if found is None:
         return None
-    name, ids = found
+    name, ids = found[0], _accepted_first(integration_id, found[1])
     tried = refusals = 0
     for user_id in ids[:MAX_READERS]:
-        connection = await reader_connection(integration_id, user_id)
+        connection = await (
+            reads.connection(integration_id, user_id)
+            if reads is not None
+            else reader_connection(integration_id, user_id)
+        )
         if connection is None:
             continue
         tried += 1

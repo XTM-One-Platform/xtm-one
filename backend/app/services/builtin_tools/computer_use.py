@@ -61,7 +61,7 @@ import asyncio
 import functools
 import time
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.core.config import settings
 from app.core.database import async_session
@@ -335,22 +335,38 @@ def _undelivered_reason(runner_name: str, *, cut_short: bool) -> str:
     )
 
 
-def _unfinished_result(runner_name: str, *, cut_short: bool) -> str:
-    """What the agent reads when its wait ended while a machine held the command."""
+def _unfinished_result(runner_name: str, result: dict[str, Any], *, cut_short: bool) -> str:
+    """What the agent reads when its wait ended on a command sent to a machine.
+
+    Only what is known: that the machine has it when it confirmed so, that it
+    never did when it should have, and neither for a runner that sends no
+    receipts.
+    """
     fixed = settings.runner_result_wait_timeout_seconds
+    if result.get("receipt_expected") and not result.get("received_at"):
+        ended = _CALL_LIMIT_REACHED if cut_short else "no result came back in the time this platform waits for one"
+        return (
+            f"Runner '{runner_name}' never confirmed that it received the command, and {ended}. "
+            "Its connection was most likely lost before the command arrived. It will not be sent "
+            "again: retry it, but first check the machine if the command changes it."
+        )
+    sent = (
+        f"Runner '{runner_name}' took the command"
+        if result.get("received_at")
+        else f"The command was sent to runner '{runner_name}', whose version does not confirm what it receives"
+    )
     if cut_short:
         reason = f"{_CALL_LIMIT_REACHED} before its result came back"
         if fixed is None:
             reason += f" (the machine has up to {default_result_wait_seconds()} s from delivery to report it)"
-        return f"Runner '{runner_name}' took the command and may still be running it: {reason}." + _NOT_SENT_AGAIN
+        return f"{sent}, and it may still be running it: {reason}." + _NOT_SENT_AGAIN
     if fixed is not None:
         return (
-            f"Runner '{runner_name}' took the command but reported no result "
-            f"within the {fixed} s this platform waits for one "
+            f"{sent}, but no result came back within the {fixed} s this platform waits for one "
             "(RUNNER_RESULT_WAIT_TIMEOUT_SECONDS)." + _NOT_SENT_AGAIN
         )
     return (
-        f"Runner '{runner_name}' took the command but no result came back within "
+        f"{sent}, but no result came back within "
         f"its window: {runner_execution_ceiling_seconds()} s to run it (its turn "
         f"on the machine included) and {RUNNER_UPLOAD_RETRY_BUDGET_SECONDS} s to "
         "retry the result upload." + _NOT_SENT_AGAIN
@@ -655,7 +671,7 @@ def build_computer_use_tools(
             return "The command could not be found after dispatch."
         if result["status"] != "completed":
             if result["status"] == "dispatched":
-                return _unfinished_result(runner.name, cut_short=cut_short)
+                return _unfinished_result(runner.name, result, cut_short=cut_short)
             if result["status"] == "pending":
                 return (
                     "Timed out waiting for the runner to complete the command. "

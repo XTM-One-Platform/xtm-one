@@ -258,7 +258,7 @@ def test_a_refused_read_tries_the_next_identity_then_says_why(monkeypatch):
     async def read_as(_db, _integration, user_id):
         return answers[user_id]
 
-    monkeypatch.setattr(pirs, "_identities", identities)
+    monkeypatch.setattr(pirs, "read_identities", identities)
     monkeypatch.setattr(opencti_pirs, "read_policy_pirs", read_as)
     assert asyncio.run(pirs._read_integration(None, integration)) == [{"id": "pir-1", "name": "Filigran"}]
 
@@ -269,7 +269,7 @@ def test_a_refused_read_tries_the_next_identity_then_says_why(monkeypatch):
     async def nobody(_db, _integration, _acting):
         return []
 
-    monkeypatch.setattr(pirs, "_identities", nobody)
+    monkeypatch.setattr(pirs, "read_identities", nobody)
     assert "no identity to read the PIRs with" in asyncio.run(pirs._read_integration(None, integration))
 
 
@@ -303,7 +303,7 @@ def test_the_refresh_names_an_unnamed_opencti_and_reads_every_page(monkeypatch: 
 
     monkeypatch.setattr(prov, "integration_gql", integration_gql)
     monkeypatch.setattr(opencti_pirs, "policy_integrations", policy_integrations)
-    monkeypatch.setattr(pirs, "_identities", identities)
+    monkeypatch.setattr(pirs, "read_identities", identities)
     db = cast("Any", types.SimpleNamespace(execute=execute, add=added.append))
     assert asyncio.run(pirs.refresh_all(db, now=NOW)) == {
         "read": 2,

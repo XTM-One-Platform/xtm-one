@@ -51,6 +51,60 @@ const SourcesGlyph = (({ className }: { className?: string }) => <Icon name="sat
 /** How many connected sources the fourth card shows by logo on its subtitle line; the rest is "+N". */
 const LOGOS_SHOWN = 3;
 
+const PENDING = "-";
+
+/**
+ * A clickable card of counts. Its compact figures ("1K") are said exactly, one line each, on hover and
+ * when Tab reaches the card (#7323): the card is the focusable element, so a figure in it is no tab stop.
+ */
+function CountCard({
+  icon,
+  label,
+  value,
+  under,
+  text,
+  onClick,
+}: {
+  icon: Glyph;
+  label: string;
+  value: number | undefined;
+  /** The count of the line under the value, written by `text`. */
+  under: number | undefined;
+  text: (count: number, shown: string) => string;
+  onClick: () => void;
+}) {
+  const { t_i18n } = useFormatter();
+  const { count, exactCount } = useNumberFormat();
+  const compacted = (n: number | undefined): n is number => n !== undefined && count(n) !== exactCount(n);
+  const exact = [
+    ...(compacted(value) ? [t_i18n("{label}: {value}", { label, value: exactCount(value) })] : []),
+    ...(compacted(under) ? [text(under, exactCount(under))] : []),
+  ];
+  const card = (
+    <StatCard
+      icon={icon}
+      label={label}
+      value={value ?? PENDING}
+      // The tooltip says the exact value: no second, native one over the figure.
+      exact={exact.length ? "" : undefined}
+      subtitle={under === undefined ? PENDING : text(under, count(under))}
+      onClick={onClick}
+    />
+  );
+  if (!exact.length) return card;
+  return (
+    <Tip
+      content={exact.map((line) => (
+        <span key={line} className="block">
+          {line}
+        </span>
+      ))}
+    >
+      <div className="grid min-w-0">{card}</div>
+    </Tip>
+  );
+}
+
 function providerName(provider: string): string {
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
 }
@@ -80,35 +134,37 @@ export function SignalsSummaryStrip() {
   }
   const providers = [...weight.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([provider]) => provider);
   const shown = providers.slice(0, LOGOS_SHOWN);
-  const pending = "-";
 
   return (
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" data-testid="ctem-signals-summary">
-      <StatCard
+      <CountCard
         icon={SignalsGlyph}
         label={t_i18n("Signals in 30 days")}
-        value={last30 ?? pending}
-        subtitle={total === undefined ? pending : t_i18n("{count, plural, one {# signal in all} other {# signals in all}}", { count: total })}
+        value={last30}
+        under={total}
+        text={(n, shown) => t_i18n("{count, plural, one {{shown} signal in all} other {{shown} signals in all}}", { count: n, shown })}
         onClick={() => navigate(signalsHref())}
       />
-      <StatCard
+      <CountCard
         icon={UnmatchedGlyph}
         label={t_i18n("Unmatched")}
-        value={counts ? (counts.to_validate ?? 0) : pending}
-        subtitle={counts ? t_i18n("{count, plural, one {# new} other {# new}}", { count: counts.new ?? 0 }) : pending}
+        value={counts ? (counts.to_validate ?? 0) : undefined}
+        under={counts ? (counts.new ?? 0) : undefined}
+        text={(n, shown) => t_i18n("{count, plural, one {{shown} new} other {{shown} new}}", { count: n, shown })}
         onClick={() => navigate(signalsHref({ state: "to_validate" }))}
       />
-      <StatCard
+      <CountCard
         icon={CaseGlyph}
         label={t_i18n("Signals with a case")}
-        value={counts ? (counts.case_opened ?? 0) : pending}
-        subtitle={openCases === undefined ? pending : t_i18n("{count, plural, =0 {No open case} one {# open case} other {# open cases}}", { count: openCases })}
+        value={counts ? (counts.case_opened ?? 0) : undefined}
+        under={openCases}
+        text={(n, shown) => t_i18n("{count, plural, =0 {No open case} one {{shown} open case} other {{shown} open cases}}", { count: n, shown })}
         onClick={() => navigate(signalsHref({ state: "case_opened" }))}
       />
       <StatCard
         icon={SourcesGlyph}
         label={t_i18n("Signal types connected")}
-        value={pathData ? `${count(connected)}/${count(paths.length)}` : pending}
+        value={pathData ? `${count(connected)}/${count(paths.length)}` : PENDING}
         exact={pathData ? t_i18n("{connected} of {total} signal types connected", { connected: exactCount(connected), total: exactCount(paths.length) }) : undefined}
         subtitle={
           /* Spans only: StatCard renders the subtitle inside a <p>. One caption line, so the

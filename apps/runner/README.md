@@ -515,9 +515,9 @@ display: a headless shell reports every tab as visible):
 ## How it talks to the platform
 
 1. **WebSocket (fast path):** an outbound, authenticated WebSocket. The platform
-   pushes commands the instant an agent issues them; the runner ACKs, executes,
-   and uploads results. Heartbeats keep the connection warm and drive the
-   online/offline signal.
+   pushes commands the instant an agent issues them; the runner confirms each as
+   it arrives, executes it, and uploads its result. Heartbeats keep the
+   connection warm and drive the online/offline signal.
 2. **HTTP long-poll (fallback):** if the WebSocket cannot be established, the
    runner long-polls a blocking endpoint that returns as soon as a command is
    queued - still effectively real-time.
@@ -527,6 +527,20 @@ display: a headless shell reports every tab as visible):
    `RUNNER_MAX_RESULT_META_BYTES`), which every capability's own output caps
    fit; a larger one is not sent, and the command is reported as failed with
    its size.
+
+**A command is delivered once.** A connection can die without closing, and a
+command written to it is then lost without an error. So the runner names its
+process when it connects or polls (`process`, a new random id at each start) and
+confirms every command as it arrives, before running it: a `received` frame on
+the socket, `POST /api/v1/runners/commands/<id>/received` when polling. A
+command never confirmed is sent again as soon as the same process is back, over
+a socket or a poll, while its agent still waits; the runner remembers what it
+accepted and only confirms a repeat. A confirmed command is never sent again,
+since it may have run. After a restart, what the previous process never
+confirmed is not sent again either: the new one could not tell whether it ran.
+The agent is told which of these happened. Either side may be older:
+a platform that does not know receipts ignores them, and a runner that sends
+none is served as before.
 
 Reconnects use exponential backoff; a fatal auth error (revoked / again-invalid
 credential) stops the runner instead of hammering the server.

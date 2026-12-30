@@ -70,8 +70,12 @@ export interface CtemDecisionRecord {
 
 /** #6237: the signals waiting for an OpenCTI read, said once at the page level; null when none waits. */
 interface CtemOpenctiWait {
+  /** The signals OpenCTI did not answer for. */
   count: number;
   since: string | null;
+  /** #7323: the signals no account could read OpenCTI for: not an outage. */
+  no_account?: number;
+  no_account_since?: string | null;
   last_attempt: string | null;
 }
 
@@ -1463,7 +1467,7 @@ export function useStartCtemSignalPurge() {
 }
 
 /** A dimension `GET /ctem-signals/counts` groups by (`COUNT_DIMENSIONS` of `services/ctem/signals/signals.py`). */
-export type CtemSignalCountDimension = "trigger_path" | "state" | "source" | "lens" | "recorded_day" | "recorded_hour";
+export type CtemSignalCountDimension = "trigger_path" | "state" | "reason_code" | "source" | "lens" | "recorded_day" | "recorded_hour";
 
 /**
  * One row of the counts: the value of each dimension asked, and its count. Grouped by source, `providers` names each
@@ -1471,8 +1475,11 @@ export type CtemSignalCountDimension = "trigger_path" | "state" | "source" | "le
  */
 export type CtemSignalCountRow = Partial<Record<CtemSignalCountDimension, string | null>> & { count: number; providers?: string[] };
 
-/** The signals the caller sees, counted by the dimensions given (the home exposure funnel, #4492). */
-export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recordedSince?: string) {
+/**
+ * The signals the caller sees, counted by the dimensions given (the home exposure funnel, #4492). `poll: false` reads
+ * once and again on a signal update only (the empty Cases page, #7336).
+ */
+export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recordedSince?: string, { poll = true }: { poll?: boolean } = {}) {
   const params = groupBy.map((d) => `group_by=${d}`);
   if (recordedSince) params.push(`recorded_since=${encodeURIComponent(recordedSince)}`);
   const query = params.join("&");
@@ -1480,7 +1487,7 @@ export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recorde
     queryKey: ["ctem-signals", "counts", ...groupBy, recordedSince ?? ""],
     queryFn: () => api.get(`/ctem-signals/counts?${query}`),
     retry: ctemCasesRetry,
-    refetchInterval: (q) => ctemCasesPollInterval(q.state.status, q.state.error),
+    refetchInterval: (q) => poll && ctemCasesPollInterval(q.state.status, q.state.error),
     placeholderData: keepPreviousData,
     throwOnError: false,
   });
