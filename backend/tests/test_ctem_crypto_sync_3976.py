@@ -253,7 +253,7 @@ async def test_every_integration_unread_stores_nothing(monkeypatch: pytest.Monke
     monkeypatch.setattr(wiz_crypto, "read_crypto", _reader)
     counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
     assert counts == {"read": 0, "failed": 1, "no_account": 0, "components": 0} and stored == []
-    assert runs[one]["error"] == "Wiz: 502" and runs[one]["no_account"] is False
+    assert runs[one]["error"] == "Wiz: 502" and runs[one]["reason"] == ""
 
 
 async def test_an_integration_taken_off_the_source_is_never_read(monkeypatch: pytest.MonkeyPatch) -> None:

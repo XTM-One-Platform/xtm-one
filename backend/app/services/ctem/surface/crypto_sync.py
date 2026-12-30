@@ -23,8 +23,9 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal, Self
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import exposure_findings
@@ -46,6 +47,10 @@ MAX_ENTITIES = 20000
 RUN_KEY = "crypto_read"
 
 
+#: Why a read was not made, when its source's page says it in its own words (:class:`CryptoRead`).
+Reason = Literal["", "no_account", "outdated", "unexpected"]
+
+
 @dataclass
 class CryptoRead:
     """What one source read answers: its components, or the error that stopped it (nothing stored then)."""
@@ -54,8 +59,14 @@ class CryptoRead:
     error: str = ""
     #: The read was cut by a cap: its components are stored, but as a partial read that erases nothing.
     partial: bool = False
-    #: Not one identity the platform can read as has an account on the source: ``error`` says it.
-    no_account: bool = False
+    #: ``no_account``: not one identity the platform can read as has an account on the source. ``outdated``: the
+    #: source must be updated first. ``unexpected``: an exception. Empty: ``error`` is all there is to say.
+    reason: Reason = ""
+
+    @classmethod
+    def unexpected(cls) -> Self:
+        """The read an exception stopped: its class name is for the log, never for the page of the source."""
+        return cls(error="unexpected error", reason="unexpected")
 
 
 # ── the pass ────────────────────────────────────────────────────────────
@@ -70,7 +81,16 @@ async def _read_source(reader: Any, source: ctem_connected.Connected) -> CryptoR
         read = await reader.read_crypto(source.token)
     else:
         read = CryptoRead(error="no credential")
+    if _names_an_exception(read.error):
+        logger.info("CTEM crypto read stopped on %s: %s", source.integration_id, read.error)
+        return CryptoRead.unexpected()
     return read
+
+
+def _names_an_exception(error: str) -> bool:
+    """Whether *error* ends with an exception's class name: what ``format_network_error`` writes for one with no text."""
+    named = getattr(httpx, error.rpartition(": ")[2], None)
+    return isinstance(named, type) and issubclass(named, Exception)
 
 
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
@@ -89,11 +109,11 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         read = await _read_source(reader, source)
         run = exposure_findings.run_status(started, read=len(read.components), error=read.error)
         await exposure_findings.record_run(
-            db, source.integration_id, provider, {**run, "no_account": read.no_account}, key=RUN_KEY
+            db, source.integration_id, provider, {**run, "reason": read.reason}, key=RUN_KEY
         )
         if read.error:
             logger.info("CTEM %s crypto read unread on %s: %s", provider, source.integration_id, read.error)
-            counts["no_account" if read.no_account else "failed"] += 1
+            counts["no_account" if read.reason == "no_account" else "failed"] += 1
             continue
         counts["read"] += 1
         partial = partial or read.partial
