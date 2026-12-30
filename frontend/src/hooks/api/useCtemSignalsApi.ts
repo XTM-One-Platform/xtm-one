@@ -70,12 +70,8 @@ export interface CtemDecisionRecord {
 
 /** #6237: the signals waiting for an OpenCTI read, said once at the page level; null when none waits. */
 interface CtemOpenctiWait {
-  /** The signals OpenCTI did not answer for. */
   count: number;
   since: string | null;
-  /** #7323: the signals no account could read OpenCTI for: not an outage. */
-  no_account?: number;
-  no_account_since?: string | null;
   last_attempt: string | null;
 }
 
@@ -460,7 +456,7 @@ export interface CtemSignalPath {
 }
 
 /** The codes `silent_reason` answers on `GET /ctem-signals/paths` (#2642). */
-export type CtemSilentReasonCode = "never_evaluated" | "no_asset_past_threshold" | "upstream_sync_failed" | "listener_never_fired" | "inventory_truncated";
+export type CtemSilentReasonCode = "never_evaluated" | "no_asset_past_threshold" | "upstream_sync_failed" | "upstream_sync_off" | "upstream_sync_late" | "upstream_sync_once" | "listener_never_fired" | "inventory_truncated";
 
 /** Why a path that is on records nothing, with the last inventory evaluation of path 6 when there is one (#2642). */
 export interface CtemSignalPathSilentReason {
@@ -472,6 +468,9 @@ export interface CtemSignalPathSilentReason {
     stale_after_days?: number;
     failed_syncs?: number;
     withheld_sync_failed?: number;
+    withheld_sync_off?: number;
+    withheld_sync_late?: number;
+    withheld_sync_once?: number;
   };
 }
 

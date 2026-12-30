@@ -108,12 +108,8 @@ LOOKUP_READ = "read"
 LOOKUP_NOT_NEEDED = "not needed"
 LOOKUP_NOT_APPLICABLE = "not applicable"
 LOOKUP_NOT_READ = "not read"
-#: #7323: OpenCTI is not connected: the signal is decided on what is known, and decided again once it is.
-LOOKUP_NOT_CONNECTED = "not connected"
 #: The lookups that settle a decision; any other one leaves it incomplete (#2542).
-LOOKUP_SETTLED: frozenset[str] = frozenset(
-    {LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOKUP_NOT_APPLICABLE, LOOKUP_NOT_CONNECTED}
-)
+LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOKUP_NOT_APPLICABLE})
 #: #3044: the version rule a ``version_not_verified`` decision records (``version_rule``). A record of an
 #: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
 #: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
@@ -2779,13 +2775,12 @@ def decide(
     # Scope criticality: assets, their primary assets, the risk scenarios holding them.
     sources: list[dict[str, str]] = []
     for asset in resolution.assets:
-        if asset.criticality in ASSET_TO_SCOPE:
-            sources.append({"from": "asset", "name": asset.name, "criticality": ASSET_TO_SCOPE[asset.criticality]})
-            continue
-        # #1773: an asset of unknown criticality takes the one its groups give their members.
-        inherited = effective_criticality(profile, asset)
-        if inherited in ASSET_TO_SCOPE:
-            sources.append({"from": "asset_group", "name": asset.name, "criticality": ASSET_TO_SCOPE[inherited]})
+        # #1773: an asset of unknown criticality takes the one its groups give their members; #7321: so does one
+        # whose derived criticality is lower.
+        level = effective_criticality(profile, asset)
+        if level in ASSET_TO_SCOPE:
+            given_by = "asset" if level == asset.criticality else "asset_group"
+            sources.append({"from": given_by, "name": asset.name, "criticality": ASSET_TO_SCOPE[level]})
     threat_path = facts.trigger_path in THREAT_PATHS
     pa_rows = _primary_assets_of(profile, resolution, threat=threat_path)
     chains: dict[str, list[dict[str, Any]]] = {}
