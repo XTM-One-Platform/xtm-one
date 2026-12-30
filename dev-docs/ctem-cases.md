@@ -389,6 +389,29 @@ ctem.one, #6303). A case read logs its phases (`case page of`: the `Server-Timin
 what the loop waits on are read beside the other details, never after them (#6303): a new read of
 the page joins that gather, or an existing one's session, and never adds a step after it.
 
+The case page shows the device list last read, dated, and reads it again behind
+(`services/ctem/cases/kept_devices.py`, #6303). Reading the devices takes 40 to 60 statements one after the other,
+whatever their number, so its time is the distance between the pod and the database. The page asks for it with
+`GET /ctem-cases/{id}?kept_devices=true`; without the parameter the devices are read live, as every other reader does
+(the agents' case read, gates, tickets, closes, `case_consistency`): none of them may read an entry.
+
+- An entry is the whole answer of the device read (`_inventory_of`, the asset count, the assets given to the issues that
+  name none, the "version not read" outcome), in Redis for 7 days, shared by every pod.
+- Its key is the case and a digest of what the viewer's view gives the read: every field of every visible issue except
+  the scores. An issue read with the viewer's own product credentials also binds it to the viewer. The view itself, the
+  decision cards, the gates, the route and the waits are read live on each open.
+- An entry older than 60 s, or read before the case last changed, is served and read again behind, on a page open only,
+  one read per entry across the pods. An event a person wrote on the case after the read retires the entry.
+- A list read while a product did not answer never replaces the last whole list as the one a changed view starts from.
+- With no entry the page waits until 1.5 s after the request started, then answers without `asset_table`.
+- `device_list` says it: `state` (`current`, `updating`, `pending`, `failed`), `as_of`, `failed_at`. A failed read is
+  said, never shown as current, and is tried again after 30 s. The page reads the case again by itself until `current`.
+
+The log line also gives the statements and the database time of each phase (`database: case=6 stmts/127ms`); the read
+behind has its own line (`device list of`). Phases nest, and the times of concurrent sessions add up. The part of an open
+that stays live must keep few round trips: `test_ctem_case_page_round_trips_6303_postgres.py` adds 20 ms to every
+statement and bounds their number.
+
 An upgrade case counts its own assets (#4871): the totals read the assets its
 signals name and the ones their gate decision proved (`inventory_scope` `case`;
 `case_versions.case_members`, the list the page shows and the "version not

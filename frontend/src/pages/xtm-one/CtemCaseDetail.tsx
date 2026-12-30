@@ -97,6 +97,7 @@ import { CaseFindings } from "./ctem/CaseFindings";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
 import { CaseAssetsCard } from "./ctem/CaseAssetsCard";
+import { CaseAssetsPendingCard } from "./ctem/CaseDeviceListStatus";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
 import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
@@ -850,6 +851,9 @@ export default function CtemCaseDetail() {
   // A CTEM viewer reads the case and chats about it, never acts on it (#5130): no Accept risk, no primary, no menu.
   // #6307: the one asset table, when the API serves it (absent before #6307 PR A).
   const assetTable = kase.asset_table;
+  const devicesPending = assetTable ? undefined : kase.device_list;
+  // An API older than #6307 PR A: neither the table nor its state is served.
+  const oldSections = !assetTable && !devicesPending;
   const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed, kase.fixed_version_entry?.refusal);
   const primaryKind = (header.buttons[header.buttons.length - 1] ?? primaryCaseAction(kase.state)) as "start" | "resolve" | "reopen";
   const primary = { label: t_i18n(caseActionDef(primaryKind).label), kind: primaryKind };
@@ -870,10 +874,11 @@ export default function CtemCaseDetail() {
       separatorBefore: action === "note" || action === "merge",
     };
   });
-  // #6307: with the asset table the Issues table leaves the page, so Split moves to More actions; its dialog picks the
-  // open issues to move. Offered only to a person who decides and only when an open issue the caller sees remains.
+  // #6307: with the asset table, or while it is read (#6303), the Issues table is not on the page, so Split is in More
+  // actions; its dialog picks the open issues to move. Offered only to a person who decides and only when an open issue
+  // the caller sees remains.
   const splittable = issueRows.filter((r) => !isRestrictedIssue(r.issue) && r.issue.open);
-  if (assetTable && ctemRights.decide && splittable.length > 0)
+  if (!oldSections && ctemRights.decide && splittable.length > 0)
     moreActions.push({
       id: "ctem-case-split",
       label: t_i18n("Split into a new case"),
@@ -1020,15 +1025,18 @@ export default function CtemCaseDetail() {
         <CaseAssetsCard
           table={assetTable}
           titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null}
+          deviceList={kase.device_list}
           onRecordFix={header.menu.some((m) => m.id === "fix" && m.availability.enabled) ? () => byHand.open("fix") : undefined}
           fixMissing={(kase.remediation_kind === "patch" || kase.remediation_kind === "upgrade") && !kase.fixed_version && kase.fixed_version_entry?.refusal === null}
           fixEntry={<CaseFixedVersionEntry entry={kase.fixed_version_entry} personName={personName} />}
         />
       )}
+      {/* #6303: the device list of a first open is still being read; the page reads the case again and fills it. */}
+      {devicesPending && <CaseAssetsPendingCard list={devicesPending} />}
 
       {/* Running versions next to Affected assets on a wide page, stacked below it or when one card stands alone (#2750);
           no row when neither card renders, so the page keeps no empty spacing slot. */}
-      {!assetTable && versionsOrAssetsRender(kase) && (
+      {oldSections && versionsOrAssetsRender(kase) && (
         <CaseVersionsAssetsRow pairable={pairable}>
           {/* The running versions come from the asset inventory, never typed by hand in the software inventory (#1252). */}
           {kase.remediation_kind === "upgrade" && (
@@ -1045,12 +1053,12 @@ export default function CtemCaseDetail() {
       )}
 
       {/* The hosts a signal's evidence named that the inventory lacks, apart from Affected assets (#2890). */}
-      {!assetTable && (
+      {oldSections && (
         <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
       )}
 
       {/* The exposure findings whose signal joined this case, each opening its own page (#5596). */}
-      {!assetTable && <CaseFindings caseId={kase.id} />}
+      {oldSections && <CaseFindings caseId={kase.id} />}
 
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">
@@ -1125,7 +1133,7 @@ export default function CtemCaseDetail() {
         <CaseDecisions state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
       </CaseLoopProvider>
 
-      {!assetTable && (
+      {oldSections && (
       <Card>
         <CardHeader>
           <CardTitle>
@@ -1215,7 +1223,7 @@ export default function CtemCaseDetail() {
           </DialogHeader>
           <DialogBody className="space-y-4">
             {dialog === "start" && <p className="content-base">{t_i18n("You become the owner if the case has none.")}</p>}
-            {dialog === "split" && assetTable && (
+            {dialog === "split" && !oldSections && (
               <SettingsField id="case-split-issues" label={t_i18n("Issues to move")} required>
                 <MultiSelect
                   id="case-split-issues"

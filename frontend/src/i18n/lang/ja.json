@@ -26077,5 +26077,8 @@
   "{source} sends no criticality. The one you set is kept at each sync.": "{source}は重要度を送信しません。設定した値は同期のたびに保持されます。",
   "{source} sends {level}, which does not apply": "{source}が送信する「{level}」は適用されません",
   "PIRs need OpenCTI Enterprise Edition": "PIR には OpenCTI Enterprise Edition が必要です",
-  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, other {{integrations} は Community Edition です。アップグレードすると、1 時間以内に PIR がここに表示されます。}}"
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, other {{integrations} は Community Edition です。アップグレードすると、1 時間以内に PIR がここに表示されます。}}",
+  "Reading the devices of this case": "このケースのデバイスを読み込んでいます",
+  "The devices of this case could not be read, trying again": "このケースのデバイスを読み込めませんでした。再試行しています",
+  "The last update failed, trying again": "前回の更新に失敗しました。再試行しています"
 }
