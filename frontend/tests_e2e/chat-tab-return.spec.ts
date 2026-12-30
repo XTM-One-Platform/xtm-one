@@ -22,7 +22,11 @@ import { ChatPage } from './model/chat.page';
  * - A: the turn ended while hidden: its answer is shown;
  * - B: the turn still runs on return: it is followed live to its answer.
  *
- * E covers both on later turns of one conversation whose send sends no frame
+ * G: the page is reloaded while the turn runs and hidden before its event
+ * stream first opened: over HTTP/1.x nothing opens until the return, so an
+ * answer that ended meanwhile is only in the history (#7429).
+ *
+ * E covers A and B on later turns of one conversation whose send sends no frame
  * before the hide, so the turn is never named by its own stream.
  *
  * The tab is hidden by emulation (`document.visibilityState` and a
@@ -366,5 +370,40 @@ test.describe.serial('Chat - a tab return shows the turn as the server has it', 
     });
     await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
     expect(opened).toBe(before);
+  });
+
+  test('G: a page reloaded then hidden while the turn runs shows its answer on return', async ({ page }) => {
+    test.skip(!!skipWhy, skipWhy);
+    const mark = marker('tab-reloaded');
+    await scripted.arm(mark, [
+      { tool: 'wait', arguments: { duration: 40, reason: 'e2e long turn' } },
+      { text: `Answered after the reload ${mark}` },
+    ]);
+    await halfOpenWhileHidden(page);
+    const chat = new ChatPage(page);
+    await startConversation(page, agentId, agentName, `${mark} go`);
+    await expect(stopButton(page)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => scripted.turnsServed(mark), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+
+    // Hidden from the page's first script on: the conversation is read back with its answer still to come.
+    await page.addInitScript(() => {
+      (window as unknown as { __tabHidden: boolean }).__tabHidden = true;
+    });
+    const readBack = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === WEB_SESSIONS,
+    );
+    await page.reload();
+    await readBack;
+    expect(await scripted.turnsServed(mark)).toBe(1);
+
+    await expect.poll(() => scripted.turnsServed(mark), { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
+    // The time for the answer to be stored.
+    await page.waitForTimeout(5_000);
+    await setHidden(page, false);
+
+    await expect(chat.assistantMessages().filter({ hasText: `Answered after the reload ${mark}` })).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    await expect(stopButton(page)).toBeHidden({ timeout: 30_000 });
   });
 });
