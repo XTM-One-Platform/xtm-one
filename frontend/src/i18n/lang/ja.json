@@ -24583,6 +24583,7 @@
   "Connect a signal source": "シグナルソースを接続",
   "Connect OpenCRQ": "OpenCRQを接続",
   "Waiting for AI": "AIの利用待ち",
+  "The answer is recorded. Once AI is available on this platform, {agent} goes on with it: nothing to do.": "回答を記録しました。このプラットフォームでAIが利用可能になると、{agent}が回答をもとに処理を続けます。操作は不要です。",
   "Unify OpenCTI, OpenAEV and OpenCRQ into a single continuous threat exposure management loop: discovery, validation, risk quantification and mobilization.": "OpenCTI、OpenAEV、OpenCRQを単一の継続的脅威エクスポージャー管理ループに統合：ディスカバリー、検証、リスク定量化、モビライゼーション。",
   "Built by Filigran: the team behind OpenCTI, OpenAEV & OpenCRQ": "Filigran製：OpenCTI、OpenAEV、OpenCRQを開発したチーム",
   "Ticket behaviour": "チケットの動作",
