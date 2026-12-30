@@ -1154,7 +1154,8 @@ class FleetLivePrerequisite(BaseModel):
     #: ``automations`` | ``profile`` | ``manual``.
     kind: str
     label: str
-    #: ``met`` | ``not_met`` | ``unreadable`` (not shared with the reader) | ``to_confirm`` (a manual line).
+    #: ``met`` | ``not_met`` | ``unreadable`` (not shared with the reader) | ``to_confirm`` (a manual line)
+    #: | ``optional`` (a module nobody connected, #7339: an invitation, never counted).
     state: str
     #: Why it is not met, in plain words; empty when met.
     reason: str

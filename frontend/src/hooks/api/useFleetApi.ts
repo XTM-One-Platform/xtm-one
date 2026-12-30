@@ -930,8 +930,11 @@ export interface FleetDocStructured {
   integrations?: { member: string; integrations?: string[]; mcp_servers?: string[]; tool_groups?: string[]; skills?: string[] }[];
 }
 
-/** A derived prerequisite's state (`fleet_about.MET`...): `to_confirm` is a documented line no system can read. */
-type FleetPrerequisiteLineState = "met" | "not_met" | "unreadable" | "to_confirm";
+/**
+ * A derived prerequisite's state (`fleet_about.MET`...): `to_confirm` is a documented line no system can read,
+ * `optional` a module nobody connected (#7339).
+ */
+type FleetPrerequisiteLineState = "met" | "not_met" | "unreadable" | "to_confirm" | "optional";
 
 /** One line of the checklist derived from the configuration (`FleetLivePrerequisite`, #10258). */
 export interface FleetLivePrerequisite {

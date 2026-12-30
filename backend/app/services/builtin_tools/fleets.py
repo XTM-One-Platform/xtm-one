@@ -1905,14 +1905,14 @@ def build_fleet_tools(
     # ── regenerate_fleet_documentation ──────────────────────────────────────────
 
     async def _get_fleet_prerequisites(fleet_id: str) -> str:
-        from app.services.fleet_about import MET, TO_CONFIRM, live_prerequisites
+        from app.services.fleet_about import MET, OPTIONAL, TO_CONFIRM, live_prerequisites
 
         async def _action(db: AsyncSession, user: User) -> str:
             # Same read as the About page (#10258 S3): rows only, no model call.
             fleet = await _visible_fleet(db, user, _one_id(fleet_id, "fleet_id"))
             documented = ((fleet.documentation or {}).get("structured") or {}).get("prerequisites") or []
             lines = await live_prerequisites(db, user, fleet, documented)
-            checked = [line for line in lines if line.state != TO_CONFIRM]
+            checked = [line for line in lines if line.state not in (TO_CONFIRM, OPTIONAL)]
             met = sum(line.state == MET for line in checked)
             out = [
                 f"Fleet **{fleet.name}**: prerequisites {met}/{len(checked)} met.",
@@ -1925,7 +1925,7 @@ def build_fleet_tools(
                 if line.member_ids:
                     bits.append("members " + ", ".join(line.member_ids))
                 if line.fix_route and line.state != MET:
-                    bits.append(f"fix at {line.fix_route}")
+                    bits.append(f"{'connect' if line.state == OPTIONAL else 'fix'} at {line.fix_route}")
                 out.append("  • " + "; ".join(bits) + f" ({line.check})")
             return "\n".join(out)
 
@@ -2061,7 +2061,7 @@ def build_fleet_tools(
         from sqlalchemy import select
 
         from app.models.agent import Agent
-        from app.services.fleet_about import MET, TO_CONFIRM, live_prerequisites
+        from app.services.fleet_about import MET, OPTIONAL, TO_CONFIRM, live_prerequisites
         from app.services.fleet_practice_suggestions import working_knowledge
         from app.services.fleet_setup import FleetSetupFacts, can_consult, render_setup
         from app.services.fleet_views import home_member_ids
@@ -2114,7 +2114,7 @@ def build_fleet_tools(
                 description=fleet.description or "",
                 home_members=len(home),
                 has_orchestrator=fleet.orchestrator_agent_id is not None,
-                unmet=[line.label for line in lines if line.state not in (MET, TO_CONFIRM)],
+                unmet=[line.label for line in lines if line.state not in (MET, TO_CONFIRM, OPTIONAL)],
                 to_confirm=[line.label for line in lines if line.state == TO_CONFIRM],
                 cannot_consult_orchestrator=cannot_consult,
                 without_working_knowledge=without_knowledge,

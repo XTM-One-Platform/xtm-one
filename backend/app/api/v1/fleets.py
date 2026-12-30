@@ -2626,7 +2626,7 @@ async def export_fleet_datasheet_endpoint(
     from app.core.database import release_db_connection_before_loop
     from app.core.utils import build_content_disposition
     from app.services.branding import branding_defaults, get_branding
-    from app.services.fleet_about import evaluate_prerequisites
+    from app.services.fleet_about import evaluate_prerequisites, without_absent_modules
     from app.services.fleet_datasheet import (
         GraphNode,
         PrerequisiteLine,
@@ -2691,7 +2691,7 @@ async def export_fleet_datasheet_endpoint(
         automations_on=counts.enabled,
         automations_total=counts.total,
         nodes=nodes,
-        prerequisites=[PrerequisiteLine(label=s.label, met=s.met) for s in states],
+        prerequisites=[PrerequisiteLine(label=s.label, met=s.met) for s in await without_absent_modules(db, states)],
         generated_on=_datasheet_date(view.updated_at),
         author=datasheet_author(view.updated_by, view.restored_from),
         tool_uses=tool_uses,
