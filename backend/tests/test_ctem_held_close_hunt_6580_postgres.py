@@ -152,9 +152,18 @@ async def test_hunt_results_that_flagged_no_decision_count_too(
         assert row["applied"] is applies and row.get("changed") == (None if applies else [NOT_CLEARED])
 
 
-async def test_a_clean_triage_with_a_new_fact_keeps_the_close_held() -> None:
-    async with _outdated(joining=_joining({**CLEAN, "cisa_kev": True})) as case:
-        assert await _assert_held(case) == ["known exploited (KEV)"]
+@pytest.mark.parametrize(
+    ("fact", "named"),
+    [
+        ({"cisa_kev": True}, "known exploited (KEV)"),
+        ({"verdict": "exposed"}, "exploitation proven"),
+        ({"verdict": "Exploitable"}, "exploitation proven"),
+        ({"verdict": "proven"}, "exploitation proven"),
+    ],
+)
+async def test_a_clean_triage_with_a_new_fact_keeps_the_close_held(fact: dict[str, Any], named: str) -> None:
+    async with _outdated(joining=_joining({**CLEAN, **fact})) as case:
+        assert await _assert_held(case) == [named]
 
 
 async def test_a_score_at_the_bar_keeps_the_close_held_for_clean_triages() -> None:
