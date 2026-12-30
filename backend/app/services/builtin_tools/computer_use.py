@@ -91,6 +91,7 @@ from app.services.runners import (
     RUNNER_INLINE_TEXT_BYTES,
     SHELL_JOBS_MIN_RUNNER_VERSION,
     authorize_command,
+    browser_tabs_refusal,
     command_requires_approval,
     delivery_payload,
     effective_runner_capabilities,
@@ -160,7 +161,8 @@ def approval_summary(kind: str, payload: dict | None) -> str:
         return str(payload.get("path") or "")
     if kind == "browser_control":
         action = str(payload.get("action") or "")
-        target = str(payload.get("url") or payload.get("tab_id") or "")
+        url, tab = str(payload.get("url") or ""), str(payload.get("tab_id") or "")
+        target = f"{url} (in tab {tab})" if url and tab else url or tab
         return f"{action} {target}".strip()
     if kind == "computer_action":
         return str(payload.get("action") or "")
@@ -504,6 +506,11 @@ def build_computer_use_tools(
             activity.settle(STATUS_REFUSED, error=outdated)
             await activity.report()
             return outdated
+        too_old = browser_tabs_refusal(target, kind, payload)
+        if too_old:
+            activity.settle(STATUS_REFUSED, error=too_old)
+            await activity.report()
+            return too_old
 
         requires_approval = command_requires_approval(target, kind, payload)
         command_id, status = await dispatch_command(
@@ -743,6 +750,8 @@ def build_computer_use_tools(
                 provenance.append(f"monitor {meta['monitor']}")
             if meta.get("width") and meta.get("height"):
                 provenance.append(f"{meta['width']}x{meta['height']}px")
+            if meta.get("brought_to_front"):
+                provenance.append(f"tab {meta.get('tab_id')}, brought to the front for the capture")
             if provenance:
                 lines.append("- Provenance: " + ", ".join(provenance) + ".")
             if sidecar_ref is not None:
@@ -1095,6 +1104,7 @@ def build_computer_use_tools(
         expression: str | None = None,
         timeout: float | None = None,
         frame: str | None = None,
+        background: bool | None = None,
         runner_id: str | None = None,
         file_context: FileContext | None = None,
     ) -> str | ToolResult:
@@ -1110,6 +1120,7 @@ def build_computer_use_tools(
             "expression": expression,
             "timeout": timeout,
             "frame": frame,
+            "background": background,
         }
         payload = {k: v for k, v in payload.items() if v is not None}
         return await _run_command("browser_control", payload, runner_id, file_context)
@@ -1502,22 +1513,21 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
             effects=Effects.ASKS,
             description=(
                 "Drive a REAL browser window on a runner (not a headless render): "
-                "navigate, click, type and screenshot the actual browser, browser "
-                "chrome visible. It is the runner's own browser, on a profile that "
+                "navigate, click, type and screenshot the actual browser. "
+                "It is the runner's own browser, on a profile that "
                 "keeps the sign-ins the user made there (or one the user started, "
                 "on a runner set to attach). Use for audit evidence that must show "
                 "the signed-in account. Requires the 'browser_control' "
                 "capability. The screenshot action returns an inline image plus "
                 "its source_file_id, SHA-256, live page URL/title, and an "
-                "integrity-sidecar JSON for evidence filing. Actions act on one "
-                "tab, kept across calls: list_tabs lists the open tabs (tab_id, "
-                "title, url, active = the one the user used last, driven = the "
-                "one acted on); select_tab switches to tab_id, or to the active "
-                "tab without one (e.g. after the user signed in in a new tab). "
+                "integrity-sidecar JSON for evidence filing. Actions act on the driven "
+                "tab, kept across calls, or on tab_id, which stays in the background "
+                "(type and screenshot show it): list_tabs lists the open tabs (active "
+                "= the one the user used last, driven = the one acted on); select_tab "
+                "drives another (e.g. after the user signed in in a new tab); "
+                "open_tab opens url and drives it; close_tab closes tab_id. "
                 "evaluate runs a JavaScript expression in the tab and answers the "
-                "result as text. click, type and get_content take frame (a CSS "
-                "selector of an iframe); a click or type the top document does not "
-                "match also searches its same-origin iframes. Works on a locked "
+                "result as text. Works on a locked "
                 "session, where computer_action is refused. "
                 "NOTE: a page screenshot shows the page only — when the evidence "
                 "must show the OS clock/taskbar too, navigate here first, then "
@@ -1537,6 +1547,8 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                             "get_content",
                             "list_tabs",
                             "select_tab",
+                            "open_tab",
+                            "close_tab",
                             "evaluate",
                         ],
                     },
@@ -1561,10 +1573,9 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                     },
                     "tab_id": {
                         "type": "string",
-                        "description": (
-                            "select_tab: the tab_id list_tabs gave. Omit it to switch to the tab the user used last."
-                        ),
+                        "description": "From list_tabs. Default: the driven tab (select_tab: the active one).",
                     },
+                    "background": {"type": "boolean", "description": "open_tab: keep the driven tab."},
                     "runner_id": runner_id_prop,
                 },
                 "required": ["action"],
