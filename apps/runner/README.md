@@ -452,7 +452,8 @@ browser, which starts signed out: give `--cdp-url` for one you keep signed in.
 - Any other action takes a `tab_id`: it acts on that tab and the driven one
   stays driven. Only `type` and `screenshot` bring it to the front, and their
   answer says so (`brought_to_front`); a hidden tab the others act on stays
-  hidden (`document.visibilityState`). An id no open tab has is refused, and
+  hidden (`document.visibilityState`). `click` and `hover` take about 5 s in a
+  hidden tab (measured on Chrome 159). An id no open tab has is refused, and
   no other tab is acted on. Commands still run one at a time.
 - The runner reports `browser_tabs` in its host facts. The platform sends
   `open_tab`, `close_tab` and a `tab_id` only to a runner that does: an older

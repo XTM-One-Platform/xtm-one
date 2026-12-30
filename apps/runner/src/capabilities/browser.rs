@@ -1259,7 +1259,7 @@ async fn attach_launched<'a>(state: &'a mut Slot, profiles: &Profiles) -> Result
 
 impl Session {
     async fn connect(cdp_url: &str, tab: Option<&str>) -> Result<Self> {
-        let (browser, handler) = Browser::connect(cdp_url)
+        let (browser, handler) = Browser::connect(browser_socket(cdp_url).await?)
             .await
             .map_err(|e| unreachable_error(cdp_url, &e.to_string()))?;
         let handler = HandlerTask::spawn(handler);
@@ -1718,6 +1718,32 @@ async fn close_tab(
 
 /// The open page tabs, most recently active first.
 async fn open_tabs(cdp_url: &str) -> Result<Vec<Tab>> {
+    let list = devtools_json(cdp_url, "list")
+        .await
+        .context("listing the browser's tabs")?;
+    Ok(page_tabs(&list))
+}
+
+/// The WebSocket address of the browser behind `cdp_url`. Asked here, never by
+/// chromiumoxide: its own HTTP client panics in a process where nothing has
+/// chosen a TLS provider yet.
+async fn browser_socket(cdp_url: &str) -> Result<String> {
+    let cdp_url = cdp_url.trim();
+    if !cdp_url.starts_with("http") {
+        return Ok(cdp_url.to_string());
+    }
+    let version = devtools_json(cdp_url, "version")
+        .await
+        .context("asking the browser for its address")?;
+    version
+        .get("webSocketDebuggerUrl")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| unreachable_error(cdp_url, "it names no WebSocket address"))
+}
+
+/// The answer of the DevTools endpoint's `/json/{what}`.
+async fn devtools_json(cdp_url: &str, what: &str) -> Result<Value> {
     let base = devtools_http_base(cdp_url)?;
     let client = reqwest::Client::builder()
         .timeout(DEVTOOLS_HTTP_TIMEOUT)
@@ -1727,17 +1753,16 @@ async fn open_tabs(cdp_url: &str) -> Result<Vec<Tab>> {
         .build()
         .context("building the DevTools HTTP client")?;
     let response = client
-        .get(format!("{base}/json/list"))
+        .get(format!("{base}/json/{what}"))
         .send()
         .await
         .map_err(|e| unreachable_error(cdp_url, &e.to_string()))?;
-    let list: Value = response
+    response
         .error_for_status()
-        .context("listing the browser's tabs")?
+        .context("the DevTools endpoint refused")?
         .json()
         .await
-        .context("reading the browser's tab list")?;
-    Ok(page_tabs(&list))
+        .context("reading the DevTools endpoint's answer")
 }
 
 /// The page tabs of a `/json/list` answer, in its order: the browser lists its
@@ -2082,6 +2107,32 @@ mod tests {
         let err = anyhow::Error::from(browser.pages().await.unwrap_err()).context("listing tabs");
         assert!(format!("{err:#}").contains("receiver is gone"), "{err:#}");
         assert_eq!(connection_loss(&err), Some(Lost::BeforeSending));
+    }
+
+    #[tokio::test]
+    async fn the_browser_socket_is_asked_of_an_http_endpoint_and_a_ws_one_is_kept() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let read = stream.read(&mut request).await.unwrap();
+            let body = r#"{"webSocketDebuggerUrl":"ws://127.0.0.1:1/devtools/browser/x"}"#;
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+        let socket = browser_socket(&format!("http://{address}/")).await.unwrap();
+        assert_eq!(socket, "ws://127.0.0.1:1/devtools/browser/x");
+        let request = server.await.unwrap();
+        assert!(request.starts_with("GET /json/version "), "{request}");
+        let given = "ws://127.0.0.1:9222/devtools/browser/y";
+        assert_eq!(browser_socket(given).await.unwrap(), given);
     }
 
     fn completed(outcome: &CommandOutcome) -> &Value {
