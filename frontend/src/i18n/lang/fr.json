@@ -20218,6 +20218,7 @@
   "Fixed version": "Version corrective",
   "Manifest": "Manifeste",
   "Validate: create or launch an OpenAEV scenario or atomic test": "Valider : créer ou lancer un scénario ou un test atomique OpenAEV",
+  "Validate: test the threat with a scenario or by hand": "Valider : tester la menace avec un scénario ou à la main",
   "Review: an analyst checks the threat package": "Revue : un analyste vérifie le dossier de menace",
   "Decide: choose the remediation option": "Décider : choisir l'option de remédiation",
   "Mobilize: create the tickets, notify the owners, hand over the prepared change": "Mobiliser : créer les tickets, prévenir les responsables, remettre le changement préparé",
