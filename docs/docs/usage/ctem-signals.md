@@ -20,6 +20,17 @@ Each row shows the subject, the trigger path, the source, and when the signal wa
 
 Select rows to triage them in bulk (for example move them to the watchlist or discard them) or add their assets to the inventory. A signal that opened a case cannot be selected: the case owns it.
 
+## Open a case by hand
+
+XTM One opens cases by itself for the signals it confirms. You can also open one yourself, whatever the scope check decided. You need the CTEM decide right, and a reason, which is kept in the history of the case.
+
+- **From signals**: select one or more signals and choose `Open a case`, or open a signal and choose `Open a case` on its `Case opened` step. Before you confirm, the dialog says how many cases open, which open cases are joined, and which signals open none. Signals with the same fix share one case. You can select 100 signals at most.
+- **From nothing**: on `CTEM` > `Cases`, choose `Open a case` and give a title, a priority, the affected assets if any, and an owner. Use it for an exposure no source reported.
+
+A signal opens no case when its risk is already accepted, when it is already in a case, or when its assets do not run the product of the case. While an administrator has [turned case opening off](../administration/organization.md#pause-and-resume-ctem-case-opening), nobody can open one.
+
+XTM One does not close a case you opened because of its own checks: when they find that it no longer applies, it proposes the close and a person decides.
+
 ## Lenses
 
 Every signal is seen through one of three lenses:
@@ -54,14 +65,6 @@ The trigger path is shown on every row of the list and in the loop trace. Paths 
 An inventory asset raises path 6 only when its own sync looked for it again and did not find it. While that sync is off, failed or has not run on schedule, its assets are not judged stale; they are judged again after its next successful run. A sync set to run once never shows that an asset is gone: set it to repeat to be told. An asset on which the same source gave a finding or a signal within the threshold is not stale either. A signal raised before for one of these reasons is withdrawn by the daily check.
 
 Wiz feeds four paths once a Wiz integration is connected and its source is turned on (each is off by default): path 1 from a vulnerability finding with a CVE on a cloud workload, reported by a Wiz automation rule or found by a read every 6 hours; path 3 from a cloud configuration finding; path 5 from an issue saying a resource is reachable from the internet; path 10 from a secret found on a workload, whose value is never read. A finding resolved, rejected or deleted in Wiz closes what it opened. Wiz threat detection issues are incidents, not exposure: they feed no path.
-
-## One update, one case
-
-When a source names the update that fixes a vulnerability, every vulnerability that update fixes goes into one case, with every device concerned: you deploy the update once and follow one case. When the source names no single update, the case is about the vulnerability alone.
-
-A vulnerability fixed by a different update on each product line has one case per update. Each case page links to the others.
-
-If you accept the risk of one vulnerability from the accepted risks page, it leaves the case of its update, and the case stays open for the others.
 
 ## Signal sources
 

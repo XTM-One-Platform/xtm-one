@@ -1142,6 +1142,28 @@ explained. A single-platform answer draws the card as before.
   members, the inventory-fixed and not-affected rules. A source signal is as
   visible as its issue (`cases_view.source_signal_members`). A merge moves
   the merged case's signals to the survivor.
+- A person opens a case by hand (#7337), with no model and no source needed, so it works in Community Edition.
+  `POST /api/v1/ctem-cases` (decide right, a reason required) takes either `signal_ids` (100 at most) or a `title`
+  with `severity`, `asset_ids` (50 at most) and an owner. Both go through `open_from_signal(by=PersonChoice)`
+  (`services/ctem/cases/manual_opening.py`): one case per fix, an open case of the same fix is joined. A title is
+  first recorded as a manual signal (`source_provider: manual`, fix key `manual:person/<digest>` of the title and
+  assets), since a case with no signal is visible to nobody; the same title on the same assets is one case, and a new
+  one once that case is closed.
+  - The choice wins over what holds a sighting back on a judgement: a declared drift, nothing to upgrade, a fix
+    already resolved, settled or decided, the opening budget. Three stops stay, each with its code: a paused opening
+    (409 `case_opening_paused`), an accepted risk (`accepted_risk`), assets that do not run the case's product
+    (`asset_not_running_product`). A signal already in a case answers `already_in_case`. From signals, each is listed
+    in `refused` and the others still open.
+  - The decision record keeps the gate's outcome under `opened_by_person` (who, when, why, the previous state and
+    reason) with `reason_code: opened_by_person`, or `joined_by_person` when the case was already open
+    (`person_choice.opened_by_person` covers both); the history rows carry the person and the reason. With no owner
+    chosen, the routing rules give one, else the person who opened the case owns it.
+  - No later pass takes the choice back. A sighting never decides a `case_opened` signal again, and the passes that
+    close on a judgement (the daily rescope, a drift declared since, the unaffected sweep, a retired asset, the policy
+    backfill) propose the close of a case holding such a signal instead of closing it
+    (`person_choice.any_opened_by_person`).
+  - `POST /api/v1/ctem-cases/preview` runs the same opening and rolls it back, so what it announces is what the
+    opening does: the cases created (no id) or joined, and the refused signals.
 - `POST /api/v1/ctem-cases/recompute` stays as an INTERNAL route for agents and
   administrators (no screen calls it): any user, one per minute per user
   (`services/ctem/cases/cases_source.py`). Every path reads OpenCTI and OpenAEV with the
@@ -2821,14 +2843,6 @@ The third brick of the spine: signal (`dev-docs/ctem-signals.md`) -> reconcile a
 **After a device fold, one card naming every member (#5572).** Each per-device patch fold of the sweep (#5409 CVE, #5558 fix) ends with `case_fold.supersede_after_fold`: the survivor's open `ctem:remediation:<id>` cards are cancelled by the platform (`_platform_cancel`, never a person's cancel), a note names the fold, and one `loop_requested` row asks the loop to file one decision naming every member device. A card a person answered is no longer open and is never touched; a card a run holds stays with it. The cards of a merged case (`case_merge.cancel_merged_work`) carry `_platform_cancel` too. A per-device case closed `accepted_risk` is never folded (the sweep reads open states only): its device stays accepted, never asked again on the CVE case, which gets one note naming the device and its case.
 
 **Device folds read relevance; one fix is one case (#5606).** The duplicate sweep reads the CVEs scoping placed below the bar (`device_patch_folds.below_bar_cves`: a patch case on the CVE resolved `not_relevant`, or the newest `relevance` record of a case on it not relevant; a CVE any case records relevant is never below the bar). A below-bar CVE is never a fold or re-key target (`relevant_cves`, known-exploited first); a per-device case's CVEs and fix include those its device's signals on other cases name (`device_related_reads`), so a row that kept only its latest CVE still folds on the relevant one. A survivor an earlier sweep re-keyed on a below-bar CVE (`is_below_bar_survivor`) is a fold candidate again and loses that key on its re-key. A re-key records the CVE in a `cve_record` event, read back as the case's `recorded_cves` and added to `cve_ids` / `kev_cve_ids`. Open single-CVE patch cases whose signals name one common fix fold into one case of that fix (`cve_fix_folds`, reason `single-CVE patch case of the same fix (#5606)`), with the same card supersede; an accepted-risk per-device case stays as #5572 says.
-
-**A vulnerability opens the case of the update its source names (#7356).** A signal on a vulnerability whose evidence names one update (`fix_resolution.device_fix_of`, the rule of #5558) keys on `patch:fix/<product>/<update>` and holds the CVE key beside it (`CaseFix.extra_keys`), so the CVEs one update fixes are one case from the start, each one a member. With no single named update (none, an advisory paragraph, several products) it keys on the CVE as before. `scoping/named_updates.py` holds the rules:
-
-- **Join.** The open case of the CVE first, unless every update it works is another one (another product line), else the open case of the update (`case_of`). A case opened on the CVE before this rule takes the update as a key at its next sighting, unless its signals name another update; its title and state stay.
-- **One CVE, two product lines.** Two cases. The CVE key is on one of them only, so the sweep never reads them as duplicates. `GET /ctem-cases/{id}` names each to the other in `same_flaw_cases` (`{id, title, cves}`), shown under the facts of the case page.
-- **Closed cases.** A close answers for the CVEs its case held, never for the next CVE of the same update (`closed_keys`).
-- **Accepted risk.** An acceptance recorded outside a case, or widened, takes the signals it covers out of the open case of an update that has other work left (`cases/acceptance_leave.py`); they are held on the acceptance until it ends. A case it covers whole stays open: its own decision closes it.
-- **Upgrade.** No migration and no pass over the open cases: a stored case changes only when one of its signals is seen again. Cases that already share an update fold through the sweep of #5606, which this rule does not change.
 
 **A signal an accepted risk covers joins no case (#5935, #5971, #6703, #6744).** `case_open.open_from_signal` and `join_held_signal` ask the accepted-risk ledger under the key lock, before any join or opening (`accepted_sightings.hold_on_accepted`). What an entry covers, when it stops holding and how it is changed: [ctem-accepted-risks.md](ctem-accepted-risks.md).
 

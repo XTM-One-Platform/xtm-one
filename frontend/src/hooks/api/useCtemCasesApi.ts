@@ -1174,15 +1174,6 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   owner_basis?: CtemCaseOwnerBasis | null;
   /** The other asset group owners who contribute (#2560); `group` is absent on an API older than #2571. */
   owner_contributors?: CtemCaseOwnerContributor[];
-  /** The other open cases that fix a CVE of this one with another update (#7356); absent on an older API. */
-  same_flaw_cases?: CtemCaseSameFlaw[];
-}
-
-/** An open case that shares CVEs with the one shown, under another update (#7356). */
-export interface CtemCaseSameFlaw {
-  id: string;
-  title: string;
-  cves: string[];
 }
 
 /** An agent that wrote to a case (#5355), with how many events it wrote and when last. */
@@ -2027,6 +2018,46 @@ export function useMergeCtemCases() {
   >({
     mutationFn: (body) => api.post("/ctem-cases/merge", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ctem-cases"] }),
+  });
+}
+
+/** Why a signal opened no case although a person asked (backend scoping/person_choice.py, #7337). */
+export type CtemOpeningRefusal = "already_in_case" | "accepted_risk" | "asset_not_running_product";
+
+/** What opening cases by hand does, or would do: a case not created yet has no id in a preview (#7337). */
+export interface CtemCaseOpeningResult {
+  cases: { id: string | null; title: string; severity: CtemCaseSeverity; created: boolean; signal_ids: string[] }[];
+  refused: { signal_id: string; label: string; code: CtemOpeningRefusal; case_id: string | null }[];
+}
+
+/** Cases opened by hand: from signals, one per fix, or from what no source reported (#7337). */
+export type CtemCaseOpen =
+  | { reason: string; signal_ids: string[] }
+  | { reason: string; title: string; severity: CtemCaseSeverity; asset_ids: string[]; owner_user_id?: string; owner_group_id?: string };
+
+/** The cases these signals would open or join, nothing written. */
+export function useCtemCaseOpeningPreview(signalIds: string[]) {
+  return useQuery<CtemCaseOpeningResult>({
+    queryKey: ["ctem-cases", "opening-preview", signalIds],
+    queryFn: () => api.post("/ctem-cases/preview", { signal_ids: signalIds }),
+    enabled: signalIds.length > 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: ctemCasesRetry,
+    throwOnError: false,
+  });
+}
+
+/** Open cases by hand (#7337); the signals follow, since the ones opened leave the triage. */
+export function useOpenCtemCases() {
+  const qc = useQueryClient();
+  return useMutation<CtemCaseOpeningResult, Error, CtemCaseOpen>({
+    mutationFn: (body) => api.post("/ctem-cases", body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
+      void qc.invalidateQueries({ queryKey: ["ctem-cases"], predicate: (query) => query.queryKey[1] !== "opening-preview" });
+    },
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 
