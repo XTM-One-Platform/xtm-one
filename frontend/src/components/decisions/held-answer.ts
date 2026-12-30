@@ -66,7 +66,7 @@ function heldAnswerText(t_i18n: Translate, reason: HeldAnswerReason, joined = 0,
   if (reason === "stale_evidence") {
     if (aiOff) {
       return t_i18n(
-        "{count, plural, one {# new signal} other {# new signals}} joined the case after this card was filed, so this answer is not applied. No agent can check the case again while AI is not available on this platform. To finish it yourself, open the case and choose Dismiss as not relevant or another action.",
+        "{count, plural, one {# new signal} other {# new signals}} joined the case after this card was filed, so this answer is not applied. No agent can check the case again while AI is not available on this platform. To finish it yourself, choose Dismiss as not relevant or another action on the case page.",
         { count: Math.max(joined, 1) },
       );
     }
@@ -78,7 +78,7 @@ function heldAnswerText(t_i18n: Translate, reason: HeldAnswerReason, joined = 0,
   if (reason === "stale_target") {
     if (aiOff) {
       return t_i18n(
-        "The version to install changed after this card was filed, so this answer is not applied. No agent can check the case again while AI is not available on this platform. To finish it yourself, open the case and choose Dismiss as not relevant or another action.",
+        "The version to install changed after this card was filed, so this answer is not applied. No agent can check the case again while AI is not available on this platform. To finish it yourself, choose Dismiss as not relevant or another action on the case page.",
       );
     }
     return t_i18n("The version to install changed after this card was filed, so this answer is not applied.");
