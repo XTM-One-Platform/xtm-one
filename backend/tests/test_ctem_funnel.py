@@ -251,9 +251,11 @@ def test_policy_scope_applies_exclusions_criticality_and_scores():
         "cvss_min",
         "vulnerability_severity_min",
         "asset_group_exclusions",
-        "min_primary_asset_criticality",
         "accepted_risks",
+        "criticality",
     ]
+    # #7389: counted on the supporting assets, so no longer left to the gate.
+    assert policy["gate_rules"] == []
     cvss, _severity, accepted = policy["filter_groups"]
     assert cvss["mode"] == "or" and {"key": ["x_opencti_cisa_kev"], "values": ["true"]} in cvss["filters"]
     # missing_score defaults to hold: the gate holds an unscored vulnerability, so the funnel drops it too.
@@ -301,10 +303,10 @@ def test_a_policy_with_only_a_scope_or_a_severity_minimum_is_set(saved, rules):
 
     policy = funnel_scope(profile=_profile(**saved), index=_index(), stack=_STACK)["policy"]
     assert policy["configured"] is True
-    assert policy["rules"] == rules and policy["gate_rules"] == ["scope_min_criticality"]
+    assert policy["rules"] == rules and policy["gate_rules"] == ["criticality"]
     layer = _layer(build_funnel(known=100, exploitable_known=9, policy=4, policy_scope=policy), "policy")
     assert layer["state"] == LIVE and layer["count"] == 4 and layer["category"] is None
-    assert layer["rules"] == rules and layer["gate_rules"] == ["scope_min_criticality"]
+    assert layer["rules"] == rules and layer["gate_rules"] == ["criticality"]
 
 
 def test_the_severity_minimum_passes_what_the_gate_passes():
@@ -336,7 +338,7 @@ def test_the_rules_only_the_gate_can_apply_are_named_apart():
         internet_exposure_required=True, require_risk_scenario=True, exclusions=[{"kind": "tag", "value": "lab"}]
     )
     assert funnel_scope(profile=profile, index=_index(), stack=_STACK)["policy"]["gate_rules"] == [
-        "scope_min_criticality",
+        "criticality",
         "internet_exposure_required",
         "require_risk_scenario",
         "tag_exclusions",
