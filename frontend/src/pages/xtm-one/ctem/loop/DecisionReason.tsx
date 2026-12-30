@@ -213,7 +213,7 @@ const NEXT_STEP = {
   finding_unlinked: "Becomes a case once your inventory holds this exact host",
   finding_unread: "Decided again once OpenAEV can be read",
   no_product_named: "Decided again once OpenCTI names a CVE or an affected product for it",
-  same_vulnerability: "Becomes a case through the signal of {cve}",
+  same_vulnerability: "Decided with the signal of {cve}",
   // #5183: pir_desk_hunt and joined_open_case are case outcomes, which have no next step.
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
   upgrade_asset_not_running_product: "Joins the upgrade case once one of its assets is seen running the product",

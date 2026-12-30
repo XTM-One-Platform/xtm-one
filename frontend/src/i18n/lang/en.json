@@ -24071,7 +24071,7 @@
   "Same vulnerability as {cve}, which another signal follows": "Same vulnerability as {cve}, which another signal follows",
   "No CVE and no affected product known for this vulnerability yet": "No CVE and no affected product known for this vulnerability yet",
   "Decided again once OpenCTI names a CVE or an affected product for it": "Decided again once OpenCTI names a CVE or an affected product for it",
-  "Becomes a case through the signal of {cve}": "Becomes a case through the signal of {cve}",
+  "Decided with the signal of {cve}": "Decided with the signal of {cve}",
   "OpenAEV finding type": "OpenAEV finding type",
   "Passive observation": "Passive observation",
   "Linked to nothing": "Linked to nothing",
