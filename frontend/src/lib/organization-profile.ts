@@ -382,6 +382,8 @@ export interface AssetRow {
   category: string;
   /** A subcategory of `category`; "" when none is chosen. */
   subcategory: string;
+  /** What the asset is or serves, typed by a person (#7355); absent when nothing was written. */
+  description?: string;
   criticality: string;
   environment: string;
   internet_facing: "yes" | "no" | "unknown";

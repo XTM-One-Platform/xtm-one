@@ -24,8 +24,8 @@ describe("organization row provenance (#1134)", () => {
     expect(columnEditable("opencrq", "name", LOCAL_FIELDS.primary_assets)).toBe(false);
     expect(columnEditable("opencrq", "criticality", LOCAL_FIELDS.primary_assets)).toBe(false);
     expect(columnEditable("opencrq", "business_service", LOCAL_FIELDS.primary_assets)).toBe(true);
-    expect(columnEditable("openaev", "asset_owner", LOCAL_FIELDS.assets_exposure)).toBe(true);
-    expect(columnEditable("openaev", "owner", LOCAL_FIELDS.assets_exposure)).toBe(false);
+    expect(columnEditable("openaev", "vendor", LOCAL_FIELDS.software)).toBe(true);
+    expect(columnEditable("openaev", "name", LOCAL_FIELDS.software)).toBe(false);
   });
 
   it("counts synced rows and groups their exclusions by sync", () => {
