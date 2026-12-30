@@ -21,7 +21,7 @@ from app.services.ctem.scoping import changed_recheck as recheck
 from app.services.ctem.scoping import scope_gate_store as gate_store
 from app.services.ctem.signals import signal_filter_keys
 from app.services.inventory import asset_records as records
-from app.services.inventory import asset_store
+from app.services.inventory import asset_store, query
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -44,7 +44,7 @@ class _World:
         async with self.sessions() as session:
             return {r.name: r.id for r in await records.asset_rows(session, self.org)}
 
-    async def set(self, names: list[str], **patch: Any) -> tuple[int, list[dict[str, str]], int | None]:
+    async def change(self, names: list[str], **patch: Any) -> tuple[int, list[dict[str, str]], int | None]:
         ids = await self.ids()
         async with self.sessions() as session:
             written, refused = await records.update_records(
@@ -135,7 +135,7 @@ def confirms(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 async def test_a_level_set_in_bulk_on_several_sources_is_there_after_the_next_sync(world: _World) -> None:
-    written, refused, _count = await world.set(["srv-1", "srv-2"], criticality="high", tags=["pci"])
+    written, refused, _count = await world.change(["srv-1", "srv-2"], criticality="high", tags=["pci"])
     assert (written, refused) == (2, [])
     await world.sync(DEFENDER, OPENAEV, OPENCRQ)
     assert await world.levels() == {"srv-1": "high", "srv-2": "high", "srv-3": "low"}
@@ -150,14 +150,28 @@ async def test_a_level_set_in_bulk_on_several_sources_is_there_after_the_next_sy
 
 
 async def test_the_level_opencrq_sends_applies_and_the_typed_one_is_kept(world: _World) -> None:
-    await world.set(["srv-3"], criticality="high")
+    await world.change(["srv-3"], criticality="high")
     async with world.sessions() as session:
         row = records.record_row(await records.get_record(session, world.org, (await world.ids())["srv-3"]))
     assert (row["criticality"], row["set_by_person"]["criticality"]) == ("low", "high")
 
 
+async def test_the_asset_names_the_level_its_group_gives_it(world: _World) -> None:
+    async with world.sessions() as session:
+        group = {"name": "Payments", "criticality": "high"}
+        await records.upsert_group(session, world.org, group, origin="form", actor="form:u")
+        await session.commit()
+    await world.change(["srv-1"], group="Payments")
+    assert await world.due() == {"srv-1"}
+    async with world.sessions() as session:
+        record = await records.get_record(session, world.org, (await world.ids())["srv-1"])
+        asset = await query.get_asset(session, world.org, str(record.asset_id))
+    assert asset is not None
+    assert [(g["name"], g["criticality"]) for g in asset["groups"]] == [("Payments", "high")]
+
+
 async def test_a_field_the_source_owns_is_refused_with_its_reason(world: _World) -> None:
-    written, refused, _count = await world.set(["srv-1"], serial="SN-1")
+    written, refused, _count = await world.change(["srv-1"], serial="SN-1")
     assert written == 0
     assert "kept in sync" in refused[0]["reason"]
 
@@ -168,7 +182,7 @@ async def test_the_change_counts_and_decides_the_signals_held_on_its_assets_alon
     await world.held("srv-1", 3)
     await world.held("srv-1", reason="settled_not_relevant")
     await world.held("srv-2")
-    _written, _refused, count = await world.set(["srv-1"], criticality="high")
+    _written, _refused, count = await world.change(["srv-1"], criticality="high")
     assert (count, await world.due()) == (3, {"srv-1"})
     assert await world.recheck() == {"confirmed": 3}
     assert await world.states() == ["confirmed"] * 3 + ["watchlist"] * 2
@@ -181,7 +195,7 @@ async def test_a_large_change_confirms_no_more_than_the_opening_limit_then_rests
 ) -> None:
     monkeypatch.setenv("CTEM_RECHECK_HELD_OPEN_CAP", "4")
     await world.held("srv-1", 10)
-    await world.set(["srv-1", "srv-2"], criticality="high")
+    await world.change(["srv-1", "srv-2"], criticality="high")
     assert (await world.recheck())["confirmed"] == 4
     assert not recheck.changed_recheck_due()
     assert await world.due() == {"srv-1", "srv-2"}
@@ -189,7 +203,7 @@ async def test_a_large_change_confirms_no_more_than_the_opening_limit_then_rests
 
 async def test_a_sync_and_a_field_no_level_is_read_from_leave_nothing_due(world: _World) -> None:
     await world.sync({**DEFENDER, "criticality": "low"})
-    await world.set(["srv-1"], description="Payments", environment="production")
+    await world.change(["srv-1"], description="Payments", environment="production")
     assert await world.due() == set()
     assert await world.recheck() == {}
 

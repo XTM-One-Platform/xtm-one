@@ -7,7 +7,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from fastapi.routing import APIRoute
 
+from app.api.deps import require_admin
+from app.api.v1.organization_profile import router
 from app.services.inventory import asset_identity as identity
 from app.services.inventory import person_values
 from app.services.inventory.asset_records import validate_asset
@@ -79,6 +82,13 @@ def test_the_asset_names_the_person_as_the_origin_and_both_values() -> None:
     assert (picked["criticality"].value, picked["criticality"].source) == ("high", "manual")
     assert picked["description"].value == "Runs payments"
     assert "set_by_person" not in picked
+
+
+@pytest.mark.parametrize("path", ["/assets/records/{record_id}", "/assets/bulk-update"])
+def test_only_an_administrator_changes_an_asset(path: str) -> None:
+    writes = [r for r in router.routes if isinstance(r, APIRoute) and r.path == path and r.methods & {"PATCH", "POST"}]
+    assert writes
+    assert all(require_admin in [d.call for d in route.dependant.dependencies] for route in writes)
 
 
 @pytest.mark.parametrize("section", ["assets", "asset_groups", "primary_assets"])

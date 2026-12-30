@@ -1137,7 +1137,9 @@ async def update_record(
     if if_match is not None and if_match != record.row_version:
         raise StaleRowError(f"the asset record changed since version {if_match} (now {record.row_version})")
     before = record_row(record)
-    precedence = (await _settings(db, organization_id))[1] if _is_synced_row(record.source, record.external_id) else None
+    precedence = (
+        (await _settings(db, organization_id))[1] if _is_synced_row(record.source, record.external_id) else None
+    )
     value = validate_asset(_changed_row(before, changes, origin, precedence))
     if _is_hand(origin):
         locked = _synced_change(record, value)
