@@ -402,6 +402,7 @@ whatever their number, so its time is the distance between the pod and the datab
   decision cards, the gates, the route and the waits are read live on each open.
 - An entry older than 60 s, or read before the case last changed, is served and read again behind, on a page open only,
   one read per entry across the pods. An event a person wrote on the case after the read retires the entry.
+- A list read while a product did not answer never replaces the last whole list as the one a changed view starts from.
 - With no entry the page waits until 1.5 s after the request started, then answers without `asset_table`.
 - `device_list` says it: `state` (`current`, `updating`, `pending`, `failed`), `as_of`, `failed_at`. A failed read is
   said, never shown as current, and is tried again after 30 s. The page reads the case again by itself until `current`.

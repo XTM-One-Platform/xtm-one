@@ -85,6 +85,8 @@ class Wanted:
     #: The visible issues, ``source:external id``.
     members: frozenset[str]
     digest: str
+    #: Whether every product of the case answered: a list read without one never replaces the last whole list.
+    whole: bool = True
 
     @property
     def newest_event(self) -> str:
@@ -139,6 +141,7 @@ def wanted(case: Any, rendered: Mapping[str, Any], events: Iterable[Any], viewer
             if isinstance(i, Mapping) and not i.get("restricted")
         ),
         digest=digest_of(rendered, viewer_id),
+        whole=not rendered.get("details_unavailable"),
     )
 
 
@@ -171,7 +174,8 @@ async def _entry(client: Any, want: Wanted) -> tuple[dict[str, Any] | None, bool
     exact = await _load(client, want.key)
     if exact is not None:
         # Read by whoever opened the case first: this viewer's next view of the case may start from it too.
-        await client.set(want.previous_key, want.digest, ex=KEEP_SECONDS)
+        if want.whole:
+            await client.set(want.previous_key, want.digest, ex=KEEP_SECONDS)
         return exact, True
     previous = _text(await client.get(want.previous_key))
     if not previous or previous == want.digest:
@@ -225,7 +229,8 @@ async def _read(
         raw = await asyncio.to_thread(json.dumps, entry)
         try:
             await client.set(want.key, raw, ex=KEEP_SECONDS)
-            await client.set(want.previous_key, want.digest, ex=KEEP_SECONDS)
+            if want.whole:
+                await client.set(want.previous_key, want.digest, ex=KEEP_SECONDS)
             await client.delete(want.failed_key)
         except Exception:
             logger.warning("CTEM cases: device list of case %s read but not kept", want.case_id, exc_info=True)

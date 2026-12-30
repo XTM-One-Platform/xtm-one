@@ -190,6 +190,25 @@ async def test_an_issue_joined_serves_the_previous_list_and_an_issue_gone_does_n
     assert answer == {"n": 3}
 
 
+async def test_a_list_read_during_a_product_outage_never_replaces_the_last_whole_list() -> None:
+    def opened(minutes: int, unread: list[str]) -> kept_devices.Wanted:
+        case = SimpleNamespace(id=CASE, updated_at=NOW + timedelta(minutes=minutes))
+        issue = _issue(1, epss_source=str(minutes))
+        return kept_devices.wanted(case, {"issues": [issue], "details_unavailable": unread}, [], ANA)
+
+    live = Devices()
+    await kept_devices.read(opened(0, []), live, budget=5)
+    # The product is down: the last whole list first, then what can be read without it, twice.
+    down = opened(1, ["a-product"])
+    assert (await kept_devices.read(down, live, budget=5))[0] == {"n": 1}
+    await _settle()
+    assert (await kept_devices.read(down, live, budget=5))[0] == {"n": 2}
+    # It answers again: the whole list, never the one read without it.
+    answer, status = await kept_devices.read(opened(2, []), live, budget=5)
+    assert (answer, status["state"]) == ({"n": 1}, "updating")
+    await _settle()
+
+
 async def test_without_redis_the_devices_are_read_live(monkeypatch: pytest.MonkeyPatch) -> None:
     async def none() -> None:
         return None
