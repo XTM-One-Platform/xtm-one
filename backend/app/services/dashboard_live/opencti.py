@@ -49,6 +49,7 @@ import logging
 import math
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import quote
 
 from app.services.country_codes import ISO_3166_ALPHA2, ISO_3166_ALPHA3_TO_ALPHA2
@@ -1278,14 +1279,16 @@ def replace_ids(native: dict, mapping: dict[str, str]) -> dict:
     return _map_native(native, lambda value: mapping.get(value, value) if isinstance(value, str) else value)
 
 
-async def _resolve_batch(client, ids: list[str]) -> dict[str, str]:
+async def _resolve_batch(client: Any, ids: list[str]) -> dict[str, str]:
     query, variables = resolution_query(ids)
     answer = await request_json(
         "POST", f"{client.base_url}/graphql", client.headers,
         json_body={"query": query, "variables": variables}, what="OpenCTI",
     )  # fmt: skip
-    data = answer.get("data") if isinstance(answer, dict) and isinstance(answer.get("data"), dict) else {}
+    data = answer.get("data") if isinstance(answer, dict) else None
     mapping: dict[str, str] = {}
+    if not isinstance(data, dict):
+        return mapping
     for alias, sid in variables.items():
         node = data.get(alias)
         internal = node.get("id") if isinstance(node, dict) else None

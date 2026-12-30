@@ -496,9 +496,7 @@ async def _octi_discovery_top(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], fact: str
 ) -> list[dict[str, Any]] | None:
     """One top-N list of :data:`OCTI_DISCOVERY_TOPS` (never a total); ``None`` when OpenCTI did not answer it."""
-    data, err = await _common._graphql(
-        client, base_url, headers, OCTI_DISCOVERY_TOPS[fact], {"threats": _THREAT_TYPES}
-    )
+    data, err = await _common._graphql(client, base_url, headers, OCTI_DISCOVERY_TOPS[fact], {"threats": _THREAT_TYPES})
     if err or not isinstance((data or {}).get("top"), list):
         return None
     return _dist_rows((data or {})["top"])

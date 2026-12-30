@@ -746,7 +746,10 @@ async def _collect_opencti_cyber(
         octi_posture._octi_top_vulns(client, base_url, headers),
         # The Scoping page's mixed views (#11998): the observables in scope by type.
         octi_posture._octi_attr_dist(client, base_url, headers, ["Stix-Cyber-Observable"], "entity_type"),
-        *(octi_posture._octi_discovery_top(client, base_url, headers, fact) for fact in octi_posture.OCTI_DISCOVERY_TOPS),
+        *(
+            octi_posture._octi_discovery_top(client, base_url, headers, fact)
+            for fact in octi_posture.OCTI_DISCOVERY_TOPS
+        ),
     )
     discovery_tops = dict(zip(octi_posture.OCTI_DISCOVERY_TOPS, discovery_top_rows, strict=True))
     counts["observables"] = observables_total
