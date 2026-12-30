@@ -19741,7 +19741,7 @@
   "The health of each module and what its checks found, what Platform Health tried and proposes, cycle by cycle, and the signals it watches.": "La salud de cada módulo y lo que encontraron sus comprobaciones, lo que Platform Health intentó y propone, ciclo a ciclo, y las señales que vigila.",
   "{count, plural, one {Dismiss # finding?} other {Dismiss # findings?}}": "{count, plural, one {¿Descartar # hallazgo?} other {¿Descartar # hallazgos?}}",
   "{count, plural, one {# of them is critical.} other {# of them are critical.}}": "{count, plural, one {# de ellos es crítico.} other {# de ellos son críticos.}}",
-  "It leaves the open list and the score until it lapses or the check passes. You can restore it from Dismissed findings.": "Sale de la lista abierta y de la puntuación hasta que caduque o la comprobación pase. Puede restaurarlo desde Hallazgos descartados.",
+  "It leaves the open list and the score. You can restore it from Dismissed findings.": "Sale de la lista abierta y de la puntuación. Puede restaurarlo desde Hallazgos descartados.",
   "Recorded in the audit trail.": "Se registra en el registro de auditoría.",
   "Give a reason.": "Indique un motivo.",
   "Findings shown": "Hallazgos mostrados",
@@ -26022,5 +26022,9 @@
   "{count, plural, one {Applies to # row. A synced row keeps the exposure its source sends.} other {Applies to # rows. A synced row keeps the exposure its source sends.}}": "{count, plural, one {Se aplica a # fila. Una fila sincronizada conserva la exposición que envía su fuente.} other {Se aplica a # filas. Una fila sincronizada conserva la exposición que envía su fuente.}}",
   "{level}, set by a person, does not apply": "{level}, definida por una persona, no se aplica",
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} no envía ninguna criticidad. La que usted defina se conserva en cada sincronización.",
-  "{source} sends {level}, which does not apply": "{source} envía {level}, que no se aplica"
+  "{source} sends {level}, which does not apply": "{source} envía {level}, que no se aplica",
+  "Dismissed until {date}, unless the problem gets clearly worse.": "Descartado hasta el {date}, salvo que el problema empeore claramente.",
+  "It ends as soon as the check passes again. A later failure opens the finding again.": "Termina en cuanto la comprobación se supera de nuevo. Un fallo posterior vuelve a abrir el hallazgo.",
+  "It holds until the end date, even if the check passes in between: a new outage of similar size stays hidden until then. The finding comes back earlier only if the problem gets clearly worse.": "Se mantiene hasta la fecha de fin, aunque la comprobación se supere entretanto: una nueva interrupción de magnitud similar queda oculta hasta entonces. El hallazgo solo vuelve antes si el problema empeora claramente.",
+  "The check passes now. The finding stays dismissed until {date}, then resolves if the check still passes.": "La comprobación se supera ahora. El hallazgo sigue descartado hasta el {date} y después se resuelve si la comprobación se sigue superando."
 }
