@@ -112,6 +112,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.ctem.scoping import active_pirs
 from app.tools.base import (
     CallableToolExecutor,
     FinalizeTurnCall,
@@ -913,6 +914,8 @@ def _state_corrections(threat: dict[str, Any], changes: dict[str, tuple[Any, Any
             sentences.append(_unbacked_why(why))
         elif old is True:
             sentences.append("exposure_unbacked cleared: the exposure reads back exposure_confirmed.")
+    if "pir" in changes:
+        sentences.append(f"PIR factor not counted: {changes['pir'][1]}.")
     if "relevant" in changes:
         sentences.append(_relevant_why(threat, changes["relevant"][1], threat["score"], bar))
     if "below_bar_settled" in changes:
@@ -964,6 +967,28 @@ def _check_exposure_reads(
         threat["exposure_unbacked"] = None
 
 
+def _uncounted_pir(threat: dict[str, Any], active: frozenset[str] | None) -> str:
+    """Take the PIR *threat* cites out of its factors unless it is active (#7328); why, ``""`` when it counts.
+
+    With no active PIR the ``pir`` factor does not apply, so its weight goes to the others. With some, a match on
+    another PIR is no match: the factor scores 0. ``None``: the PIRs could not be read and nothing is changed.
+    """
+    if active is None or active_pirs.pir_key(threat.get("pir_id")) in active:
+        return ""
+    why = active_pirs.why_not(threat.get("pir_id"), active)
+    factors = threat.get("factors")
+    for factor in factors if isinstance(factors, list) else []:
+        if not isinstance(factor, dict) or factor.get("name") != "pir":
+            continue
+        if not active and factor.get("applicable", True) is True:
+            factor.update(score=0, applicable=False, evidence=why)
+            return why
+        if factor.get("score"):
+            factor.update(score=0, evidence=why)
+            return why
+    return ""
+
+
 def _correct_threat(
     threat: dict[str, Any],
     weights: dict[str, int],
@@ -973,6 +998,7 @@ def _correct_threat(
     calls: ReadBudget | None = None,
     results: Sequence[CallRows] | None = None,
     threats: Sequence[Any] = (),
+    active: frozenset[str] | None = None,
 ) -> dict[str, tuple[Any, Any]] | None:
     """The correction of one threat entry (``{score: (old, new), relevant: (old, new)}``), or ``None``.
 
@@ -981,13 +1007,16 @@ def _correct_threat(
     analyst, so a ``known_exploited`` with no web evidence is marked unconfirmed (#5344). *calls*: the
     budget of the run's tool calls the answer's threats share, which backs the exposure reads (#5381);
     ``None`` when unknown. *results*: what the run's read calls searched and returned (#6164). *threats*:
-    every threat of the answer (#6587).
+    every threat of the answer (#6587). *active*: the organization's active PIRs (#7328), ``None`` when unread.
     """
-    computed = weighted_score(threat.get("factors"), weights)
     submitted = threat.get("score")
-    if computed is None or "score" not in threat:
+    if weighted_score(threat.get("factors"), weights) is None or "score" not in threat:
         return None
     changes: dict[str, tuple[Any, Any]] = {}
+    if why := _uncounted_pir(threat, active):
+        changes["pir"] = (threat.get("pir_id"), why)
+    computed = weighted_score(threat.get("factors"), weights) or 0
+    pir_counts = active is None or active_pirs.pir_key(threat.get("pir_id")) in active
     if (
         search
         and threat.get("known_exploited") is True
@@ -1003,7 +1032,13 @@ def _correct_threat(
     claimed = threat.get("relevant")
     if isinstance(claimed, bool):
         # Relevant by the PIR floor: the analyst said relevant with its own score under the bar.
-        by_pir_floor = claimed and isinstance(submitted, int) and not isinstance(submitted, bool) and submitted < bar
+        by_pir_floor = (
+            pir_counts
+            and claimed
+            and isinstance(submitted, int)
+            and not isinstance(submitted, bool)
+            and submitted < bar
+        )
         relevant = computed >= bar or by_pir_floor or exploitation_floor(threat)
         if relevant != claimed:
             changes["relevant"] = (claimed, relevant)
@@ -1032,6 +1067,18 @@ def _correct_threat(
     return changes or None
 
 
+async def live_active_pirs() -> frozenset[str] | None:
+    """The organization's active PIRs (#7328), ``None`` when they cannot be read."""
+    from app.core.database import async_session
+
+    try:
+        async with async_session() as db:
+            return await active_pirs.read_active(db)
+    except Exception:
+        logger.warning("CTEM relevance: the active PIRs were not read", exc_info=True)
+        return None
+
+
 async def live_relevance_bar() -> int:
     """The policy's ``relevance_min_score_threat`` (#2798), ``CTEM_RELEVANCE_MIN_SCORE`` when unreadable."""
     from app.core.database import async_session
@@ -1055,6 +1102,7 @@ def correct_relevance_answer(
     search: bool = False,
     calls: Sequence[str] | None = None,
     results: Sequence[FinalizeTurnCall] | None = None,
+    active: frozenset[str] | None = None,
 ) -> str:
     """*content* with every readable threat's ``score`` and ``relevant`` recomputed.
 
@@ -1066,6 +1114,7 @@ def correct_relevance_answer(
     *results*: the same calls with their arguments and results
     (:func:`app.tools.base.finalize_turn_results`): a ``none`` read the rows
     contradict is downgraded (#6164); ``None`` when unknown.
+    *active*: the active PIRs (:func:`live_active_pirs`): another one weighs nothing (#7328).
     Returned unchanged (the same string) when nothing needed a
     correction or the answer is not a JSON object with a ``threats`` list.
     """
@@ -1087,7 +1136,9 @@ def correct_relevance_answer(
     for threat in threats:
         if not isinstance(threat, dict):
             continue
-        changes = _correct_threat(threat, weights, bar, search=search, calls=budget, results=rows, threats=threats)
+        changes = _correct_threat(
+            threat, weights, bar, search=search, calls=budget, results=rows, threats=threats, active=active
+        )
         if changes:
             corrected = True
             logger.warning(
@@ -1112,6 +1163,7 @@ def build_ctem_relevance_score_tool(*, search: bool = False) -> tuple[list[ToolD
             search=search,
             calls=finalize_turn_calls(),
             results=finalize_turn_results(),
+            active=await live_active_pirs(),
         )
         return ToolResult(tool_call_id="", content=corrected)
 

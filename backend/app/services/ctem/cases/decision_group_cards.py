@@ -293,6 +293,38 @@ async def prune_groups(db: AsyncSession, group_ids: Sequence[str], *, now: datet
     return changed
 
 
+async def locked_group(db: AsyncSession, group_id: uuid.UUID) -> Any:
+    """The open group card *group_id*, locked as :func:`join_group` locks it; ``None`` when it is no open group."""
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    key = (await db.execute(select(WorkItem.correlation_key).where(WorkItem.id == group_id))).scalar_one_or_none()
+    if not is_group_key(key):
+        return None
+    await lock(db, str(key))
+    query = select(WorkItem).where(WorkItem.id == group_id, WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES))
+    query = query.with_for_update().execution_options(populate_existing=True)
+    return (await db.execute(query)).scalar_one_or_none()
+
+
+def redate_members(group: Any, dues: Mapping[str, datetime | None], now: datetime) -> None:
+    """Write the due dates *dues* (per member item id) on the card of *group*, due at its earliest (#7328)."""
+    spec = dict(group.payload or {}).get("group") or {}
+    members = [dict(m) for m in spec.get("members") or [] if isinstance(m, Mapping)]
+    for member in members:
+        if (item_id := str(member.get("item_id"))) in dues:
+            due = dues[item_id]
+            member["due_at"] = due.isoformat() if due else None
+    stored_keys = spec.get("option_keys")
+    write_group(
+        group,
+        str(spec.get("kind") or FIRST_MEASURE),
+        str(spec.get("recipient") or ""),
+        members,
+        now,
+        option_keys=[str(k) for k in stored_keys] if isinstance(stored_keys, list) else None,
+    )
+
+
 def back_to_own_card(item: Any, group: Any, now: datetime, *, why: str | None = None) -> None:
     """Give a member its own card back: no option of its gate fits the group's answer (#2801), or *why* (#3496)."""
     item.needs_human = True

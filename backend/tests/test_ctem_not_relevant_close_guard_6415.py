@@ -66,6 +66,7 @@ class _Db:
 def _case() -> Any:
     return SimpleNamespace(
         id=uuid.uuid4(),
+        organization_id=None,
         state="analyzing",
         owner_user_id=None,
         due_at=None,
