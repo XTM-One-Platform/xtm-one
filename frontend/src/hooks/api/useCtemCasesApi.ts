@@ -1259,6 +1259,8 @@ export interface CtemCaseGateRecord {
   deadline: string | null;
   answered_at: string | null;
   answered_by: { id: string; name: string | null } | null;
+  /** Who gave the answer on that person's behalf, on a decision card alone (#7396). */
+  acted_by?: { id: string; name: string | null } | null;
   /** The channel the answer came from (`decision_router.SURFACES`). */
   surface: string | null;
   option: { key: string; label: string | null } | null;
@@ -1298,6 +1300,12 @@ export interface CtemCaseDecisionCard {
   /** True while the card waits for a person; false once answered and not yet done or cancelled. */
   waiting: boolean;
   asked_at: string | null;
+  /** When a card that no longer waits was answered (#7396); absent on an older API. */
+  answered_at?: string | null;
+  /** The person whose answer it is; `name` null when only a raw id is known. */
+  answered_by?: { id: string; name: string | null } | null;
+  /** Who gave the answer on that person's behalf; null when the person answered. */
+  acted_by?: { id: string; name: string | null } | null;
   deadline: string | null;
   overdue?: boolean;
   /** A PIR desk card's scope (#5875): `hunt` is a decision of its hunting case; `filing` decides a filing outside cases. */

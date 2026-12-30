@@ -24357,6 +24357,7 @@
   "{name} chose {option}": "{name} chose {option}",
   "{name} answered in their own words": "{name} answered in their own words",
   "Answered by {name}": "Answered by {name}",
+  "Answered by {actor} on behalf of {name}": "Answered by {actor} on behalf of {name}",
   "Asked of {who}": "Asked of {who}",
   "Waiting {wait}": "Waiting {wait}",
   "Deadline {date}": "Deadline {date}",
