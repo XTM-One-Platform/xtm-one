@@ -24096,6 +24096,10 @@
   "Becomes a case if OpenAEV links it to an asset": "OpenAEV が資産に紐付けるとケースになります",
   "Becomes a case once your inventory holds this exact host": "インベントリにこのホストが完全一致で登録されるとケースになります",
   "Decided again once OpenAEV can be read": "OpenAEV を読み込めるようになると再判定されます",
+  "Same vulnerability as {cve}, which another signal follows": "{cve} と同じ脆弱性で、別のシグナルが追跡しています",
+  "No CVE and no affected product known for this vulnerability yet": "この脆弱性の CVE も影響を受ける製品もまだ判明していません",
+  "Decided again once OpenCTI names a CVE or an affected product for it": "OpenCTI が CVE または影響を受ける製品を示すと再判定されます",
+  "Decided with the signal of {cve}": "{cve} のシグナルとともに判定されます",
   "OpenAEV finding type": "OpenAEV の検出結果の種類",
   "Passive observation": "パッシブ観測",
   "Linked to nothing": "紐付けなし",
@@ -25960,5 +25964,6 @@
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "CTEM > シグナル > 設定 > ソース を開いてください。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。待機中のシグナルはその後自動的に判定されます。",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "{time} 以降: {count, plural, other {{shown} 件のシグナル}}が「新規」で待機しています。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "{time} 以降: {count, plural, other {{shown} 件のシグナル}}が「新規」で待機しています。XTM One に OpenCTI を読み取れるアカウントを付与するよう、管理者に依頼してください。",
+  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "{time} 以降: {count, plural, other {# 件のシグナル}}が「新規」で待機しています。OpenCTI ソースの「実行ユーザー」に、ナレッジを読み取れる OpenCTI アカウントを付与するか、別のユーザーを選択してください。",
   "No OpenCTI account": "OpenCTI アカウントなし"
 }
