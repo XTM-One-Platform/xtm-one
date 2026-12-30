@@ -298,7 +298,8 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/ctem/scheduling/signal_resync.py",
         # CTEM control members (#5584): each connected Defender integration of the platform whose
         # intake is on, for its owner (integration.user_id); the token only reads the devices failing
-        # one control (the secure configuration assessment of a scid, the machines of a health state).
+        # one control (the secure configuration assessment of a scid, the machines of a health state)
+        # and the last activity of the silent sensors (#7319, sensor_refresh through stored_tokens).
         "services/ctem/cases/source_control_reads.py",
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",

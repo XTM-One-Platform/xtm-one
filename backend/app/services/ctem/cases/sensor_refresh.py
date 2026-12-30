@@ -30,11 +30,10 @@ from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseI
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset_record import OrganizationAssetRecord as Rec
 from app.services import sensor_activity
-from app.services.ctem.cases import device_lifecycle, member_ends, sensor_coverage
+from app.services.ctem.cases import device_lifecycle, member_ends, sensor_coverage, source_control_reads
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
 from app.services.ctem.scoping import coverage_causes
-from app.services.ctem.signals import signal_sources
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 from app.services.sensor_activity import ActivityRead, ActivityReading, Finding
 
@@ -157,21 +156,7 @@ async def _candidates(
 
 async def _bearers(db: AsyncSession, source: str, reading: ActivityReading) -> list[str | None]:
     """A bearer per connected integration of *source*, ``None`` for one that cannot be read. Ends the transaction."""
-    from app.models.integration import Integration
-    from app.services import exposure_findings
-    from app.services.integration_tools import _get_token
-
-    connected = await signal_sources.platform_connected_ids(db, (source,))
-    intake = await exposure_findings.intake_states(db)
-    tokens: list[tuple[str, str]] = []
-    for integration_id in sorted(connected.get(source) or set()):
-        token = ""
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        # #4642: an integration whose intake is off is never read.
-        if integration is not None and intake.get(str(integration_id).lower(), True):
-            owner = str(integration.user_id) if integration.user_id else None
-            token = str(await _get_token(db, integration_id, source, user_id=owner, integ=integration) or "").strip()
-        tokens.append((integration_id, token))
+    tokens = await source_control_reads.stored_tokens(db, source)
     await db.commit()
     return [(await reading.exchange(token, iid))[0] if token else None for iid, token in tokens]
 

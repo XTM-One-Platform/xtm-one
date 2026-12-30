@@ -25,6 +25,7 @@ from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.platform_timer import PlatformTimer
 from app.services import sensor_activity
 from app.services.ctem.cases import (
+    case_fold,
     case_open,
     case_rescope_run,
     coverage_cases,
@@ -286,7 +287,7 @@ async def test_an_existing_pair_folds_into_the_case_with_the_work(newer: bool, m
     async def supersede(*a: Any, **_k: Any) -> None:
         asked_again.append(a)
 
-    monkeypatch.setattr(duplicate_merge.case_fold, "supersede_after_fold", supersede)
+    monkeypatch.setattr(case_fold, "supersede_after_fold", supersede)
     rows = [_mac(), _mac("d-2", "mac-2"), _row("intune", "i-9", "laptop-9")]
     async with _estate(rows, "sensor_silent") as estate:
         await _raise_on(estate, "d-1", "sensor_silent")
