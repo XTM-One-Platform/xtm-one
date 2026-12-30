@@ -169,7 +169,7 @@ def member_evidence(key: str) -> dict[str, Any] | None:
 
 #: #6852: the health states that say the sensor is silent, which its activity can deny. A device in impaired
 #: communication may still send activity, so its activity says nothing about the state it is listed for.
-SILENT_STATES = frozenset({"nosensordata", "inactive"})
+SILENT_STATES = frozenset({"nosensordata", "nosensordataimpairedcommunication", "inactive"})
 
 
 #: #5987: the line a sensor health member says, so it is never read as a stale-device case.

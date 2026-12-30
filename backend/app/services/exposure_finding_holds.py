@@ -12,6 +12,8 @@ sensor data after the finding was last listed. No newer data, or no date at all,
   source no longer lists it, ``silent_since`` the device's last contact when it is known;
 - when a device that had held findings sends data again but its whole list is empty, the source may not have assessed
   it yet: the first such read is noted (``returned_at``) and a later one with newer data settles it;
+- a device called active whose source refuses to give its sensor data (#7319) settles its held findings only once it
+  was called so for the whole staleness threshold (``claimed_at``), from the first such read (``returned_at``);
 - a finding already marked fixed whose device was not in contact since it was last listed is held again: that is how
   the rows an older build closed on silence are repaired, at the next read of their source. So is one of a device the
   source proves sent no data since (#7319), marked fixed on a status alone.
@@ -27,7 +29,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, func, or_, select, update
@@ -51,6 +53,10 @@ class DeviceActivity:
     sensor_silent: bool = False
     #: #7319: the source holds no sensor data of the device after this time, when it was asked.
     quiet_since: datetime | None = None
+    #: #7319: the check-in of a device called active whose sensor data the source refuses to give, and how long it must
+    #: be called so before its findings settle.
+    claimed_at: datetime | None = None
+    claim_lasts: timedelta = timedelta(0)
 
 
 @dataclass(frozen=True)
@@ -108,12 +114,20 @@ def settle(rows: Iterable[Unlisted], activity: DeviceActivity | None, *, list_em
     back = max((h.returned_at for h in holds if h.returned_at), default=None)
     # The first read of a returned device, or the same data read again.
     unassessed = list_empty and bool(holds) and (back is None or active_at is None or active_at <= back)
+    claimed_at = activity.claimed_at if activity else None
+    lasts = activity.claim_lasts if activity else timedelta(0)
+    lasted = claimed_at is not None and back is not None and claimed_at - back >= lasts
     for row in rows:
         if row.state != "open":
             if any(at is not None and at <= row.last_seen_at for at in (contact_at, quiet_since)):
                 out.held.setdefault(silence, []).append(row.id)
             continue
-        if not proven_gone(row.last_seen_at, activity):
+        if claimed_at is not None:
+            if lasted and claimed_at > row.last_seen_at:
+                out.fixed.append(row.id)
+                continue
+            hold = Hold(returned_at=back or claimed_at)
+        elif not proven_gone(row.last_seen_at, activity):
             hold = silence
         elif unassessed:
             hold = Hold(returned_at=back or active_at)

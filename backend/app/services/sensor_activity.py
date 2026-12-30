@@ -19,7 +19,7 @@ A source that gives no such proof is read as before: its check-in is its activit
 from __future__ import annotations
 
 import importlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -141,8 +141,9 @@ def settled(
 ) -> dict[str, str]:
     """The sensor fields of a record once its source was asked for its activity (pure); empty when nothing changes.
 
-    A record stored active is only judged through its *finding*: activity after that finding was first seen proves
-    its return, none makes it silent again. An unread activity makes it silent only while the finding is open.
+    Its return is proven by activity within *stale_days*, after its *finding* was first seen. A record stored active is
+    only judged through that finding: with no such activity it is silent again, and when the activity was not read, only
+    while the finding is open.
     """
     status = str(fields.get("sensor_status") or "")
     if status not in (SILENT, ACTIVE) or (status == ACTIVE and finding is None):
@@ -153,9 +154,10 @@ def settled(
     sighting = finding.sighting if finding else None
     event = read.events.get(device.lower())
     if event is not None:
-        if claimed and sighting is not None and event > sighting:
+        proven = ends_silence(event, sighting, now - timedelta(days=stale_days))
+        if claimed and proven:
             return {}
-        if not claimed and returned is not None and event >= returned and (sighting is None or event > sighting):
+        if proven and returned is not None and event >= returned:
             status, returned = ACTIVE, None
         else:
             status = SILENT
@@ -192,15 +194,8 @@ def _iso(value: Any) -> str:
     return at.isoformat() if at else ""
 
 
-#: The evidence of a control member: its last activity, and the check-in that let it leave when activity is refused.
+#: The evidence of a control member: its last activity, read from its source.
 LAST_EVENT = "sensor_last_event"
-LASTING_ACTIVE = "sensor_lasting_active_at"
-
-
-def member_activity(evidence: Any) -> datetime | None:
-    """The activity the evidence of a silent-sensor control member proves (pure)."""
-    data = evidence if isinstance(evidence, dict) else {}
-    return stamp(data.get(LAST_EVENT)) or stamp(data.get(LASTING_ACTIVE))
 
 
 def ends_silence(at: datetime | None, sighting: datetime | None, limit: datetime) -> bool:
@@ -208,10 +203,24 @@ def ends_silence(at: datetime | None, sighting: datetime | None, limit: datetime
     return at is not None and at >= limit and (sighting is None or at > sighting)
 
 
-async def ask(reading: ActivityReading, bearers: list[str], ids: list[str]) -> ActivityRead:
+async def ask_all(
+    reading: ActivityReading, bearers: Sequence[str | None], ids: Sequence[str]
+) -> AsyncIterator[tuple[list[str], ActivityRead]]:
+    """The answers for *ids*, batch by batch. Once refused, the rest is answered refused without being asked."""
+    refused: ActivityRead | None = None
+    for start in range(0, len(ids), reading.batch):
+        batch = list(ids[start : start + reading.batch])
+        answer = refused or await ask(reading, bearers, batch)
+        if answer.refused:
+            refused = ActivityRead(error=answer.error, refused=True)
+        yield batch, answer
+
+
+async def ask(reading: ActivityReading, bearers: Sequence[str | None], ids: list[str]) -> ActivityRead:
     """The last activity of *ids* over every connected integration (each may hold some of the devices).
 
-    A device no integration dates is known to be silent only when all of them answered. Never raises.
+    A device no integration dates is known to be silent only when all of them answered; an integration with no bearer
+    (``None``) did not. Never raises.
     """
     if not bearers:
         return ActivityRead(error="no connected integration of the source could be read")
@@ -219,6 +228,9 @@ async def ask(reading: ActivityReading, bearers: list[str], ids: list[str]) -> A
     failed: list[ActivityRead] = []
     lookback = 0
     for bearer in bearers:
+        if not bearer:
+            failed.append(ActivityRead(error="a connected integration of the source could not be read"))
+            continue
         answer = await reading.read(bearer, ids)
         if answer.error:
             failed.append(answer)

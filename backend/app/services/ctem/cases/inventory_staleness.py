@@ -49,6 +49,7 @@ from app.services.ctem.cases import (
     coverage_cases,
     device_lifecycle,
     sensor_pass,
+    sensor_refresh,
     signal_admission,
     signal_record,
 )
@@ -431,6 +432,8 @@ async def _coverage_passes(
             await keep({"results": results, "position": reached})
 
     steps: tuple[tuple[str, Callable[..., Awaitable[dict[str, Any]]]], ...] = (
+        # #7319: a silent sensor is judged on the activity its source holds, never on a status.
+        ("sensor_activity", partial(sensor_refresh.evaluate, stale_days=stale_days)),
         ("sensor_coverage", partial(sensor_pass.evaluate, profile=profile, stale_days=stale_days)),
         ("blind_spot_rescope", partial(case_rescope_run.daily_blind_spot_pass, clock=device_lifecycle.clock)),
         ("coverage_cases", _settle_coverage_cases),
