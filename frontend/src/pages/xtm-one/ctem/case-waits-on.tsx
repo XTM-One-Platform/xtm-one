@@ -17,6 +17,7 @@ import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCat
 import { CaseEvidenceReadCell } from "./case-evidence-read";
 import { CaseNextCheckCell } from "./case-next-check";
 import { caseWaitWho, caseWaitWhoLabel } from "./case-wait";
+import { useCtemRights } from "@/hooks/useCtemRights";
 import { useLoopOff } from "./use-loop-off";
 
 type WaitingCase = Pick<
@@ -42,10 +43,18 @@ const NEXT_BY_HAND = {
   mitigated_watching: "Next: record a validation",
 } as const;
 
-/** That next step where no fleet runs and nobody holds the case; null when the case waits on something else. */
-function nextByHand(c: WaitingCase, loopOff: boolean): string | null {
+/**
+ * That next step where no fleet runs and nobody holds the case; null when the case waits on something else.
+ * A reader who may not act on the case is told that it waits on a person (`onPerson`), never what to do.
+ */
+function useNextByHand(c: WaitingCase, onPerson: string): string | null {
+  const { t_i18n } = useFormatter();
+  const loopOff = useLoopOff();
+  const { decide } = useCtemRights();
   if (!loopOff || !c.waits_on || !LOST.has(c.waits_on.kind)) return null;
-  return NEXT_BY_HAND[c.state as keyof typeof NEXT_BY_HAND] ?? null;
+  const next = NEXT_BY_HAND[c.state as keyof typeof NEXT_BY_HAND];
+  if (!next) return null;
+  return decide ? t_i18n(next) : onPerson;
 }
 
 /** The explanation behind a loop, ticket, none or unknown reading; a follow-up window never reads as a check. */
@@ -65,14 +74,14 @@ function waitsOnTip(wait: CtemCaseWaitsOn, date: string | null, t_i18n: Translat
 /** The list's "Waits on" cell. */
 export function CaseWaitsOnCell({ c, ownerName }: { c: WaitingCase; ownerName: OwnerName }) {
   const { t_i18n, intl } = useFormatter();
-  const next = nextByHand(c, useLoopOff());
+  const next = useNextByHand(c, caseWaitWhoLabel({ kind: "person" }, t_i18n));
   const wait = c.waits_on;
   // A closed case waits on nothing.
   if (!wait) return <span className="text-default-secondary">-</span>;
   if (next)
     return (
       <span className="block max-w-[9rem]" data-testid="ctem-case-waits-on" data-kind="by_hand" data-warning="false">
-        <TruncatedText text={t_i18n(next)} />
+        <TruncatedText text={next} />
       </span>
     );
   if (wait.kind === "read") return <CaseEvidenceReadCell c={c} />;
@@ -130,12 +139,12 @@ function decisionSentence(wait: CtemCaseWaitsOn, date: string | null, ownerName:
  */
 export function CaseWaitsOnLine({ c, ownerName, className }: { c: WaitingCase; ownerName: OwnerName; className?: string }) {
   const { t_i18n, intl } = useFormatter();
-  const next = nextByHand(c, useLoopOff());
+  const next = useNextByHand(c, t_i18n("Waits on a person"));
   const wait = c.waits_on;
   if (!wait || wait.kind === "read" || wait.kind === "check") return null;
   const date = wait.at ? intl.formatDate(wait.at, wait.kind === "ticket" ? DAY_MONTH : DATE_TIME) : null;
   const text = next
-    ? t_i18n(next)
+    ? next
     : wait.kind === "decision"
       ? decisionSentence(wait, date, ownerName, t_i18n)
       : wait.kind === "loop"

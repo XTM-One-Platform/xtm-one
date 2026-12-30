@@ -14,8 +14,10 @@ import { CaseWaitsOnCell, CaseWaitsOnLine } from "./case-waits-on";
 
 const sent = vi.hoisted(() => ({ update: vi.fn(), validate: vi.fn() }));
 const lock = vi.hoisted(() => ({ reason: null as string | null }));
+const rights = vi.hoisted(() => ({ decide: true, configure: false }));
 
 vi.mock("@/hooks/useAiLockReason", () => ({ useAiLockReason: () => lock.reason }));
+vi.mock("@/hooks/useCtemRights", () => ({ useCtemRights: () => rights }));
 vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useCtemCasesApi")>()),
   useUpdateCtemCase: () => ({ isPending: false, mutate: sent.update }),
@@ -48,6 +50,7 @@ beforeEach(() => {
   sent.update.mockReset();
   sent.validate.mockReset();
   lock.reason = null;
+  rights.decide = true;
 });
 
 describe("the forms of a case worked by hand", () => {
@@ -131,6 +134,21 @@ describe("a case where no fleet can run", () => {
     const cell = screen.getByTestId("ctem-case-waits-on");
     expect(cell).toHaveTextContent("Next: apply the fix");
     expect(cell).toHaveAttribute("data-warning", "false");
+  });
+
+  it("tells a reader who may not act that the case waits on a person, never what to do", () => {
+    lock.reason = "unlicensed";
+    rights.decide = false;
+    renderWithProviders(
+      <>
+        <CaseWaitsOnLine c={waiting} ownerName={() => null} />
+        <CaseWaitsOnCell c={waiting} ownerName={() => null} />
+      </>,
+    );
+    expect(screen.getByTestId("ctem-case-waits-on-line")).toHaveTextContent("Waits on a person");
+    const cell = screen.getByTestId("ctem-case-waits-on");
+    expect(cell).toHaveTextContent(/a person/i);
+    expect(cell).not.toHaveTextContent("Next:");
   });
 
   it("names no missing fleet", () => {
