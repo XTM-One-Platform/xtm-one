@@ -60,7 +60,9 @@ def _publishing(email: Mapping[str, Any]) -> str:
     to = email.get("to") or {}
     lists = (to.get("contactIlsLists") or to.get("contactLists") or {}).get("include") or []
     people = (to.get("contactIds") or {}).get("include") or []
-    when = f"at {email.get('publishDate')} if that is still ahead, else at once" if email.get("publishDate") else "at once"
+    when = (
+        f"at {email.get('publishDate')} if that is still ahead, else at once" if email.get("publishDate") else "at once"
+    )
     return (
         f"Publishing SENDS this email to its recipients, {when}: lists {', '.join(map(str, lists)) or 'none'}, "
         f"{len(people)} contacts named one by one."
@@ -109,9 +111,7 @@ class HubSpotEmails(StoredObjects):
             lines.append(f"Definition ({version}):\n{json.dumps(email, ensure_ascii=False, indent=2)}")
         return ToolResult(tool_call_id="", content="\n".join(lines))
 
-    async def _write(
-        self, client: httpx.AsyncClient, before: Email, changed: Email
-    ) -> tuple[list[str], str]:
+    async def _write(self, client: httpx.AsyncClient, before: Email, changed: Email) -> tuple[list[str], str]:
         """Write *changed* on the draft: what changed as read back, or an error."""
         found = str(before["id"])
         resp, failed = await self._call(
@@ -221,7 +221,9 @@ class HubSpotEmails(StoredObjects):
                 return refuse(f"{self._explain(resp, failed, found)} {end}")
             created = str(body_of(resp).get("id") or "")
             if not created:
-                return refuse("Error: HubSpot accepted the copy without giving its id: list_hubspot_campaigns tells it.")
+                return refuse(
+                    "Error: HubSpot accepted the copy without giving its id: list_hubspot_campaigns tells it."
+                )
             done = f"Created marketing email {created} '{named}', a copy of {found}, not published."
             copied, err = await self._draft(client, created)
             changes: list[str] = []
@@ -260,7 +262,9 @@ class HubSpotEmails(StoredObjects):
                 return ToolResult(tool_call_id="", content="\n".join(lines))
             resp, failed = await self._call(client, "post", f"/{found}/publish", f"publish marketing email {found}")
             if failed and self._unknown(resp):
-                return refuse(f"{self._explain(resp, failed, found)} Whether it was published is unknown: read it again.")
+                return refuse(
+                    f"{self._explain(resp, failed, found)} Whether it was published is unknown: read it again."
+                )
             if failed:
                 return refuse(
                     f"{self._explain(resp, failed, found)} It was not published and its draft is kept. Publishing "

@@ -2529,7 +2529,11 @@ PROVIDER_CATALOG = {
                 },
                 {
                     "scope": "marketing-email",
-                    "description": "Publish marketing emails (HubSpot allows it with Marketing Hub Enterprise; with the transactional email add-on, the scope is transactional-email)",
+                    "description": "Publish marketing emails, with Marketing Hub Enterprise",
+                },
+                {
+                    "scope": "transactional-email",
+                    "description": "Publish marketing emails, with the transactional email add-on (instead of marketing-email)",
                 },
                 {"scope": "tickets", "description": "Read and manage support tickets"},
                 {

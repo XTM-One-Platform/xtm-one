@@ -29,6 +29,7 @@ from app.integrations.http import required_scopes
 from app.integrations.providers.hubspot_activity import HubSpotActivity
 from app.integrations.providers.hubspot_definition import (
     BASE_URL,
+    DefinitionChangeError,
     Request,
     body_of,
     definition_from_file,
@@ -46,7 +47,6 @@ from app.integrations.providers.hubspot_workflow_model import (
     CONTACT_OBJECT_TYPE,
     OPERATIONS,
     Flow,
-    WorkflowChangeError,
     apply_operations,
     connection_warnings,
     flow_differences,
@@ -576,7 +576,7 @@ class HubSpotWorkflows:
             try:
                 changed = apply_operations(before, given(operations, list, "operations"))
                 refuse_hidden(before, changed)
-            except WorkflowChangeError as exc:
+            except DefinitionChangeError as exc:
                 return refuse(f"Error: {_without_hidden(str(exc), before)}. Nothing was changed.")
             title = f"workflow {before['id']} '{changed.get('name') or ''}'"
             asked = changes_text(before, changed)
@@ -659,12 +659,12 @@ class HubSpotWorkflows:
     ) -> Flow:
         """The definition a new workflow starts from."""
         if sum(1 for base in (copy_from, definition, definition_file_id) if base) > 1:
-            raise WorkflowChangeError("pass only one of copy_from, definition and definition_file_id")
+            raise DefinitionChangeError("pass only one of copy_from, definition and definition_file_id")
         if copy_from:
             flow_id = flow_id_of(copy_from)
             source, err = await self._read(client, flow_id) if flow_id else ({}, _NO_ID)
             if err:
-                raise WorkflowChangeError(err.removeprefix("Error: ").rstrip("."))
+                raise DefinitionChangeError(err.removeprefix("Error: ").rstrip("."))
             return source
         if definition_file_id:
             definition = await definition_from_file(file_context, definition_file_id, "workflow")
@@ -689,9 +689,9 @@ class HubSpotWorkflows:
                 base = await self._base(client, copy_from, definition, definition_file_id, file_context)
                 named = str(name or "").strip() or (f"Copy of {base.get('name')}" if copy_from else "")
                 if not named and not base.get("name"):
-                    raise WorkflowChangeError("pass name")
+                    raise DefinitionChangeError("pass name")
                 if type_id and base.get("objectTypeId") and type_id != str(base["objectTypeId"]):
-                    raise WorkflowChangeError(
+                    raise DefinitionChangeError(
                         f"the definition is for {object_name(base['objectTypeId'])}: it cannot become one for "
                         f"{object_name(type_id)}"
                     )
@@ -701,7 +701,7 @@ class HubSpotWorkflows:
                     flow = apply_operations(flow, changes)
                 refuse_new([], flow_problems(flow))
                 refuse_hidden({}, flow)
-            except WorkflowChangeError as exc:
+            except DefinitionChangeError as exc:
                 return refuse(f"Error: {exc}. Nothing was created.")
             state = "switched ON" if enabled else "switched off"
             if preview:

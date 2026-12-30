@@ -101,7 +101,10 @@ def _email(email_id: str = EMAIL, **changes: Any) -> dict[str, Any]:
             "templatePath": "@hubspot/email/dnd/welcome.html",
             "flexAreas": {"main": {"sections": [{"id": "section-1"}]}},
             "widgets": {
-                "module-1-0-0": {"body": {"html": _BODY, "hs_wrapper_css": css, "path": "@hubspot/rich_text"}, "order": 2},
+                "module-1-0-0": {
+                    "body": {"html": _BODY, "hs_wrapper_css": css, "path": "@hubspot/rich_text"},
+                    "order": 2,
+                },
                 "module-0-0-0": {"body": {"html": "<h1>Welcome</h1>"}, "order": 1},
                 "gone": {"body": {"html": "<p>Your key: old</p>"}, "deleted_at": 1},
                 "preview_text": {"body": {"value": "Open to start"}, "name": "preview_text"},
@@ -119,7 +122,9 @@ def _flow(flow_id: str, enabled: bool) -> dict[str, Any]:
         "revisionId": "1",
         "startActionId": "1",
         "enrollmentCriteria": {"type": "MANUAL", "formId": FORM},
-        "actions": [{"actionId": "1", "type": "SINGLE_CONNECTION", "actionTypeId": "0-4", "fields": {"content_id": EMAIL}}],
+        "actions": [
+            {"actionId": "1", "type": "SINGLE_CONNECTION", "actionTypeId": "0-4", "fields": {"content_id": EMAIL}}
+        ],
     }
 
 
@@ -196,16 +201,16 @@ def _tools(**options: Any) -> tuple[dict[str, ToolDefinition], CallableToolExecu
     return {d.name: d for d in definitions}, executor
 
 
-async def _run(portal: _Portal, name: str, options: dict[str, Any] | None = None, **arguments: Any) -> ToolResult:
+async def _run(portal: _Portal, tool: str, options: dict[str, Any] | None = None, /, **arguments: Any) -> ToolResult:
     _, executor = _tools(**(options or {}))
     with fake_api(portal):
-        result: ToolResult = await call(executor, name, **arguments)
+        result: ToolResult = await call(executor, tool, **arguments)
     return result
 
 
 def _changes(text: str) -> list[str]:
     """The lines of an answer that state a difference."""
-    return [line for line in text.splitlines() if line.startswith("- ") and " -> " in line or "removed" in line]
+    return [line for line in text.splitlines() if " -> " in line or line.endswith(" removed")]
 
 
 # ── Tools offered ───────────────────────────────────────────────────────────
@@ -228,9 +233,14 @@ def test_under_an_object_type_selection_forms_go_with_contacts_and_emails_are_wi
 
 async def test_under_an_object_type_selection_no_workflow_is_named() -> None:
     options = {"object_type_scope": frozenset({"contact"})}
-    result = await _run(_Portal(), "update_hubspot_form", options, form_id=FORM, preview=True, operations=[
-        {"op": "rename", "name": "Other"}
-    ])
+    result = await _run(
+        _Portal(),
+        "update_hubspot_form",
+        options,
+        form_id=FORM,
+        preview=True,
+        operations=[{"op": "rename", "name": "Other"}],
+    )
     assert not result.is_error
     assert "Flow 8" not in result.content
 
@@ -249,12 +259,21 @@ def test_ids_are_read_from_links() -> None:
 async def test_a_form_is_read_in_full_with_every_field_in_order() -> None:
     result = await _run(_Portal(), "get_hubspot_form", form_ids=FORM)
     text = result.content
-    places = [text.index(f" {name} (contacts)") for name in ("firstname", "lastname", "email", "country", "state", "source")]
+    places = [
+        text.index(f" {name} (contacts)") for name in ("firstname", "lastname", "email", "country", "state", "source")
+    ]
     assert places == sorted(places)
     assert "email (contacts) 'Email' | email | required | visible | placeholder: you@example.com" in text
     assert "source (contacts) 'Source' | single_line_text | optional | HIDDEN | default: web" in text
     assert "shown when country set any US: state" in text
-    for shown in ("US (United States)", "Tell us about you", "checkbox 'News'", "Submit button: Send", "Thank you", "42"):
+    for shown in (
+        "US (United States)",
+        "Tell us about you",
+        "checkbox 'News'",
+        "Submit button: Send",
+        "Thank you",
+        "42",
+    ):
         assert shown in text
     assert "legacy editor" in text
     assert text.index("Flow 8' (ON)") < text.index("Flow 7' (off)")
@@ -332,7 +351,9 @@ async def test_a_new_editor_form_is_refused_before_the_write_and_a_copy_is_offer
 
 async def test_a_form_changed_since_it_was_read_is_not_written() -> None:
     portal = _Portal()
-    result = await _run(portal, "update_hubspot_form", form_id=FORM, operations=_EDIT, updated_at="2026-01-15T00:00:00Z")
+    result = await _run(
+        portal, "update_hubspot_form", form_id=FORM, operations=_EDIT, updated_at="2026-01-15T00:00:00Z"
+    )
     assert result.is_error
     assert "changed in HubSpot" in result.content
     assert portal.writes == []
@@ -342,11 +363,13 @@ async def test_a_refused_write_keeps_the_definition_and_repeats_hubspots_words()
     portal = _Portal()
     message = {"message": "Invalid input", "errors": [{"message": "Unknown property", "in": "fieldGroups"}]}
     portal.override["PATCH", f"/marketing/v3/forms/{FORM}"] = httpx.Response(400, json=message)
-    result = await _run(portal, "update_hubspot_form", {"persist_file_fn": RecordingPersist()}, form_id=FORM, operations=_EDIT)
+    result = await _run(
+        portal, "update_hubspot_form", {"persist_file_fn": RecordingPersist()}, form_id=FORM, operations=_EDIT
+    )
     assert result.is_error
     assert "Unknown property (fieldGroups)" in result.content
     assert "Nothing was changed" in result.content
-    assert len(result.files) == 1
+    assert len(result.files or []) == 1
 
 
 async def test_a_missing_scope_is_named() -> None:
@@ -370,7 +393,11 @@ async def test_a_form_is_created_from_nothing_and_listed_at_once() -> None:
     assert not result.is_error, result.content
     stored = portal.forms[CREATED]
     assert [f["name"] for g in stored["fieldGroups"] for f in g["fields"]] == ["email", "size"]
-    assert stored["fieldGroups"][1]["fields"][0]["options"][1] == {"label": "large", "displayOrder": 1, "value": "large"}
+    assert stored["fieldGroups"][1]["fields"][0]["options"][1] == {
+        "label": "large",
+        "displayOrder": 1,
+        "value": "large",
+    }
     assert "New one" in str(getattr(listed, "content", listed))
 
 
@@ -378,18 +405,11 @@ async def test_a_form_is_created_from_a_kept_file() -> None:
     portal = _Portal()
     context, file_id = file_context_with(json.dumps(_form()).encode(), "form.json", "application/json")
     _, executor = _tools()
+    executor.file_context = context
     with fake_api(portal):
-        result = await executor.execute_tool(
-            hubspot_call("create_hubspot_form", definition_file_id=file_id), file_context=context
-        )
+        result = await call(executor, "create_hubspot_form", definition_file_id=file_id)
     assert not result.is_error, result.content
     assert portal.forms[CREATED]["fieldGroups"] == _form()["fieldGroups"]
-
-
-def hubspot_call(name: str, **arguments: Any) -> Any:
-    from app.tools.base import ToolCall
-
-    return ToolCall(id="c1", name=name, arguments=arguments)
 
 
 @pytest.mark.parametrize(
@@ -430,7 +450,12 @@ def test_fields_are_added_moved_and_removed_where_asked() -> None:
     form = edit_form(
         _form(),
         [
-            {"op": "add_field", "definition": {"name": "phone", "fieldType": "phone"}, "after": "email", "same_row": True},
+            {
+                "op": "add_field",
+                "definition": {"name": "phone", "fieldType": "phone"},
+                "after": "email",
+                "same_row": True,
+            },
             {"op": "move_field", "field": "source", "after": "start"},
             {"op": "remove_field", "field": "state"},
             {"op": "set_text", "row": 2, "html": ""},
@@ -456,7 +481,10 @@ def test_texts_and_settings_are_changed() -> None:
             {"op": "change_settings", "set": {"displayOptions/submitButtonText": "Go"}},
         ],
     )
-    assert [g.get("richText") for g in form["fieldGroups"]][:: len(form["fieldGroups"]) - 1] == ["<p>Hello</p>", "<p>Last</p>"]
+    assert [g.get("richText") for g in form["fieldGroups"]][:: len(form["fieldGroups"]) - 1] == [
+        "<p>Hello</p>",
+        "<p>Last</p>",
+    ]
     lines = form_differences(_form(), form)
     assert "- displayOptions/submitButtonText: 'Send' -> 'Go'" in lines
     assert any(line.startswith("- text between the fields") for line in lines)
@@ -473,6 +501,7 @@ def test_texts_and_settings_are_changed() -> None:
         ({"op": "add_field", "definition": {"name": "x", "fieldType": "magic"}}, "fieldType, one of"),
         ({"op": "add_field", "definition": {"name": "x", "fieldType": "radio"}}, "needs options"),
         ({"op": "set_text", "row": 9, "html": "x"}, "from 1 to 5"),
+        ({"op": "set_text", "row": 0, "html": "x"}, "from 1 to 5"),
         ({"op": "set_text"}, "pass html"),
         ({"op": "rename"}, "pass name"),
         ({"op": "change_settings", "set": {"id": "x"}}, "HubSpot sets it"),
@@ -487,7 +516,9 @@ def test_a_form_change_that_cannot_be_applied_says_why(operation: dict[str, Any]
 
 def test_a_property_there_for_two_objects_is_named_with_its_object() -> None:
     form = _form()
-    form["fieldGroups"].append({"groupType": "default_group", "fields": [_field("email", "Company", objectTypeId="0-2")]})
+    form["fieldGroups"].append(
+        {"groupType": "default_group", "fields": [_field("email", "Company", objectTypeId="0-2")]}
+    )
     with pytest.raises(DefinitionChangeError, match="0-1/email, 0-2/email"):
         edit_form(form, [{"op": "remove_field", "field": "email"}])
     assert _names(edit_form(form, [{"op": "remove_field", "field": "0-2/email"}])) == _names(_form())
@@ -578,7 +609,9 @@ async def test_the_plain_text_version_that_keeps_the_old_text_is_named() -> None
 async def test_an_email_is_copied_then_changed_and_the_original_is_left() -> None:
     portal = _Portal()
     asked = [{"op": "replace", "find": "Welcome", "replace": "Hello"}]
-    preview = await _run(portal, "copy_hubspot_marketing_email", email_id=EMAIL, name="One", operations=asked, preview=True)
+    preview = await _run(
+        portal, "copy_hubspot_marketing_email", email_id=EMAIL, name="One", operations=asked, preview=True
+    )
     assert "'<h1>Welcome</h1>' -> '<h1>Hello</h1>'" in preview.content
     assert portal.writes == []
     result = await _run(portal, "copy_hubspot_marketing_email", email_id=EMAIL, name="One", operations=asked)

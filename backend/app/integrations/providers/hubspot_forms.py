@@ -159,7 +159,9 @@ class HubSpotForms(StoredObjects):
                 return refuse_kept(f"{self._explain(resp, failed, found)} {end}", kept, ref)
             after, err = await self._get(client, found)
         if err:
-            return refuse_kept(f"HubSpot accepted the change to {title}, but it could not be read back: {err}", kept, ref)
+            return refuse_kept(
+                f"HubSpot accepted the change to {title}, but it could not be read back: {err}", kept, ref
+            )
         lines = [f"Updated {title}. What changed, read back from HubSpot:"]
         lines += differences(before, after) or ["- nothing: HubSpot kept the form as it was"]
         other = differences(changed, after)
@@ -233,7 +235,9 @@ class HubSpotForms(StoredObjects):
             created = str(body_of(resp).get("id") or "")
             stored, err = await self._get(client, created) if created else ({}, "HubSpot gave no id")
         if err:
-            return ToolResult(tool_call_id="", content=f"Created form {created}. It could not be read back: {err}{note}")
+            return ToolResult(
+                tool_call_id="", content=f"Created form {created}. It could not be read back: {err}{note}"
+            )
         text = f"Created form {created}.\n{describe_form(stored)}"
         other = differences(form, stored) if copy_from or definition or definition_file_id else []
         fields = [line for line in other if line.startswith(("- field", "- order", "- text"))]

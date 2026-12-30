@@ -14,7 +14,7 @@ from typing import Any, NamedTuple
 
 from app.integrations.providers.hubspot_definition import DefinitionChangeError, apply_changes, diff, run_operations
 from app.integrations.providers.hubspot_records import html_to_text
-from app.integrations.providers.hubspot_workflow_text import object_name
+from app.integrations.providers.hubspot_workflow_text import OBJECT_NAMES
 
 Form = dict[str, Any]
 Field = dict[str, Any]
@@ -182,7 +182,9 @@ def _rename(form: Form, op: Mapping[str, Any]) -> None:
 def _add_field(form: Form, op: Mapping[str, Any]) -> None:
     field = complete_field(op.get("definition"))
     same = [
-        p for p in _places(form) if (p.field.get("name"), p.field.get("objectTypeId")) == (field["name"], field["objectTypeId"])
+        p
+        for p in _places(form)
+        if (p.field.get("name"), p.field.get("objectTypeId")) == (field["name"], field["objectTypeId"])
     ]
     if same:
         raise DefinitionChangeError(f"the form already has a field '{field['name']}': use change_field")
@@ -208,8 +210,8 @@ def _remove_field(form: Form, op: Mapping[str, Any]) -> None:
 
 def _set_text(form: Form, op: Mapping[str, Any]) -> None:
     rows, html = form.setdefault("fieldGroups", []), str(op.get("html") or "")
-    number = op.get("row")
-    if number in (None, ""):
+    number = "" if op.get("row") is None else str(op["row"])
+    if not number:
         if not html:
             raise DefinitionChangeError("pass html, and row to change the text of an existing row")
         text_row = {"groupType": "default_group", "richTextType": "text", "richText": html, "fields": []}
@@ -217,7 +219,7 @@ def _set_text(form: Form, op: Mapping[str, Any]) -> None:
         at = 0 if after == "start" else _find_top(form, after).row + 1 if after else len(rows)
         rows.insert(at, text_row)
         return
-    if not str(number).isdigit() or not 1 <= int(number) <= len(rows):
+    if not number.isdigit() or not 1 <= int(number) <= len(rows):
         raise DefinitionChangeError(f"row is a number from 1 to {len(rows)}, as the form is read")
     row = rows[int(number) - 1]
     if html:
@@ -305,7 +307,15 @@ def differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str
             diff(old[key], new[key], f"field {old[key].get('name')}", out)
     kept = [[k for k in fields if k in old and k in new] for fields in (old, new)]
     layout = [
-        [(g.get("groupType"), g.get("richTextType"), g.get("richText"), [k for f in g.get("fields") or [] if (k := _key(f)) in old and k in new]) for g in _rows(form)]
+        [
+            (
+                g.get("groupType"),
+                g.get("richTextType"),
+                g.get("richText"),
+                [k for f in g.get("fields") or [] if (k := _key(f)) in old and k in new],
+            )
+            for g in _rows(form)
+        ]
         for form in (before, after)
     ]
     texts = [[row[2] for row in rows if row[2]] for rows in layout]
@@ -358,7 +368,8 @@ def _condition(condition: Mapping[str, Any]) -> str:
 
 
 def _field_lines(field: Mapping[str, Any], mark: str, indent: str = "") -> list[str]:
-    of = object_name(field.get("objectTypeId"))
+    type_id = str(field.get("objectTypeId") or "")
+    of = OBJECT_NAMES.get(type_id, type_id)
     lines = [f"{indent}{mark} {field.get('name')} ({of}) '{field.get('label') or ''}' | {_field_text(field)}"]
     for entry in field.get("dependentFields") or []:
         child = entry.get("dependentField") if isinstance(entry, Mapping) else None

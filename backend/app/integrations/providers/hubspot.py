@@ -51,6 +51,8 @@ from app.integrations.providers.hubspot_activity import (
     search_shown_note,
     search_total,
 )
+from app.integrations.providers.hubspot_emails import HubSpotEmails, email_definitions
+from app.integrations.providers.hubspot_forms import HubSpotForms, form_definitions
 from app.integrations.providers.hubspot_line_items import HubSpotLineItems, line_item_definitions
 from app.integrations.providers.hubspot_notes import HubSpotNotes, note_definitions
 from app.integrations.providers.hubspot_records import (
@@ -69,8 +71,6 @@ from app.integrations.providers.hubspot_records import (
     engagement_type as as_engagement_type,
 )
 from app.integrations.providers.hubspot_scope import api_object_type, apply_object_type_scope
-from app.integrations.providers.hubspot_emails import HubSpotEmails, email_definitions
-from app.integrations.providers.hubspot_forms import HubSpotForms, form_definitions
 from app.integrations.providers.hubspot_workflows import HubSpotWorkflows, workflow_definitions
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
