@@ -178,6 +178,8 @@ export const HEALTH_REASON_KEYS = {
   clean: "{total, plural, one {No failure in its last run} other {No failure in its last # runs}}",
   lastInterrupted: "Interrupted by the platform",
   interruptions: "{count, plural, one {# run interrupted by the platform, not counted} other {# runs interrupted by the platform, not counted}}",
+  lastIncomplete: "Its latest run stopped at a limit before its work was done",
+  incomplete: "{count, plural, one {# run stopped at a limit, not counted} other {# runs stopped at a limit, not counted}}",
   disabled: "The agent is disabled",
   stale: "{count, plural, one {# stale work item} other {# stale work items}}",
   idle: "No run yet",
@@ -186,6 +188,7 @@ export const HEALTH_REASON_KEYS = {
 /** The English labels of the health badge, read by `t_i18n(key, values)`. @i18n-keys */
 export const HEALTH_BADGE_KEYS = {
   failing: "Failed run",
+  incomplete: "Incomplete run",
   stale: "{count, plural, one {# stale item} other {# stale items}}",
   disabled: "Disabled",
   idle: "Idle",
@@ -193,16 +196,23 @@ export const HEALTH_BADGE_KEYS = {
 } as const;
 
 /**
- * What a member's badge reads: the cause and, for stale items, their count.
+ * What a member's badge reads: the cause and, for stale items, their count. An OK
+ * member whose latest run a limit stopped reads "Incomplete run", never "OK" (#7330).
  * Never a bare "Stale": the reader sees how many items and opens them
  * through {@link staleWorkItemsHref}.
  */
-export function healthBadge(h: Pick<FleetMemberHealth, "status" | "stale_work_items">): {
+export function healthBadge(h: Pick<FleetMemberHealth, "status" | "stale_work_items" | "last_run_outcome">): {
   key: (typeof HEALTH_BADGE_KEYS)[keyof typeof HEALTH_BADGE_KEYS];
   values?: Record<string, number>;
 } {
   if (h.status === "stale") return { key: HEALTH_BADGE_KEYS.stale, values: { count: h.stale_work_items } };
+  if (lastRunIncomplete(h)) return { key: HEALTH_BADGE_KEYS.incomplete };
   return { key: HEALTH_BADGE_KEYS[h.status] };
+}
+
+/** Whether the badge of an otherwise OK member says its latest run was cut by a limit. */
+export function lastRunIncomplete(h: Pick<FleetMemberHealth, "status" | "last_run_outcome">): boolean {
+  return h.status === "ok" && h.last_run_outcome === "incomplete";
 }
 
 /** Operations > Work Items, filtered on the stale items this agent owns. */
@@ -223,7 +233,7 @@ export interface HealthReason {
  * no tooltip at all, never an empty one.
  */
 export function healthReasons(h: Pick<FleetMemberHealth,
-  "status" | "last_run_outcome" | "failures_24h" | "recent_runs" | "recent_interruptions" | "stale_work_items">,
+  "status" | "last_run_outcome" | "failures_24h" | "recent_runs" | "recent_interruptions" | "recent_incomplete" | "stale_work_items">,
 ): HealthReason[] {
   const reasons: HealthReason[] = [];
   const failed = h.failures_24h ?? 0;
@@ -239,6 +249,9 @@ export function healthReasons(h: Pick<FleetMemberHealth,
   }
   if (h.last_run_outcome === "interrupted") reasons.push({ key: K.lastInterrupted });
   if (interrupted > 0) reasons.push({ key: K.interruptions, values: { count: interrupted } });
+  if (h.last_run_outcome === "incomplete") reasons.push({ key: K.lastIncomplete });
+  const incomplete = h.recent_incomplete ?? 0;
+  if (incomplete > 0) reasons.push({ key: K.incomplete, values: { count: incomplete } });
   if (h.status === "disabled") reasons.push({ key: K.disabled });
   if (h.status === "stale") reasons.push({ key: K.stale, values: { count: h.stale_work_items } });
   if (h.status === "idle") reasons.push({ key: K.idle });

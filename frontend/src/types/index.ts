@@ -4858,8 +4858,11 @@ export interface AssignmentRunDetail {
   agent_icon: string;
   status: string;
   /** What the run's end says about its agent (`run_outcome.run_outcome`):
-   *  `interrupted` for a failed run the platform ended. */
-  outcome?: "ok" | "failed" | "interrupted" | "active" | "other" | null;
+   *  `interrupted` for a failed run the platform ended, `incomplete` for a
+   *  completed one a limit stopped before its work was done. */
+  outcome?: "ok" | "incomplete" | "failed" | "interrupted" | "active" | "other" | null;
+  /** The whole result was stored before `stop_reason` stopped the run: nothing was cut. */
+  result_delivered?: boolean;
   is_company_managed: boolean;
   notify_on_complete: boolean;
   show_in_digest: boolean;
@@ -7420,7 +7423,7 @@ export interface AgentDelegation {
   result: string | null;
   error: string | null;
   /** `run_outcome.run_outcome` of the delegation: `interrupted` when the platform ended it. */
-  outcome?: "ok" | "failed" | "interrupted" | "active" | "other" | null;
+  outcome?: "ok" | "incomplete" | "failed" | "interrupted" | "active" | "other" | null;
   duration_ms: number | null;
   metadata: Record<string, unknown> | null;
   created_at: string;
@@ -17626,7 +17629,11 @@ export type HealthFindingStatus = "open" | "resolved" | "dismissed";
 
 export interface HealthModuleCard {
   module: HealthModule;
-  score: number;
+  /** Null when the module is not checked: no check ran and no finding is open (#7330). */
+  score: number | null;
+  /** The checks behind the score, of those that had something to read; 0 of 0 when none ever ran. */
+  checks_run: number;
+  checks_total: number;
   critical: number;
   warning: number;
   info: number;
@@ -17762,7 +17769,8 @@ interface HealthModuleAnalystSpendRow {
 
 export interface HealthOverview {
   modules: HealthModuleCard[];
-  overall: number;
+  /** The lowest module score, the modules not checked left out; null when none is checked. */
+  overall: number | null;
   /** "all" for an administrator, "managed" for the findings of the agents the reader manages. */
   scope: "all" | "managed";
 }

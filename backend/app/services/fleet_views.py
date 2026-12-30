@@ -602,10 +602,12 @@ class MemberHealth:
     runs_in_flight: int
     #: Failed runs among the judged ones of the verdict's window.
     failures_24h: int
-    #: Ended runs of the window that were not interrupted.
+    #: Ended runs of the window neither interrupted nor incomplete.
     recent_runs: int
     #: Runs of the window the platform interrupted.
     recent_interruptions: int
+    #: Runs of the window a limit stopped before their work was done.
+    recent_incomplete: int
     open_work_items: int
     stale_work_items: int
 
@@ -645,6 +647,7 @@ def member_health(
         failures_24h=verdict.recent_failures,
         recent_runs=verdict.recent_runs,
         recent_interruptions=verdict.recent_interruptions,
+        recent_incomplete=verdict.recent_incomplete,
         open_work_items=open_work_items,
         stale_work_items=stale_work_items,
     )
@@ -1268,6 +1271,8 @@ async def case_runs(db: AsyncSession, case_id: uuid.UUID, *, run_scope, limit: i
                 AssignmentRun.created_at,
                 AssignmentRun.completed_at,
                 AssignmentRun.interrupted,
+                AssignmentRun.stop_reason,
+                AssignmentRun.result_delivered,
             )
             .join(Agent, Agent.id == AssignmentRun.agent_id)
             .where(case_run_clause(case_id), run_scope)
@@ -1276,8 +1281,8 @@ async def case_runs(db: AsyncSession, case_id: uuid.UUID, *, run_scope, limit: i
         )
     ).all()
     return [
-        (run_id, agent_id, name, status, created_at, completed_at, run_outcome(status, interrupted))
-        for (run_id, agent_id, name, status, created_at, completed_at, interrupted) in reversed(rows)
+        (run_id, agent_id, name, status, created_at, completed_at, run_outcome(status, *ending))
+        for (run_id, agent_id, name, status, created_at, completed_at, *ending) in reversed(rows)
     ]
 
 
@@ -1304,6 +1309,8 @@ async def recent_runs(db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, run_s
                 AssignmentRun.created_at,
                 AssignmentRun.completed_at,
                 AssignmentRun.interrupted,
+                AssignmentRun.stop_reason,
+                AssignmentRun.result_delivered,
                 AssignmentRun.trigger_context["type"].as_string(),
                 AssignmentRun.trigger_context["provider"].as_string(),
                 AssignmentRun.trigger_context["event"].as_string(),
@@ -1323,7 +1330,7 @@ async def recent_runs(db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, run_s
             status,
             created_at,
             completed_at,
-            run_outcome(status, interrupted),
+            run_outcome(status, interrupted, stop_reason, result_delivered),
             trigger_type,
             trigger_provider,
             trigger_event,
@@ -1337,6 +1344,8 @@ async def recent_runs(db: AsyncSession, agent_ids: Sequence[uuid.UUID], *, run_s
             created_at,
             completed_at,
             interrupted,
+            stop_reason,
+            result_delivered,
             trigger_type,
             trigger_provider,
             trigger_event,
@@ -1371,13 +1380,28 @@ async def run_facts(
         .label("rank")
     )
     ranked = (
-        select(AssignmentRun.agent_id, AssignmentRun.created_at, AssignmentRun.status, AssignmentRun.interrupted, rank)
+        select(
+            AssignmentRun.agent_id,
+            AssignmentRun.created_at,
+            AssignmentRun.status,
+            AssignmentRun.interrupted,
+            AssignmentRun.stop_reason,
+            AssignmentRun.result_delivered,
+            rank,
+        )
         .where(AssignmentRun.agent_id.in_(list(agent_ids)), run_scope)
         .subquery()
     )
     recent_rows = (
         await db.execute(
-            select(ranked.c.agent_id, ranked.c.created_at, ranked.c.status, ranked.c.interrupted)
+            select(
+                ranked.c.agent_id,
+                ranked.c.created_at,
+                ranked.c.status,
+                ranked.c.interrupted,
+                ranked.c.stop_reason,
+                ranked.c.result_delivered,
+            )
             .where(ranked.c.rank <= HEALTH_RECENT_RUNS)
             .order_by(ranked.c.agent_id, ranked.c.rank)
         )
@@ -1394,8 +1418,16 @@ async def run_facts(
         )
     ).all()
     recent: dict[uuid.UUID, list[RunFact]] = {}
-    for aid, created_at, status, interrupted in recent_rows:
-        recent.setdefault(aid, []).append(RunFact(created_at=created_at, status=status, interrupted=interrupted))
+    for aid, created_at, status, interrupted, stop_reason, delivered in recent_rows:
+        recent.setdefault(aid, []).append(
+            RunFact(
+                created_at=created_at,
+                status=status,
+                interrupted=interrupted,
+                stop_reason=stop_reason,
+                result_delivered=delivered,
+            )
+        )
     return recent, {aid: int(count or 0) for aid, count in flight_rows}
 
 
@@ -1407,8 +1439,8 @@ RUN_STATS_DAYS = 30
 class FleetRunStats:
     """The fleet's runs over the last :data:`RUN_STATS_DAYS` days (#10123).
 
-    ``runs`` the runs created in the window, ``succeeded`` the completed ones,
-    ``failed`` the failed ones the platform did not interrupt, ``by_day`` one
+    ``runs`` the runs created in the window, ``succeeded`` the completed ones
+    whose work was done (an ``incomplete`` one counts in ``runs`` alone), ``failed`` the failed ones the platform did not interrupt, ``by_day`` one
     count per day, oldest first (the sparkline), ``awaiting_approval`` the runs
     of the fleet waiting for a person now, whatever their age.
     ``succeeded_by_day`` and ``failed_by_day`` split ``by_day`` per outcome
@@ -1427,13 +1459,13 @@ class FleetRunStats:
 
 
 def run_stats(
-    rows: Iterable[tuple[datetime, str, bool]],
+    rows: Iterable[Sequence[Any]],
     *,
     awaiting_approval: int,
     now: datetime,
     days: int = RUN_STATS_DAYS,
 ) -> FleetRunStats:
-    """Count ``(created_at, status, interrupted)`` rows of the window into :class:`FleetRunStats`.
+    """Count ``(created_at, status, interrupted, stop_reason, result_delivered)`` rows into :class:`FleetRunStats`.
 
     Pure: the route reads the rows once. A row outside the window is ignored; a
     naive ``created_at`` is read as UTC.
@@ -1448,14 +1480,14 @@ def run_stats(
     ok_by_day = [0] * days
     failed_by_day = [0] * days
     runs = succeeded = failed = 0
-    for created_at, status, interrupted in rows:
+    for created_at, status, *ending in rows:
         when = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
         day = when.astimezone(UTC).date()
         if day < first or day > today:
             continue
         runs += 1
         by_day[(day - first).days] += 1
-        outcome = run_outcome(status, interrupted)
+        outcome = run_outcome(status, *ending)
         if outcome == OUTCOME_OK:
             succeeded += 1
             ok_by_day[(day - first).days] += 1
@@ -1511,9 +1543,13 @@ async def fleet_run_stats(
     ids = list(agent_ids)
     rows = (
         await db.execute(
-            select(AssignmentRun.created_at, AssignmentRun.status, AssignmentRun.interrupted).where(
-                AssignmentRun.agent_id.in_(ids), run_scope, AssignmentRun.created_at >= since
-            )
+            select(
+                AssignmentRun.created_at,
+                AssignmentRun.status,
+                AssignmentRun.interrupted,
+                AssignmentRun.stop_reason,
+                AssignmentRun.result_delivered,
+            ).where(AssignmentRun.agent_id.in_(ids), run_scope, AssignmentRun.created_at >= since)
         )
     ).all()
     waiting = (

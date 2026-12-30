@@ -5162,6 +5162,10 @@ async def complete_work_item(
             item.fleet_impact = impact
         await note_impact_routed(db, item, previous_status=previous_status, now=now)
         await _record_roi_on_done(db, item, previous_status=previous_status)
+        if writer_run_ids and status == "done":
+            from app.services.run_outcome import mark_item_run_delivered
+
+            await mark_item_run_delivered(db, wid, writer_run_ids)
         item.last_activity_at = now
         events = update_events(item, previous_status=previous_status, note=None, writer=writer)
         title = item.title

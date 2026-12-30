@@ -26,7 +26,8 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.agent import Agent
 from app.models.audit_log import AuditLog
-from app.models.health_check import STATUS_DISMISSED, HealthCheckFinding
+from app.models.health_check import STATUS_DISMISSED, HealthCheckFinding, HealthCheckRun
+from app.models.platform_registration import PlatformRegistration
 from app.models.user import User
 from app.services.health.engine import CheckResult, record_results
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -81,11 +82,21 @@ async def _client(sessions, user: User) -> AsyncIterator[httpx.AsyncClient]:
         yield client
 
 
-async def _seed(sessions):
-    """An admin, an owner with an agent, a stranger with another agent, and findings on both plus OpenCTI."""
+def _registration(product: str) -> PlatformRegistration:
+    return PlatformRegistration(
+        id=uuid.uuid4(),
+        platform_identifier=product,
+        platform_url=f"https://{product}.example.com",
+        platform_title=product,
+        platform_version="1.0.0",
+    )
+
+
+async def _seed(sessions, products: tuple[str, ...] = ("opencti",)):
+    """An admin, an owner with an agent, a stranger with another agent, findings on both plus OpenCTI, *products* registered."""
     admin, owner, stranger = _user("admin"), _user(), _user()
     async with sessions() as db:
-        db.add_all([admin, owner, stranger])
+        db.add_all([admin, owner, stranger, *map(_registration, products)])
         await db.flush()
         mine = Agent(id=uuid.uuid4(), name="Mine", user_id=owner.id, persona="p")
         theirs = Agent(id=uuid.uuid4(), name="Theirs", user_id=stranger.id, persona="p")
@@ -118,7 +129,8 @@ async def test_an_admin_sees_every_module_card_and_every_finding_most_severe_fir
             listing = (await client.get("/api/v1/health/findings")).json()
 
     cards = {card["module"]: card for card in overview["modules"]}
-    assert list(cards) == ["agents", "fleets", "xtm_one", "opencti", "openaev", "opencrq"]
+    # OpenAEV and OpenCRQ are not registered: no card (#7330).
+    assert list(cards) == ["agents", "fleets", "xtm_one", "opencti"]
     assert (cards["agents"]["critical"], cards["agents"]["warning"], cards["agents"]["score"]) == (1, 1, 67)
     assert cards["opencti"]["score"] == 75
     assert overview["overall"] == 67
@@ -126,6 +138,45 @@ async def test_an_admin_sees_every_module_card_and_every_finding_most_severe_fir
     assert listing["total"] == 3
     assert [item["severity"] for item in listing["items"]] == ["critical", "critical", "warning"]
     assert {item["subject_name"] for item in listing["items"] if item["module"] == "agents"} == {"Mine", "Theirs"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "products",
+    [(), ("opencti",), ("openaev",), ("opencrq",), ("opencti", "openaev"), ("opencti", "openaev", "opencrq")],
+)
+async def test_a_product_not_connected_has_no_card_and_no_finding(xtm_one_mode, products):
+    async with _scratch("hf_absent") as sessions:
+        admin, _owner, _mine = await _seed(sessions, products)
+        async with _client(sessions, admin) as client:
+            overview = (await client.get("/api/v1/health/overview")).json()
+            listing = (await client.get("/api/v1/health/findings")).json()
+
+    cards = {card["module"]: card for card in overview["modules"]}
+    assert list(cards) == ["agents", "fleets", "xtm_one", *products]
+    assert ("opencti" in {item["module"] for item in listing["items"]}) is ("opencti" in products)
+    # Connected and never checked: "not checked", out of the overall score.
+    for product in set(products) - {"opencti"}:
+        assert (cards[product]["score"], cards[product]["checks_run"], cards[product]["checks_total"]) == (None, 0, 0)
+    assert overview["overall"] == 67
+
+
+@pytest.mark.asyncio
+async def test_a_manager_reads_the_checks_only_when_an_agent_they_manage_is_enrolled(xtm_one_mode):
+    async with _scratch("hf_enrol") as sessions:
+        _admin, owner, mine = await _seed(sessions)
+        async with sessions() as db:
+            db.add(HealthCheckRun(check_id="agents.cost_spike", module="agents", state="read"))
+            await db.commit()
+        async with _client(sessions, owner) as client:
+            before = (await client.get("/api/v1/health/overview")).json()["modules"][0]
+            async with sessions() as db:
+                (await db.get(Agent, mine.id)).health_enrolled = True
+                await db.commit()
+            after = (await client.get("/api/v1/health/overview")).json()["modules"][0]
+
+    assert (before["checks_run"], before["checks_total"]) == (0, 0)
+    assert (after["checks_run"], after["checks_total"]) == (1, 1)
 
 
 @pytest.mark.asyncio

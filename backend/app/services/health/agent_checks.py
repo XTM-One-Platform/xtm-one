@@ -64,10 +64,12 @@ from app.services.fleet_health_signals import (
     FINDING_ADVICE,
     SPIKE_FACTOR,
     SPIKE_MIN_TOKENS,
+    DailyTokens,
     assignment_is_failing,
     blocked_without_blocker,
     is_cost_spike,
     missed_schedule_slots,
+    read_daily_tokens,
 )
 from app.services.health.engine import Check, CheckResult, close_out, enrolled_agent_ids, register_check
 from app.services.health.settings import HealthSignalSettings
@@ -151,19 +153,32 @@ async def assignment_failing(db: AsyncSession, now: datetime, agents: list[uuid.
         .label("rank")
     )
     ranked = (
-        select(AssignmentRun.assignment_id, AssignmentRun.status, AssignmentRun.interrupted, rank)
+        select(
+            AssignmentRun.assignment_id,
+            AssignmentRun.status,
+            AssignmentRun.interrupted,
+            AssignmentRun.stop_reason,
+            AssignmentRun.result_delivered,
+            rank,
+        )
         .where(AssignmentRun.assignment_id.in_([aid for aid, _ in assignments]))
         .subquery()
     )
-    runs: dict[uuid.UUID, list[tuple[str | None, bool]]] = {}
-    for aid, status, interrupted in (
+    runs: dict[uuid.UUID, list[Sequence[Any]]] = {}
+    for aid, *ending in (
         await db.execute(
-            select(ranked.c.assignment_id, ranked.c.status, ranked.c.interrupted)
+            select(
+                ranked.c.assignment_id,
+                ranked.c.status,
+                ranked.c.interrupted,
+                ranked.c.stop_reason,
+                ranked.c.result_delivered,
+            )
             .where(ranked.c.rank <= FAILING_RUNS * 3)
             .order_by(ranked.c.assignment_id, ranked.c.rank)
         )
     ).all():
-        runs.setdefault(aid, []).append((status, interrupted))
+        runs.setdefault(aid, []).append(ending)
     return [
         _result(
             "agents.assignment_failing",
@@ -224,37 +239,23 @@ async def schedule_silent(db: AsyncSession, now: datetime, agents: list[uuid.UUI
 
 
 async def cost_spike(db: AsyncSession, now: datetime, agents: list[uuid.UUID]) -> list[CheckResult]:
-    """An enrolled agent whose tokens of the last day are over :data:`SPIKE_FACTOR` times its daily average."""
-    from app.models.assignment import AssignmentRun
+    """An enrolled agent whose tokens of the last day are over :data:`SPIKE_FACTOR` times its daily average.
 
-    day, week = now - timedelta(days=1), now - timedelta(days=8)
-    tokens = func.coalesce(AssignmentRun.total_input_tokens, 0) + func.coalesce(AssignmentRun.total_output_tokens, 0)
-    totals = {
-        aid: (int(today or 0), int(before or 0))
-        for aid, today, before in (
-            await db.execute(
-                select(
-                    AssignmentRun.agent_id,
-                    func.sum(tokens).filter(AssignmentRun.created_at >= day),
-                    func.sum(tokens).filter(AssignmentRun.created_at < day),
-                )
-                .where(AssignmentRun.agent_id.in_(agents), AssignmentRun.created_at >= week)
-                .group_by(AssignmentRun.agent_id)
-            )
-        ).all()
-    }
+    An agent active on fewer than ``SPIKE_MIN_ACTIVE_DAYS`` days of the week before has no usual activity: it passes.
+    """
+    usage = await read_daily_tokens(db, agents, now=now)
     results: list[CheckResult] = []
     for agent_id in agents:
-        today, before = totals.get(agent_id, (0, 0))
+        tokens = usage.get(agent_id, DailyTokens())
         results.append(
             _result(
                 "agents.cost_spike",
                 "warning",
                 "cost",
-                is_cost_spike(today_tokens=today, week_tokens=before),
+                is_cost_spike(tokens),
                 {"agent_id": str(agent_id)},
                 evidence={
-                    "values": {"tokens_last_day": today, "tokens_previous_7_days": before},
+                    "values": {"tokens_last_day": tokens.today, "tokens_previous_7_days": tokens.week},
                     "threshold": f"{SPIKE_FACTOR:g}x the daily average, {SPIKE_MIN_TOKENS:,} tokens minimum",
                 },
                 recommendation="Read the agent's runs of the day for a loop or an oversized read.",

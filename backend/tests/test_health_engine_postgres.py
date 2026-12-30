@@ -5,6 +5,7 @@ nothing enrolled on upgrade (test (a)) and a day of passes metering nothing (tes
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -13,7 +14,20 @@ from sqlalchemy import func, select
 from app.models.agent import Agent
 from app.models.agentic_execution import AgenticExecutionDaily
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
-from app.models.health_check import STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, HealthCheckFinding, HealthScoreDay
+from app.models.health_check import (
+    RUN_FAILED,
+    RUN_NO_SUBJECT,
+    RUN_NOT_READ,
+    RUN_READ,
+    STATUS_DISMISSED,
+    STATUS_OPEN,
+    STATUS_RESOLVED,
+    HealthCheckFinding,
+    HealthCheckRun,
+    HealthScoreDay,
+)
+from app.models.health_module_analyst import HealthModuleCheckReport
+from app.models.platform_registration import PlatformRegistration
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.health import engine
@@ -74,14 +88,14 @@ async def test_a_pending_failure_is_neither_scored_nor_open_and_a_pass_drops_it(
     async with _temp_database("he_pending") as sessions, sessions() as db:
         assert (await record_results(db, [_fail(severity="critical")], now=T0))["opened"] == 0
         assert (await engine.open_counts(db))["agents"]["critical"] == 0
-        assert (await engine.module_scores(db))[0]["agents"] == 100
+        assert (await engine.module_states(db))["agents"].score is None
         await record_results(db, [_fail(False)], now=T0 + timedelta(minutes=15))
         assert await db.scalar(select(func.count()).select_from(HealthCheckFinding)) == 0
         await record_results(db, [_fail(severity="critical")], now=T0 + timedelta(minutes=30))
         assert (await record_results(db, [_fail(severity="critical")], now=T0 + timedelta(minutes=45)))["opened"] == 1
         row = (await db.execute(select(HealthCheckFinding))).scalar_one()
         assert (row.status, row.opened_at, row.alerted_at) == (STATUS_OPEN, T0 + timedelta(minutes=45), None)
-        assert (await engine.module_scores(db))[0]["agents"] == 75
+        assert (await engine.module_states(db))["agents"].score == 75
 
 
 @pytest.mark.asyncio
@@ -101,7 +115,7 @@ async def test_a_dismissed_finding_stays_silent_until_its_expiry():
 
 
 @pytest.mark.asyncio
-async def test_the_pass_writes_one_score_row_per_module_and_day():
+async def test_the_pass_writes_one_score_row_per_checked_module_and_day():
     async def check(db, now):
         return [_fail(severity="critical"), _fail(agent="a2", severity="warning")]
 
@@ -111,11 +125,125 @@ async def test_the_pass_writes_one_score_row_per_module_and_day():
         totals = await run_pass(db, now=T0, checks=[probe])
         assert totals["checks"] == 1 and totals["opened"] == 2
         rows = {r.module: r for r in (await db.execute(select(HealthScoreDay))).scalars()}
-        assert set(rows) == set(engine.MODULES)
+        assert set(rows) == {"agents"}
         assert (rows["agents"].score, rows["agents"].critical, rows["agents"].warning) == (67, 1, 1)
-        assert rows["xtm_one"].score == 100
-        scores, overall = await engine.module_scores(db)
-        assert (scores["agents"], overall) == (67, 67)
+        states = await engine.module_states(db)
+        assert (states["agents"].score, states["agents"].checks_run, states["agents"].checks_total) == (67, 1, 1)
+        # Not checked: no score, left out of the overall one. No product is registered: absent (#7330).
+        assert states["xtm_one"].score is None and set(states) == {"agents", "fleets", "xtm_one"}
+        assert engine.overall_score(state.score for state in states.values()) == 67
+        assert engine.overall_score([None, None]) is None
+
+
+def _registration(product: str) -> PlatformRegistration:
+    return PlatformRegistration(
+        id=uuid.uuid4(),
+        platform_identifier=product,
+        platform_url=f"https://{product}.example.com",
+        platform_title=product,
+        platform_version="1.0.0",
+    )
+
+
+def _report(registration: PlatformRegistration, *, at: datetime, passed: int, not_run: int) -> HealthModuleCheckReport:
+    return HealthModuleCheckReport(
+        registration_id=registration.id,
+        cycle_id=uuid.uuid4(),
+        module=registration.platform_identifier,
+        started_at=at,
+        finished_at=at,
+        checks=[],
+        passed=passed,
+        warned=0,
+        failed=0,
+        not_run=not_run,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_product_score_says_the_checks_of_its_last_round():
+    """#7330: OpenCRQ read 100 with 1 of its 8 checks run, and a round with none run is not a 100 either."""
+    async with _temp_database("he_round") as sessions, sessions() as db:
+        crq, cti = _registration("opencrq"), _registration("opencti")
+        db.add_all([crq, cti])
+        await db.flush()
+        db.add_all(
+            [
+                _report(crq, at=T0 - timedelta(days=1), passed=8, not_run=0),
+                _report(crq, at=T0, passed=1, not_run=7),
+                _report(cti, at=T0, passed=0, not_run=16),
+            ]
+        )
+        await db.flush()
+        states = await engine.module_states(db)
+        assert "openaev" not in states
+        assert (states["opencrq"].score, states["opencrq"].checks_run, states["opencrq"].checks_total) == (100, 1, 8)
+        assert (states["opencti"].score, states["opencti"].checks_run, states["opencti"].checks_total) == (None, 0, 16)
+        await engine.rollup_day(db, T0.date())
+        assert set((await db.execute(select(HealthScoreDay.module))).scalars()) == {"opencrq"}
+
+
+@pytest.mark.asyncio
+async def test_a_product_disconnected_keeps_no_finding_and_no_score():
+    """#7330: a module that is not connected has no score, no finding and no warning."""
+    finding = CheckResult(
+        check_id="opencti.agentic.connector_backlog",
+        module="opencti",
+        category="availability",
+        severity="critical",
+        failing=True,
+        subject={"registration_id": "r1"},
+    )
+    engine._LAST_RUN.clear()
+    async with _temp_database("he_gone") as sessions, sessions() as db:
+        registration = _registration("opencti")
+        db.add(registration)
+        await record_results(db, [finding], now=T0)
+        await run_pass(db, now=T0, checks=[])
+        assert (await engine.module_states(db))["opencti"].score == 75
+        assert await db.get(HealthScoreDay, (T0.date(), "opencti")) is not None
+
+        await db.delete(registration)
+        await db.flush()
+        assert (await run_pass(db, now=T0 + timedelta(minutes=15), checks=[]))["resolved"] == 1
+        row = (await db.execute(select(HealthCheckFinding))).scalar_one()
+        assert (row.status, row.resolved_at) == (STATUS_RESOLVED, T0 + timedelta(minutes=15))
+        assert "opencti" not in await engine.module_states(db)
+        assert await db.get(HealthScoreDay, (T0.date(), "opencti")) is None
+
+
+@pytest.mark.asyncio
+async def test_the_pass_records_what_each_check_did():
+    async def reads(db, now):
+        return [_fail(False)]
+
+    async def says_nothing(db, now):
+        return [replace(_fail(False), not_read=True)]
+
+    async def nothing_left(db, now):
+        return [replace(_fail(False), closing=True)]
+
+    async def breaks(db, now):
+        raise RuntimeError("check broke")
+
+    runs = {"agents.a": reads, "agents.b": says_nothing, "agents.c": nothing_left, "agents.d": breaks}
+    checks = [
+        engine.Check(check_id=check_id, module="agents", interval=timedelta(minutes=15), run=run)
+        for check_id, run in runs.items()
+    ]
+    engine._LAST_RUN.clear()
+    async with _temp_database("he_runs") as sessions, sessions() as db:
+        await run_pass(db, now=T0, checks=checks)
+        await run_pass(db, now=T0 + timedelta(minutes=15), checks=checks)
+        states = {row.check_id: row.state for row in (await db.execute(select(HealthCheckRun))).scalars()}
+        assert states == {
+            "agents.a": RUN_READ,
+            "agents.b": RUN_NOT_READ,
+            "agents.c": RUN_NO_SUBJECT,
+            "agents.d": RUN_FAILED,
+        }
+        # A check with no subject is not one of the checks to run.
+        assert await engine.check_coverage(db) == {"agents": (1, 3)}
 
 
 @pytest.mark.asyncio

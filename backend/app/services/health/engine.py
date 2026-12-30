@@ -48,7 +48,12 @@ number of agents (test (a)).
 
 **Score** (shown on the page): per module ``100 - 25 x critical - 8 x warning -
 1 x info`` over open findings, floored at 0; the overall score is the lowest
-module score. :func:`rollup_day` keeps one row per day and module for
+module score. A score comes with the checks behind it (:func:`module_states`,
+#7330): of a product, the checks of its last agentic round, else its
+deterministic checks (``health_check_runs``). A module with no check run and no
+open finding has no score ("not checked") and is left out of the overall score;
+a product with no registration has no state at all: no score, no finding.
+:func:`rollup_day` keeps one row per day and scored module for
 :data:`HISTORY_DAYS` days.
 """
 
@@ -58,23 +63,29 @@ import hashlib
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import PRODUCT_IDS
 from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.models.health_check import (
     MODULES,
+    RUN_FAILED,
+    RUN_NO_SUBJECT,
+    RUN_NOT_READ,
+    RUN_READ,
     STATUS_DISMISSED,
     STATUS_OPEN,
     STATUS_PENDING,
     STATUS_RESOLVED,
     HealthCheckFinding,
+    HealthCheckRun,
     HealthScoreDay,
 )
 
@@ -118,6 +129,8 @@ class CheckResult:
     #: Nothing could be read for this subject (#6611): neither a failure nor a pass. Every finding of the
     #: check whose subject holds these keys (a registration's connectors included) is kept as it is.
     not_read: bool = False
+    #: Closes a finding whose subject left the check's scope (:func:`close_out`): nothing was read.
+    closing: bool = False
 
 
 def in_startup_grace(now: datetime, *, started_at: datetime | None = None) -> bool:
@@ -292,6 +305,7 @@ async def close_out(db: AsyncSession, check_id: str, read: Sequence[CheckResult]
             subject=dict(row.subject or {}),
             evidence={"values": {"in_scope": False}},
             doc_link=row.doc_link or "",
+            closing=True,
         )
         for row in rows
         if row.id not in seen and not any(scope <= (row.subject or {}).items() for scope in not_read)
@@ -371,26 +385,117 @@ async def open_counts(db: AsyncSession) -> dict[str, dict[str, int]]:
     return counts
 
 
-async def module_scores(db: AsyncSession) -> tuple[dict[str, int], int]:
-    """``(score per module, overall score)``: the overall score is the lowest module score."""
-    scores = {
-        module: score_from_counts(c["critical"], c["warning"], c["info"])
-        for module, c in (await open_counts(db)).items()
+@dataclass(frozen=True)
+class ModuleState:
+    """One module as its card shows it: open findings by severity, and the checks behind the score."""
+
+    counts: dict[str, int]
+    checks_run: int = 0
+    #: The checks that had something to read; 0 when none ever ran.
+    checks_total: int = 0
+
+    @property
+    def score(self) -> int | None:
+        """``None`` when no check ran ("not checked"). An open finding is itself a check that ran."""
+        if not self.checks_run and not any(self.counts.values()):
+            return None
+        return score_from_counts(self.counts["critical"], self.counts["warning"], self.counts["info"])
+
+
+def overall_score(scores: Iterable[int | None]) -> int | None:
+    """The lowest module score; a module not checked is left out, ``None`` when none is checked."""
+    return min((score for score in scores if score is not None), default=None)
+
+
+async def connected_modules(db: AsyncSession) -> tuple[str, ...]:
+    """:data:`MODULES` without the products no platform is registered for, in display order."""
+    from app.models.platform_registration import PlatformRegistration
+
+    registered = set(
+        (
+            await db.execute(
+                select(PlatformRegistration.platform_identifier)
+                .where(PlatformRegistration.platform_identifier.in_(PRODUCT_IDS))
+                .distinct()
+            )
+        ).scalars()
+    )
+    return tuple(m for m in MODULES if m not in PRODUCT_IDS or m in registered)
+
+
+async def check_coverage(
+    db: AsyncSession, *, agents: Collection[uuid.UUID] | None = None
+) -> dict[str, tuple[int, int]]:
+    """``(checks run, checks that had something to read)`` per module; a module with neither is absent.
+
+    A product's last agentic round (``check_reports.last_round_coverage``) comes first: it holds the
+    checks its card lists. Fleets are checked through the agent checks of their members, once a fleet
+    is enrolled. *agents*: the enrolled agents the reader may see (every one when ``None``).
+    """
+    from app.services.health.check_reports import last_round_coverage
+
+    coverage: dict[str, tuple[int, int]] = {}
+    rows = await db.execute(
+        select(
+            HealthCheckRun.module,
+            func.count().filter(HealthCheckRun.state == RUN_READ),
+            func.count(),
+        )
+        .where(HealthCheckRun.state != RUN_NO_SUBJECT)
+        .group_by(HealthCheckRun.module)
+    )
+    for module, ran, total in rows.all():
+        coverage[module] = (int(ran), int(total))
+    if agents is not None and not agents:
+        coverage.pop("agents", None)
+    if "agents" in coverage:
+        members = await enrolled_fleet_member_ids(db)
+        if members if agents is None else members & set(agents):
+            coverage["fleets"] = coverage["agents"]
+    return {**coverage, **await last_round_coverage(db)}
+
+
+async def module_states(db: AsyncSession) -> dict[str, ModuleState]:
+    """The state of every module an administrator sees: a product not connected is absent."""
+    counts, coverage = await open_counts(db), await check_coverage(db)
+    return {
+        module: ModuleState(counts[module], *coverage.get(module, (0, 0))) for module in await connected_modules(db)
     }
-    return scores, min(scores.values())
 
 
 async def rollup_day(db: AsyncSession, day: date) -> None:
-    """Write today's score row per module and drop rows past :data:`HISTORY_DAYS`."""
-    for module, c in (await open_counts(db)).items():
+    """Write today's score row per scored module and drop rows past :data:`HISTORY_DAYS`.
+
+    A module not checked, or not connected, has no row: the history shows no score it did not have.
+    """
+    states = await module_states(db)
+    for module in MODULES:
+        state = states.get(module)
         row = await db.get(HealthScoreDay, (day, module))
-        score = score_from_counts(c["critical"], c["warning"], c["info"])
+        if state is None or state.score is None:
+            if row is not None:
+                await db.delete(row)
+            continue
+        c = state.counts
         if row is None:
-            db.add(HealthScoreDay(day=day, module=module, score=score, **c))
+            db.add(HealthScoreDay(day=day, module=module, score=state.score, **c))
         else:
-            row.score, row.critical, row.warning, row.info = score, c["critical"], c["warning"], c["info"]
+            row.score, row.critical, row.warning, row.info = state.score, c["critical"], c["warning"], c["info"]
     await db.execute(delete(HealthScoreDay).where(HealthScoreDay.day < day - timedelta(days=HISTORY_DAYS)))
     await db.flush()
+
+
+def _enrolled_fleet_members() -> Select[tuple[uuid.UUID]]:
+    return (
+        select(FleetMember.agent_id)
+        .join(Fleet, Fleet.id == FleetMember.fleet_id)
+        .where(Fleet.health_enrolled.is_(True), FleetMember.role == FLEET_ROLE_MEMBER)
+    )
+
+
+async def enrolled_fleet_member_ids(db: AsyncSession) -> frozenset[uuid.UUID]:
+    """The home members of the enrolled fleets."""
+    return frozenset((await db.execute(_enrolled_fleet_members())).scalars())
 
 
 async def enrolled_agent_ids(db: AsyncSession) -> frozenset[uuid.UUID]:
@@ -399,11 +504,7 @@ async def enrolled_agent_ids(db: AsyncSession) -> frozenset[uuid.UUID]:
     Platform Health's own agents (``health_role``) are never checked. Nothing
     is enrolled by default: on an upgrade this is empty, whatever the count.
     """
-    in_enrolled_fleet = (
-        select(FleetMember.agent_id)
-        .join(Fleet, Fleet.id == FleetMember.fleet_id)
-        .where(Fleet.health_enrolled.is_(True), FleetMember.role == FLEET_ROLE_MEMBER)
-    )
+    in_enrolled_fleet = _enrolled_fleet_members()
     rows = await db.execute(
         select(Agent.id).where(
             Agent.health_role.is_(None),
@@ -411,6 +512,41 @@ async def enrolled_agent_ids(db: AsyncSession) -> frozenset[uuid.UUID]:
         )
     )
     return frozenset(rows.scalars())
+
+
+def run_state(results: Sequence[CheckResult]) -> str:
+    """What a check that did not raise did, from its results (``health_check_runs.state``)."""
+    read = [r for r in results if not r.closing]
+    if not read:
+        return RUN_NO_SUBJECT
+    return RUN_NOT_READ if all(r.not_read for r in read) else RUN_READ
+
+
+async def _record_run(db: AsyncSession, check: Check, state: str, now: datetime) -> None:
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    values = {"module": check.module, "state": state, "ran_at": now}
+    await db.execute(
+        pg_insert(HealthCheckRun)
+        .values(check_id=check.check_id, **values)
+        .on_conflict_do_update(index_elements=["check_id"], set_=values)
+    )
+
+
+async def _resolve_disconnected(db: AsyncSession, now: datetime) -> int:
+    """Resolve the findings of every product no platform is registered for: nothing is left to check (#7330)."""
+    absent = [m for m in MODULES if m not in await connected_modules(db)]
+    if not absent:
+        return 0
+    gone = HealthCheckFinding.module.in_(absent)
+    await db.execute(delete(HealthCheckFinding).where(gone, HealthCheckFinding.status == STATUS_PENDING))
+    resolved = await db.execute(
+        update(HealthCheckFinding)
+        .where(gone, HealthCheckFinding.status.in_((STATUS_OPEN, STATUS_DISMISSED)))
+        .values(status=STATUS_RESOLVED, resolved_at=now, dismissal=None)
+        .returning(HealthCheckFinding.id)
+    )
+    return len(resolved.scalars().all())
 
 
 async def run_pass(db: AsyncSession, *, now: datetime, checks: Sequence[Check] | None = None) -> dict[str, int]:
@@ -433,12 +569,19 @@ async def run_pass(db: AsyncSession, *, now: datetime, checks: Sequence[Check] |
             async with db.begin_nested():
                 results = await check.run(db, now)
                 counts = await record_results(db, results, now=now)
+                await _record_run(db, check, run_state(results), now)
         except Exception:
             logger.exception("Platform Health check %s failed", check.check_id)
+            await _record_run(db, check, RUN_FAILED, now)
             continue
         totals["checks"] += 1
         for key, value in counts.items():
             totals[key] += value
+    if checks is None:
+        # A check this build no longer registers is not one of the module's checks.
+        known = [check.check_id for check in registered_checks()]
+        await db.execute(delete(HealthCheckRun).where(HealthCheckRun.check_id.not_in(known)))
+    totals["resolved"] += await _resolve_disconnected(db, now)
     await rollup_day(db, now.date())
     await db.commit()
     try:
