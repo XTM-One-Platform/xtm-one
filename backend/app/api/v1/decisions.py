@@ -24,6 +24,10 @@ the same recipient rule, refusals and audit.
 serve the signed answer link of S9b (``/decide/<token>``, human-gates.md I.4):
 the page reads the decision with the recipient's session, and the answer
 goes through the same router, once, under the decision's row lock.
+
+Neither answer route carries an AI condition: the router asks it per decision
+(:mod:`app.services.decision_ai_gate`, #7346). ``POST /decisions/{id}/dismiss``
+ends a decision without answering it, whatever the AI state.
 """
 
 from __future__ import annotations
@@ -128,9 +132,9 @@ async def answer(
     body: DecisionAnswer,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    _agentic_gate: None = Depends(require_agentic_ai),
 ) -> dict[str, Any]:
-    """Answer the decision as the caller: refused when the caller is not its recipient."""
+    """Answer the decision as the caller: refused when the caller is not its recipient, or when the
+    answer would start or resume an agent while AI may not run (403, ``detail.code``, #7346)."""
     return await answer_decision(
         db,
         decision_id,
@@ -141,6 +145,18 @@ async def answer(
         surface=body.surface,
         ask_revision=body.ask_revision,
     )
+
+
+@router.post("/{decision_id}/dismiss")
+async def dismiss(
+    decision_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """End the decision without answering it; starts nothing, so it works with AI off (#7346)."""
+    from app.services.decision_router import dismiss_decision
+
+    return await dismiss_decision(db, decision_id, user, surface="inbox")
 
 
 @router.get("/delegations")
@@ -231,8 +247,18 @@ async def _link_item_facts(db: AsyncSession, row: Decision) -> dict[str, Any]:
     }
 
 
-async def _link_view(db: AsyncSession, link: answer_links.AnswerLink, row: Decision) -> dict[str, Any]:
+async def _link_view(
+    db: AsyncSession, link: answer_links.AnswerLink, row: Decision, user: User | None = None
+) -> dict[str, Any]:
+    from app.services.decision_ai_gate import answer_block
+
     ask = row.ask or {}
+    # Why *user* cannot answer it now (#7346): the page shows the reason and never sends the option.
+    block = (
+        await answer_block(db, row.source_type, row.source_id, user.id)
+        if user is not None and row.status == "open"
+        else None
+    )
     return {
         "decision_id": row.public_id,
         "status": row.status,
@@ -243,6 +269,7 @@ async def _link_view(db: AsyncSession, link: answer_links.AnswerLink, row: Decis
         "ask": ask,
         "deadline": row.deadline.isoformat() if row.deadline else None,
         "source_link": decision_link(row.source_type, row.source_id),
+        "answer_blocked": block.as_dict() if block is not None else None,
         "decided": None if row.status == "open" else answer_links.decided_state(row, await _answered_by_name(db, row)),
         # The drafted rules the context references, and the answer the platform holds, as the card shows them.
         **await _link_item_facts(db, row),
@@ -281,7 +308,7 @@ async def read_answer_link(
 ) -> dict[str, Any]:
     """What an answer link opens: the decision, and its decided state once answered. Never answers."""
     link, row = await _open_link(db, token, user)
-    return await _link_view(db, link, row)
+    return await _link_view(db, link, row, user)
 
 
 @router.post("/links/{token}/answer")
@@ -290,7 +317,6 @@ async def answer_by_link(
     body: LinkAnswer,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    _agentic_gate: None = Depends(require_agentic_ai),
 ) -> dict[str, Any]:
     """Answer with the link's option as its recipient; a decision no longer open answers nothing.
 

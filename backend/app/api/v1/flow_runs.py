@@ -248,6 +248,11 @@ async def respond_flow_run(
       shared visibility — otherwise a read-only viewer could inject
       ``{{ask.response}}`` into a run nobody asked them about.
     """
+    from app.services.decision_ai_gate import refuse_if_blocked
+
+    # The answer resumes the walker: a graph that needs a model waits until AI is back (#7346).
+    visible = await get_visible_run(db, user, run_id)
+    await refuse_if_blocked(db, "flow_run", visible.id, user.id)
     run = await answer_flow_park(db, user, run_id, str(body.get("response") or ""))
     return _run_summary(run)
 
@@ -985,6 +990,23 @@ async def cancel_flow_run(
     instead of at its next wake.
     """
     run = await _get_controllable_run(db, user, run_id, action="cancel")
+    return _run_summary(await _stop_run(db, user, run, request))
+
+
+async def dismiss_flow_park(db: AsyncSession, user: User, run_id: str) -> FlowRun:
+    """Cancel a run parked on an Ask-user node without answering it (#7346).
+
+    The cancel's own access rule and audit; no licence condition, so a question
+    left from when the platform was licensed can still leave the waiting list.
+    """
+    run = await _get_controllable_run(db, user, run_id, action="cancel")
+    if ((run.state or {}).get("waiting") or {}).get("kind") != "human":
+        raise HTTPException(status_code=409, detail="The run is not waiting for a human answer.")
+    return await _stop_run(db, user, run, None)
+
+
+async def _stop_run(db: AsyncSession, user: User, run: FlowRun, request: Request | None) -> FlowRun:
+    """Stop *run*, audit it and tell its viewers; a run that had already ended is left as it is."""
     from app.services.flow_runner import stop_flow_run
 
     stopped = await stop_flow_run(db, run)
@@ -1008,4 +1030,4 @@ async def cancel_flow_run(
         # Other connected viewers see the cancellation immediately — the
         # walker only publishes when its cooperative check catches up.
         await publish_flow_run_update(run)
-    return _run_summary(run)
+    return run

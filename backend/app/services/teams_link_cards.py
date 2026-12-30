@@ -564,6 +564,11 @@ async def _record_refused_action(db: AsyncSession, run_id: uuid.UUID, user: User
 
 
 def _refusal_key(exc: HTTPException) -> str:
+    from app.services.decision_cards import ai_refusal_key
+
+    blocked = ai_refusal_key(exc)
+    if blocked is not None:
+        return blocked
     if exc.status_code in (403, 404):
         return "card_refused"
     if exc.status_code == 409:
@@ -622,7 +627,11 @@ async def act(db: AsyncSession, verb: str, data: dict, user: User | None, langua
             return run_card(view, language, banner=notice("card_answer_empty", language))
         body = RespondToHumanInputRequest(response=answer)
 
+    from app.services.decision_ai_gate import refuse_if_blocked
+
     try:
+        # A run resumes its agent: the decisions router's own AI rule (#7346).
+        await refuse_if_blocked(db, "run", target.id, user.id)
         await answer_paused_run(db, target.id, user, body, surface="teams_card", answered_from="teams_card")
     except HTTPException as exc:
         logger.info("Teams card answer on run %s refused: %s %r", target.id, exc.status_code, _clip(exc.detail, 200))
