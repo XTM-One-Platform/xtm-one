@@ -17,9 +17,10 @@ import httpx
 import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
+from app.services.ctem.assets import case_versions, public_scores
 from app.services.ctem.assets import cve_software as ctem_cve_software
-from app.services.ctem.assets import public_scores
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.cases import case_asset_table
 from app.services.ctem.cases import cases_source as source
 from app.services.ctem.core import module_account
 from app.services.ctem.reporting import cases_view as view_of
@@ -334,6 +335,54 @@ def test_a_public_score_reaches_the_case_member_with_its_source() -> None:
     checks = [{"rule": "epss_min", "value": 0.42, "source": "public"}]
     out = signal_facts.decision_opencrq_scores({"policy_checks": checks})
     assert (out["epss"], out["epss_source"]) == (0.42, "public")
+
+
+# ── Known exploited, not read ───────────────────────────────────────────────
+
+
+def _member(name: str, kev: bool | None, *assets: str) -> dict[str, Any]:
+    return {"source": "signal", "external_id": name, "open": True, "cve": name, "kev": kev, "assets": list(assets)}
+
+
+@pytest.mark.parametrize(
+    ("read", "shown"),
+    [
+        ((None,), None),
+        ((False, None), None),
+        ((None, False), None),
+        ((None, True), True),
+        ((True, None), True),
+        ((False, False), False),
+    ],
+)
+def test_an_asset_says_no_only_when_every_issue_naming_it_was_read(
+    read: tuple[bool | None, ...], shown: bool | None
+) -> None:
+    issues = [_member(f"CVE-2026-{n}", kev, "fw-01") for n, kev in enumerate(read)]
+    affected = case_versions.affected_assets(issues)
+    (row,) = case_asset_table.fold(affected=affected, findings=[])["rows"]
+    assert affected["assets"][0]["kev"] is shown and row["kev"] is shown
+
+
+def test_with_opencti_absent_a_signal_leaves_the_kev_of_its_asset_unknown() -> None:
+    signal = SourceIssue(source="signal", external_id="s-1", name=CVE, assets=("fw-01",))
+    (issue,) = source.enrich_signal_issues([signal], {signal.member_id: [CVE]}, [])
+    affected = case_versions.affected_assets([_member(CVE, issue.kev, *issue.assets)])
+    assert issue.kev is None and affected["assets"][0]["kev"] is None
+
+
+def test_known_exploited_comes_first_then_unknown_then_no() -> None:
+    issues = [_member("CVE-1", False, "a"), _member("CVE-2", None, "b"), _member("CVE-3", True, "c")]
+    affected = case_versions.affected_assets(issues)
+    assert [a["name"] for a in affected["assets"]] == ["c", "b", "a"]
+    assert [r["name"] for r in case_asset_table.fold(affected=affected, findings=[])["rows"]] == ["c", "b", "a"]
+
+
+@pytest.mark.parametrize(("read", "shown"), [(None, None), (False, False), (True, False)])
+def test_an_asset_the_inventory_adds_is_unknown_while_a_named_one_is(read: bool | None, shown: bool | None) -> None:
+    answer = case_versions.affected_assets([_member(CVE, read, "fw-01")])
+    joined = case_versions.join_patch_assets(answer, {"fw-02": {"status": "below_fixed"}})
+    assert {a["name"]: a["kev"] for a in joined["assets"]} == {"fw-01": read, "fw-02": shown}
 
 
 # ── OpenCRQ ─────────────────────────────────────────────────────────────────

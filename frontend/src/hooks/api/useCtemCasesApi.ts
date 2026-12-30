@@ -698,7 +698,8 @@ export interface CtemCaseAffectedAsset {
   name: string;
   issue_count: number;
   open_issue_count: number;
-  kev: boolean;
+  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
+  kev: boolean | null;
   max_cvss: number | null;
   /** #4442: the CVSS version of `max_cvss`, absent when unknown. */
   max_cvss_version?: string;
@@ -1019,7 +1020,8 @@ export interface CtemCaseAssetRow {
   cvss: number | null;
   cvss_version: string | null;
   epss: number | null;
-  kev: boolean;
+  /** #7338: null when no issue is known exploited and one was not read: unknown, never a no. */
+  kev: boolean | null;
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;

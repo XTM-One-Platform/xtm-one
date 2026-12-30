@@ -68,6 +68,7 @@ import {
 } from "./case-asset-rows";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 import { cvssCellText } from "./case-cvss-line";
+import { kevCsv, kevLabel, kevRank } from "./case-kev";
 import { severityLabelKey } from "./ctem-viz";
 import { INVENTORY_PATH } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
@@ -670,9 +671,9 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
     {
       key: "kev",
       header: "KEV",
-      cell: (r) => (r.kev ? t_i18n("Yes") : t_i18n("No")),
-      sortValue: (r) => (r.kev ? 1 : 0),
-      csv: (r) => (r.kev ? "yes" : "no"),
+      cell: (r) => <span className="whitespace-nowrap">{t_i18n(kevLabel(r.kev))}</span>,
+      sortValue: (r) => kevRank(r.kev),
+      csv: (r) => kevCsv(r.kev),
       firstSort: "desc",
       hideable: true,
     },

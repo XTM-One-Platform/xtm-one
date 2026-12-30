@@ -2166,6 +2166,18 @@ def naming_issues(issues: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]
     return [i for i in visible if i.get("assets") and i.get("assets_from") != ASSETS_FROM_INVENTORY] or visible
 
 
+def fold_kev(held: bool | None, read: bool | None) -> bool | None:
+    """Two readings of known exploited as one (pure): yes when either says so, else unknown when either was not read."""
+    if held or read:
+        return True
+    return None if held is None or read is None else False
+
+
+def kev_rank(kev: bool | None) -> int:
+    """The order of a known exploited reading: yes, then unknown, then no (pure)."""
+    return 0 if kev else 1 if kev is None else 2
+
+
 def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """The assets the visible issues of a case name, one row per asset (pure).
 
@@ -2176,7 +2188,8 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     Names fold case and spaces, the first spelling met is shown. KEV and CVSS
     are the facts of the issue's CVE folded across every visible source: an
     asset named by an OpenAEV finding of a CVE that OpenCTI marks known
-    exploited reads KEV yes (UX r1 B3 on #1324).
+    exploited reads KEV yes (UX r1 B3 on #1324). #7338: with no issue known exploited and one whose ``kev`` is
+    ``None`` (OpenCTI not read for it), the row's KEV is ``None``: unknown, never a no.
 
     #6724: a list filled from the inventory (:func:`attribute_assets`) says where the product runs, not what the case
     is about: once an issue names a device itself, the filled lists add no row and raise no count.
@@ -2203,7 +2216,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     rows: dict[str, dict[str, Any]] = {}
     for issue in naming_issues(issues):
         cve = str(issue.get("cve") or "").strip().upper()
-        kev = bool(issue.get("kev")) or cve_kev.get(cve, False)
+        kev = fold_kev(cve_kev.get(cve, False), issue.get("kev", False))
         cvss = cve_cvss.get(cve, issue.get("cvss")) if cve else issue.get("cvss")
         version = cve_version.get(cve) if cve in cve_cvss else (issue.get("cvss_version") or None)
         for name in dict.fromkeys(str(a).strip() for a in issue.get("assets") or () if str(a).strip()):
@@ -2220,7 +2233,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 row["asset_id"] = str(known[name])
             row["issue_count"] += 1
             row["open_issue_count"] += 1 if issue.get("open") else 0
-            row["kev"] = row["kev"] or kev
+            row["kev"] = fold_kev(row["kev"], kev)
             if isinstance(cvss, int | float) and (row["max_cvss"] is None or cvss > row["max_cvss"]):
                 row["max_cvss"] = float(cvss)
                 # #4442: the version of that highest score, dropped when the issue giving it names none.
@@ -2232,7 +2245,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         rows.values(),
         key=lambda r: (
             -r["open_issue_count"],
-            not r["kev"],
+            kev_rank(r["kev"]),
             -(r["max_cvss"] or 0.0),
             ctem_product_keys.folded_key(r["name"]),
         ),
@@ -3238,12 +3251,14 @@ def join_patch_assets(
             row.update(held)
         if row.get("ambiguous"):
             row["in_inventory"] = False  # #4417: no one asset is picked
+    # #7338: no issue names a joined asset; while the KEV of a named one is unknown, its own is too.
+    unread = any(row.get("kev", False) is None for row in answer["assets"])
     joined = [
         {
             "name": (shown or {}).get(key, key),
             "issue_count": 0,
             "open_issue_count": 0,
-            "kev": False,
+            "kev": None if unread else False,
             "max_cvss": None,
             "in_inventory": True,
             "product_read": True,

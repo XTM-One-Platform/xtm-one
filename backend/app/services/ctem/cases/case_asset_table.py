@@ -241,7 +241,7 @@ def _merge_score(
     prob = _num(epss)
     if prob is not None and (row["epss"] is None or prob > row["epss"]):
         row["epss"] = prob
-    row["kev"] = bool(row["kev"] or kev)
+    row["kev"] = case_versions.fold_kev(row["kev"], kev)
 
 
 def _is_version(value: Any) -> bool:
@@ -382,7 +382,8 @@ def _with_source(
         severity=finding.get("severity"),
         cvss=finding.get("cvss"),
         epss=finding.get("epss"),
-        kev=finding.get("kev"),
+        # A finding that says nothing on KEV leaves the reading of the case's issues as it is.
+        kev=bool(finding.get("kev")),
     )
     if not ctem_case_products.is_case_product(finding, products, package=package):
         # #6338: another product's finding is a sub-line, its version and fix never shown as the case product's.
@@ -1934,7 +1935,7 @@ def fold(
             severity=None,
             cvss=asset.get("max_cvss"),
             epss=None,
-            kev=asset.get("kev"),
+            kev=asset.get("kev", False),
             cvss_version=asset.get("max_cvss_version"),
         )
         _index(key, [name, *(asset.get("aliases") or [])])
@@ -2240,7 +2241,7 @@ def fold(
         key=lambda r: (
             _STATE_RANK.get(r["state"], 99),
             not any(s["state"] == "open" for s in r["sources"]),
-            not r["kev"],
+            case_versions.kev_rank(r["kev"]),
             -(r["cvss"] or 0.0),
             folded_text.fold(r["name"]),
         ),
