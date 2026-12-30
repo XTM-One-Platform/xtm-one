@@ -25993,5 +25993,7 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Unirse a # caso} other {Unirse a # casos}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Se une a # caso abierto} other {Se une a # casos abiertos}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Abrir # caso} other {Abrir # casos}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Abre # caso} other {Abre # casos}}",
+  "PIRs need OpenCTI Enterprise Edition": "Los PIR requieren OpenCTI Enterprise Edition",
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} usa Community Edition. Cuando se actualice, sus PIR aparecerán aquí en menos de una hora.} other {{integrations} usan Community Edition. Cuando se actualicen, sus PIR aparecerán aquí en menos de una hora.}}"
 }
