@@ -20,6 +20,7 @@ from app.models.platform_health_snapshot import PlatformHealthSnapshot
 from app.models.platform_registration import PlatformRegistration
 from app.services.health import engine, openaev_checks, opencrq_checks, opencti_checks
 from app.services.health.engine import dismiss_finding
+from app.services.health.openaev_agents import OfflineAgents
 from app.services.health.snapshots import read_snapshot
 from tests.test_provisioning_postgres import _temp_database
 
@@ -53,6 +54,8 @@ UNHEALTHY: dict[str, dict[str, Any]] = {
     },
     opencrq_checks.MODULE: {"jobs": [{"kind": "risk-quantification", "health": "failing"}]},
 }
+#: What the inventory names at every pass: the share of agents offline alone opens nothing (#7380).
+OFFLINE = OfflineAgents(servers=(("srv-1", T0 - timedelta(days=2)),))
 #: The findings each of them opens.
 FINDINGS = {opencti_checks.MODULE: 8, openaev_checks.MODULE: 3, opencrq_checks.MODULE: 1}
 MODULES = pytest.mark.parametrize("module", sorted(UNHEALTHY))
@@ -61,6 +64,14 @@ MODULES = pytest.mark.parametrize("module", sorted(UNHEALTHY))
 @pytest.fixture(autouse=True)
 def _xtm_one_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+
+
+@pytest.fixture(autouse=True)
+def _an_offline_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def read(_db: AsyncSession, _now: datetime) -> OfflineAgents:
+        return OFFLINE
+
+    monkeypatch.setattr(openaev_checks, "read_offline_agents", read)
 
 
 def _kept(snapshot: dict[str, Any]) -> dict[str, Any]:
