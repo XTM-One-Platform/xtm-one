@@ -66,6 +66,7 @@ import {
   evidenceTime,
   findingTenant,
   moduleCardSubtitle,
+  moduleCardValue,
   periodLabel,
 } from "@/lib/health-modules";
 import { isCompacted } from "@/lib/number-format";
@@ -814,7 +815,7 @@ export function HealthOverviewTab() {
             key={card.module}
             icon={HealthGlyph}
             label={t_i18n(HEALTH_MODULE_LABELS[card.module])}
-            value={String(card.score)}
+            value={moduleCardValue(card, t_i18n)}
             subtitle={moduleCardSubtitle(card, t_i18n)}
             iconClassName={card.critical ? "text-feedback-error-primary" : card.warning ? "text-feedback-warning-primary" : undefined}
             footer={moduleFooter(card)}

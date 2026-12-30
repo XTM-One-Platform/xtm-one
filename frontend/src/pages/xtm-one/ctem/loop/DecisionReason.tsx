@@ -160,33 +160,12 @@ function acceptedWithNoEnd(decision: CtemDecisionRecord): boolean {
   return Boolean(ACCEPTED_NO_END_SENTENCES[decision.reason_code ?? ""]) && !String(decision.reason_params?.until ?? "").trim();
 }
 
-/** #7338: a CVE signal with no CVSS anywhere is weighed on the severity its source gives. @i18n-keys */
-const SEVERITY_FOR_CVSS = {
-  reason: "Severity {value}, with no CVSS read: below the policy minimum of {minimum}",
-} as const;
-
-function weighedOnSeverity(decision: CtemDecisionRecord): boolean {
-  return decision.reason_code === "score_below_policy" && typeof decision.reason_params?.value === "string";
-}
-
-/** #7338: OpenCRQ is not connected at all, which is no failed read. @i18n-keys */
-const OPENCRQ_NOT_CONNECTED = {
-  reason: "A risk scenario is required and OpenCRQ is not connected",
-  next: "Becomes a case once OpenCRQ is connected and a risk scenario holds it",
-} as const;
-
-function needsOpencrqConnected(decision: CtemDecisionRecord): boolean {
-  return decision.reason_code === "risk_scenario_unreadable" && Boolean(decision.reason_params?.not_connected);
-}
-
 /** The sentence of a record, its variants chosen by the params (a source with no name, an open port with none). */
 function reasonSentence(decision: CtemDecisionRecord): string | undefined {
   const code = decision.reason_code;
   if (!code) return undefined;
   if (awaitsPortName(decision)) return OPEN_PORT_UNNAMED.reason;
   if (acceptedWithNoEnd(decision)) return ACCEPTED_NO_END_SENTENCES[code];
-  if (weighedOnSeverity(decision)) return SEVERITY_FOR_CVSS.reason;
-  if (needsOpencrqConnected(decision)) return OPENCRQ_NOT_CONNECTED.reason;
   if (code !== "asset_not_seen") return REASON_SENTENCES[code];
   const source = String(decision.reason_params?.source ?? "").trim();
   if (!source) return ASSET_NOT_SEEN_WITHOUT_NAME.empty;
@@ -499,7 +478,6 @@ function sentenceParams(
   const severityReason = SEVERITY_REASONS.has(decision.reason_code ?? "");
   for (const [key, value] of Object.entries(decision.reason_params ?? {})) {
     if (severityReason && (key === "severity" || key === "minimum")) params[key] = severityLevelLabel(value, t_i18n);
-    else if (key === "value" && weighedOnSeverity(decision)) params[key] = severityLevelLabel(value, t_i18n);
     else if (LEVEL_PARAMS.has(key)) params[key] = levelLabel(value, t_i18n);
     else if (key === "kind" && EXCLUSION_KIND_LABELS[String(value)]) params[key] = t_i18n(EXCLUSION_KIND_LABELS[String(value)]);
     else if (key === "until" && typeof value === "string" && value) params[key] = formatDay(value);
@@ -540,8 +518,6 @@ export function nextStepSentence(
   const pick = (steps: Readonly<Record<string, string>>, exploitedSteps: Readonly<Record<string, string>>) => (exploited && exploitedSteps[code]) || steps[code];
   const sentence = awaitsPortName(decision)
     ? OPEN_PORT_UNNAMED.next
-    : needsOpencrqConnected(decision)
-    ? OPENCRQ_NOT_CONNECTED.next
     : (acceptedWithNoEnd(decision) && pick(NO_END_STEPS, NO_END_KNOWN_EXPLOITED_STEPS)) || pick(NEXT_STEPS, KNOWN_EXPLOITED_STEPS);
   return sentence ? t_i18n(sentence, sentenceParams(decision, t_i18n, formatDay)) : null;
 }

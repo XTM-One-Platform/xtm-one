@@ -53,6 +53,7 @@ from app.services.ctem.cases import (
     close_answers,
     close_cancel,
     coverage_cases,
+    decision_due,
     decision_recheck,
     decision_route,
     exposure_read_record,
@@ -73,6 +74,7 @@ from app.services.ctem.risks import accepted_risks as ledger
 from app.services.ctem.scoping import (
     acceptance_cover,
     acceptance_restore,
+    active_pirs,
     case_history,
     case_relevance,
     fix_resolution,
@@ -262,7 +264,6 @@ async def apply_recompute(
     vertical: str,
     issues: Iterable[SourceIssue],
     closed: Iterable[str] = (),
-    absent: Iterable[str] = (),
     actor: str = SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
@@ -275,8 +276,7 @@ async def apply_recompute(
     case the pass already wrote, or has not reached, no longer waits minutes and answers Busy).
 
     *issues* are the open issues that user sees, *closed* the member ids their
-    read confirmed closed. *absent* (#7338) are the products not connected on the platform: an open
-    member of theirs is unseen, so its case never relaxes. Answers the counts written: created, updated,
+    read confirmed closed. Answers the counts written: created, updated,
     resolved, reopened, signals, no_known_fix (counts of this user's own view only).
 
     The recompute never builds a case (#1529): an issue whose fix no case
@@ -293,7 +293,6 @@ async def apply_recompute(
     """
     now = now or datetime.now(UTC)
     issues = list(issues)
-    unseen_sources = frozenset(absent)
     # A member the declared version puts outside every affected range is closed with that reason (CTEM-11).
     not_affected = {i.member_id: i.not_affected for i in issues if i.not_affected}
     closed = list(dict.fromkeys([*closed, *not_affected]))
@@ -517,7 +516,7 @@ async def apply_recompute(
         if case.id in flaws:
             # #6726: a flaw the acceptance does not cover never raises the priority of its case.
             still_open = [issue for issue in still_open if flaws[case.id].covers(issue)]
-        if settled and not any(row.open and row.source in unseen_sources for row in rows.values()):
+        if settled:
             # #2047: the CVEs that left the case no longer drive it; its priority is the one of those left.
             _reprioritize(db, case, _rerank, still_open, now)
         else:
@@ -929,6 +928,11 @@ async def update_case(
     if relevance is not None:
         if scoping_verdicts.scoping_verdict(note) is None:
             raise rules.CaseRuleError(scoping_verdicts.scoping_verdict_required("relevance"))
+        # #7328: a PIR disabled in the Intelligence policy never makes a threat relevant.
+        active = await active_pirs.read_active(db, case.organization_id)
+        relevance, refused = active_pirs.counted(relevance, active)
+        if refused:
+            raise rules.CaseRuleError(refused)
         new_relevance = relevance_record.relevance_record(relevance)
         relevance_evidence = json.dumps(new_relevance, sort_keys=True)
     exposure_evidence: str | None = None
@@ -1057,6 +1061,7 @@ async def update_case(
         )
         case.due_at = due_at
         case.due_set_by = actor[:64]
+        await decision_due.follow_case(db, case, now=now)
     if note and note.strip():
         text_ = note.strip()
         if actor_kind == "agent":
@@ -1214,6 +1219,7 @@ async def set_priority(
     db.add(case_event_rows.stamped_event(case.id, actor, "note", reason=line[:2000], at=now))
     if (moved := case_due.moved_event(case, before, now)) is not None:
         db.add(moved)
+    await decision_due.follow_case(db, case, now=now)
     return True
 
 
