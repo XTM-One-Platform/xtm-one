@@ -1,6 +1,6 @@
 {
   "procedure": "findingScore.listScoredFindings",
-  "source": "recorded",
+  "source": "recorded; assetDerivedCriticality added as FindingListRowSchema of OpenCRQ 66602c31 answers it",
   "data": {
     "items": [
       {
@@ -21,6 +21,7 @@
         "assetDerivedName": null,
         "assetCategoryId": "saas_application",
         "assetCriticality": "unknown",
+        "assetDerivedCriticality": "very_high",
         "assetPlatforms": [],
         "assetExposure": "unknown",
         "sources": [
@@ -48,6 +49,7 @@
         "assetDerivedName": null,
         "assetCategoryId": "saas_application",
         "assetCriticality": "unknown",
+        "assetDerivedCriticality": null,
         "assetPlatforms": [],
         "assetExposure": "unknown",
         "sources": [
@@ -75,6 +77,7 @@
         "assetDerivedName": null,
         "assetCategoryId": "web_application",
         "assetCriticality": "unknown",
+        "assetDerivedCriticality": null,
         "assetPlatforms": [],
         "assetExposure": "internet_facing",
         "sources": [

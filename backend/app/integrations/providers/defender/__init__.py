@@ -101,6 +101,7 @@ register_signal_sources(
     one_device_events=("defender_device_vulnerability",),
     scanner_read=f"{__name__}.findings",
     control_members=f"{__name__}.control_members",
+    sensor_activity=f"{__name__}.control_members",
 )
 
 _PROVIDER = "Microsoft Defender"

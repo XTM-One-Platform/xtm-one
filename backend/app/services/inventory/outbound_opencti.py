@@ -61,7 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.failures import FailureKind, kind_of
 from app.services.inventory import outbound_opencti_deletions as deletions_of
 from app.services.inventory.outbound import OutboundPlan, outbound_row_matches
-from app.services.organization.profile import OrganizationProfile
+from app.services.organization.profile import OrganizationProfile, stated_criticality
 
 if TYPE_CHECKING:
     from app.services.organization.opencti import Gql
@@ -238,12 +238,16 @@ def uses_key(asset_name: str, software: str) -> str:
 
 
 def system_body(asset: Any, *, taxonomy: bool) -> dict[str, Any]:
-    """The OpenCTI System input of *asset*: its name, and with *taxonomy* the #19943 attributes it states."""
+    """The OpenCTI System input of *asset*: its name, and with *taxonomy* the #19943 attributes it states.
+
+    A derived criticality is no statement (#7321): written, it would come back from OpenCTI as a declared one.
+    """
     body: dict[str, Any] = {"name": str(asset.name)}
     if not taxonomy:
         return body
     for field_name, attribute in SYSTEM_FIELDS.items():
-        value = str(getattr(asset, field_name, "") or "").strip()
+        read = stated_criticality(asset) if field_name == "criticality" else getattr(asset, field_name, "")
+        value = str(read or "").strip()
         if value.casefold() not in _UNSET:
             body[attribute] = value
     return body
@@ -381,13 +385,13 @@ def plan_opencti_outbound(
                 # #5082: the System OpenCTI already holds is reused: its name and aliases only, never deleted.
                 plan.opencti_owned.append(_fold(name))
                 if node is None:
-                    plan.create.append((name, asset.criticality))
+                    plan.create.append((name, stated_criticality(asset)))
                     plan.bodies[name] = {k: v for k, v in body.items() if k in ("name", "x_opencti_aliases")}
             elif node is None:
-                plan.create.append((name, asset.criticality))
+                plan.create.append((name, stated_criticality(asset)))
                 plan.bodies[name] = {**body, "description": SYSTEM_DESCRIPTION}
             elif edits := _patch({k: v for k, v in body.items() if k != "x_opencti_aliases"}, node):
-                plan.update.append((system_id, name, asset.criticality))
+                plan.update.append((system_id, name, stated_criticality(asset)))
                 plan.patches[name] = edits
         for entry in installed.get(_fold(asset.name), ()):
             soft = software_body(entry)

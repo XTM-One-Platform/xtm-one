@@ -9,7 +9,8 @@ an asset record. This module reads the tenant's supporting assets
 (``supportingAssets.listSupportingAssets``, every page) and maps each one to an ``AssetEntry``
 with ``source="opencrq"`` and ``external_id`` the supporting asset id, so the identity merge
 folds it into the OpenAEV, Intune, Defender or GitHub record of the same thing and its
-criticality wins where the precedence says so (``unknown`` never wins).
+criticality wins where the precedence says so (``unknown`` never wins). An asset with a higher
+criticality derived from the primary assets it serves reads that one, marked derived (#7321).
 
 The list row carries no identity property (hostname, device id, cloud resource id): the
 detail (``supportingAssets.getSupportingAsset``) is read for EVERY kept asset, the most
@@ -28,9 +29,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.organization.profile import ASSET_CATEGORIES, ASSET_CRITICALITIES, ASSET_SUBCATEGORIES
+from app.services.organization.profile import ASSET_CATEGORIES, ASSET_SUBCATEGORIES, CRITICALITY_DERIVED
 
-from ._common import _trpc
+from ._common import _trpc, derived_origin, retained_criticality
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,9 @@ MAX_PAGES = 200
 
 #: Details read at once (every kept asset's detail is read, #5458).
 DETAIL_CONCURRENCY = 16
+
+#: Primary assets named behind a derived criticality; the row counts them all.
+MAX_ORIGINS = 20
 
 #: OpenCRQ exposure -> ``internet_facing``.
 EXPOSURE: dict[str, str] = {"internet_facing": "yes", "internal": "no"}
@@ -87,6 +91,10 @@ def _properties(detail: Mapping[str, Any] | None) -> dict[str, Any]:
     return merged
 
 
+def _retained(item: Mapping[str, Any]) -> str:
+    return retained_criticality(item.get("criticality"), item.get("derivedCriticality"))[0]
+
+
 def criticality_kept(criticality: str, min_level: str) -> bool:
     """Whether *criticality* passes ``min_criticality`` (empty: every asset, ``unknown`` included)."""
     if not min_level or min_level not in LEVELS:
@@ -99,7 +107,8 @@ def supporting_asset_row(item: Mapping[str, Any], detail: Mapping[str, Any] | No
 
     The category and subcategory are OpenCRQ's own ids (XTM One's taxonomy is OpenCRQ's, s.3 of
     dev-docs/asset-model.md); an id outside it reads ``generic_asset`` with no subcategory. The
-    criticality is kept as is. The identity keys come from the detail when it was read.
+    criticality is the one OpenCRQ shows, with its origin when derived. The identity keys come from
+    the detail when it was read.
     """
     asset_id = _text(item.get("id"))
     source = {**dict(item), **dict(detail or {})}
@@ -112,9 +121,8 @@ def supporting_asset_row(item: Mapping[str, Any], detail: Mapping[str, Any] | No
     subcategory = _text(source.get("subcategoryId")).lower()
     if ASSET_SUBCATEGORIES.get(subcategory) != category:
         subcategory = ""
-    criticality = _text(source.get("criticality")).lower()
-    if criticality not in ASSET_CRITICALITIES:
-        criticality = "unknown"
+    derived = source.get("derivedCriticality")
+    criticality, is_derived = retained_criticality(source.get("criticality"), derived)
     owner = source.get("owner") if isinstance(source.get("owner"), Mapping) else {}
     raw_groups = source.get("groups")
     groups: list[Any] = raw_groups if isinstance(raw_groups, list) else []
@@ -133,6 +141,14 @@ def supporting_asset_row(item: Mapping[str, Any], detail: Mapping[str, Any] | No
         "external_id": asset_id,
         "last_seen": _text(source.get("lastSeenAt"), 40),
     }
+    if is_derived:
+        criterion, primary_assets = derived_origin(derived)
+        row[CRITICALITY_DERIVED] = {
+            "declared": retained_criticality(source.get("criticality"), None)[0],
+            "criterion": criterion[:40],
+            "primary_assets": [_text(name) for name in primary_assets[:MAX_ORIGINS]],
+            "primary_assets_total": len(primary_assets),
+        }
     url = _text(source.get("url"), 500)
     if url.lower().startswith(("http://", "https://")):
         row["url"] = url
@@ -183,7 +199,7 @@ def kept(item: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
     subcategories = {s.lower() for s in _values(filters, "subcategory")}
     if subcategories and _text(item.get("subcategoryId")).lower() not in subcategories:
         return False
-    return criticality_kept(_text(item.get("criticality")).lower(), _text(filters.get("min_criticality")).lower())
+    return criticality_kept(_retained(item), _text(filters.get("min_criticality")).lower())
 
 
 def detail_order(items: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -191,7 +207,7 @@ def detail_order(items: Sequence[Mapping[str, Any]]) -> list[str]:
     rank = {level: i for i, level in enumerate(reversed(LEVELS))}
     ordered = sorted(
         (i for i in items if _text(i.get("id"))),
-        key=lambda i: (rank.get(_text(i.get("criticality")).lower(), len(LEVELS)), _text(i.get("id"))),
+        key=lambda i: (rank.get(_retained(i), len(LEVELS)), _text(i.get("id"))),
     )
     return list(dict.fromkeys(_text(i.get("id")) for i in ordered))
 

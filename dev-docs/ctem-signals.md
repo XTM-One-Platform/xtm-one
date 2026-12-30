@@ -400,7 +400,8 @@ The sensor causes roll up per cause (#6393), as `version_unknown` and
 device joins one case keyed `restore_coverage:cause/xtm_one/no_sensor`
 ("Restore EDR coverage: no sensor reports on N devices") and every
 `sensor_silent` device one keyed `restore_coverage:cause/xtm_one/sensor_silent`,
-never one case per device. The coverage sweep (`merge_coverage_cases`) folds
+never one case per device. A control reading of a silent sensor joins that last
+case too (#7319, `ctem-cases.md`). The coverage sweep (`merge_coverage_cases`) folds
 the per-device cases opened before the fix into the cause case (merged, their
 Loop work cancelled, no notification), and closing a cause case with no
 action sets its waiting blind spots aside under either key layout. The daily

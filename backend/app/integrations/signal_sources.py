@@ -77,6 +77,9 @@ class ProviderSignals:
     #: The module reading the devices that fail a control (#7208): its ``CONTROL`` is a
     #: ``services.source_control_reads.ControlReading``. Imported at the first control case that asks.
     control_members: str = ""
+    #: The module that proves the activity of the provider's endpoint sensors (#7319): its ``ACTIVITY`` is a
+    #: ``services.sensor_activity.ActivityReading``. Without one, a check-in is the sensor's activity.
+    sensor_activity: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -99,6 +102,7 @@ def register_signal_sources(
     surface_read: str = "",
     code_host: str = "",
     control_members: str = "",
+    sensor_activity: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
@@ -117,6 +121,7 @@ def register_signal_sources(
         surface_read,
         code_host,
         control_members,
+        sensor_activity,
     )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 

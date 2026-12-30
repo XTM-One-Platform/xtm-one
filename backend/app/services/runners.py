@@ -122,6 +122,36 @@ def runner_lacks_shell_jobs(kind: str, payload: dict | None, agent_version: str 
     return needs_jobs and runner_version_below(agent_version, SHELL_JOBS_MIN_RUNNER_VERSION)
 
 
+#: The host fact of a runner build whose ``browser_control`` opens and closes
+#: tabs and acts on a named one.
+BROWSER_TABS_FACT = "browser_tabs"
+
+
+def browser_tabs_refusal(runner: Runner, kind: str, payload: dict[str, Any] | None) -> str | None:
+    """Why *runner* cannot take a command about a named or a new tab, or ``None``.
+
+    A build that predates them ignores the ``tab_id`` of every action but
+    ``select_tab`` and acts on the driven tab instead, the wrong page: only a
+    runner that reports :data:`BROWSER_TABS_FACT` is sent one.
+    """
+    if kind != "browser_control":
+        return None
+    payload = payload or {}
+    action = payload.get("action")
+    names_a_tab = bool(str(payload.get("tab_id") or "").strip()) and action not in ("select_tab", "list_tabs")
+    if action not in ("open_tab", "close_tab") and not names_a_tab:
+        return None
+    if (runner.host_facts or {}).get(BROWSER_TABS_FACT) is True:
+        return None
+    what = f"browser_control {action}" + (" with tab_id" if names_a_tab and action != "close_tab" else "")
+    return (
+        f"Runner '{runner.name}' (version {runner.agent_version or 'unknown'}) is too old for {what}: "
+        "update it. Nothing was sent to it. It updates itself from this instance when automatic "
+        "updates are on; otherwise its user clicks Check for updates in XTM One Desktop. Until then, "
+        "use list_tabs and select_tab, and act without tab_id."
+    )
+
+
 # ── Credentials ─────────────────────────────────────────────────────────────
 
 

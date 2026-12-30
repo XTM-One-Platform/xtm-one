@@ -3233,6 +3233,7 @@ async def primary_asset_supporters(
     """
     from sqlalchemy import case, func, literal, or_, union_all
 
+    from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import (
         OrganizationAssetGroup,
         OrganizationAssetGroupMember,
@@ -3249,6 +3250,10 @@ async def primary_asset_supporters(
     key = _key(primary_asset)[:200]
     limit, offset = max(1, min(int(limit or 50), SUPPORTERS_PAGE_MAX)), max(0, int(offset or 0))
     live = (link.organization_id == organization_id, link.primary_asset_key == key, link.removed.is_(False))
+    # #7321: a derived level is read as the merge settled it for the asset, so a typed one stands.
+    asset = OrganizationAsset
+    derived = rec.fields["criticality_derived"]["declared"].astext.is_not(None)
+    level = case((derived, asset.fields["criticality"]["value"].astext), else_=rec.criticality)
     direct = (
         select(
             rec.id.label("record_id"),
@@ -3256,7 +3261,7 @@ async def primary_asset_supporters(
             rec.name.label("name"),
             rec.name_key.label("name_key"),
             rec.category.label("category"),
-            rec.criticality.label("criticality"),
+            level.label("criticality"),
             literal("asset").label("through_kind"),
             literal("").label("through"),
             link.source.label("source"),
@@ -3265,6 +3270,7 @@ async def primary_asset_supporters(
             link.via.label("via"),
         )
         .join(rec, rec.id == link.record_id)
+        .outerjoin(asset, asset.id == rec.asset_id)
         .where(*live, rec.organization_id == organization_id)
     )
     grouped = (
@@ -3274,7 +3280,7 @@ async def primary_asset_supporters(
             rec.name.label("name"),
             rec.name_key.label("name_key"),
             rec.category.label("category"),
-            rec.criticality.label("criticality"),
+            level.label("criticality"),
             literal("asset_group").label("through_kind"),
             grp.name.label("through"),
             link.source.label("source"),
@@ -3285,6 +3291,7 @@ async def primary_asset_supporters(
         .join(grp, grp.id == link.group_id)
         .join(member, member.group_id == grp.id)
         .join(rec, rec.id == member.record_id)
+        .outerjoin(asset, asset.id == rec.asset_id)
         .where(*live, rec.organization_id == organization_id)
     )
     rows = union_all(direct, grouped).subquery()

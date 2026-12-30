@@ -171,6 +171,19 @@ device its last proven sensor data (`active_at`), its last contact of any kind
   held again at the next read. This is how rows closed on silence before this
   rule come back; it is idempotent and has no script.
 
+An active status is dated by the check-in, so it proves nothing for a device that
+was silent (#7319). For a device the inventory stores silent, or one with a held
+finding, `ctem/sources/proven_activity` asks the source for the data the sensor
+sent, by the one rule of `services/sensor_activity` (`ctem-cases.md`). Every other
+device keeps the date of the read.
+
+- No data sent: its findings are held, and one marked `fixed` that was last listed
+  after the device's last data is held again (`quiet_since`). Only a finding the
+  source proves was closed too early comes back, one read at a time.
+- The read fails: its findings stay held.
+- The source refuses it (a missing permission): they settle once the device was
+  reported active for `attack_surface.stale_after_days` (`claimed_at`).
+
 `code_findings.record_findings` closes no case member of a held finding
 (`held_ids` reads the layer's own answer, so the two never disagree). Only
 Defender gives an activity today; a reader that gives none keeps the plain rule.

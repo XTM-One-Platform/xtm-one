@@ -378,7 +378,8 @@ async def open_from_signal(
             pinned_issues=[],
             state="new",
             state_since=now,
-            trigger_path=signal.trigger_path,
+            # #7319: the case of the silent sensors is a coverage case, whichever path opened it.
+            trigger_path="blind_spot" if fix.key == case_keys.SILENT_SENSOR_KEY else signal.trigger_path,
             risk_scenario_ids=scenarios,
             severity=severity,
             sla_due_at=now + timedelta(hours=hours) if hours else None,

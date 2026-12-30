@@ -455,7 +455,9 @@ async def _close_ended_members(
     released: dict[str, list[CtemSignal]] = defaultdict(list)
     for member, signal, verdict in closing:
         member.open = False
-        released[verdict.reason].append(signal)
+        if signal.trigger_path != "control_decay":
+            # #7319: a control reading keeps its signal on the case: the read that lists its device again reopens it.
+            released[verdict.reason].append(signal)
         db.add(
             case_events.case_event(
                 case_id,

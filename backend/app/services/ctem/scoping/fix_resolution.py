@@ -220,7 +220,8 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
     control = control_signals.control_fix_of(signal)
     if control is not None:
         # #5584: a decayed control is one case per control, or per the fleet-wide fix that restores it.
-        return control
+        # #7319: a sensor that sends no data is one case, whichever path reports it.
+        return coverage_causes.control_case_fix(control)
     asset = (signal.subject_ref or "").strip()
     cause = coverage_causes.coverage_cause_fix(signal)
     if cause is not None:

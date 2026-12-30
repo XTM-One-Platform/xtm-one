@@ -715,9 +715,11 @@ async def _case_assets(
     category_of: dict[uuid.UUID, str] = {}
     rank: dict[uuid.UUID, int] = {}
     by_name: AssetsByName = {}
+    # #7321: the level the source declares, so a derived one that comes or goes never moves a case to another owner.
+    declared = func.coalesce(record.fields["criticality_derived"]["declared"].astext, record.criticality)
     for record_id, asset_id, category, criticality, *name_key in (
         await db.execute(
-            select(record.id, record.asset_id, record.category, record.criticality, record.name_key).where(
+            select(record.id, record.asset_id, record.category, declared, record.name_key).where(
                 record.organization_id == organization_id,
                 or_(record.name_key.in_(keys), record.asset_id.in_(list(also))) if also else record.name_key.in_(keys),
                 record.asset_id.is_not(None),

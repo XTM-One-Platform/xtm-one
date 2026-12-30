@@ -15,6 +15,16 @@ export interface AssetFieldOrigin {
   value: unknown;
   source?: string | null;
   values?: Record<string, unknown>;
+  /** Set on a criticality its source derived instead of declaring (#7321): the security need and the primary assets behind it. */
+  derived?: DerivedCriticality | null;
+}
+
+export interface DerivedCriticality {
+  declared: string;
+  criterion: string;
+  /** The first names; `primary_assets_total` counts them all. */
+  primary_assets: string[];
+  primary_assets_total: number;
 }
 
 export interface CanonicalAssetSummary {

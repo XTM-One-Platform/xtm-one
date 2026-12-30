@@ -19,7 +19,7 @@ from app.services.ctem.cases import case_fold, case_locks, control_members, deci
 from app.services.ctem.core import clock
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
-from app.services.ctem.risks import case_events
+from app.services.ctem.risks import case_events, case_keys
 from app.services.ctem.scoping import case_fix, control_signals, pending_events
 from app.services.ctem.scoping import open_cases as ctem_open_cases
 
@@ -116,7 +116,7 @@ async def fold_device_controls(
             continue
         if past_deadline(deadline):
             return None
-        fix = case_fix.CaseFix(key=key, kind="restore_control", title=case.title or "")
+        fix = case_fix.CaseFix(key=key, kind=case.remediation_kind, title=case.title or "")
         recorded = await control_members.record_control_members(db, case, fix, now=now, deadline=deadline)
         if not recorded:
             continue
@@ -130,7 +130,12 @@ async def fold_device_controls(
 
 
 def control_case_key(case: Any) -> str | None:
-    """The control or fleet-wide fix key an open control case is keyed on, else ``None`` (#5584 review, pure)."""
+    """The control or fleet-wide fix key an open control case is keyed on, else ``None`` (#5584 review, pure).
+
+    The case of the silent sensors (#7319) answers its own key: the reads of its controls list its devices.
+    """
+    if case_keys.is_silent_sensor_case(case):
+        return case_keys.SILENT_SENSOR_KEY
     if getattr(case, "remediation_kind", None) != "restore_control" or first_measurement.is_first_measurement_case(
         case
     ):
@@ -245,8 +250,8 @@ def device_control_folds(
     by_key: dict[str, Any] = {}
     for case in ordered:
         for key in case.keys or []:
-            if str(key).startswith(prefixes):
-                by_key.setdefault(key, case)
+            if str(key).startswith(prefixes) or key == case_keys.SILENT_SENSOR_KEY:
+                by_key.setdefault(case_keys.canonical_key(str(key)), case)
     groups: dict[str, list[Any]] = {}
     fix_of_key: dict[str, case_fix.CaseFix] = {}
     for case in ordered:
@@ -257,7 +262,7 @@ def device_control_folds(
         fix_of_key.setdefault(fix.key, fix)
     folds: list[tuple[Any, list[Any], case_fix.CaseFix]] = []
     for key, devices in groups.items():
-        target = by_key.get(key)
+        target = by_key.get(case_keys.canonical_key(key))
         if target is not None:
             folds.append((target, devices, fix_of_key[key]))
         else:
