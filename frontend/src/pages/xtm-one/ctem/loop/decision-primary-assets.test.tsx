@@ -87,7 +87,7 @@ describe("the one scope threshold", () => {
     renderWithProviders(<DecisionReason state="case_opened" decision={inScope} showInputs />);
     const inputs = screen.getByTestId("ctem-decision-inputs");
     expect(inputs).toHaveTextContent("Primary assets reached");
-    expect(inputs).toHaveTextContent("High, set by the prioritization policy");
+    expect(inputs).toHaveTextContent("High (criticality), set by the prioritization policy");
   });
 
   it("draws each chain on its own line, whole, with no native title", () => {

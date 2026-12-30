@@ -17,6 +17,7 @@ import { useFormatter } from "@/i18n";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import {
+  criticalityLevelLabel,
   decisionSentence,
   findingClassLabel,
   levelLabel,
@@ -36,9 +37,11 @@ type PolicyCheck = NonNullable<CtemDecisionRecord["policy_checks"]>[number] & Re
 /** #2631: a score the gate read nowhere; "not scored" is the note of a record written before it. */
 const NO_SCORE_NOTES = new Set(["no score read", "not scored"]);
 
-/** A check's level in words: a vulnerability severity with the severity keys (#4125 UX r1 B1), else a level. */
+/** A check's level in words: a vulnerability severity or a criticality with its own keys (#4125 UX r1 B1), else a level. */
 function checkLevel(check: PolicyCheck, value: unknown, t_i18n: Translate): string {
-  return String(SEVERITY_RULES.has(String(check.rule)) ? severityLevelLabel(value, t_i18n) : levelLabel(value, t_i18n));
+  const rule = String(check.rule);
+  if (SEVERITY_RULES.has(rule)) return String(severityLevelLabel(value, t_i18n));
+  return String(rule.includes("criticality") ? criticalityLevelLabel(value, t_i18n) : levelLabel(value, t_i18n));
 }
 
 /** A check's value in words: a level translated, a yes/no, a number as it is, an unscored score said so. */
@@ -88,7 +91,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
   const { t_i18n, intl } = useFormatter();
   const checks = (decision?.policy_checks ?? []) as PolicyCheck[];
   const scope = decision?.scope ?? null;
-  const threshold = thresholdWithSource(scope?.threshold ? String(levelLabel(scope.threshold, t_i18n)) : "", thresholdSource(decision), t_i18n);
+  const threshold = thresholdWithSource(scope?.threshold ? String(criticalityLevelLabel(scope.threshold, t_i18n)) : "", thresholdSource(decision), t_i18n);
   // #6328 UX round 2 B1: a signal parked at the case step after the gate passed reads the true gate result,
   // "In scope" with the passed icon; any other state reads the same label as its chip, never the raw state map.
   const parked = parkedAfterGate(state, decision);

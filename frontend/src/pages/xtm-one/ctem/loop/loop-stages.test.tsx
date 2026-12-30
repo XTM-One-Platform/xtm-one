@@ -242,7 +242,7 @@ describe("decisionSentence", () => {
       return id;
     };
     expect(decisionSentence(watch, capture)).toBe("Criticality {criticality} below the scope threshold {threshold}");
-    expect(seen[seen.length - 1]).toEqual({ criticality: "Low", threshold: "High" });
+    expect(seen[seen.length - 1]).toEqual({ criticality: "Low (criticality)", threshold: "High (criticality)" });
   });
 
   // #851 UX round 3 B5: a numeric minimum is kept, never blanked by the level lookup.
@@ -419,7 +419,7 @@ describe("what would make it a case", () => {
     renderWithProviders(<DecisionReason state="watchlist" decision={below} showInputs />);
     expect(screen.getByTestId("ctem-decision-next-step")).toHaveTextContent("Becomes a case if criticality rises to High");
     const inputs = screen.getByTestId("ctem-decision-inputs");
-    expect(inputs).toHaveTextContent("Medium, below High");
+    expect(inputs).toHaveTextContent("Medium (criticality), below High (criticality)");
     expect(inputs).toHaveTextContent("2 lenses agree");
   });
 

@@ -19,6 +19,7 @@ import { formatList } from "@/lib/format-list";
 import { exactCount, formatCount } from "@/lib/number-format";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
+import { CRITICALITY_LABELS } from "@/lib/organization-profile";
 import { criticalityNextStep, criticalityReason } from "./criticality-rule-text";
 import { primaryAssetsRow, thresholdSource, thresholdWithSource } from "./decision-primary-assets";
 import { parkedAfterGate } from "./loop-stages";
@@ -326,7 +327,9 @@ export function lookupRetry(decision: CtemDecisionRecord | null | undefined): "s
 
 /** The level words a record carries (criticality, threshold, confidence), translated before they fill a sentence. */
 const LEVEL_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", critical: "Critical" };
-const LEVEL_PARAMS = new Set(["criticality", "threshold", "minimum", "confidence", "severity"]);
+const LEVEL_PARAMS = new Set(["confidence", "severity"]);
+/** Those that are a criticality (a severity `minimum` is read before them; a number passes through). */
+const CRITICALITY_PARAMS = new Set(["criticality", "threshold", "minimum"]);
 
 /**
  * #4125 UX r1 B1: a vulnerability severity in words, with the severity keys. The bare "Medium"
@@ -433,6 +436,12 @@ export function levelLabel(value: unknown, t_i18n: Translate): string | number {
   return DEPENDENCY_SCOPE_LABELS[value] ? t_i18n(DEPENDENCY_SCOPE_LABELS[value]) : value;
 }
 
+/** A criticality in words, with its own keys: the bare "Medium" means a duration in fr/es/ja (#7389). */
+export function criticalityLevelLabel(value: unknown, t_i18n: Translate): string | number {
+  const labels: Readonly<Record<string, string>> = CRITICALITY_LABELS;
+  return typeof value === "string" && labels[value] ? t_i18n(labels[value]) : levelLabel(value, t_i18n);
+}
+
 function lensLabel(value: unknown, t_i18n: Translate): string {
   const lens = String(value);
   return LENS_LABELS[lens] ? t_i18n(LENS_LABELS[lens]) : lens;
@@ -513,6 +522,7 @@ function sentenceParams(
   for (const [key, value] of Object.entries(decision.reason_params ?? {})) {
     if (severityReason && (key === "severity" || key === "minimum")) params[key] = severityLevelLabel(value, t_i18n);
     else if (key === "value" && weighedOnSeverity(decision)) params[key] = severityLevelLabel(value, t_i18n);
+    else if (CRITICALITY_PARAMS.has(key)) params[key] = criticalityLevelLabel(value, t_i18n);
     else if (LEVEL_PARAMS.has(key)) params[key] = levelLabel(value, t_i18n);
     else if (key === "kind" && EXCLUSION_KIND_LABELS[String(value)]) params[key] = t_i18n(EXCLUSION_KIND_LABELS[String(value)]);
     else if (key === "until" && typeof value === "string" && value) params[key] = formatDay(value);
@@ -758,7 +768,7 @@ export function decisionInputs(decision: CtemDecisionRecord | null | undefined, 
     {
       key: "scope_threshold",
       label: t_i18n("Scope threshold"),
-      value: thresholdWithSource(scope?.threshold ? level(scope.threshold) : "", thresholdSource(decision), t_i18n),
+      value: thresholdWithSource(scope?.threshold ? String(criticalityLevelLabel(scope.threshold, t_i18n)) : "", thresholdSource(decision), t_i18n),
     },
     { key: "risk_scenarios", label: t_i18n("Risk scenarios"), value: list((scope?.risk_scenarios ?? []).map((s) => s.name)) },
     { key: "policy_checks", label: t_i18n("Policy checks"), value: checks },
@@ -775,8 +785,8 @@ export function criticalityFigure(
   t_i18n: Translate,
 ): { value: string; caption?: string } | null {
   if (!scope || (!scope.criticality && !scope.threshold)) return null;
-  const threshold = scope.threshold ? String(levelLabel(scope.threshold, t_i18n)) : "";
-  const value = scope.criticality ? String(levelLabel(scope.criticality, t_i18n)) : t_i18n("Unknown");
+  const threshold = scope.threshold ? String(criticalityLevelLabel(scope.threshold, t_i18n)) : "";
+  const value = scope.criticality ? String(criticalityLevelLabel(scope.criticality, t_i18n)) : t_i18n("Unknown");
   if (!threshold || heldAboveThreshold(scope)) return { value };
   const rank = (level: string | null | undefined) => ["low", "medium", "high", "critical"].indexOf(String(level));
   const above = Boolean(scope.criticality) && rank(scope.criticality) >= rank(scope.threshold);
@@ -795,9 +805,9 @@ const LIST_INPUT_NAMES = 3;
 /** The criticality found, against the threshold X of the scope gate (#874). */
 function criticalityAgainstThreshold(scope: CtemDecisionRecord["scope"], t_i18n: Translate): string {
   if (!scope) return "";
-  const threshold = scope.threshold ? String(levelLabel(scope.threshold, t_i18n)) : "";
+  const threshold = scope.threshold ? String(criticalityLevelLabel(scope.threshold, t_i18n)) : "";
   if (!scope.criticality) return threshold ? t_i18n("Unknown, threshold {threshold}", { threshold }) : "";
-  const found = String(levelLabel(scope.criticality, t_i18n));
+  const found = String(criticalityLevelLabel(scope.criticality, t_i18n));
   if (!threshold || heldAboveThreshold(scope)) return found;
   const rank = (value: string | null | undefined) => ["low", "medium", "high", "critical"].indexOf(String(value));
   return rank(scope.criticality) >= rank(scope.threshold)
