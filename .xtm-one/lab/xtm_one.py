@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import http.client
 import http.server
-import os
 import sys
 import time
 import urllib.error
