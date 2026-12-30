@@ -166,7 +166,8 @@ async def _rows(
         later.fields["status"].astext.in_(_AGENT_STATUSES),
         later.last_seen_at > Rec.last_seen_at,
     )
-    result = await db.execute(
+    # A select this wide has no typed row: each value is read as its column says.
+    result: Any = await db.execute(
         select(
             Rec.id,
             Rec.asset_id,
