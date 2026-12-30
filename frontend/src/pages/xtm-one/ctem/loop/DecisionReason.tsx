@@ -57,6 +57,8 @@ const SIGNAL_STATE_TONE: Record<CtemSignalFilterState, HotTone> = {
 const REASON_SENTENCE = {
   subject_unresolved: "Not in your inventory",
   dismissed_by_user: "Dismissed by {by}",
+  opened_by_person: "Case opened by {by}: {reason}",
+  joined_by_person: "Added to an open case by {by}: {reason}",
   contradicted_by_evidence: "Contradicted by the verdict of its own source",
   contradicted_by_signals: "Contradicted by {count, plural, one {# other signal} other {# other signals}}",
   excluded_by_policy: "Excluded by the policy ({kind}: {value})",

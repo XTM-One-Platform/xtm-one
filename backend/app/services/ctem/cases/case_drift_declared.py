@@ -66,7 +66,14 @@ from app.services.ctem.cases import case_asset_retire as retire
 from app.services.ctem.cases import case_status, case_topics, observed_hosts
 from app.services.ctem.core import check_results, sweep_round, system_actor
 from app.services.ctem.risks import case_events
-from app.services.ctem.scoping import case_history, exposed_service, pending_events, scope_gate_store, surface_source
+from app.services.ctem.scoping import (
+    case_history,
+    exposed_service,
+    pending_events,
+    person_choice,
+    scope_gate_store,
+    surface_source,
+)
 from app.services.ctem.signals import case_link
 
 if TYPE_CHECKING:
@@ -720,8 +727,10 @@ async def _close_declared_batch(
         # #4233: the title names the declared record, never "a host neither declared nor seen" any more.
         record0, host0 = found[0]
         case.title = declared_title(host0, record0)
-        if await retire._gate_holds(db, case):
+        chosen = person_choice.any_opened_by_person(by_id[m.external_id] for m in members)
+        if chosen or await retire._gate_holds(db, case):
             # A gate that waits for a person is never bypassed: the close is proposed, the person decides.
+            # #7337: nor is the choice of the person who opened the case.
             matches = {str(record.get("matched_on") or "") for record, _ in found}
             if matches & IP_MATCHES:
                 # #4371: an address alone is never proof enough to put a close before a person.
