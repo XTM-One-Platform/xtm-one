@@ -47,6 +47,10 @@ describe("caseLoopMarks", () => {
     expect(caseLoopMarks({ state: "validating", validations: [proof, ...failed], sla_breached_at: null }).reopened).toBe(true);
     expect(caseLoopMarks({ state: "validating", validations: [...passed, proof], sla_breached_at: null }).reopened).toBe(false);
   });
+  it("never says a re-test failed when a person recorded that it is still exposed (#7345)", () => {
+    const said = { provider: "manual", kind: "manual", ref: "SEC-1", result: "failed" as const, at: "x", evidence_type: "validation" };
+    expect(caseLoopMarks({ state: "new", validations: [said], sla_breached_at: null }).reopened).toBe(false);
+  });
   it("marks an open case past its SLA as escalated", () => {
     expect(caseLoopMarks({ state: "remediating", validations: passed, sla_breached_at: "x" })).toMatchObject({ reopened: false, escalated: true, closedOnRetest: false });
   });
