@@ -134,6 +134,7 @@ async def test_a_case_decision_is_answered_and_its_agent_goes_on_once_ai_is_back
         body = decisions_api.DecisionAnswer(option="B")
         said = await decisions_api.answer(f"work_item:{item['id']}", body, user=person, db=session)
     assert said["status"] == "open" and said["answer_warning"] == consumers.AI_OFF
+    assert said["answer_warning_agent"], "the screens name the agent that goes on with it"
     assert held_answer_key(said) == "card_answer_held_ai_off"
     async with world.sessions() as session:
         assert (await session.get(CtemCase, case_id)).state != "waiting_decision", "the case moved"
