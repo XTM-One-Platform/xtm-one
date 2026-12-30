@@ -19,7 +19,7 @@ export function CaseSameFlawCases({ cases }: { cases: readonly CtemCaseSameFlaw[
   return (
     <div className="flex min-w-0 flex-col gap-1 content-compact" data-testid="ctem-case-same-flaw">
       <p className="text-default-secondary">
-        {t_i18n("{count, plural, one {Another open case fixes the same CVE with a different update:} other {Other open cases fix the same CVEs with different updates:}}", { count: cases.length })}
+        {t_i18n("{count, plural, one {Also fixed by another update, in this open case:} other {Also fixed by other updates, in these open cases:}}", { count: cases.length })}
       </p>
       <ul className="flex min-w-0 flex-col gap-1">
         {cases.map((other) => {

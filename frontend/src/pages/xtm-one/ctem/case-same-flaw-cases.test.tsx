@@ -26,7 +26,7 @@ describe("CaseSameFlawCases (#7356)", () => {
   it("links the other case by its title and names the CVE they share", () => {
     draw([other("2", ["CVE-2026-10001"])]);
     expect(screen.getByRole("link", { name: "Apply KB-2 to Widget Server" })).toHaveAttribute("href", "/ctem/cases/2");
-    expect(screen.getByTestId("ctem-case-same-flaw")).toHaveTextContent("Another open case fixes the same CVE with a different update:");
+    expect(screen.getByTestId("ctem-case-same-flaw")).toHaveTextContent("Also fixed by another update, in this open case:");
     expect(screen.getByText("CVE-2026-10001")).toBeInTheDocument();
   });
 
