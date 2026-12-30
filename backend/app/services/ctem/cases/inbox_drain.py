@@ -32,20 +32,7 @@ async def record(
 
     lap = time.monotonic()
     if provider == "openaev":
-        await ctem_openaev_events.stamp_reachability_assertion(
-            event_key, payload, integration_id=str(integration_id), verified=verified
-        )
-        # #5318: a degraded scenario's inject targets, so its regression resolves on them.
-        await ctem_openaev_events.stamp_scenario_targets(
-            event_key, payload, integration_id=str(integration_id), verified=verified
-        )
-        # #3208: a finding's host, IP and assets, so the scope gate resolves it on them.
-        await ctem_openaev_events.stamp_finding_facts(
-            event_key, payload, integration_id=str(integration_id), verified=verified
-        )
-        # #3509: a created asset's hostname, MACs and external reference, so the scope gate
-        # matches it on an inventory row the same way the assignment delivery path does.
-        await ctem_openaev_events.stamp_asset_facts(
+        await ctem_openaev_events.stamp_delivery_facts(
             event_key, payload, integration_id=str(integration_id), verified=verified
         )
         lap = ctem_signal_inbox.record_step("openaev facts", lap)
@@ -216,15 +203,19 @@ async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> bool:
     """Record one claimed row within :data:`RECORD_TIMEOUT_SECONDS`; ``True`` once recorded.
 
     A recorded row is deleted by the caller with the rest of its batch (#4671); a row that raised or
-    timed out is kept for a retry or dead-lettered here, never deleted.
+    timed out is kept for a retry or dead-lettered here, never deleted. #7373: with the OpenAEV facts it
+    had read whole, so its next attempt (or its replay) starts after them.
     """
     row_id, provider, integration_id, event_key, payload, verified, attempts = row[:7]
+    payload = payload or {}
     started = time.monotonic()
+    reads = ctem_openaev_events.DeliveryReads(payload)
     try:
-        await asyncio.wait_for(
-            record(provider, integration_id, event_key, payload or {}, verified=verified),
-            timeout=ctem_signal_inbox.RECORD_TIMEOUT_SECONDS,
-        )
+        with reads:
+            await asyncio.wait_for(
+                record(provider, integration_id, event_key, payload, verified=verified),
+                timeout=ctem_signal_inbox.RECORD_TIMEOUT_SECONDS,
+            )
     except TimeoutError:
         # #4152: a slow recording spends an attempt, so it goes behind the fresh deliveries of the next
         # batch; past MAX_SLOW_ATTEMPTS it is dead-lettered (#4280), never retried forever ahead of the rest.
@@ -240,7 +231,7 @@ async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> bool:
                 ctem_signal_inbox.RECORD_TIMEOUT_SECONDS,
             )
             counts["dead_lettered"] += 1
-            await ctem_signal_inbox._dead_letter(row_id, error)
+            await ctem_signal_inbox._dead_letter(row_id, error, **reads.kept())
             return False
         logger.warning(
             "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
@@ -250,7 +241,7 @@ async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> bool:
             ctem_signal_inbox.RECORD_TIMEOUT_SECONDS,
         )
         counts["retried"] += 1
-        await ctem_signal_inbox._retry(row_id, error)
+        await ctem_signal_inbox._retry(row_id, error, **reads.kept())
         return False
     except Exception as exc:
         error = format_exception_message(exc)
@@ -264,10 +255,10 @@ async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> bool:
                 error,
             )
             counts["dead_lettered"] += 1
-            await ctem_signal_inbox._dead_letter(row_id, error)
+            await ctem_signal_inbox._dead_letter(row_id, error, **reads.kept())
         else:
             counts["retried"] += 1
-            await ctem_signal_inbox._retry(row_id, error)
+            await ctem_signal_inbox._retry(row_id, error, **reads.kept())
         return False
     ctem_signal_inbox._note_record_time(time.monotonic() - started)
     counts["recorded"] += 1

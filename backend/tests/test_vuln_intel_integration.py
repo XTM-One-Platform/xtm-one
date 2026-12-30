@@ -343,6 +343,28 @@ async def test_search_validates_severity(monkeypatch):
     assert recorder.calls == []
 
 
+@pytest.mark.parametrize(
+    ("cpe", "param"),
+    [
+        ("cpe:2.3:a:microsoft", "virtualMatchString"),
+        ("cpe:2.3:o:microsoft:windows_10:*", "virtualMatchString"),
+        ("cpe:2.3:o:microsoft:windows_10:1607", "cpeName"),
+    ],
+)
+async def test_search_sends_a_partial_product_name_as_a_match_string(
+    monkeypatch: pytest.MonkeyPatch, cpe: str, param: str
+) -> None:
+    executor, recorder = _build(monkeypatch, lambda u, c: _nvd_envelope([], total=0))
+    result = await executor.execute_tool(ToolCall(id="c1", name="search_vulnintel_cves", arguments={"cpe_name": cpe}))
+    assert not result.is_error
+    query = _query(recorder.calls[0]["url"])
+    assert {key: query.get(key) for key in ("cpeName", "virtualMatchString")} == {
+        "cpeName": None,
+        "virtualMatchString": None,
+        param: [cpe],
+    }
+
+
 @pytest.mark.asyncio
 async def test_search_pages_newest_first_with_flags(monkeypatch):
     records = [

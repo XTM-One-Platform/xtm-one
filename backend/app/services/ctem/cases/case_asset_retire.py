@@ -1153,7 +1153,8 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
         case = await open_cases.locked_case(db, case_id)
         if case is None or case.state != "resolved":
             continue
-        db.add(case_history.transition(case, case_status.reopen_target(case), now, reason=HEAL_REASON))
+        target = case_status.reopen_target(case)
+        db.add(case_history.transition(case, target, now, reason=HEAL_REASON, keeps_proof=True))
         case.resolution_kind = None
         wanted = {str(s.id) for s in signals}
         members = (

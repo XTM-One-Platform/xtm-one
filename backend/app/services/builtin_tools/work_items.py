@@ -1294,6 +1294,11 @@ def build_work_item_tools(
 
             # The re-test was added to the approval still waiting (#4386): said as done, never as a refusal (#7131).
             return joined_answer(item)
+        if item.get("dedupe_by") == "detection_gap":
+            from app.services.ctem.cases.caseless_gap_fold import joined_answer as gap_answer
+
+            # The gap is on the open decision of the same asset and fix (#7329).
+            return gap_answer(item)
         if item.get("deduplicated"):
             # Sweep idempotence: the same remainder is never split twice.
             matched = {

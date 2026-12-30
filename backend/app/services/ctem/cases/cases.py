@@ -836,7 +836,10 @@ def check_transition(
         return
     if target == "resolved" and not evidence:
         raise CaseRuleError("resolving a case needs evidence (a ticket, a change or a validation run)")
-    proven = check_results.passing(latest_validation(validations))
+    newest = latest_validation(validations)
+    proven = check_results.passing(newest)
+    if (newest or {}).get(check_results.BEFORE_REOPENING):
+        close_held = close_held or "the newest one was recorded before the case was reopened: run the check again"
     decided = actor_kind == "user" or close_without_retest_answered
     held = f"; {close_held}" if close_held else ""
     scoping_close = target == "resolved" and resolution_kind == same_upgrade.NOT_RELEVANT
