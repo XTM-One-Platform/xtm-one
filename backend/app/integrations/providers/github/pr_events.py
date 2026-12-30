@@ -168,6 +168,7 @@ def parse_github_pull_request_event(
             conclusion=_str(run.get("conclusion")),
             run_url=_str(run.get("html_url")),
             advisory=run.get("event") == "pull_request_target",
+            suite_id=_int(run.get("check_suite_id")),
             # A run testing a branch itself (a push, a manual run), the base green
             # that runs the parked full CI again (services/full_ci_parking.py).
             extra={
@@ -197,6 +198,7 @@ def parse_github_pull_request_event(
             conclusion=_str(suite.get("conclusion")),
             run_url=f"{html}/commit/{sha}/checks" if isinstance(html, str) and sha else None,
             advisory=True,
+            suite_id=_int(suite.get("id")),
         )
     if event == "pull_request" and action in ("closed", "synchronize", "ready_for_review", "converted_to_draft"):
         pull = payload.get("pull_request")
