@@ -54,6 +54,7 @@ from app.integrations.reference_state import (
     register_queue_removal_dater,
     register_queue_removal_reader,
     register_reference_state_reader,
+    register_required_suite_reader,
     register_tag_reader,
     register_workflow_run_reader,
 )
@@ -102,6 +103,7 @@ from .reference_state import (
     read_pull_request_ci,
     read_queue_removal,
     read_reference_state,
+    read_required_suite,
     read_tag_carrying,
 )
 from .run_payload import shape_github_run_payload
@@ -116,6 +118,8 @@ register_event_enricher("github", GITHUB_EVENT_ENRICHER)
 register_run_payload_shaper("github", shape_github_run_payload)
 # The state of a reference a blocked work item waits on, when no event came.
 register_reference_state_reader("github", read_reference_state)
+# Whether a check suite that passes after the green carries a required check, which the delivery does not say.
+register_required_suite_reader("github", read_required_suite)
 # When a pull request left its merge queue, which the delivery does not say.
 register_queue_removal_dater("github", date_queue_removal)
 # The latest removal of a pull request out of its queue, when no delivery came.
