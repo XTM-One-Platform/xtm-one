@@ -23974,6 +23974,7 @@
   "open cases wait on a decision": "dossiers ouverts attendent une décision",
   "Cases past their SLA": "Dossiers hors SLA",
   "{count, plural, one {of # open case} other {of # open cases}}": "{count, plural, one {sur # dossier ouvert} other {sur # dossiers ouverts}}",
+  "{count, plural, one {Also fixed by another update, in this open case:} other {Also fixed by other updates, in these open cases:}}": "{count, plural, one {Aussi corrigé par une autre mise à jour, dans ce cas ouvert :} other {Aussi corrigé par d’autres mises à jour, dans ces cas ouverts :}}",
   "New signals in scope (72 h)": "Nouveaux signaux dans le périmètre (72 h)",
   "{count, plural, one {of # signal received in 72 h} other {of # signals received in 72 h}}": "{count, plural, one {sur # signal reçu en 72 h} other {sur # signaux reçus en 72 h}}",
   "Cases resolved since yesterday": "Dossiers résolus depuis hier",

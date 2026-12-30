@@ -175,6 +175,14 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
     cve = ""
     if kind == "patch" and signal.subject_kind == "vulnerability":
         cve = signal_facts.signal_cve(signal)
+        update = _update_of_flaw(signal) if cve else None
+        if update is not None:
+            # #7356: one update often fixes many CVEs: the case is keyed and titled on the update, as for a device
+            # signal, and holds the key of each CVE it works, so an open case of the CVE is still joined.
+            canonical = pending_events.bounded_key(f"patch:vulnerability/{cve.lower()}")
+            update.aliases = tuple(dict.fromkeys((canonical, key)))
+            update.extra_keys = (canonical,)
+            return with_product_fixes(update, evidence)
     elif kind == "patch" and signal.subject_kind == "asset" and not finding:
         # #5409: a device exposed to exactly one CVE joins that CVE's patch case, the device a member of it;
         # a device signal naming several CVEs keeps its own case (each CVE needs its own decision).
@@ -283,6 +291,17 @@ def device_fix_of(signal: Any) -> case_fix.CaseFix | None:
         key = pending_events.bounded_key(f"{FIX_KEY_PREFIX}{case_keys.norm(product)}/{case_keys.norm(fixed)}")
         return case_fix.CaseFix(key=key, kind="patch", title=f"Apply {fixed} to {product}"[: case_events.COLUMN_MAX])
     return None
+
+
+def _update_of_flaw(signal: Any) -> case_fix.CaseFix | None:
+    """The one update a vulnerability signal names (:func:`device_fix_of`, #7356, pure), ``None`` when none.
+
+    A signal about several products, or that lists several fixes, speaks of the flaw, not of one update of it.
+    """
+    evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+    if len(signal_facts.evidence_values(evidence, PRODUCT_KEYS)) > 1 or len(signal_facts.signal_fixes_of(evidence)) > 1:
+        return None
+    return device_fix_of(signal)
 
 
 def source_fix_of(evidence: dict[str, Any]) -> case_fix.CaseFix | None:

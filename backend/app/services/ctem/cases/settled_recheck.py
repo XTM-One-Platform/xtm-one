@@ -37,9 +37,9 @@ from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
 from app.services.ctem.cases import device_settle
 from app.services.ctem.risks import accepted_device as accepted
-from app.services.ctem.risks import accepted_risk_fixed, case_keys
+from app.services.ctem.risks import accepted_risk_fixed
 from app.services.ctem.risks.new_facts import HOLD_RULE
-from app.services.ctem.scoping import acceptance_cover, admission, fix_resolution
+from app.services.ctem.scoping import acceptance_cover, admission, fix_resolution, named_updates
 from app.services.ctem.scoping import decided_hold as decided
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.scoping.settled_relevance import read_hold, write_hold
@@ -80,7 +80,7 @@ def settled_holds_select(at: datetime, size: int) -> Any:
 async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
     """Read the hold of *row* again, its reason written when it stands: ``held``, ``new device`` or ``unread``."""
     fix = fix_resolution.fix_of(row)
-    keys = (fix.key, case_keys.canonical_key(fix.key), *fix.aliases)
+    keys = await named_updates.closed_keys(db, row, fix, "cyber")
     if (row.decision or {}).get("reason_code") == admission.SETTLED_NOT_RELEVANT_CODE:
         settled = await read_hold(db, row, vertical="cyber", keys=keys)
         if settled.new_device or settled.unread:

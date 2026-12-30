@@ -26,7 +26,14 @@ from app.models.organization_asset import OrganizationAsset
 from app.services.ctem.cases import case_open, case_topics, signal_record
 from app.services.ctem.cases.case_severity import DEFAULT_SLA_HOURS
 from app.services.ctem.risks import case_keys
-from app.services.ctem.scoping import fix_resolution, opening_pause, pending_events, person_choice, scope_gate_store
+from app.services.ctem.scoping import (
+    fix_resolution,
+    open_cases,
+    opening_pause,
+    pending_events,
+    person_choice,
+    scope_gate_store,
+)
 from app.services.ctem.signals import signals as ctem_signals
 
 logger = logging.getLogger(__name__)
@@ -166,10 +173,23 @@ async def open_from_signals(
     at = now or datetime.now(UTC)
     rows = await _locked_signals(db, organization_id, list(dict.fromkeys(signal_ids)), reader=reader)
     done = Opening()
-    # In the order of their fix: two people opening the same signals take the locks of the fixes in one order.
+    await _hold_fixes(db, organization_id, vertical, rows)
     for signal in sorted(rows, key=lambda s: (fix_resolution.fix_of(s).key, str(s.id))):
         await _open_one(db, signal, choice, vertical=vertical, severity=None, events=events, now=at, done=done)
     return done
+
+
+async def _hold_fixes(db: AsyncSession, organization_id: uuid.UUID, vertical: str, rows: Sequence[CtemSignal]) -> None:
+    """Take the locks of every fix of *rows* before the first case opens, families first, as one opening does.
+
+    In one order: a signal may hold two keys, its update and its flaw (#7356), so two people whose signals share some
+    of them would else wait for each other.
+    """
+    fixes = [fix_resolution.fix_of(signal) for signal in rows]
+    families = sorted({fix.family for fix in fixes if fix.family})
+    keys = sorted({case_keys.canonical_key(key) for fix in fixes for key in (fix.key, *fix.extra_keys)})
+    for key in (*families, *keys):
+        await open_cases.hold_key_lock(db, organization_id, vertical, key)
 
 
 async def _assets(db: AsyncSession, organization_id: uuid.UUID, asset_ids: Sequence[uuid.UUID]) -> list[str]:
