@@ -4,12 +4,13 @@
 // not-found page, never an empty case.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/testing/providers";
-import { CTEM_CASE_LIST_KEY, ctemCaseMaxCvss, ctemCasePollInterval } from "@/hooks/api/useCtemCasesApi";
+import { CTEM_CASE_LIST_KEY, ctemCaseMaxCvss, ctemCasePollInterval, type CtemCaseDeviceList } from "@/hooks/api/useCtemCasesApi";
 import CtemCaseDetail from "./CtemCaseDetail";
 
 const state = vi.hoisted(() => ({
@@ -29,8 +30,8 @@ const state = vi.hoisted(() => ({
   resolutionKind: "closed_by_decision" as string | null,
   // The work card draws nothing here (no automation read); a stub stands in where its place on the page is checked (#2956).
   stubWorkCard: false,
-  // The rows a check of the case leaves in the History (#7377).
-  checkRows: [] as { to: string; reason: string }[],
+  // What the API says of the device list when it serves no asset table (#6303).
+  deviceList: undefined as CtemCaseDeviceList | undefined,
   dismissed: false,
 }));
 
@@ -124,6 +125,7 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
                 }
               : { restricted_count: 1, asset_count: 2, primary_asset_count: 1, kev_count: 1, max_cvss: state.noCvss ? null : 9.8, max_cvss_version: state.cvssVersion, max_cvss_source: state.cvssSource, max_epss: state.noEpss ? null : 0.94, members_facts_unread: state.factsUnread }),
             first_seen_at: null,
+            device_list: state.deviceList,
             details_unavailable: [],
             sources_disconnected: state.disconnected,
             keys: [],
@@ -134,10 +136,6 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
             ],
             history: [
               { at: "2026-11-13T10:00:00Z", actor: "system", kind: "issue_added", issue: "Restricted", from: null, to: null, reason: null, evidence: null },
-              ...state.checkRows.map((row) => ({
-                at: "2026-11-13T11:00:00Z", actor: "system", actor_type: "system", kind: "case_check", issue: null, from: null, ...row,
-                evidence: '{"read": false, "read_at": "2026-11-13T11:00:00+00:00", "source": "Scanner"}',
-              })),
               ...(state.dismissed
                 ? [{ at: "2026-11-14T10:00:00Z", actor: "u1", actor_type: "person", kind: "state", issue: null, from: "new", to: "resolved", reason: "Test server, removed today.", evidence: null }]
                 : []),
@@ -202,6 +200,28 @@ describe("CtemCaseDetail with a module no longer connected (#7338)", () => {
     page();
     await screen.findByTestId("ctem-case-chat");
     expect(screen.queryByTestId("ctem-case-sources-disconnected")).toBeNull();
+  });
+});
+
+describe("CtemCaseDetail while its first device list is not there (#6303)", () => {
+  it.each([
+    ["pending", "Reading the devices of this case"],
+    ["failed", "The devices of this case could not be read, trying again"],
+  ] as const)("%s: draws the Assets card alone, never the old sections, and keeps Split", async (listState, said) => {
+    const user = userEvent.setup();
+    state.deviceList = { state: listState, as_of: null, failed_at: null };
+    try {
+      page();
+      expect(screen.getByTestId("ctem-case-assets-pending")).toHaveTextContent(said);
+      expect(screen.queryAllByTestId("ctem-case-issue-row")).toHaveLength(0);
+      expect(screen.queryByText("Issues")).toBeNull();
+      // The Issues table offered Split: without it, More actions does, and its dialog picks the issues.
+      await user.click(within(screen.getByTestId("ctem-case-more-actions")).getAllByRole("button", { name: "More actions" })[0]);
+      await user.click(await screen.findByRole("menuitem", { name: "Split into a new case" }));
+      expect(within(await screen.findByRole("dialog")).getByText("Issues to move")).toBeInTheDocument();
+    } finally {
+      state.deviceList = undefined;
+    }
   });
 });
 
@@ -360,30 +380,6 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     state.notFound = true;
     page();
     expect(screen.getByText("Case not found")).toBeInTheDocument();
-  });
-});
-
-describe("the details of a check in the History (#7377)", () => {
-  const ID = "8b6f1c2e-0f4a-4d5b-9c3d-1a2b3c4d5e6f";
-
-  it.each([
-    ["source_read", "Read the control at its source"],
-    ["read", "Recorded what the check read"],
-    ["failed", "The check failed"],
-  ])("says the row's sentence for %s, never its stored record or an id", async (to, label) => {
-    state.notFound = false;
-    state.checkRows = [{ to, reason: `The scanner lists two devices (case ${ID}). Then get_ctem_case_assets answered.` }];
-    try {
-      page();
-      fireEvent.click((await screen.findAllByText(label))[0]);
-      const what = within(await screen.findByTestId("ctem-case-event-dialog")).getByTestId("ctem-case-event-what");
-      expect(what).toHaveTextContent("The scanner lists two devices");
-      expect(what).not.toHaveTextContent(ID);
-      expect(what).not.toHaveTextContent("get_ctem_case_assets");
-      expect(what).not.toHaveTextContent("read_at");
-    } finally {
-      state.checkRows = [];
-    }
   });
 });
 

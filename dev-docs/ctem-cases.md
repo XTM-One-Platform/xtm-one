@@ -389,6 +389,29 @@ ctem.one, #6303). A case read logs its phases (`case page of`: the `Server-Timin
 what the loop waits on are read beside the other details, never after them (#6303): a new read of
 the page joins that gather, or an existing one's session, and never adds a step after it.
 
+The case page shows the device list last read, dated, and reads it again behind
+(`services/ctem/cases/kept_devices.py`, #6303). Reading the devices takes 40 to 60 statements one after the other,
+whatever their number, so its time is the distance between the pod and the database. The page asks for it with
+`GET /ctem-cases/{id}?kept_devices=true`; without the parameter the devices are read live, as every other reader does
+(the agents' case read, gates, tickets, closes, `case_consistency`): none of them may read an entry.
+
+- An entry is the whole answer of the device read (`_inventory_of`, the asset count, the assets given to the issues that
+  name none, the "version not read" outcome), in Redis for 7 days, shared by every pod.
+- Its key is the case and a digest of what the viewer's view gives the read: every field of every visible issue except
+  the scores. An issue read with the viewer's own product credentials also binds it to the viewer. The view itself, the
+  decision cards, the gates, the route and the waits are read live on each open.
+- An entry older than 60 s, or read before the case last changed, is served and read again behind, on a page open only,
+  one read per entry across the pods. An event a person wrote on the case after the read retires the entry.
+- A list read while a product did not answer never replaces the last whole list as the one a changed view starts from.
+- With no entry the page waits until 1.5 s after the request started, then answers without `asset_table`.
+- `device_list` says it: `state` (`current`, `updating`, `pending`, `failed`), `as_of`, `failed_at`. A failed read is
+  said, never shown as current, and is tried again after 30 s. The page reads the case again by itself until `current`.
+
+The log line also gives the statements and the database time of each phase (`database: case=6 stmts/127ms`); the read
+behind has its own line (`device list of`). Phases nest, and the times of concurrent sessions add up. The part of an open
+that stays live must keep few round trips: `test_ctem_case_page_round_trips_6303_postgres.py` adds 20 ms to every
+statement and bounds their number.
+
 An upgrade case counts its own assets (#4871): the totals read the assets its
 signals name and the ones their gate decision proved (`inventory_scope` `case`;
 `case_versions.case_members`, the list the page shows and the "version not
@@ -1082,8 +1105,7 @@ explained. A single-platform answer draws the card as before.
 ### 4.3 Recompute
 
 - Cases are inferred, never refreshed by hand: the UI has no Recompute button
-  (Sam, 22 Nov 2026). The recompute stays automatic, and a person may ask for a
-  check of one open case (Sam, 30 Dec 2026, section 4.3.1). The recompute runs by itself on three paths
+  (Sam, 22 Nov 2026). The recompute runs by itself on three paths
   (`services/ctem/cases/cases_refresh.py`), rules only, no model call, no run, no quota:
   - the scheduler tick, once per `cases_recompute.interval_minutes` of the
     organization profile (default 15, minimum 5, a Redis slot
@@ -1335,40 +1357,6 @@ explained. A single-platform answer draws the card as before.
   event parts (package, gate, scenario, plan, risk) are not copied a second
   time; tickets and validations still are. The tool answer
   carries `inheritance` {`inherit`, `from_cases`, `inherited`, `not_inherited`}.
-
-#### 4.3.1 A check a person asks for (#7377)
-
-"Check now", beside the next check on the page of an open case, starts a check of that one case
-(`POST /ctem-cases/{id}/check`, the right of any other case change). It is the loop's own ask
-(`loop_requests.request_loop(check=True)`: a `loop_requested` row to `check`, whose actor is the person)
-with its own event, `ctem_case.check_requested`, heard by the "Case check requested" automation of the
-fleet that owns the case.
-
-- **When it is refused.** A closed case, a check still running, any request within 10 minutes, no active
-  fleet, or a fleet with no enabled automation on the event (a fork made before it): 409, and the button is
-  disabled with that reason (`check.unavailable` of the case read).
-- **What it may do** is held at the dispatch of every tool call (`services/run_limits.py`,
-  `ctem/cases/case_check_limit.py`), never by the prompt. The limit is bound from the event that started the
-  run and stored in the payload of each background task it spawns. Reads run. Writes are refused except: the
-  result, notes, side findings and close of its own case, one new decision card, the hand-over to the loop.
-  No simulation, ticket, message, production change or timer. An MCP or custom tool that writes is refused.
-- **What it reads.** On a control case the platform reads the control live when the run starts, past the kept
-  answer (`source_control_reads.read_source(fresh=True)`). The run then reads the open devices and records
-  them with `update_ctem_case` `check_result`, whose `read_at` must be after the ask; a failed read carries no
-  device. A close is refused until that read covers every open device of the case and finds none open.
-- **The planned next check** is never written by a check, since it arms and cancels no timer: it stands when the
-  run fails or is cut. Closing the case cancels it (`close_cancel.cancel_on_close`).
-- **What comes next.** `request_loop` from a check is exempt from the 10-minute window, once per check: the
-  normal loop goes on under its usual approvals.
-- **What the page shows** (`check.last`): running, read or failed. A run that ends without a result is recorded
-  failed, and one that never answers reads as failed after 30 minutes. The platform's facts come first (date,
-  source, compact counts with the exact numbers on hover), then the summary of the agent through the header guard
-  (`case-header-text.ts`: no id, no tool name). Two lines at most, one from 1440 px, where the header keeps
-  to 140 px from the back link to the first block (`tests_e2e/entity-header-budget.spec.ts`): the facts run under
-  the buttons at full width and the result ends their second row when it has room. The next check beside the
-  button keeps to two lines and shrinks to 320 px before it takes a row of its own, its "after SLA" cue outside
-  the cut; the Validation card draws its whole sentence. "Read more" opens the rest of either.
-  The History shows the sentence of a `case_check` row through the same guard, never its stored record.
 
 ## 5. Model (additive, reversible migration)
 
@@ -2702,6 +2690,8 @@ A signal that joins a case outdates its open decisions (#5169, #6580). `flag_dec
 **Active PIRs (#7328, `scoping/active_pirs.py`).** A relevance verdict counts only the PIRs enabled in the Intelligence policy and still in OpenCTI. The finalize step scores the `pir` factor 0 for any other PIR, sets it not applicable when none is active, and refuses relevance by the PIR floor; `update_case` refuses `rule` `pir_bar` on such a PIR and drops its figures. A profile that cannot be read rules nothing out. Existing cases keep their record until the next analysis.
 
 A close answered on such a decision is held, never applied: `payload.answer.not_applied` = `stale_evidence`, the item keeps waiting, the case goes back to `analyzing` and its loop runs. A held answer is always said. The answer route returns `answer_warning` (`stale_evidence`, `stale_target` or `rescope_requested`) and `answer_warning_count`; `decision_router.answer_decision` passes both on, so the Teams, Slack, Google Chat and WhatsApp cards, the answer link, the inbox and `record_decision_answer` word it as recorded, not applied. The inbox and the answer link also serve `held_answer`, and the card shows that answer and why in place of the options, which stay folded behind "Change the answer". On the case page, the Decisions block, its status chip and the Worked by card read the same held state (`gate-applying.ts` `useHeldGates`, `caseLoopWait` `held`), and name another gate or decision card first when one still waits for a person; `rescope_requested` still waits for its person there. The same close sent again on a `stale_evidence` hold writes nothing. A grouped member keeps the held answer on its own card, and its case runs again.
+
+**A held answer waits for nobody while an agent can settle it (#7417, `services/work_item_held_answer.py`).** An item whose answer is held as `stale_evidence` or `stale_target` leaves the bell, the home notice, the "Waiting for me" filter and its counts, the "Waiting for you" inbox and the marks of the list and the graph; `case_waits` names the loop, not the person, unless another card of the case still waits for one (`case_stall.held_cards`). A new ask drops the stored answer, so the item comes back by itself. `rescope_requested` stays in every list: the person picks the scope. While no agent may run (AI off or no Enterprise Edition, `decision_ai_gate.platform_refusal`), nothing would settle the answer, so the item stays the person's in every list. The card, the toast and the chat notice then never say that the case is being checked again (`held_answer.ai_off`, `answer_warning_ai_off`): the card sends the person to the case, where Dismiss as not relevant closes the case and its open card. The stall sweep and the backstop of kept answers still read `answered_keeps_waiting_clause` alone.
 
 **A held not-relevant close applies when the re-check changed nothing (#6580, `services/ctem/decisions/held_close.py`).** Once `update_ctem_case` commits a relevance record, `apply_held_answers` reads each held close of the case and sends it through `work_item.answer_work_item` again as the person who gave it (`payload.answer.by_user_id`), so the access rules, the `decisions` row and the "Gate answered" run are those of any answer. All of these are required:
 

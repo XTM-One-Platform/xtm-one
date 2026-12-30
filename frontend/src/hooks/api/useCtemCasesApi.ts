@@ -869,6 +869,16 @@ export interface CtemCaseAssetSource {
   proven_at?: string | null;
 }
 
+/** How old the device list of the case page is (#6303, backend `kept_devices.read`). */
+export interface CtemCaseDeviceList {
+  /** Up to date; shown while a newer one is read; not read yet; or the last read failed. */
+  state: "current" | "updating" | "pending" | "failed";
+  /** When the list shown was read; null when there is none to show. */
+  as_of: string | null;
+  /** When the last read failed; null once one succeeded. */
+  failed_at: string | null;
+}
+
 /** #6338: the one state of a case asset row (`case_asset_table.row_state`), worst first. */
 export type CtemCaseAssetRowState =
   | "exposed"
@@ -1098,29 +1108,7 @@ export interface CtemCaseProvenance {
   total: number;
 }
 
-/** The check a person asks for on an open case (#7377, backend `case_check.check_view`). */
-export interface CtemCaseCheck {
-  /** The last check asked for; null when none was. The read facts are absent while it runs or when it ended with no result. */
-  last: {
-    state: "running" | "read" | "failed";
-    requested_at: string;
-    source?: string | null;
-    read_at?: string | null;
-    devices_read?: number | null;
-    devices_open?: number | null;
-    devices_not_read?: number | null;
-    summary?: string | null;
-  } | null;
-  /** Why none can be asked now, `until` when it can again; null when one can. */
-  unavailable: { reason: "running" | "recent" | "no_fleet" | "no_automation"; until: string | null } | null;
-}
-
-/** The read period of a case while its check runs. */
-const CTEM_CASE_CHECK_POLL_MS = 5_000;
-
 export interface CtemCaseDetail extends CtemCaseSummary {
-  /** #7377; absent on an older API. */
-  check?: CtemCaseCheck;
   keys: string[];
   /** #5151: the case owner cannot decide; its decision cards go down the fallback chain. Absent on an older API. */
   owner_cannot_decide?: boolean;
@@ -1181,6 +1169,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
    * Absent on an API older than #6307 PR A: the page then keeps the Issues, Findings and Affected assets sections.
    */
   asset_table?: CtemCaseAssetTable;
+  /** #6303: how old the device facts of this answer are; absent on an older API and on a read without `kept_devices`. */
+  device_list?: CtemCaseDeviceList;
   /** #6307: the signals of the case counted by source; absent on an older API. */
   provenance?: CtemCaseProvenance;
   /** The fleet that runs the case (#1390); absent on an API older than #1396. */
@@ -1828,6 +1818,20 @@ export function useExportPqcComplianceEvidence() {
   });
 }
 
+/** The read period while the device list is read behind (#6303): the read takes one to seven seconds. */
+const CTEM_CASE_DEVICES_POLL_MS = 2_000;
+/** The read period after a failed device read: the server waits 30 s before it reads again. */
+const CTEM_CASE_DEVICES_RETRY_MS = 35_000;
+
+/**
+ * How soon the case page reads the case again for its device list (#6303): soon while a newer list is on its way,
+ * later after a failed read, never once the list is up to date.
+ */
+export function ctemCaseDevicesPollInterval(list: CtemCaseDeviceList | undefined, status: "pending" | "error" | "success"): number | false {
+  if (status === "error" || !list || list.state === "current") return false;
+  return list.state === "failed" ? CTEM_CASE_DEVICES_RETRY_MS : CTEM_CASE_DEVICES_POLL_MS;
+}
+
 /** How long after its creation a case without a CVSS is read again, waiting for its enrichment (#2630). */
 const CTEM_CASE_ENRICHMENT_WINDOW_MS = 120_000;
 /** The read period inside that window: the enrichment lands seconds after the creation. */
@@ -1877,12 +1881,12 @@ export function ctemCaseMaxCvss(
 export function useCtemCase(id: string | undefined) {
   return useQuery<CtemCaseDetail>({
     queryKey: ["ctem-cases", "case", id],
-    queryFn: () => api.get(`/ctem-cases/${id}`),
+    // #6303: the last device list read, dated, never a wait of several seconds for a new one.
+    queryFn: () => api.get(`/ctem-cases/${id}?kept_devices=true`),
     enabled: Boolean(id),
     refetchInterval: (query) =>
-      query.state.data?.check?.last?.state === "running"
-        ? CTEM_CASE_CHECK_POLL_MS
-        : ctemCasePollInterval(query.state.data, query.state.status, Date.now()),
+      ctemCaseDevicesPollInterval(query.state.data?.device_list, query.state.status) ||
+      ctemCasePollInterval(query.state.data, query.state.status, Date.now()),
     // An unknown case, or one the caller sees nothing of (#11613), is a 404
     // the page shows as NotFoundState, never the ErrorBoundary.
     ...notFoundIsOrdinary,
@@ -1941,15 +1945,6 @@ export function useCtemCaseChatTarget(id: string | undefined, enabled = true) {
 export function useStartCtemCaseChat(id: string) {
   return useMutation<CtemCaseChatTarget & { conversation_id: string }, Error, void>({
     mutationFn: () => api.post(`/ctem-cases/${id}/chat`, {}),
-  });
-}
-
-/** Ask for a check of an open case now (#7377); read again whatever the answer, so a refusal shows its reason. */
-export function useCheckCtemCase(id: string) {
-  const qc = useQueryClient();
-  return useMutation<CtemCaseCheck, Error, void>({
-    mutationFn: () => api.post(`/ctem-cases/${id}/check`, {}),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["ctem-cases", "case", id] }),
   });
 }
 

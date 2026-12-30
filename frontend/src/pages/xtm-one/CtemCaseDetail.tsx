@@ -64,9 +64,7 @@ import { exactCount, formatCount } from "@/lib/number-format";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
 import { CaseNextCheckLine } from "./ctem/case-next-check";
-import { CaseCheckNowButton, CaseCheckResult } from "./ctem/case-check-now";
 import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
-import { headerFullText } from "./ctem/case-header-text";
 import { CaseWaitsOnLine } from "./ctem/case-waits-on";
 import { CaseTicketChip, CaseTicketOpenButton, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
@@ -99,6 +97,7 @@ import { CaseFindings } from "./ctem/CaseFindings";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
 import { CaseAssetsCard } from "./ctem/CaseAssetsCard";
+import { CaseAssetsPendingCard } from "./ctem/CaseDeviceListStatus";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
 import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
@@ -533,10 +532,7 @@ export default function CtemCaseDetail() {
         {/* A note reads its headline, its body behind "Show more" (#1490); any other reason is short. */}
         {e.kind === "note"
           ? (e.headline ?? e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-headline">{setApartNoteText(e, t_i18n) ?? e.headline ?? e.reason}</span>
-          : e.kind === "case_check"
-            ? // What a check read is kept as a JSON record (#7377): the row's own sentence says it, through the header guard.
-              headerFullText(e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-check-reason">{headerFullText(e.reason)}</span>
-            : e.kind !== "gate" &&
+          : e.kind !== "gate" &&
             reasonText && (
               <span className="min-w-0 break-words text-default-secondary" data-testid="ctem-audit-reason">
                 {reasonText}
@@ -556,7 +552,7 @@ export default function CtemCaseDetail() {
         )}
         {/* What a person's validation rests on, as they gave it (#7345). */}
         {reference && <span className="min-w-0 break-words text-default-secondary">{t_i18n("Reference: {ref}", { ref: reference })}</span>}
-        {e.evidence && !reference && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && e.kind !== "fixed_version" && e.kind !== "case_check" && !isRetestFinished(e) && (
+        {e.evidence && !reference && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && e.kind !== "fixed_version" && !isRetestFinished(e) && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>
@@ -601,7 +597,6 @@ export default function CtemCaseDetail() {
           }
           title={listed.title}
           wrapTitle
-          actionsBesideTitle
           hint={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
           hintLabel={t_i18n("About cases")}
         />
@@ -856,6 +851,9 @@ export default function CtemCaseDetail() {
   // A CTEM viewer reads the case and chats about it, never acts on it (#5130): no Accept risk, no primary, no menu.
   // #6307: the one asset table, when the API serves it (absent before #6307 PR A).
   const assetTable = kase.asset_table;
+  const devicesPending = assetTable ? undefined : kase.device_list;
+  // An API older than #6307 PR A: neither the table nor its state is served.
+  const oldSections = !assetTable && !devicesPending;
   const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed, kase.fixed_version_entry?.refusal);
   const primaryKind = (header.buttons[header.buttons.length - 1] ?? primaryCaseAction(kase.state)) as "start" | "resolve" | "reopen";
   const primary = { label: t_i18n(caseActionDef(primaryKind).label), kind: primaryKind };
@@ -876,10 +874,11 @@ export default function CtemCaseDetail() {
       separatorBefore: action === "note" || action === "merge",
     };
   });
-  // #6307: with the asset table the Issues table leaves the page, so Split moves to More actions; its dialog picks the
-  // open issues to move. Offered only to a person who decides and only when an open issue the caller sees remains.
+  // #6307: with the asset table, or while it is read (#6303), the Issues table is not on the page, so Split is in More
+  // actions; its dialog picks the open issues to move. Offered only to a person who decides and only when an open issue
+  // the caller sees remains.
   const splittable = issueRows.filter((r) => !isRestrictedIssue(r.issue) && r.issue.open);
-  if (assetTable && ctemRights.decide && splittable.length > 0)
+  if (!oldSections && ctemRights.decide && splittable.length > 0)
     moreActions.push({
       id: "ctem-case-split",
       label: t_i18n("Split into a new case"),
@@ -958,17 +957,12 @@ export default function CtemCaseDetail() {
               <CaseWaitsOnLine c={kase} ownerName={personName} />
             )}
             <CaseEvidenceReadLine c={kase} />
-            <CaseNextCheckLine c={kase} wrap="clamped" />
-            {/* #7377: a person asks for a check of this case now; what it read is on its own line. */}
-            <CaseCheckNowButton c={kase} canAct={ctemRights.decide} />
+            <CaseNextCheckLine c={kase} wrap />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
-            <CaseCheckResult c={kase} />
           </>
         }
         title={kase.title}
         wrapTitle
-        // The facts run under the buttons at full width, so a check result keeps to two rows (#7377).
-        actionsBesideTitle
         hint={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
         hintLabel={t_i18n("About cases")}
         actions={
@@ -1031,15 +1025,18 @@ export default function CtemCaseDetail() {
         <CaseAssetsCard
           table={assetTable}
           titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null}
+          deviceList={kase.device_list}
           onRecordFix={header.menu.some((m) => m.id === "fix" && m.availability.enabled) ? () => byHand.open("fix") : undefined}
           fixMissing={(kase.remediation_kind === "patch" || kase.remediation_kind === "upgrade") && !kase.fixed_version && kase.fixed_version_entry?.refusal === null}
           fixEntry={<CaseFixedVersionEntry entry={kase.fixed_version_entry} personName={personName} />}
         />
       )}
+      {/* #6303: the device list of a first open is still being read; the page reads the case again and fills it. */}
+      {devicesPending && <CaseAssetsPendingCard list={devicesPending} />}
 
       {/* Running versions next to Affected assets on a wide page, stacked below it or when one card stands alone (#2750);
           no row when neither card renders, so the page keeps no empty spacing slot. */}
-      {!assetTable && versionsOrAssetsRender(kase) && (
+      {oldSections && versionsOrAssetsRender(kase) && (
         <CaseVersionsAssetsRow pairable={pairable}>
           {/* The running versions come from the asset inventory, never typed by hand in the software inventory (#1252). */}
           {kase.remediation_kind === "upgrade" && (
@@ -1056,12 +1053,12 @@ export default function CtemCaseDetail() {
       )}
 
       {/* The hosts a signal's evidence named that the inventory lacks, apart from Affected assets (#2890). */}
-      {!assetTable && (
+      {oldSections && (
         <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
       )}
 
       {/* The exposure findings whose signal joined this case, each opening its own page (#5596). */}
-      {!assetTable && <CaseFindings caseId={kase.id} />}
+      {oldSections && <CaseFindings caseId={kase.id} />}
 
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">
@@ -1136,7 +1133,7 @@ export default function CtemCaseDetail() {
         <CaseDecisions state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
       </CaseLoopProvider>
 
-      {!assetTable && (
+      {oldSections && (
       <Card>
         <CardHeader>
           <CardTitle>
@@ -1226,7 +1223,7 @@ export default function CtemCaseDetail() {
           </DialogHeader>
           <DialogBody className="space-y-4">
             {dialog === "start" && <p className="content-base">{t_i18n("You become the owner if the case has none.")}</p>}
-            {dialog === "split" && assetTable && (
+            {dialog === "split" && !oldSections && (
               <SettingsField id="case-split-issues" label={t_i18n("Issues to move")} required>
                 <MultiSelect
                   id="case-split-issues"

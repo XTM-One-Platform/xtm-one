@@ -37,12 +37,13 @@ import { Switch } from "@/components/ui/switch";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable, CtemCaseTitleVersionGap } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable, CtemCaseDeviceList, CtemCaseTitleVersionGap } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import { exactCount, formatCount, formatPercent, isCompacted } from "@/lib/number-format";
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CaseAssetFindingDrawer } from "./CaseAssetFindingDrawer";
+import { CaseDeviceListStatus } from "./CaseDeviceListStatus";
 import {
   ADDED_CONDITION,
   CHECK_CONDITION,
@@ -215,7 +216,7 @@ function StateBadge({ row, onOpen }: { row: CtemCaseAssetRow; onOpen: (row: Ctem
 type Figure = (count: number) => string;
 
 /** A sentence with compact counts (from 1,000), and its exact numbers in a tooltip when one is compacted. */
-export function CountedText({ write }: { write: (figure: Figure) => string }) {
+function CountedText({ write }: { write: (figure: Figure) => string }) {
   const { t_i18n, intl } = useFormatter();
   const text = write((count) => formatCount(intl.locale, count));
   const exact = write((count) => exactCount(intl.locale, count));
@@ -515,12 +516,15 @@ function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetT
 export function CaseAssetsCard({
   table,
   titleGap = null,
+  deviceList,
   onRecordFix,
   fixMissing = false,
   fixEntry,
 }: {
   table: CtemCaseAssetTable;
   titleGap?: CtemCaseTitleVersionGap | null;
+  /** When the rows were read, and whether newer ones are on their way (#6303). */
+  deviceList?: CtemCaseDeviceList;
   /** #7345: opens the fixed version form, set when the viewer may record one now. */
   onRecordFix?: () => void;
   /** #7345: a patch or an upgrade whose fixed version nobody named yet. */
@@ -767,10 +771,11 @@ export function CaseAssetsCard({
 
   return (
     <Card data-testid="ctem-case-asset-table" className="flex flex-col">
-      <CardHeader>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
         <CardTitle>
           <CaseCardTitleText icon={CASE_SECTION_ICON.affected_assets}>{t_i18n("Assets (case asset table)")}</CaseCardTitleText>
         </CardTitle>
+        <CaseDeviceListStatus list={deviceList} />
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         {table.rows.length > 0 && <ClosingLine table={own} onRecordFix={onRecordFix} fixMissing={fixMissing} />}

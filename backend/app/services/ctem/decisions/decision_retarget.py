@@ -192,11 +192,12 @@ def decision_version(payload: object, fixed_version: object = None) -> dict[str,
     return out
 
 
-def held_answer(payload: object) -> dict[str, Any] | None:
+def held_answer(payload: object, *, ai_off: bool = False) -> dict[str, Any] | None:
     """The answer *payload* records without applying it (#6580), for the surfaces that draw its card; else ``None``. Pure.
 
-    ``{reason, label, answered_by, answered_at, joined}``: why it is held (the ``not_applied`` value), the
-    option's label or the typed words, who and when, and how many signals joined the case after the filing.
+    ``{reason, label, answered_by, answered_at, joined, ai_off}``: why it is held (the ``not_applied`` value), the
+    option's label or the typed words, who and when, how many signals joined the case after the filing, and
+    whether no agent may run to settle it now (*ai_off*, #7417).
     """
     answer = payload.get("answer") if isinstance(payload, dict) else None
     if (
@@ -211,6 +212,7 @@ def held_answer(payload: object) -> dict[str, Any] | None:
         "answered_by": answer.get("answered_by") or None,
         "answered_at": str(answer["answered_at"]),
         "joined": len(stale_decisions.joined_signals(payload)),
+        "ai_off": ai_off,
     }
 
 
@@ -307,7 +309,9 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
             signals = [signal for _, signal in late]
             events = pending_events.PendingEvents()
             newest = max(at for at, _ in late)
-            asked = any(loop_requests.is_loop_request(e) and (clock.as_utc(e.at) or newest) > newest for e in history)
+            asked = any(
+                e.kind == loop_requests.LOOP_REQUESTED and (clock.as_utc(e.at) or newest) > newest for e in history
+            )
             if flagged and not asked:
                 await stale_decisions.request_recheck(db, case, events, signals=signals, decisions=[item], now=now)
             await db.commit()
