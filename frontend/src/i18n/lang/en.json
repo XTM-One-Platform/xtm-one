@@ -26077,5 +26077,8 @@
   "{source} sends no criticality. The one you set is kept at each sync.": "{source} sends no criticality. The one you set is kept at each sync.",
   "{source} sends {level}, which does not apply": "{source} sends {level}, which does not apply",
   "PIRs need OpenCTI Enterprise Edition": "PIRs need OpenCTI Enterprise Edition",
-  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}"
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}",
+  "Reading the devices of this case": "Reading the devices of this case",
+  "The devices of this case could not be read, trying again": "The devices of this case could not be read, trying again",
+  "The last update failed, trying again": "The last update failed, trying again"
 }
