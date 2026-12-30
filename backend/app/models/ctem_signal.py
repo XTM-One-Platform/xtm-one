@@ -100,14 +100,6 @@ ACCEPTED_HOLD_WHERE = (
     " IN ('accepted_risk', 'accepted_same_devices', 'accepted_no_new_fact'))"
 )
 
-#: #7355: the rows of ``ix_ctem_signals_held_assets``: the signals held for their scope, by the assets they name.
-HELD_SCOPE_WHERE = (
-    "(state = 'watchlist'"
-    " AND reason_code IN ('primary_asset_below_policy', 'criticality_unknown', 'below_scope_threshold'))"
-)
-#: #7355: the names of the assets the gate matched the signal to, as the index holds them.
-MATCHED_ASSETS = "((decision -> 'reconcile' -> 'assets')::jsonb)"
-
 
 class CtemSignal(Base):
     __tablename__ = "ctem_signals"
@@ -164,13 +156,12 @@ class CtemSignal(Base):
             text("coalesce(gate_attempted_at, updated_at)"),
             postgresql_where=text(ACCEPTED_HOLD_WHERE),
         ),
-        # #7355: what is held on one asset, without reading the decision of every held signal (168,666 on one
-        # platform): counted when a person changes its level, then decided again (migration h7355heldlvl1).
+        # #7344: the cases of a page of findings, matched on the source's own id (migration s7344caseext1).
         Index(
-            "ix_ctem_signals_held_assets",
-            text(MATCHED_ASSETS),
-            postgresql_using="gin",
-            postgresql_where=text(HELD_SCOPE_WHERE),
+            "ix_ctem_signals_case_external",
+            "organization_id",
+            "source_external_id",
+            postgresql_where=text("case_id IS NOT NULL"),
         ),
         # #6880: the reason code and CVE filters, and the rows whose keys are not filled yet (migration r6880sigkeys1).
         Index("ix_ctem_signals_org_reason", "organization_id", "reason_code"),
