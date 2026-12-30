@@ -8652,7 +8652,7 @@ def answered_keeps_waiting_clause() -> ColumnElement[bool]:
     return func.coalesce(guarded, false())
 
 
-def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime, *, held_waits: bool = False):
+def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime, *, held_waits: bool = False) -> ColumnElement[bool]:
     """SQL: a non-terminal item of *user_uuid* that waits for that person.
 
     Two cases only: it is flagged ``needs_human`` (blocked on the person's

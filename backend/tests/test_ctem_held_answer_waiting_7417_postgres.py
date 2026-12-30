@@ -51,9 +51,7 @@ class _World:
 
     async def answer(self, option: str = "close_not_relevant") -> dict[str, Any]:
         writer = person_writer(is_admin=False)
-        view = await wi_service.answer_work_item(
-            str(self.item), user_id=str(self.person), option=option, writer=writer
-        )
+        view = await wi_service.answer_work_item(str(self.item), user_id=str(self.person), option=option, writer=writer)
         assert view is not None and view["needs_human"] is True
         return dict(view)
 
@@ -91,7 +89,7 @@ class _World:
             "graph": next(n["waits_for_you"] for n in graph["nodes"] if n["id"] == mine),
         }
         assert len(set(read.values())) == 1, read
-        return read["bell"]
+        return bool(read["bell"])
 
     async def waits_on(self) -> str:
         async with self.sessions() as session:
@@ -227,7 +225,8 @@ async def test_with_no_agent_able_to_run_the_held_answer_stays_the_persons(
 
 
 async def test_an_unreadable_answer_never_hides_the_item(world: _World) -> None:
-    for payload in ({"answer": "x"}, {"answer": {"not_applied": None}}, [], None):
+    unreadable: list[Any] = [{"answer": "x"}, {"answer": {"not_applied": None}}, [], None]
+    for payload in unreadable:
         await world.store(payload=payload)
         assert await world.waiting() is True, payload
 

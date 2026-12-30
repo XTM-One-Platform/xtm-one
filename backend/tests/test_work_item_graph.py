@@ -8,6 +8,7 @@ card, a program with children and a cancelled blocker outside the filter.
 import asyncio
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -68,7 +69,7 @@ def _seeded():
     return items, blockers
 
 
-def _edges(graph, kind):
+def _edges(graph: dict[str, Any], kind: str) -> set[tuple[str, str]]:
     return {(e["source"], e["target"]) for e in graph["edges"] if e["kind"] == kind}
 
 

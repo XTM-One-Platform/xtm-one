@@ -148,7 +148,6 @@ const ANSWERED_PICKUP_EXPLANATIONS = {
   waiting_for_person: "Your answer is recorded; it keeps waiting until {agent} asks again.",
 } as const satisfies Partial<Record<WorkItemPickupState, string>>;
 
-
 /**
  * Whether the item waits for a person: nothing will act on it otherwise. The
  * states a row flags in the warning tone.

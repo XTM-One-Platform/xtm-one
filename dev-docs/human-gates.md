@@ -164,13 +164,17 @@ widened):
   behind "Change the answer"; the toast says the answer is recorded and the
   item keeps waiting. The same keeps_waiting option sent again with the same
   words is a repeat: nothing is written, no second note. Such an item no
-  longer waits for the person: the "Waiting for me" filter, its count and the
-  notice leave it out (`answered_keeps_waiting_clause` in
-  `_waits_for_person_clause`), the "Waiting for you" inbox
+  longer waits for the person: the "Waiting for me" filter, its count, the bell
+  and the notice leave it out (`answered_keeps_waiting_clause`, read through
+  `answer_recorded_clause` in `_waits_for_person_clause`), the "Waiting for you" inbox
   (`GET /decisions/waiting`, `decision_inbox.waiting_for`) leaves its open
   decision row out with the same clause, so the view and the count read one
   source of truth, and the list row drops its "Waiting for you" badge and the
-  person part of "Waits for" (`waitsForReader`, `answeredKeepsWaiting`). The
+  person part of "Waits for". The row, the dialog and the graph derive nothing:
+  they draw `context.waits_for_you` and `context.answer_recorded`, the value of
+  those clauses (`work_item_context`, #7417). An answer held since the CTEM case
+  changed leaves the same lists (`work_item_held_answer.answer_recorded_clause`,
+  see `ctem-cases.md`). The
   decision row itself stays open. A new ask (an ask that differs from the
   stored one while the item still waits for a person) or a new gate
   (`needs_human` set again) drops `payload.answer`: the earlier answer no
