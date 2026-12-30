@@ -146,8 +146,12 @@ async def test_the_page_records_it_and_reads_it_back(api):  # noqa: F811
     ("held", "version", "code", "fix"),
     [(None, "latest", "invalid_version", None), ("1.27.5", "1.27.4", "named_by_source", "1.27.5")],
 )
-async def test_a_refused_version_answers_a_code_the_page_words(  # noqa: F811
-    api: Any, held: str | None, version: str, code: str, fix: str | None
+async def test_a_refused_version_answers_a_code_the_page_words(
+    api: Any,  # noqa: F811
+    held: str | None,
+    version: str,
+    code: str,
+    fix: str | None,
 ) -> None:
     api.case.remediation_kind, api.case.fixed_version, api.case.fixed_versions = "upgrade", held, {}
     async with api.client as client:
