@@ -25985,5 +25985,13 @@
   "What was checked": "Ce qui a été vérifié",
   "Where you read it": "Où vous l'avez lue",
   "The case opens again.": "Le cas est rouvert.",
-  "A passing test does not show that the fix is installed.": "Un test réussi ne montre pas que le correctif est installé."
+  "A passing test does not show that the fix is installed.": "Un test réussi ne montre pas que le correctif est installé.",
+  "A connected source already names the fixed version: {version}.": "Une source connectée indique déjà la version corrective : {version}.",
+  "Enter a version number, for example 1.27.4.": "Saisissez un numéro de version, par exemple 1.27.4.",
+  "Record the fixed version, so the devices can be compared with it.": "Enregistrez la version corrective, pour que les appareils puissent lui être comparés.",
+  "Reference: {ref}": "Référence : {ref}",
+  "Still exposed, reference {ref}": "Toujours exposé, référence {ref}",
+  "The case cannot hold another fixed version for this product.": "Le cas ne peut pas contenir une autre version corrective pour ce produit.",
+  "The case changed since you opened this form. Reload the page.": "Le cas a changé depuis l'ouverture de ce formulaire. Rechargez la page.",
+  "a person recorded that it is still exposed (why now)": "une personne a indiqué que l'exposition est toujours présente"
 }
