@@ -70,7 +70,7 @@ import { CaseAcceptedRiskCard } from "./ctem/CaseAcceptedRiskCard";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
-import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep, isRetestFinished, retestPlatform, setApartNote, setApartNoteText } from "./ctem/case-events";
+import { acceptedReasonFacts, caseEventLabel, caseEventSubject, evidenceRequestStep, isRetestFinished, personReference, retestPlatform, setApartNote, setApartNoteText, validationReasonText } from "./ctem/case-events";
 import {
   PQC_DEADLINE_RISK_LABELS,
   PQC_REQUIREMENT_LABELS,
@@ -445,7 +445,7 @@ export default function CtemCaseDetail() {
       const target = changeWord("state", e.to);
       const label = target ? `${eventLabel(e)} ${t_i18n(target)}` : eventLabel(e);
       // With the words the person gave for it, as the Timeline reads (#7345).
-      const why = personReason(e);
+      const why = validationReasonText(e, t_i18n) ?? personReason(e);
       return why ? t_i18n("{label}: {detail}", { label, detail: why }) : label;
     }
     // A set-apart note reads from its content, never its stored reason (UX round 1 on #7086, B1).
@@ -490,6 +490,9 @@ export default function CtemCaseDetail() {
   };
   const renderEvent = (e: CtemCaseEvent) => {
     const why = e.kind === "gate" ? gateReason(e.reason, e.to) : null;
+    const known = reasonLabel(e);
+    const reasonText = validationReasonText(e, t_i18n) ?? (known ? t_i18n(known) : personReason(e));
+    const reference = personReference(e);
     return (
       <>
         <span>{eventLabel(e)}</span>
@@ -527,9 +530,9 @@ export default function CtemCaseDetail() {
         {e.kind === "note"
           ? (e.headline ?? e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-headline">{setApartNoteText(e, t_i18n) ?? e.headline ?? e.reason}</span>
           : e.kind !== "gate" &&
-            (reasonLabel(e) || personReason(e)) && (
+            reasonText && (
               <span className="text-default-secondary" data-testid="ctem-audit-reason">
-                {reasonLabel(e) ? t_i18n(reasonLabel(e) ?? "") : personReason(e)}
+                {reasonText}
               </span>
             )}
         {/* An applied change names its kind; what was pushed and the rollback are on the Mobilization card (#2061). */}
@@ -544,7 +547,9 @@ export default function CtemCaseDetail() {
         {evidenceRequestStep(e) === "closed" && (
           <span className="text-default-secondary" data-testid="ctem-case-evidence-request-closed">{t_i18n("Case closed by the platform")}</span>
         )}
-        {e.evidence && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && !isRetestFinished(e) && (
+        {/* What a person's validation rests on, as they gave it (#7345). */}
+        {reference && <span className="min-w-0 break-words text-default-secondary">{t_i18n("Reference: {ref}", { ref: reference })}</span>}
+        {e.evidence && !reference && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && !isRetestFinished(e) && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>
@@ -1014,6 +1019,7 @@ export default function CtemCaseDetail() {
           table={assetTable}
           titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null}
           onRecordFix={header.menu.some((m) => m.id === "fix" && m.availability.enabled) ? () => byHand.open("fix") : undefined}
+          fixMissing={(kase.remediation_kind === "patch" || kase.remediation_kind === "upgrade") && !kase.fixed_version && kase.fixed_version_entry?.refusal === null}
           fixEntry={<CaseFixedVersionEntry entry={kase.fixed_version_entry} personName={personName} />}
         />
       )}

@@ -22,7 +22,7 @@ import { useWorkItems } from "@/hooks/api/useWorkItemApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { GATE_CARD_STATUS_LABEL, latestGate } from "./case-gates";
-import { VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, untestedReasons, validationDecisionKey } from "./case-validation";
+import { BY_PERSON, VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, untestedReasons, validationDecisionKey } from "./case-validation";
 import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
 import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
 import { recordGateAnswer } from "./gate-applying";
@@ -79,9 +79,6 @@ const REPORTED_INCONCLUSIVE_LABEL = {
   not_exposed: "Not exposed, not conclusive",
 } as const;
 
-/** The provider of a validation a person records on the case page (`validationBody`, #7345). */
-const BY_PERSON = "manual";
-
 /** The result a validation reference is drawn with: an exposure proof that is not conclusive confirms nothing (#6700). */
 function shownResult<V extends { result: string; conclusive?: boolean | null; evidence_type?: string }>(v: V): V["result"] | "inconclusive" {
   return isExposureProof(v) && v.result === "failed" && v.conclusive === false ? "inconclusive" : v.result;
@@ -121,6 +118,25 @@ function ValidationNote({ note }: { note: string }) {
         </CaseDetailsDisclosure>
       )}
     </div>
+  );
+}
+
+/** What a person's own validation rests on, as they gave it: a link when it is a web address (#7345). */
+function PersonReference({ reference }: { reference: string }) {
+  const { t_i18n } = useFormatter();
+  const href = safeExternalUrl(reference);
+  const text = <TruncatedText text={t_i18n("Reference: {ref}", { ref: reference })} />;
+  return (
+    <span className="flex min-w-0" data-testid="ctem-case-validation-reference">
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 text-accent hover:underline">
+          {text}
+          <Icon name="external-link" size={16} className="shrink-0" aria-hidden />
+        </a>
+      ) : (
+        text
+      )}
+    </span>
   );
 }
 
@@ -359,6 +375,7 @@ export function CaseValidation({
                       <TruncatedText text={scopeLine} />
                     </span>
                   )}
+                  {v.provider === BY_PERSON && v.ref && <PersonReference reference={v.ref} />}
                   {v.note && <ValidationNote note={v.note} />}
                   {needsVersionRead && (
                     <span className="text-default-secondary" data-testid="ctem-case-validation-hint">

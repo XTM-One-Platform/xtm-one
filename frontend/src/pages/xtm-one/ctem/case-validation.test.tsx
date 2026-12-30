@@ -110,6 +110,16 @@ describe("CaseValidation", () => {
     expect(screen.getByTestId("ctem-case-validation-note").textContent).toBe("No exploit path found.");
   });
 
+  it("shows what a person's validation rests on, a link when it is a web address (UX round 1 on #7374, B3)", () => {
+    const mine = (ref: string) => ({ ...SAFE, provider: "manual", kind: "manual", ref });
+    const { unmount } = renderWithProviders(<CaseValidation caseId="c1" validations={[mine("Report 12")]} history={[]} />);
+    expect(screen.getByTestId("ctem-case-validation-reference")).toHaveTextContent("Reference: Report 12");
+    expect(screen.queryByRole("link")).toBeNull();
+    unmount();
+    renderWithProviders(<CaseValidation caseId="c1" validations={[mine("https://example.com/r/12")]} history={[]} />);
+    expect(screen.getByRole("link")).toHaveAttribute("href", "https://example.com/r/12");
+  });
+
   it("never prints a group the run names only by its raw id (#4805)", () => {
     const raw = { ...SAFE, run_order: ["DMZ web", "3f2b8c1e-9a4d-4e7b-8c21-5d6f7a8b9c0d"] };
     renderWithProviders(<CaseValidation caseId="c1" validations={[raw]} history={[]} />);

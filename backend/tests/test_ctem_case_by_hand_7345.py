@@ -142,6 +142,23 @@ async def test_the_page_records_it_and_reads_it_back(api):  # noqa: F811
     assert response.json()["fixed_version"] == "1.27.4"
 
 
+@pytest.mark.parametrize(
+    ("held", "version", "code", "fix"),
+    [(None, "latest", "invalid_version", None), ("1.27.5", "1.27.4", "named_by_source", "1.27.5")],
+)
+async def test_a_refused_version_answers_a_code_the_page_words(  # noqa: F811
+    api: Any, held: str | None, version: str, code: str, fix: str | None
+) -> None:
+    api.case.remediation_kind, api.case.fixed_version, api.case.fixed_versions = "upgrade", held, {}
+    async with api.client as client:
+        body = {"fixed_version": version, "fixed_version_source": "vendor advisory"}
+        response = await client.patch(f"/api/v1/ctem-cases/{api.case.id}", json=body)
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert (detail["code"], detail["fix"]) == (code, fix) and detail["message"]
+    assert api.db.commits == 0
+
+
 @pytest.mark.parametrize("path", ["{id}", "bulk"])
 async def test_an_unknown_field_is_refused_with_its_name(api, path: str):  # noqa: F811
     async with api.client as client:
@@ -183,6 +200,10 @@ async def test_a_pass_on_an_upgrade_says_why_it_closes_nothing(
     entry = case.validations[-1]
     assert (case.state, entry["result"]) == (state, result)
     assert ("not_conclusive_reason" in entry) is (evidence_type is None)
+    # The history says why in plain words; the field to send next is for the caller alone.
+    [event] = [r for r in db.added if r.kind == "validation"]
+    assert event.reason == (validation_record.TEST_PROVES_NO_FIX if evidence_type is None else None)
+    assert "evidence_type" in entry.get("not_conclusive_reason", "evidence_type")
 
 
 def test_no_history_line_carries_an_issue_number() -> None:

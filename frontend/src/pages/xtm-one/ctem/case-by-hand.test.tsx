@@ -3,9 +3,11 @@
 // closes nothing, and what the page says where no fleet can run.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
-import type { CtemCaseDetail, CtemCaseFixedVersionEntry, CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { CtemCaseAssetRow, CtemCaseAssetTable, CtemCaseDetail, CtemCaseFixedVersionEntry, CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { renderWithProviders } from "@/testing/providers";
+import { CaseAssetsCard } from "./CaseAssetsCard";
 import { useCaseByHandDialogs, validationBody, validationOutcome } from "./CaseByHandDialogs";
 import { CaseFixedVersionEntry } from "./CaseFixedVersionEntry";
 import { CaseOwnedBy } from "./CaseOwnedBy";
@@ -75,6 +77,23 @@ describe("the forms of a case worked by hand", () => {
     expect(sent.update.mock.calls[0][0]).toEqual({ fixed_version: "1.27.4", fixed_version_product: "nginx", fixed_version_source: "vendor advisory" });
   });
 
+  it("puts a refused version on its own field, in words, until it is corrected (UX round 1 on #7374, B4)", () => {
+    openForm("fix");
+    fill("case-hand-version", "latest");
+    fill("case-hand-source", "vendor advisory");
+    save("Record the fixed version");
+    const refuse = (detail: object) => act(() => sent.update.mock.calls[0][1].onError(Object.assign(new Error("raw server words"), { status: 422, detail })));
+    refuse({ code: "invalid_version", message: "raw server words", fix: null });
+    const field = document.getElementById("case-hand-version") as HTMLElement;
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a version number, for example 1.27.4.");
+    expect(screen.queryByText(/raw server words/)).toBeNull();
+    refuse({ code: "named_by_source", message: "raw server words", fix: "1.27.5" });
+    expect(screen.getByRole("alert")).toHaveTextContent("1.27.5");
+    fill("case-hand-version", "1.27.4");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("asks what was checked and says beforehand that a test closes no upgrade", () => {
     openForm("validation");
     expect(screen.getByText("The case stays open: a passing test does not show that the fix is installed.")).toBeInTheDocument();
@@ -114,6 +133,37 @@ describe("the fixed version a person recorded", () => {
   it("draws nothing when nobody recorded one", () => {
     renderWithProviders(<CaseFixedVersionEntry entry={{ refusal: null, person: null, named_by_sources: [] }} personName={() => null} />);
     expect(screen.queryByTestId("ctem-case-fixed-version-entry")).toBeNull();
+  });
+});
+
+describe("a patch case whose fixed version nobody named (UX round 1 on #7374, B6)", () => {
+  const device = { name: "web-01", state: "no_data", affected: true, running_versions: [], sources: [], other_products: [] } as unknown as CtemCaseAssetRow;
+  const unread = { rows: [device], total: 1, more: 0, affected_count: 1, not_affected_count: 0, ids_only: null, sources_unread: [], open_at_source: 0 } as CtemCaseAssetTable;
+  const draw = (fixMissing: boolean, onRecordFix?: () => void) =>
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseAssetsCard table={unread} fixMissing={fixMissing} onRecordFix={onRecordFix} />
+      </MemoryRouter>,
+    );
+
+  it("asks for the version, with its form for who may record it", () => {
+    const record = vi.fn();
+    draw(true, record);
+    expect(screen.getByTestId("ctem-case-asset-closing-decision")).toHaveTextContent("Record the fixed version, so the devices can be compared with it.");
+    fireEvent.click(screen.getByTestId("ctem-case-record-fix"));
+    expect(record).toHaveBeenCalledOnce();
+  });
+
+  it("tells a reader what is missing without the form", () => {
+    draw(true);
+    expect(screen.getByTestId("ctem-case-asset-closing-decision")).toHaveTextContent("Record the fixed version");
+    expect(screen.queryByTestId("ctem-case-record-fix")).toBeNull();
+  });
+
+  it("asks to read the devices once the version is known", () => {
+    draw(false, vi.fn());
+    expect(screen.getByTestId("ctem-case-asset-closing-decision")).toHaveTextContent("Read those devices");
+    expect(screen.queryByTestId("ctem-case-record-fix")).toBeNull();
   });
 });
 

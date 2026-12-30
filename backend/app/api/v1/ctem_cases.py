@@ -2031,7 +2031,7 @@ async def update_ctem_case(
     try:
         await _apply_update(db, case, rows, body, user, vertical, pending)
     except rules.CaseRuleError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail=person_fix.refused_detail(exc)) from exc
     await db.commit()
     await case_publish.publish_pending(pending)
     refreshed = await visible_case(db, case_id, str(user.id), vertical)

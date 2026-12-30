@@ -10,17 +10,19 @@ import { Radio, RadioGroup, Textarea } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
+import { SettingsField, focusFirstInvalidField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import {
   useRecordCtemCaseValidation,
   useUpdateCtemCase,
   type CtemCaseDetail,
+  type CtemCaseFixRefused,
   type CtemCaseUpdate,
   type CtemCaseValidationInput,
 } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { caseActionDef, isByHandAction, type ByHandAction, type CaseActionId } from "./case-actions";
+import { BY_PERSON } from "./case-validation";
 
 /** The remediation kinds a passing test never closes (backend `VERSION_REMEDIATIONS`). */
 const CLOSED_BY_VERSION: ReadonlySet<string> = new Set(["patch", "upgrade"]);
@@ -30,7 +32,7 @@ export type ValidationAnswer = "installed" | "tested" | "exposed";
 /** The validation the API takes for what a person says they checked (pure). */
 export function validationBody(answer: ValidationAnswer, ref: string, note: string): CtemCaseValidationInput {
   return {
-    provider: "manual",
+    provider: BY_PERSON,
     kind: "manual",
     ref: ref.trim(),
     result: answer === "exposed" ? "failed" : "passed",
@@ -54,6 +56,21 @@ export function validationOutcome(answer: ValidationAnswer, after: Pick<CtemCase
   return after.state === "remediating" ? OUTCOME.remediating : OUTCOME.open;
 }
 
+/** Why the fixed version was refused, in words, by the code the API answers (`person_fix`). @i18n-keys */
+const FIX_REFUSED = {
+  invalid_version: "Enter a version number, for example 1.27.4.",
+  named_by_source: "A connected source already names the fixed version: {version}.",
+  limit: "The case cannot hold another fixed version for this product.",
+  closed: "The case changed since you opened this form. Reload the page.",
+  not_by_version: "The case changed since you opened this form. Reload the page.",
+} as const satisfies Record<CtemCaseFixRefused["code"], string>;
+
+/** The refusal of a fixed version the API answered with a code, null for any other error (pure). */
+function fixRefused(err: Error): CtemCaseFixRefused | null {
+  const detail = (err as { detail?: unknown }).detail as Partial<CtemCaseFixRefused> | null | undefined;
+  return detail?.code && detail.code in FIX_REFUSED ? (detail as CtemCaseFixRefused) : null;
+}
+
 interface Form {
   text: string;
   product: string;
@@ -67,11 +84,13 @@ const EMPTY: Form = { text: "", product: "", version: "", source: "", answer: "i
 export function useCaseByHandDialogs(kase: CtemCaseDetail | undefined, caseId: string) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
-  const update = useUpdateCtemCase(caseId);
+  const update = useUpdateCtemCase(caseId, { drawsErrors: true });
   const validate = useRecordCtemCaseValidation(caseId);
   const [action, setAction] = useState<ByHandAction | null>(null);
   const [form, setForm] = useState<Form>(EMPTY);
   const [formError, setFormError] = useState<string | null>(null);
+  /** The refusal of the fixed version, on its own field. */
+  const [versionError, setVersionError] = useState<string | null>(null);
   const set = (change: Partial<Form>) => setForm((held) => ({ ...held, ...change }));
 
   /** Open the dialog of *next*; false when it is not one of these actions. */
@@ -79,13 +98,19 @@ export function useCaseByHandDialogs(kase: CtemCaseDetail | undefined, caseId: s
     if (!isByHandAction(next)) return false;
     setForm({ ...EMPTY, product: kase?.product_label ?? "" });
     setFormError(null);
+    setVersionError(null);
     setAction(next);
     return true;
   };
 
   const pending = update.isPending || validate.isPending;
   const byVersion = CLOSED_BY_VERSION.has(kase?.remediation_kind ?? "");
-  const onError = (err: Error) => setFormError(err.message);
+  const onError = (err: Error) => {
+    const refused = fixRefused(err);
+    if (!refused) return setFormError(err.message);
+    setVersionError(t_i18n(FIX_REFUSED[refused.code], { version: refused.fix ?? "" }));
+    focusFirstInvalidField(["case-hand-version"]);
+  };
   const write = (body: CtemCaseUpdate) =>
     update.mutate(body, {
       onSuccess: () => {
@@ -97,6 +122,7 @@ export function useCaseByHandDialogs(kase: CtemCaseDetail | undefined, caseId: s
 
   const confirm = () => {
     setFormError(null);
+    setVersionError(null);
     const text = form.text.trim();
     if (action === "note") write({ note: text });
     else if (action === "wait") write({ state: "waiting_decision", reason: text });
@@ -181,8 +207,17 @@ export function useCaseByHandDialogs(kase: CtemCaseDetail | undefined, caseId: s
               <SettingsField id="case-hand-product" label={t_i18n("Product")} required>
                 {line("case-hand-product", form.product, (product) => set({ product }), 80)}
               </SettingsField>
-              <SettingsField id="case-hand-version" label={t_i18n("Fixed version")} helper={t_i18n("The devices of the case are compared with it.")} required>
-                {line("case-hand-version", form.version, (version) => set({ version }), 100, true)}
+              <SettingsField id="case-hand-version" label={t_i18n("Fixed version")} helper={t_i18n("The devices of the case are compared with it.")} error={versionError} required>
+                {line(
+                  "case-hand-version",
+                  form.version,
+                  (version) => {
+                    setVersionError(null);
+                    set({ version });
+                  },
+                  100,
+                  true,
+                )}
               </SettingsField>
               <SettingsField id="case-hand-source" label={t_i18n("Where you read it")} helper={t_i18n("A vendor advisory, a release note or a link.")} required>
                 {line("case-hand-source", form.source, (source) => set({ source }), 500, true)}

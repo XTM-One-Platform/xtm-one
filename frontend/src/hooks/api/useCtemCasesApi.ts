@@ -1361,6 +1361,13 @@ export interface CtemCaseUpdate {
 /** Why no fixed version can be recorded on a case by hand (`person_fix.refusal`, #7345); null when one can. */
 export type CtemCaseFixRefusal = "not_by_version" | "closed" | "named_by_source";
 
+/** The `detail` of a refused fixed version (`person_fix.refused_detail`, #7345); `fix`: the version a source names. */
+export interface CtemCaseFixRefused {
+  code: CtemCaseFixRefusal | "invalid_version" | "limit";
+  message: string;
+  fix: string | null;
+}
+
 /** The fixed version a person recorded and what the sources name beside it (`person_fix.view`, #7345). */
 export interface CtemCaseFixedVersionEntry {
   refusal: CtemCaseFixRefusal | null;
@@ -1900,10 +1907,12 @@ function keepCaseWritten(qc: QueryClient, id: string, data: CtemCaseDetail) {
   void qc.invalidateQueries({ queryKey, exact: true });
 }
 
-export function useUpdateCtemCase(id: string) {
+/** `drawsErrors`: the caller draws every refusal itself, so no second, global toast (#7345). */
+export function useUpdateCtemCase(id: string, { drawsErrors = false }: { drawsErrors?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<CtemCaseDetail, Error, CtemCaseUpdate>({
     mutationFn: (body) => api.patch(`/ctem-cases/${id}`, body),
+    meta: { suppressGlobalErrorToast: drawsErrors },
     onSuccess: (data) => {
       keepCaseWritten(qc, id, data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });

@@ -37,11 +37,30 @@ NOT_BY_VERSION = "not_by_version"
 CLOSED = "closed"
 NAMED_BY_SOURCE = "named_by_source"
 
+#: Why the version given is refused: it is no version, or the case holds as many fixes as it can.
+INVALID_VERSION = "invalid_version"
+LIMIT = "limit"
+
 _REFUSALS: dict[str, str] = {
     NOT_BY_VERSION: "no version closes this case: it has no fixed version to record",
     CLOSED: "the case is closed: reopen it before recording a fixed version",
     NAMED_BY_SOURCE: "a source already names the fixed version of this case",
 }
+
+
+class FixRefused(rules.CaseRuleError):
+    """A fixed version the case does not take: ``code`` for the page to word it, ``fix`` the version a source names."""
+
+    def __init__(self, code: str, message: str, *, fix: str | None = None) -> None:
+        super().__init__(message)
+        self.code, self.fix = code, fix
+
+
+def refused_detail(exc: rules.CaseRuleError) -> str | dict[str, Any]:
+    """The ``detail`` of the 422 a refused case update answers: ``{code, message, fix}`` for a fixed version (pure)."""
+    if isinstance(exc, FixRefused):
+        return {"code": exc.code, "message": str(exc), "fix": exc.fix}
+    return str(exc)
 
 
 def person_fix(events: Iterable[Any]) -> dict[str, Any] | None:
@@ -135,9 +154,9 @@ async def record(
     rows = await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == KIND))
     mine = person_fix(rows.scalars())
     if (why := refusal(case, mine)) is not None:
-        raise rules.CaseRuleError(_REFUSALS[why])
+        raise FixRefused(why, _REFUSALS[why], fix=case.fixed_version if why == NAMED_BY_SOURCE else None)
     if fixed_version.parse_version(version) is None:
-        raise rules.CaseRuleError(f"{version!r} is not a version the devices can be compared with")
+        raise FixRefused(INVALID_VERSION, f"{version!r} is not a version the devices can be compared with")
     if not read_in:
         raise rules.CaseRuleError("say where the fixed version comes from")
     label = " ".join((product or case.product_label or "").split())[:80]
@@ -151,14 +170,15 @@ async def record(
         if not fixes and single and mapped_cves.one_product(label, case.product_label):
             own = [single]  # with no map, the case's one fix is its own product's
         if named := version_verdict.fix_for_line(version, own):
-            raise rules.CaseRuleError(f"a source already names the fix of this release line of {label}: {named}")
+            said = f"a source already names the fix of this release line of {label}: {named}"
+            raise FixRefused(NAMED_BY_SOURCE, said, fix=named)
         draft = SimpleNamespace(
             remediation_kind="patch", fixed_versions=fixes, fixed_version=single, product_label=case.product_label
         )
         mapping = {"product": label, "fixed_version": version}
         draft.fixed_versions, draft.fixed_version = mapped_cves.with_fixes(draft, [mapping])
         if refused := mapped_cves.refused_fixes(draft, [mapping]):
-            raise rules.CaseRuleError(refused[0]["reason"])
+            raise FixRefused(LIMIT, refused[0]["reason"])
         case.fixed_versions, case.fixed_version = draft.fixed_versions, draft.fixed_version
     else:
         case.fixed_version = version
