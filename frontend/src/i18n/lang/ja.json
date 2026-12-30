@@ -26123,5 +26123,8 @@
   "It holds until the end date, even if the check passes in between: a new outage of similar size stays hidden until then. The finding comes back earlier only if the problem gets clearly worse.": "途中でチェックが合格しても終了日まで有効です。同程度の新しい障害は終了日まで表示されません。問題が明らかに悪化した場合に限り、検出事項は終了日より前に再表示されます。",
   "The check passes now. The finding stays dismissed until {date}, then resolves if the check still passes.": "現在、チェックは合格しています。検出事項は {date} まで除外されたままで、その時点でもチェックが合格していれば解決済みになります。",
   "PIRs need OpenCTI Enterprise Edition": "PIR には OpenCTI Enterprise Edition が必要です",
-  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, other {{integrations} は Community Edition です。アップグレードすると、1 時間以内に PIR がここに表示されます。}}"
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, other {{integrations} は Community Edition です。アップグレードすると、1 時間以内に PIR がここに表示されます。}}",
+  "Reading the devices of this case": "このケースのデバイスを読み込んでいます",
+  "The devices of this case could not be read, trying again": "このケースのデバイスを読み込めませんでした。再試行しています",
+  "The last update failed, trying again": "前回の更新に失敗しました。再試行しています"
 }

@@ -26123,5 +26123,8 @@
   "It holds until the end date, even if the check passes in between: a new outage of similar size stays hidden until then. The finding comes back earlier only if the problem gets clearly worse.": "It holds until the end date, even if the check passes in between: a new outage of similar size stays hidden until then. The finding comes back earlier only if the problem gets clearly worse.",
   "The check passes now. The finding stays dismissed until {date}, then resolves if the check still passes.": "The check passes now. The finding stays dismissed until {date}, then resolves if the check still passes.",
   "PIRs need OpenCTI Enterprise Edition": "PIRs need OpenCTI Enterprise Edition",
-  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}"
+  "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}": "{count, plural, one {{integrations} runs Community Edition. Once it is upgraded, its PIRs appear here within an hour.} other {{integrations} run Community Edition. Once they are upgraded, their PIRs appear here within an hour.}}",
+  "Reading the devices of this case": "Reading the devices of this case",
+  "The devices of this case could not be read, trying again": "The devices of this case could not be read, trying again",
+  "The last update failed, trying again": "The last update failed, trying again"
 }
