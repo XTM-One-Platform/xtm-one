@@ -88,6 +88,8 @@ const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
   ticket: "tag",
   retest_requested: "rotate-ccw",
   loop_requested: "refresh-cw",
+  // What a check a person asked for read (#7377).
+  case_check: "search",
   // An accepted case's reason edited (#6126, UX round 1 on #6132, B3).
   accepted_reason: "pencil",
   fixed_version: "package-check",

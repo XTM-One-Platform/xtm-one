@@ -27,14 +27,14 @@ EVERY_COMBINATION = [frozenset(c) for n in range(4) for c in combinations(MODULE
 
 #: The automations of the CTEM loop that switch on, per modules connected (the table of #7339).
 LOOP_EXPECTED = {
-    frozenset(): 11,
-    frozenset({"opencti"}): 22,
-    frozenset({"openaev"}): 17,
-    frozenset({"opencrq"}): 16,
-    frozenset({"opencti", "openaev"}): 28,
-    frozenset({"opencti", "opencrq"}): 27,
-    frozenset({"openaev", "opencrq"}): 22,
-    frozenset(MODULES): 33,
+    frozenset(): 12,
+    frozenset({"opencti"}): 23,
+    frozenset({"openaev"}): 18,
+    frozenset({"opencrq"}): 17,
+    frozenset({"opencti", "openaev"}): 29,
+    frozenset({"opencti", "opencrq"}): 28,
+    frozenset({"openaev", "opencrq"}): 23,
+    frozenset(MODULES): 34,
 }
 
 _AGENTS = {a["slug"]: a for a in ba.BUILTIN_AGENTS}
@@ -92,7 +92,7 @@ async def _enable(rows: list[Any], connected: frozenset[str], *, missing: list[s
 @pytest.mark.parametrize("connected", EVERY_COMBINATION, ids=lambda c: "+".join(sorted(c)) or "none")
 async def test_the_ctem_loop_switches_on_what_can_run(connected: frozenset[str]) -> None:
     rows = _rows(_fleet_slugs("ctem-threat-response-orchestrator"))
-    assert len(rows) == 33
+    assert len(rows) == 34
     outcome = await _enable(rows, connected)
     assert outcome.changed == LOOP_EXPECTED[connected]
     for assignment, agent in rows:

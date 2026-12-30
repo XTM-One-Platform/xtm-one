@@ -44,15 +44,17 @@
  * `actionsBesideTitle`: the action group shares the title's line only; the
  * description and the meta row run under both at the full width of the
  * header. For a column a docked panel narrowed at 1280 px and above (the
- * fleet page with Modify with AI open at 1440, UX round 4 B1 on #10181): the
+ * fleet page with Modify with AI open at 1440, UX round 4 B1 on #10181), and
+ * for a page whose meta row is long (the case page, #7377): the
  * text keeps the width the buttons would take, so a long meta row or a
  * description never grows the header past its 140 px budget, and no row is
- * added. The title is one line there (`wrapTitle` is the page's to drop).
+ * added. The title is one line unless the page asks for `wrapTitle`.
  */
 import type { ElementType, ReactNode } from "react";
-import { isValidElement, useId, useLayoutEffect, useRef, useState } from "react";
+import { isValidElement } from "react";
 
 import { BackButton } from "@/components/ui/back-button";
+import { ClampedText } from "@/components/ui/clamped-text";
 import { InfoTip } from "@/components/ui/info-tip";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -241,10 +243,13 @@ export function EntityPageHeader({
               {hint && <InfoTip content={hint} label={hintLabel ?? title} />}
             </div>
             {description && (
-              <EntityHeaderDescription
-                text={description}
+              <ClampedText
+                testId="entity-page-header-description"
+                textClassName="text-default-secondary"
                 className={beside ? (hasTile ? "col-start-2 col-end-4 row-start-2" : "col-start-1 col-end-3 row-start-2") : undefined}
-              />
+              >
+                {description}
+              </ClampedText>
             )}
             {(badges || meta || links) && (
               /* One meta row: badges, facts and cross links side by side, wrapping
@@ -291,75 +296,6 @@ export function EntityPageHeader({
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-/** The description, two lines at most; the toggle shows only when the
- *  clamp cuts the text, and opens it in place (full text, nothing lost).
- *
- *  Clamped, the toggle sits on the second line only (one line tall, `1lh`),
- *  over its end on the page background, with a fade into it so the cut word
- *  dissolves instead of being shaved; it adds no row and never covers line
- *  one (UX round 2 B1). Expanded, the paragraph turns inline and the toggle
- *  follows its last word. Its hit area is 24 px tall either way, from a
- *  transparent `::before`, not from the visible box.
- *
- *  One button instance stays mounted in both states, at the same place in
- *  the tree, so activating it never drops the keyboard focus (UX round 2 B2). */
-function EntityHeaderDescription({ text, className }: { text: string; className?: string }) {
-  const { t_i18n } = useFormatter();
-  const id = useId();
-  const ref = useRef<HTMLParagraphElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [overflows, setOverflows] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || expanded) return;
-    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [text, expanded]);
-
-  return (
-    <div className={cn("relative content-compact", className)} data-testid="entity-page-header-description">
-      <p
-        id={id}
-        ref={ref}
-        className={cn("content-compact text-default-secondary break-words", expanded ? "inline" : "line-clamp-2")}
-        data-clamped={expanded ? "false" : "true"}
-      >
-        {text}
-      </p>
-      {(overflows || expanded) && (
-        <button
-          type="button"
-          className={cn(
-            "inline-flex h-[1lh] items-center rounded-sm content-compact font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-            // The 24 px hit area: transparent, centred on the one-line box.
-            "before:absolute before:inset-x-0 before:top-1/2 before:h-6 before:-translate-y-1/2 before:content-['']",
-            expanded ? "relative ml-1 align-baseline" : "absolute bottom-0 right-0 bg-elevation-default pl-1",
-          )}
-          data-placement={expanded ? "inline" : "line-end"}
-          data-box="one-line"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {!expanded && (
-            <span
-              aria-hidden
-              data-testid="entity-page-header-description-fade"
-              className="pointer-events-none absolute inset-y-0 right-full w-8 bg-gradient-to-r from-transparent to-[var(--bg-elevation-default)]"
-            />
-          )}
-          {expanded ? t_i18n("Show less") : t_i18n("Read more")}
-        </button>
-      )}
     </div>
   );
 }

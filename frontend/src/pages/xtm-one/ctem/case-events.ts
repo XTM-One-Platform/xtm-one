@@ -133,6 +133,20 @@ export function retestPlatform(event: EventWords): string | null {
   return isRetestFinished(event) ? validationProviderName((event.evidence ?? "").split(":", 1)[0]) || null : null;
 }
 
+/** The words of a check a person asked for and of what it read (#7377), by the event's `to`. @i18n-keys */
+const CASE_CHECK_LABELS = {
+  check: "Asked for a check of the case",
+  source_read: "Read the control at its source",
+  read: "Recorded what the check read",
+  failed: "The check failed",
+} as const;
+
+function caseCheckLabel(event: Pick<EventWords, "kind" | "to">): string | null {
+  if (event.kind === "loop_requested") return event.to === "check" ? CASE_CHECK_LABELS.check : null;
+  if (event.kind !== "case_check") return null;
+  return event.to === "source_read" || event.to === "failed" ? CASE_CHECK_LABELS[event.to] : CASE_CHECK_LABELS.read;
+}
+
 /**
  * The words of an event, untranslated: its kind's label, an evidence request by its step
  * (#4352), a held signal by what the case kept (#6714). Null for a kind with no words; the caller says "Changed the case".
@@ -141,7 +155,7 @@ export function caseEventLabel(event: EventWords): string | null {
   const step = evidenceRequestStep(event);
   if (step) return EVIDENCE_REQUEST_EVENT_LABELS[step];
   if (isRetestFinished(event)) return RETEST_EVENT_LABELS.finished;
-  return heldSignalLabel(event) ?? ((event.kind && CASE_EVENT_LABEL[event.kind]) || null);
+  return caseCheckLabel(event) ?? heldSignalLabel(event) ?? ((event.kind && CASE_EVENT_LABEL[event.kind]) || null);
 }
 
 /**

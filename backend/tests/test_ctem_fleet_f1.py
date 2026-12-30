@@ -150,6 +150,7 @@ def test_the_spec_assignments_live_on_the_orchestrator() -> None:
         "Weekly threat sweep",
         "Re-test due",
         "Case opened or reopened",
+        "Case check requested",
         "Gate answered",
         # A loop item released by a dependency is worked by its own run (#6433).
         "Work item released",

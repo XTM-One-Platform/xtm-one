@@ -11,6 +11,7 @@ import { Icon } from "@filigran/design-system";
 import { CTEM_OPEN_CASE_STATES, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { ClampedText } from "@/components/ui/clamped-text";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { headerFullText, headerText } from "./case-header-text";
 
@@ -43,21 +44,23 @@ const DATE_ONLY = { day: "numeric", month: "short" } as const;
  * The next-check line of an open case: clock icon, date and step; warning tone past the SLA. Null when none.
  * The after-SLA cue is a marker outside the truncation, so it never hides past the ellipsis and the
  * meaning is never carried by colour alone (UX r1 B2 on #4323); the cut sentence opens its tooltip.
- * `wrap` draws the whole sentence on as many lines as it takes: the case page, where the reader looks for
- * what the loop waits for and what happens next (#6700). A card or a row keeps one line. The after-SLA cue
- * ends the wrapped sentence, its brackets part of the translated phrase; `iconClassName` centres the clock
- * on the first line where that line is taller than the icon.
+ * A card or a row keeps one line; the case page wraps the sentence, where the reader looks for what the loop
+ * waits for and what happens next (#6700). `wrap="whole"`, its Validation card, draws the sentence on as many
+ * lines as it takes, the after-SLA cue at its end, brackets part of the translated phrase. `wrap="clamped"`,
+ * its header, keeps to two lines with "Read more" and shrinks to 320 px before it takes a row of its own, so a
+ * long step stays in the header height budget; the after-SLA cue sits outside the clamp, never cut (UX r4 B1
+ * on #7383). `iconClassName` centres the clock on the first line where that line is taller than the icon.
  */
 export function CaseNextCheckLine({
   c,
   className,
   iconClassName,
-  wrap = false,
+  wrap,
 }: {
   c: Pick<CtemCaseSummary, "state" | "next_check">;
   className?: string;
   iconClassName?: string;
-  wrap?: boolean;
+  wrap?: "whole" | "clamped";
 }) {
   const { t_i18n, intl } = useFormatter();
   const check = caseNextCheck(c);
@@ -65,11 +68,19 @@ export function CaseNextCheckLine({
   const date = intl.formatDate(check.due_at, DATE_TIME);
   const sentence = caseNextCheckSentence(check, date, t_i18n);
   const full = caseNextCheckSentence(check, date, t_i18n, true);
+  const cue = check.after_sla && (
+    <span className="shrink-0 whitespace-nowrap" data-testid="ctem-case-next-check-after-sla">
+      {t_i18n("after SLA (next check marker)")}
+    </span>
+  );
+  // The clamped text is a block, which a span cannot hold.
+  const Line = wrap === "clamped" ? "div" : "span";
   return (
-    <span
+    <Line
       className={cn(
         "flex min-w-0 gap-1 content-caption",
         wrap ? "items-start" : "items-center",
+        wrap === "clamped" && "max-w-max flex-[1_1_320px]",
         check.after_sla ? "text-feedback-warning-primary" : "text-default-secondary",
         className,
       )}
@@ -77,21 +88,24 @@ export function CaseNextCheckLine({
       data-after-sla={check.after_sla ? "true" : "false"}
     >
       <Icon name="clock" size={16} className={cn("shrink-0", iconClassName)} aria-hidden />
-      {wrap ? (
+      {wrap === "clamped" ? (
+        <>
+          <ClampedText testId="ctem-case-next-check-text" type="content-caption" className="min-w-0">
+            {full}
+          </ClampedText>
+          {cue}
+        </>
+      ) : wrap === "whole" ? (
         <span className="min-w-0 break-words">
           {check.after_sla ? t_i18n("{sentence} (after SLA)", { sentence: full }) : full}
         </span>
       ) : (
         <>
           <TruncatedText text={sentence} full={full} />
-          {check.after_sla && (
-            <span className="shrink-0 whitespace-nowrap" data-testid="ctem-case-next-check-after-sla">
-              {t_i18n("after SLA (next check marker)")}
-            </span>
-          )}
+          {cue}
         </>
       )}
-    </span>
+    </Line>
   );
 }
 

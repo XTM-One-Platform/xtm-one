@@ -685,6 +685,15 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_CASE_KEYS, "requested_by"),
     },
+    "ctem_case.check_requested": {
+        "description": (
+            "A person asked for a check of one open CTEM case from its page (#7377), once per case within 10 "
+            "minutes: read the source again and record what it says. Its run reads and records only; what the case "
+            "needs next is asked with update_ctem_case request_loop. Payload: case_id, vertical, state, "
+            "trigger_path, requested_by. Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "requested_by"),
+    },
     "ctem_case.validation_started": {
         "description": (
             "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
@@ -861,6 +870,7 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.deadline_at_risk",
         "ctem_case.owner_changed",
         "ctem_case.rescope_requested",
+        "ctem_case.check_requested",
         "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",

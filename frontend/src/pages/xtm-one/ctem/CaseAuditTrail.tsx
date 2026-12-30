@@ -18,6 +18,7 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCasePhase, CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
+import { headerFullText } from "./case-header-text";
 import { setApartNoteText } from "./case-events";
 import {
   ACTOR_TYPE_LABEL,
@@ -143,7 +144,9 @@ export function CaseAuditTrail({
   };
   const rowIcon = (row: AuditRow) => (row.kind === "run" ? caseEventIcon("run") : caseEventIcon(row.event.kind, row.event.to));
   // The stored text of an event, a set-apart note in words (#7056): its stored reason is a key, never searched or exported.
-  const storedText = (r: AuditRow) => (r.kind === "event" ? (setApartNoteText(r.event, t_i18n) ?? r.event.reason) : null);
+  // The words of a check go through the header guard, as on the page (#7377).
+  const storedText = (r: AuditRow) =>
+    r.kind !== "event" ? null : r.event.kind === "case_check" ? headerFullText(r.event.reason) : (setApartNoteText(r.event, t_i18n) ?? r.event.reason);
   const change = (r: AuditRow, forCsv = false) => (r.kind === "event" && r.event.kind !== "gate" ? changeText(r.event, forCsv) : null);
 
   const columns: DataTableColumn<AuditRow>[] = [

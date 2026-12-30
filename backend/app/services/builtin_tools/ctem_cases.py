@@ -1929,9 +1929,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         reason_by: str = "",
         cves: list[dict[str, Any]] | None = None,
         priority: str = "",
+        check_result: dict[str, Any] | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services.ctem.cases import (
+            case_check,
             case_facts,
             case_fixes,
             case_publish,
@@ -2426,6 +2428,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 if risk is not None:
                     change_record.record_risk(db, case, risk, actor=agent_id)
+                if check_result is not None:
+                    await case_check.record_result(
+                        db, case, check_result, actor=agent_id, history=before, now=datetime.now(UTC)
+                    )
                 if request_loop:
                     # #4353: the supported way to run the loop again on one open case.
                     if case.state in CLOSED_STATES:
@@ -2433,7 +2439,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             f"case {case.id} is closed ({case.state}): reopen it with a state and a reason instead"
                         )
                     if not loop_requests.request_loop(
-                        db, owner_events, case, actor=agent_id, reason=reason, history=before, now=datetime.now(UTC)
+                        db,
+                        owner_events,
+                        case,
+                        actor=agent_id,
+                        reason=reason,
+                        history=before,
+                        now=datetime.now(UTC),
+                        window=case_check.hand_over_window(before, agent_id),
                     ):
                         unchanged.append("request_loop")
                 if threat_package is not None:
@@ -2535,6 +2548,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("risk", risk),
                                     ("request_loop", request_loop or None),
                                     ("side_findings", side_findings or None),
+                                    ("check_result", check_result),
                                     ("title", title),
                                     ("priority", priority),
                                     ("cves", mapped or None),
@@ -5523,8 +5537,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": list(CASE_PRIORITIES)},
                     "owner_user_id": {"type": "string"},
-                    "owner_group_id": {"type": "string", "description": "Cases this team (group id) owns."},
-                    "asset": {"type": "string", "description": "Cases on this asset: its name or inventory id."},
+                    "owner_group_id": {"type": "string", "description": "Owning team (group id)."},
+                    "asset": {"type": "string", "description": "Asset name or inventory id."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
@@ -5736,7 +5750,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "request_loop": {
                         "type": "boolean",
-                        "description": "Rerun loop; needs reason",
+                        "description": "Needs reason",
                     },
                     "expected_state": {"type": "string", "description": "Refused if state moved"},
                     "title": {
@@ -5751,6 +5765,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "cves": {"type": "array", "description": "Advisory CVEs: cve,basis,source,product,fixed_version"},
                     "priority": {"type": "string", "description": "P1-P3; needs reason"},
+                    # The run of a check a person asked for (#7377): its prompt and the refusals name the fields.
+                    "check_result": {"type": "object"},
                 },
                 "required": ["case_id"],
             },
@@ -5823,7 +5839,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "properties": {
                     "case_id": {"type": "string"},
                     "integration": {"type": "string", "description": "Provider key or integration id."},
-                    "key": {"type": "string", "description": "The ticket key or number."},
+                    "key": {"type": "string", "description": "Ticket key or number."},
                     "url": {"type": "string"},
                     "status": {"type": "string", "enum": ["open", "in_progress", "done", "cancelled"]},
                 },
@@ -5962,7 +5978,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             input_schema={
                 "type": "object",
                 "properties": {
-                    "target_id": {"type": "string", "description": "The surviving case."},
+                    "target_id": {"type": "string", "description": "Surviving case."},
                     "case_ids": {"type": "array", "items": {"type": "string"}, "description": "Cases folded in."},
                     "reason": {"type": "string"},
                 },

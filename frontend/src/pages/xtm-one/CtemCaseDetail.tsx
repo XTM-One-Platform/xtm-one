@@ -64,7 +64,9 @@ import { exactCount, formatCount } from "@/lib/number-format";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
 import { CaseNextCheckLine } from "./ctem/case-next-check";
+import { CaseCheckNowButton, CaseCheckResult } from "./ctem/case-check-now";
 import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
+import { headerFullText } from "./ctem/case-header-text";
 import { CaseWaitsOnLine } from "./ctem/case-waits-on";
 import { CaseTicketChip, CaseTicketOpenButton, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
@@ -532,7 +534,10 @@ export default function CtemCaseDetail() {
         {/* A note reads its headline, its body behind "Show more" (#1490); any other reason is short. */}
         {e.kind === "note"
           ? (e.headline ?? e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-headline">{setApartNoteText(e, t_i18n) ?? e.headline ?? e.reason}</span>
-          : e.kind !== "gate" &&
+          : e.kind === "case_check"
+            ? // What a check read is kept as a JSON record (#7377): the row's own sentence says it, through the header guard.
+              headerFullText(e.reason) && <span className="text-default-secondary" data-testid="ctem-audit-check-reason">{headerFullText(e.reason)}</span>
+            : e.kind !== "gate" &&
             reasonText && (
               <span className="min-w-0 break-words text-default-secondary" data-testid="ctem-audit-reason">
                 {reasonText}
@@ -552,7 +557,7 @@ export default function CtemCaseDetail() {
         )}
         {/* What a person's validation rests on, as they gave it (#7345). */}
         {reference && <span className="min-w-0 break-words text-default-secondary">{t_i18n("Reference: {ref}", { ref: reference })}</span>}
-        {e.evidence && !reference && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && e.kind !== "fixed_version" && !isRetestFinished(e) && (
+        {e.evidence && !reference && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && e.kind !== "accepted_reason" && e.kind !== "fixed_version" && e.kind !== "case_check" && !isRetestFinished(e) && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>
@@ -597,6 +602,7 @@ export default function CtemCaseDetail() {
           }
           title={listed.title}
           wrapTitle
+          actionsBesideTitle
           hint={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
           hintLabel={t_i18n("About cases")}
         />
@@ -957,12 +963,17 @@ export default function CtemCaseDetail() {
               <CaseWaitsOnLine c={kase} ownerName={personName} />
             )}
             <CaseEvidenceReadLine c={kase} />
-            <CaseNextCheckLine c={kase} wrap />
+            <CaseNextCheckLine c={kase} wrap="clamped" />
+            {/* #7377: a person asks for a check of this case now; what it read is on its own line. */}
+            <CaseCheckNowButton c={kase} canAct={ctemRights.decide} />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
+            <CaseCheckResult c={kase} />
           </>
         }
         title={kase.title}
         wrapTitle
+        // The facts run under the buttons at full width, so a check result keeps to two rows (#7377).
+        actionsBesideTitle
         hint={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
         hintLabel={t_i18n("About cases")}
         actions={

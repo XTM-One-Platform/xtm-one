@@ -136,6 +136,12 @@ def api(monkeypatch):
 
     monkeypatch.setattr(ctem_case_routing, "owner_view", _owner_view)
 
+    async def _case_fleets(_db: object) -> list[object]:
+        # The fleets a check is asked of (#7377) are covered in test_ctem_case_check_7377_postgres.
+        return []
+
+    monkeypatch.setattr(ctem_case_routing, "case_fleets", _case_fleets)
+
     async def _teams_of_person(_db, _user_id):
         # The caller's teams (#5271, "Mine"): none in this fake session.
         return []

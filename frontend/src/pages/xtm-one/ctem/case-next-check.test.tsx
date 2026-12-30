@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { IntlProvider } from "react-intl";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import en from "@/i18n/lang/en.json";
 import es from "@/i18n/lang/es.json";
@@ -99,11 +99,42 @@ describe("caseNextCheckSentence host lists (UX r1 B1 on #5289)", () => {
   });
 });
 
-describe("CaseNextCheckLine on the case page (#6700)", () => {
+describe("CaseNextCheckLine in the header of the case page (UX r4 B1 on #7383)", () => {
+  const step = "Read the scanner again after the maintenance window. ".repeat(3).trim();
+
+  it("opens the whole step from the header when the two lines cut it", () => {
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(48);
+    try {
+      renderWithProviders(<CaseNextCheckLine wrap="clamped" c={{ state: "validating", next_check: check({ action: step }) }} />);
+      const text = within(screen.getByTestId("ctem-case-next-check-text"));
+      const more = text.getByRole("button", { name: "Read more" });
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(more);
+      expect(text.getByRole("button", { name: "Show less" }).getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      height.mockRestore();
+    }
+  });
+
+  it("draws no toggle when the sentence fits", () => {
+    renderWithProviders(<CaseNextCheckLine wrap="clamped" c={{ state: "validating", next_check: check() }} />);
+    expect(within(screen.getByTestId("ctem-case-next-check")).queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the after-SLA cue outside the cut text", () => {
+    renderWithProviders(<CaseNextCheckLine wrap="clamped" c={{ state: "validating", next_check: check({ action: step, after_sla: true }) }} />);
+    const cue = screen.getByTestId("ctem-case-next-check-after-sla");
+    expect(cue.textContent).toContain("after SLA");
+    expect(screen.getByTestId("ctem-case-next-check-text").contains(cue)).toBe(false);
+    expect(screen.getByTestId("ctem-case-next-check").contains(cue)).toBe(true);
+  });
+});
+
+describe("CaseNextCheckLine on the Validation card of the case page (#6700)", () => {
   const step = "The server has been scanned once with no clear result. The next scan is read then, and a person will be asked";
 
   it("wraps and draws the whole sentence, no tooltip needed to read its end", () => {
-    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "validating", next_check: check({ action: step }) }} />);
+    renderWithProviders(<CaseNextCheckLine wrap="whole" c={{ state: "validating", next_check: check({ action: step }) }} />);
     const line = screen.getByTestId("ctem-case-next-check");
     expect(line.textContent).toContain("a person will be asked");
     expect(line.querySelector("[data-cut-text]")).toBeNull();
@@ -111,7 +142,7 @@ describe("CaseNextCheckLine on the case page (#6700)", () => {
   });
 
   it("keeps the after-SLA cue at the end of the wrapped sentence", () => {
-    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "validating", next_check: check({ action: step, after_sla: true }) }} />);
+    renderWithProviders(<CaseNextCheckLine wrap="whole" c={{ state: "validating", next_check: check({ action: step, after_sla: true }) }} />);
     expect(screen.getByTestId("ctem-case-next-check").textContent).toMatch(/a person will be asked \(after SLA/);
   });
 
@@ -124,7 +155,7 @@ describe("CaseNextCheckLine on the case page (#6700)", () => {
   ])("ends the wrapped sentence with the cue as %s writes it", (locale, messages, cue) => {
     renderWithProviders(
       <IntlProvider locale={locale} messages={messages} onError={() => {}}>
-        <CaseNextCheckLine wrap c={{ state: "validating", next_check: check({ action: step, after_sla: true }) }} />
+        <CaseNextCheckLine wrap="whole" c={{ state: "validating", next_check: check({ action: step, after_sla: true }) }} />
       </IntlProvider>,
     );
     expect(screen.getByTestId("ctem-case-next-check").textContent?.endsWith(`${step}${cue}`)).toBe(true);
@@ -132,7 +163,7 @@ describe("CaseNextCheckLine on the case page (#6700)", () => {
 
   it("names every host of a long list", () => {
     const hosts = "re-read fs-paris-01, fs-paris-02, fs-lyon-01, fs-lyon-02, fs-nice-01";
-    renderWithProviders(<CaseNextCheckLine wrap c={{ state: "analyzing", next_check: check({ action: hosts }) }} />);
+    renderWithProviders(<CaseNextCheckLine wrap="whole" c={{ state: "analyzing", next_check: check({ action: hosts }) }} />);
     expect(screen.getByTestId("ctem-case-next-check").textContent).toContain("fs-nice-01");
   });
 

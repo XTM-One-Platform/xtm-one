@@ -9,8 +9,8 @@ import { platformEventLabel } from "./platform-events";
 const cfg = (value: Record<string, unknown>) => value as unknown as TriggerConfig;
 
 describe("CTEM case trigger tile", () => {
-  it("lists the 13 case events, each with a catalog label", () => {
-    expect(CTEM_CASE_EVENTS).toHaveLength(13);
+  it("lists the 14 case events, each with a catalog label", () => {
+    expect(CTEM_CASE_EVENTS).toHaveLength(14);
     for (const event of CTEM_CASE_EVENTS) expect(platformEventLabel(event)).toBeTruthy();
     expect(isCtemCaseEvent("ctem_case.opened")).toBe(true);
     expect(isCtemCaseEvent("ctem_signal.recorded")).toBe(false);

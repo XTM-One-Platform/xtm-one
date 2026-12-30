@@ -309,9 +309,7 @@ async def flag_joined_during_run(item_id: str, correlation_key: object) -> list[
             signals = [signal for _, signal in late]
             events = pending_events.PendingEvents()
             newest = max(at for at, _ in late)
-            asked = any(
-                e.kind == loop_requests.LOOP_REQUESTED and (clock.as_utc(e.at) or newest) > newest for e in history
-            )
+            asked = any(loop_requests.is_loop_request(e) and (clock.as_utc(e.at) or newest) > newest for e in history)
             if flagged and not asked:
                 await stale_decisions.request_recheck(db, case, events, signals=signals, decisions=[item], now=now)
             await db.commit()

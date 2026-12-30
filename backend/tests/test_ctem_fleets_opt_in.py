@@ -30,6 +30,9 @@ _FLEET_ASSIGNMENTS = {
     # The loop fleets run on cases (#891): seeded off, after migration c9160fleetoptin1.
     ("ctem-threat-response-orchestrator", "Case opened or reopened"),
     ("ctem-vuln-prioritization-orchestrator", "Case opened or reopened"),
+    # The check a person asks for on one case (#7377): takes the case listener's switch.
+    ("ctem-threat-response-orchestrator", "Case check requested"),
+    ("ctem-vuln-prioritization-orchestrator", "Case check requested"),
     # A gate answer resumes the case (#1388): seeded off, takes the case listener's switch.
     ("ctem-threat-response-orchestrator", "Gate answered"),
     ("ctem-vuln-prioritization-orchestrator", "Gate answered"),
@@ -106,6 +109,8 @@ _SEEDED_AFTER_C9160 = {
     ("ctem-third-party-risk-orchestrator", "Weekly third-party review"),
     ("ctem-threat-response-orchestrator", "Case opened or reopened"),
     ("ctem-vuln-prioritization-orchestrator", "Case opened or reopened"),
+    ("ctem-threat-response-orchestrator", "Case check requested"),
+    ("ctem-vuln-prioritization-orchestrator", "Case check requested"),
     ("ctem-threat-response-orchestrator", "Gate answered"),
     ("ctem-vuln-prioritization-orchestrator", "Gate answered"),
     ("ctem-threat-response-orchestrator", "Work item released"),
