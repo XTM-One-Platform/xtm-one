@@ -166,6 +166,8 @@ async def test_connected_later_the_waiting_automations_are_offered() -> None:
     assert fleet_views.opt_in_state(alone) == "on"
     later = fleet_views.automation_counts(counted, builtin_fleet=True, connected=frozenset({"opencti"}))
     assert later.waiting == 11 and fleet_views.opt_in_state(later) == "partial"
+    # What waits for a module is never listed as switched off.
+    assert alone.off_names == () and len(later.off_names) == 11
     # Only what the module brings is left to switch on.
     assert (await _enable(rows, frozenset({"opencti"}))).changed == 11
 
@@ -230,6 +232,60 @@ async def test_a_validation_card_without_openaev_never_names_it(monkeypatch: pyt
         assert out is not None and [o["label"] for o in out["options"]] == labels
         assert ("OpenAEV" in str(out)) is ("openaev" in connected)
         assert "The threat reaches two servers." in out["context"]
+
+
+async def test_the_final_validation_card_offers_no_run_without_openaev(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The card after every step that completes it (``work_item._complete_case_ask``), a bounded case included."""
+    from app.services import work_item
+    from app.services.ctem.assets import case_assets
+    from app.services.ctem.cases import case_asset_retire
+    from app.services.ctem.reporting import validation_target_checks
+    from app.services.ctem.scoping import case_history
+    from app.services.ctem.signals import version_card
+    from app.services.ctem.validation import control_measurement, validation_scopes
+
+    case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), validations=[], remediation_kind=None)
+    package = {"name": "A campaign", "coverage_id": "coverage-1", "url": "https://cti.example.com/groupings/1"}
+    scopes = {
+        "bounded": True,
+        "recommended_because": "no configured validation sample group can run this case",
+        "scopes": [
+            {"kind": "case_assets", "asset_count": 1, "recommended": True},
+            {"kind": "sample", "asset_count": 2, "groups": [{"name": "Sample"}]},
+        ],
+    }
+
+    async def as_given(_db: Any, _key: object, ask: Any) -> Any:
+        return ask
+
+    for module in (case_assets, version_card, control_measurement):
+        monkeypatch.setattr(module, "complete_gate_ask", as_given)
+    monkeypatch.setattr(case_history, "events_of", AsyncMock(return_value={}))
+    monkeypatch.setattr(scenario_ask.ctem_validation_scenario, "gate_scenario", lambda *_a: (None, None))
+    monkeypatch.setattr(scenario_ask.ctem_validation_scenario, "gate_package", lambda *_a: package)
+    monkeypatch.setattr(validation_target_checks, "case_assets", AsyncMock(return_value=[{"id": "a1"}]))
+    monkeypatch.setattr(validation_scopes, "for_assets", AsyncMock(return_value=scopes))
+    monkeypatch.setattr(case_asset_retire, "autonomy_waits", AsyncMock(return_value=True))
+
+    class _Nested:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    db: Any = SimpleNamespace(get=AsyncMock(return_value=case), begin_nested=_Nested)
+    for connected in (frozenset({"opencti"}), frozenset(MODULES)):
+        monkeypatch.setattr(
+            "app.services.integration_state.connected_modules", AsyncMock(return_value=connected), raising=True
+        )
+        out = await work_item._complete_case_ask(db, f"ctem:validation:{case.id}", _ASK)
+        labels = [o["label"] for o in out["options"]]
+        runs = "openaev" in connected
+        assert ("Run on another scope" in labels) is runs and ("Validation scope:" in str(out)) is runs
+        assert ("OpenAEV" in str(out)) is runs
+        if not runs:
+            assert labels == ["Validate manually", "Close on evidence"]
 
 
 async def test_an_unreadable_connection_is_not_an_absence(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -35,10 +35,13 @@ export const CLOSE_WITHOUT_RETEST_GATE = "ctem.close_without_retest";
 /** The acceptance of a residual risk beyond the policy cap, which closes the case as accepted. */
 export const ACCEPT_RISK_GATE = "ctem.accept_risk";
 
-/** The CTEM gates in plain words, the catalog's own actions (`builtin_fleet_docs._ctem_gates`). @i18n-keys */
+/**
+ * The CTEM gates in plain words, the catalog's own actions (`builtin_fleet_docs._ctem_gates`), except the
+ * validation: a case is validated by hand when OpenAEV is not connected, so its step names no module (#7339). @i18n-keys
+ */
 const GATE_LABELS = {
   "ctem.scoping.not_relevant": "Close at scoping as not relevant",
-  "ctem.validation.non_readonly": "Validate: create or launch an OpenAEV scenario or atomic test",
+  "ctem.validation.non_readonly": "Validate: test the threat with a scenario or by hand",
   "ctem.analyst_review": "Review: an analyst checks the threat package",
   "ctem.remediation.decision": "Decide: choose the remediation option",
   "ctem.mobilize": "Mobilize: create the tickets, notify the owners, hand over the prepared change",

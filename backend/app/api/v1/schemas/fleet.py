@@ -705,7 +705,7 @@ class FleetAutomationsResponse(BaseModel):
     fleet_paused: int = 0
     #: Of the automations off, the ones that start when a module is connected (#7339): not a fault, never in the badge.
     waiting: int = 0
-    #: The names of the counted automations that are not on, sorted (#11996): the home widget's tooltip.
+    #: The names of the counted automations that are off and could be on, sorted (#11996): the home widget's tooltip.
     off_names: list[str] = Field(default_factory=list)
 
 

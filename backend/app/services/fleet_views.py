@@ -725,8 +725,9 @@ class AutomationCounts:
     after they were on (a pause reason outside
     :data:`app.services.assignment_pause.EXPECTED_REASONS`); an automation
     still off as seeded or created counts in neither. ``off_names`` names the
-    automations that count in ``total`` and are not on, in a stable order (the
-    home Fleets widget's tooltip, #11996); it never takes part in equality.
+    automations that count in ``total``, are not on and could be (one in
+    ``waiting`` is not named), in a stable order (the home Fleets widget's
+    tooltip, #11996); it never takes part in equality.
     """
 
     total: int = 0
@@ -826,8 +827,10 @@ def automation_counts(
         if is_enabled:
             enabled += 1
             continue
-        off.append(name)
-        waiting += int(bool(waiting_modules(slug, agent_builtin, name, connected)))
+        if waiting_modules(slug, agent_builtin, name, connected):
+            waiting += 1
+        else:
+            off.append(name)
         if reason and reason not in EXPECTED_REASONS:
             paused += 1
             if reason == FLEET_PAUSE_REASON:

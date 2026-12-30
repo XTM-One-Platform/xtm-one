@@ -2689,7 +2689,7 @@ async def export_fleet_datasheet_endpoint(
         version=view.version,
         status=datasheet_status(counts.total - counts.waiting, counts.enabled, counts.paused),
         automations_on=counts.enabled,
-        automations_total=counts.total,
+        automations_total=counts.total - counts.waiting,
         nodes=nodes,
         prerequisites=[PrerequisiteLine(label=s.label, met=s.met) for s in await without_absent_modules(db, states)],
         generated_on=_datasheet_date(view.updated_at),

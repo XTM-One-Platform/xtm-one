@@ -20218,6 +20218,7 @@
   "Fixed version": "Fixed version",
   "Manifest": "Manifest",
   "Validate: create or launch an OpenAEV scenario or atomic test": "Validate: create or launch an OpenAEV scenario or atomic test",
+  "Validate: test the threat with a scenario or by hand": "Validate: test the threat with a scenario or by hand",
   "Review: an analyst checks the threat package": "Review: an analyst checks the threat package",
   "Decide: choose the remediation option": "Decide: choose the remediation option",
   "Mobilize: create the tickets, notify the owners, hand over the prepared change": "Mobilize: create the tickets, notify the owners, hand over the prepared change",

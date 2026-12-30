@@ -149,6 +149,14 @@ describe("FleetsRowCard", () => {
     expect(screen.getByTestId("ctem-fleets-row-summary").textContent).toBe("1 fleet · 11 runs in 7 days · 91% succeeded");
   });
 
+  it("names what waits for a module in the automations tip, never as off (#7339)", async () => {
+    card(activity([tile("a", { automationsOn: 14, automationsTotal: 14, automationsWaiting: 22, offAutomations: [] })]));
+    const kpi = screen.getByTestId("fleet-tile-automations");
+    expect(kpi.textContent).toContain("14/14");
+    fireEvent.focus(kpi.parentElement as HTMLElement);
+    expect((await screen.findAllByText("22 start when their modules are connected")).length).toBeGreaterThan(0);
+  });
+
   it("says No runs without a rate, and the failing count as a link to the fleet (#11996)", () => {
     card(
       activity([
