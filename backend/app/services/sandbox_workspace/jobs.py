@@ -22,7 +22,7 @@ after it ran the whole check again, even when it had ended meanwhile.
 
 Each call that starts a command binds its job key (:func:`bound`): a digest of
 the arguments that define the command (checkout, check, args, argv, cwd,
-affected), never the ones that only say how to wait (background). The run the
+affected, env), never the ones that only say how to wait (background). The run the
 call starts for the check it asked is recorded under that key in
 ``kernel_state["jobs"]`` (:func:`record`) the moment it starts, so the record
 outlives the worker. The tool's ``landed_probe`` (:func:`landed`) then tells a
@@ -67,8 +67,11 @@ from typing import Any
 JOBS = "jobs"
 #: Jobs a workspace keeps (the oldest go first).
 MAX_JOBS = 64
-#: The arguments that define a ``sandbox_run_command`` job.
+#: The arguments that define a ``sandbox_run_command`` job, beside its ``env`` (:func:`job_key`).
 _DEFINING = ("checkout", "check", "args", "argv", "cwd", "affected")
+
+#: Set on a command job whose key covers the call's ``env``; a job recorded before that carries no such mark.
+ENV_KEYED = "env_keyed"
 
 #: The tool name a checkout rebase job carries in the ledger.
 REBASE = "checkout_rebase"
@@ -91,8 +94,12 @@ def job_key(arguments: Mapping[str, Any] | None) -> str | None:
     """The job key of a ``sandbox_run_command`` call, ``None`` for a call that starts no job of its own.
 
     A call with a ``run_id`` follows a run it already knows; a call with a ``service_id`` runs in a lab and
-    answers when it ends: neither is keyed.
+    answers when it ends: neither is keyed, nor is a call whose ``env`` is refused. Only the digest leaves this
+    function: a value of ``env`` can be a secret.
     """
+    from app.services.sandbox_workspace.checks import ChecksError
+    from app.services.sandbox_workspace.commands import env_override
+
     if not isinstance(arguments, Mapping) or arguments.get("run_id") or arguments.get("service_id"):
         return None
     if not arguments.get("check") and not arguments.get("argv"):
@@ -103,6 +110,13 @@ def job_key(arguments: Mapping[str, Any] | None) -> str | None:
     defining["affected"] = bool(defining["affected"])
     for name in ("checkout", "check", "cwd"):
         defining[name] = str(defining[name] or "").strip()
+    try:
+        env = env_override(arguments.get("env"))
+    except ChecksError:
+        return None
+    if env:
+        # Left out when empty: a call without env keeps the key it had before env was part of it.
+        defining["env"] = env
     text = json.dumps(defining, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
@@ -142,7 +156,7 @@ async def record(workspace: Any, run_id: str, label: str) -> None:
 
     def change(state: dict) -> dict | None:
         jobs = dict(state.get(JOBS) or {})
-        jobs[key] = {"run_id": run_id, "check": label, "at": time.time()}
+        jobs[key] = {"run_id": run_id, "check": label, "at": time.time(), ENV_KEYED: True}
         if len(jobs) > MAX_JOBS:
             for old in sorted(jobs, key=lambda k: float((jobs[k] or {}).get("at") or 0.0))[: len(jobs) - MAX_JOBS]:
                 jobs.pop(old, None)
@@ -156,6 +170,13 @@ def job_of(state: Mapping[str, Any] | None, key: str) -> dict[str, Any] | None:
     """The job recorded under *key* in a ``kernel_state``."""
     job = ((state or {}).get(JOBS) or {}).get(key)
     return dict(job) if isinstance(job, dict) and job.get("run_id") else None
+
+
+def _before_env(state: Mapping[str, Any] | None, arguments: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The job a build whose keys left ``env`` out recorded for a call with ``env``; whose ``env`` it had is unknown."""
+    key = job_key({**arguments, "env": None}) if arguments.get("env") else None
+    job = job_of(state, key) if key else None
+    return job if job is not None and not job.get(ENV_KEYED) else None
 
 
 def _held(state: Mapping[str, Any] | None, run_id: str) -> bool:
@@ -182,15 +203,17 @@ async def landed(workspace: Any, arguments: Mapping[str, Any] | None, *, settled
     if key is None:
         return None
     state = await workspace.latest_kernel_state()
-    job = job_of(state, key)
-    if job is None:
-        return False
-    run_id = str(job["run_id"])
-    if _held(state, run_id):
-        return False
     # Not able to compare: a declared check runs again; a free command may have had effects, so its repeat is held
     # back once and the model decides.
     unknown = False if declared(arguments) else None
+    job = job_of(state, key)
+    if job is None:
+        earlier = _before_env(state, arguments or {})
+        # Still held: the repeat runs, and run_command compares the env the run holds. Ended: its env is not known.
+        return False if earlier is None or _held(state, str(earlier["run_id"])) else unknown
+    run_id = str(job["run_id"])
+    if _held(state, run_id):
+        return False
     same = await _same_tree(workspace, run_id)
     if same is None or (same and not settled):
         return unknown

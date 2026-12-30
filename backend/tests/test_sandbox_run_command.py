@@ -1289,6 +1289,128 @@ async def test_two_checks_called_in_one_round_never_start_together_in_one_contai
     assert commands._CLAIMS == {}
 
 
+#: A check that prints one of its variables once it slept: which environment a run had is read in its result.
+_ENV_CHECK = (
+    '[check.bench]\nargv = ["python", "-c", "import os, time; time.sleep(1); '
+    "print('size=' + os.environ['SIZE'])\"]\nenv = { ZONE = \"z\", SIZE = \"default\" }\n"
+)
+
+
+async def _env_workspace() -> WorkspaceSession:
+    workspace = _workspace()
+    await workspace.put_tree([("co/.xtm-one/checks.toml", _ENV_CHECK.encode())])
+    return workspace
+
+
+async def _run_record(workspace: WorkspaceSession, run_id: str) -> tuple[dict[str, Any], str]:
+    _entry, raw = await workspace.get_bytes(f"{commands.RUNS_DIR}/{run_id}/run.json")
+    return json.loads(raw), raw.decode()
+
+
+async def test_two_calls_that_differ_only_by_env_each_run_and_get_their_own_result(api, monkeypatch):
+    """Sent in one round: the second queues behind the first instead of being answered with its result (#7390)."""
+    workspace = await _env_workspace()
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    small = await _resolve(workspace, check="bench", env={"SIZE": "small"})
+    large = await _resolve(workspace, check="bench", env={"SIZE": "large"})
+    first, second = await asyncio.gather(
+        commands.run_command(small, workspace=workspace, sandbox_api=api),
+        commands.run_command(large, workspace=workspace, sandbox_api=api),
+    )
+    assert first.exit_code == 0 and "size=small" in first.text and "size=large" not in first.text, first.text
+    assert second.exit_code == 0 and "size=large" in second.text and "size=small" not in second.text, second.text
+    assert first.run_id != second.run_id
+    (container,) = api.containers.values()
+    assert len(container.launched) == 2
+
+
+async def test_a_background_call_that_differs_only_by_env_is_answered_busy(api, monkeypatch):
+    workspace = await _env_workspace()
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.2)
+    held = await commands.run_command(
+        await _resolve(workspace, check="bench", env={"SIZE": "small"}), workspace=workspace, sandbox_api=api
+    )
+    assert held.running
+    other = await commands.run_command(
+        await _resolve(workspace, check="bench", env={"SIZE": "large"}),
+        workspace=workspace,
+        sandbox_api=api,
+        background=True,
+    )
+    assert other.busy and other.run_id == held.run_id, other.text
+    assert "large" not in other.text and "small" not in other.text
+
+
+@pytest.mark.parametrize(
+    ("first_env", "again_env"),
+    [
+        ({"SIZE": "small", "EXTRA": "1"}, {"EXTRA": "1", "SIZE": "small"}),
+        (None, None),
+        # The check's own values, passed: stored sorted, where a call without env keeps the check's order.
+        (None, {"SIZE": "default"}),
+    ],
+)
+async def test_the_same_variables_in_any_order_are_the_held_run(api, monkeypatch, first_env, again_env):
+    workspace = await _env_workspace()
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.2)
+    cut = await commands.run_command(
+        await _resolve(workspace, check="bench", env=first_env), workspace=workspace, sandbox_api=api
+    )
+    assert cut.running and cut.run_id
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    again = await commands.run_command(
+        await _resolve(workspace, check="bench", env=again_env), workspace=workspace, sandbox_api=api
+    )
+    assert again.exit_code == 0 and again.run_id == cut.run_id, again.text
+    (container,) = api.containers.values()
+    assert len(container.launched) == 1
+
+
+@pytest.mark.parametrize("collected_by_a_poll", [False, True])
+async def test_the_run_record_names_the_variables_of_the_call_and_holds_no_value(api, monkeypatch, collected_by_a_poll):
+    """A value can be a secret; the names are kept for a run collected after a resume too."""
+    workspace = _workspace()
+    script = "import time; time.sleep(1); print('done')"
+    toml = f'[check.quiet]\nargv = ["python", "-c", {json.dumps(script)}]\nenv = {{ ZONE = "declared-value" }}\n'
+    await workspace.put_tree([("co/.xtm-one/checks.toml", toml.encode())])
+    command = await _resolve(workspace, check="quiet", env={"TOKEN": "made-up-value", "A": "other-value"})
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.2 if collected_by_a_poll else 30.0)
+    done = await commands.run_command(command, workspace=workspace, sandbox_api=api)
+    if collected_by_a_poll:
+        assert done.running
+        monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+        done = await commands.poll_run(done.run_id, workspace=workspace, sandbox_api=api)
+    assert done.exit_code == 0, done.text
+    meta, raw = await _run_record(workspace, done.run_id)
+    assert meta["env_names"] == ["A", "TOKEN"]
+    for value in ("made-up-value", "other-value", "declared-value"):
+        assert value not in raw and value not in done.text
+
+
+async def test_a_run_held_since_before_the_names_were_kept_is_still_collected(api, monkeypatch):
+    """A record written by the build before a deployment has no ``env_given``: the repeat collects its run."""
+    workspace = await _env_workspace()
+    env = {"SIZE": "small"}
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.2)
+    cut = await commands.run_command(
+        await _resolve(workspace, check="bench", env=env), workspace=workspace, sandbox_api=api
+    )
+    assert cut.running
+
+    def before(state: dict) -> dict:
+        state = json.loads(json.dumps(state))
+        for held in state["commands"].values():
+            held["run"]["command"].pop("env_given")
+        return state
+
+    await workspace.update_kernel_state(before)
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    again = await commands.run_command(
+        await _resolve(workspace, check="bench", env=env), workspace=workspace, sandbox_api=api
+    )
+    assert again.exit_code == 0 and again.run_id == cut.run_id and "size=small" in again.text, again.text
+
+
 async def test_a_container_claim_waits_its_turn_and_gives_up_past_its_timeout():
     workspace = _workspace()
     await workspace.put_tree([("co/x", b"1")])
@@ -1364,6 +1486,7 @@ def test_a_stored_command_record_keeps_its_install_check():
         timeout=900,
         image="node",
         env=(("CI", "1"),),
+        env_given=("CI",),
         install=install,
     )
     record = json.loads(json.dumps(commands._command_record(check)))
