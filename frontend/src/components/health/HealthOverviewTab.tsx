@@ -67,6 +67,7 @@ import {
   findingTenant,
   moduleCardSubtitle,
   moduleCardValue,
+  offlineServers,
   periodLabel,
 } from "@/lib/health-modules";
 import { isCompacted } from "@/lib/number-format";
@@ -133,6 +134,21 @@ function evidenceNode(value: unknown, t: Translate): ReactNode {
   return typeof value === "number" && isCompacted(value) ? <ExactCount value={value} /> : evidenceValue(value, t);
 }
 
+/** The servers the OpenAEV agents check names, one per line with the date each was last seen (#7380). */
+function offlineServersNode(finding: HealthFinding, key: string, value: unknown, intl: Pick<IntlShape, "formatDate">, t: Translate): ReactNode {
+  const servers = offlineServers(finding.check_id, key, value);
+  if (!servers) return null;
+  return (
+    <ul className="space-y-1">
+      {servers.map((server, index) => (
+        <li key={`${server.name}-${index}`}>
+          {t("{name}, last seen {when}", { name: server.name, when: evidenceTime(server.last_seen_at, intl, t) })}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The evidence as translated label and value pairs. */
 function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate">, t: Translate): [string, ReactNode][] {
   const values = (finding.evidence?.values ?? {}) as Record<string, unknown>;
@@ -146,6 +162,7 @@ function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate
       [
         evidenceLabel(key, t),
         (destination ? destinationEvidenceValue(key, value, t) : null) ??
+          offlineServersNode(finding, key, value, intl, t) ??
           checkDurationEvidenceValue(finding.check_id, key, value, t) ??
           (ctemSource ? ctemSourceEvidenceValue(key, value, t) : null) ??
           (key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceNode(value, t)),

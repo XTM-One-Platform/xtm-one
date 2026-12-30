@@ -51,6 +51,31 @@ describe("FindingDetail", () => {
     expect((await screen.findByRole("tooltip")).textContent).toBe("1,021");
   });
 
+  it("names each offline server with the date it was last seen, and the delay as a duration (#7380)", () => {
+    renderDetail({
+      ...FINDING,
+      check_id: "openaev.agents_offline",
+      module: "openaev",
+      evidence: {
+        values: {
+          servers_offline: 2,
+          servers: [
+            { name: "build-01", last_seen_at: "2026-11-20T12:00:00Z" },
+            { name: "build-02", last_seen_at: "2026-11-21T12:00:00Z" },
+          ],
+          tenant_known: false,
+        },
+        threshold: 86400,
+      },
+      recommendation: "backend text",
+    });
+    const servers = screen.getAllByRole("listitem").map((item) => item.textContent);
+    expect(servers[0]).toMatch(/^build-01, last seen Nov 20/);
+    expect(servers[1]).toMatch(/^build-02, last seen Nov 21/);
+    expect(screen.getByText("24 h")).toBeTruthy();
+    expect(screen.getByText(/^Start the servers listed below/)).toBeTruthy();
+  });
+
   it("dates an agentic finding, whose evidence has no value to list", () => {
     renderDetail({
       ...FINDING,

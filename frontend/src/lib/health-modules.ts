@@ -140,6 +140,11 @@ const HEALTH_EVIDENCE_LABELS = {
   newer: "Newer version",
   oauth_status: "OAuth status",
   offline: "Offline",
+  servers_offline: "Servers offline for over 24 hours",
+  servers: "Servers",
+  user_devices_offline: "User devices offline for over 24 hours",
+  type_unknown_offline: "Unknown type, offline for over 24 hours",
+  tenant_known: "OpenAEV tenant known",
   oldest_age_seconds: "Oldest wait",
   high_for_seconds: "High for",
   overdue_since: "Overdue since",
@@ -222,7 +227,8 @@ export const HEALTH_CHECK_RECOMMENDATIONS = {
   "agents.orphaned_claims": "Released by the platform's claim sweep; if it persists, read the item's last run.",
   "agents.owner_disabled": "Hand the agent to an active owner or disable it.",
   "agents.schedule_silent": "A due slot did not fire: check the scheduler and the activation gate.",
-  "openaev.agents_offline": "Check the endpoints and the agent service: simulations cannot run on offline agents.",
+  "openaev.agents_offline":
+    "Start the servers listed below, or restart the agent on them: simulations cannot run on them meanwhile. Tag a server that is gone for good as retired in the inventory.",
   "openaev.healthcheck": "Open the scenarios and simulations OpenAEV flags for this check and fix the service, agent, collector or content it names.",
   "openaev.heartbeat": "Check that OpenAEV is running and reaches XTM One (the XTM One URL and token on the OpenAEV side, PLATFORM_REGISTRATION_TOKEN here).",
   "openaev.integration_silent": "Restart the injector, collector or executor, or check its logs; it has stopped reporting.",
@@ -352,8 +358,18 @@ export function ctemSourceEvidenceValue(key: string, value: unknown, t: (key: st
   if (key !== "source" || typeof value !== "string") return null;
   return signalProviderName(value, t);
 }
+
+/** A server the OpenAEV agents check names (#7380). */
+type OfflineServer = { name: string; last_seen_at?: string | null };
+
+/** The servers of the OpenAEV agents check's evidence (null: not that value). */
+export function offlineServers(checkId: string, key: string, value: unknown): OfflineServer[] | null {
+  if (checkId !== "openaev.agents_offline" || key !== "servers" || !Array.isArray(value)) return null;
+  return value.filter((server): server is OfflineServer => typeof server?.name === "string");
+}
+
 /** The checks whose evidence values and threshold are durations in seconds, drawn as a duration (UX round 1 B1 on #5711). */
-const DURATION_EVIDENCE_CHECKS = new Set(["xtm_one.assignment_dispatch_lag", "xtm_one.worker_memory_high"]);
+const DURATION_EVIDENCE_CHECKS = new Set(["openaev.agents_offline", "xtm_one.assignment_dispatch_lag", "xtm_one.worker_memory_high"]);
 
 /**
  * A duration in seconds in the app language: "45 s", "10 min", "1 h 12 min", never a raw 4-digit number of

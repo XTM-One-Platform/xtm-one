@@ -239,7 +239,7 @@ def agents_offline(
             "servers": [
                 {"name": name, "last_seen_at": seen.isoformat()} for name, seen in found.servers[:MAX_NAMED_SERVERS]
             ],
-            "personal_devices_offline": found.personal,
+            "user_devices_offline": found.personal,
             "type_unknown_offline": found.unknown,
         }
         recommendation = (

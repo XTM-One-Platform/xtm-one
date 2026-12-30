@@ -59,7 +59,7 @@ def test_one_finding_names_every_server_with_the_longest_offline_first() -> None
     values = result.evidence["values"]
     assert [s["name"] for s in values["servers"]] == ["srv-a", "srv-b"]
     assert values["servers"][0]["last_seen_at"] == "2026-12-26T09:00:00+00:00"
-    assert (values["servers_offline"], values["personal_devices_offline"], values["type_unknown_offline"]) == (2, 1, 0)
+    assert (values["servers_offline"], values["user_devices_offline"], values["type_unknown_offline"]) == (2, 1, 0)
     assert "srv-a (last seen 2026-12-26 09:00 UTC), srv-b" in result.recommendation
 
 

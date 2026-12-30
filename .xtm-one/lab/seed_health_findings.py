@@ -9,6 +9,7 @@ This writes them through the engine's own writer (``engine.record_results``: two
 
 * :func:`results`: one finding per severity on ``xtm_one`` (checks that genuinely fail in a lab), one agentic
   finding (``<module>.agentic.<slug>``) on each of ``opencti``, ``openaev`` and ``opencrq`` the lab registered;
+* ``openaev.agents_offline`` (#7380) with the evidence its check writes: two named servers, the counts and the delay;
 * the first ``info`` finding dismissed with a reason, the ``smtp`` one resolved.
 
 Arguments: the administrator who dismisses (the lab administrator) and the JSON file the answer
@@ -47,8 +48,33 @@ def results(failing: bool = True) -> list[dict]:
         ("opencrq.agentic.scenario_without_assets", "opencrq", "coverage", "info",
          "Link the scenario to the assets it quantifies."),
     ]
+    seen = datetime.now(UTC) - timedelta(days=4)
+    offline = {
+        "check_id": "openaev.agents_offline",
+        "module": "openaev",
+        "category": "availability",
+        "severity": "warning",
+        "failing": failing,
+        "evidence": {
+            "values": {
+                "total": 297,
+                "offline": 184,
+                "servers_offline": 2,
+                "servers": [
+                    {"name": "build-01", "last_seen_at": seen.isoformat()},
+                    {"name": "build-02", "last_seen_at": (seen + timedelta(days=2)).isoformat()},
+                ],
+                "user_devices_offline": 176,
+                "type_unknown_offline": 6,
+            },
+            "threshold": 86_400,
+            "source": SEEDED_BY,
+        },
+        "recommendation": "Start these servers, or restart the agent on them: build-01, build-02.",
+    }
     return [
-        {
+        offline,
+        *({
             "check_id": check_id,
             "module": module,
             "category": category,
@@ -57,7 +83,7 @@ def results(failing: bool = True) -> list[dict]:
             "evidence": {"values": {"seeded": True}, "source": SEEDED_BY},
             "recommendation": recommendation,
         }
-        for check_id, module, category, severity, recommendation in rows
+        for check_id, module, category, severity, recommendation in rows),
     ]
 
 
