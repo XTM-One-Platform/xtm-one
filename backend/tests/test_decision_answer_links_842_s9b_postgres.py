@@ -185,9 +185,7 @@ async def test_link_card_answers_once_for_its_recipient_and_is_edited_to_decided
         person = await session.get(User, alice.id)
         view = await decisions_api.read_answer_link(ship, user=person, db=session)
         assert (view["status"], view["option_label"], view["decided"]) == ("open", "Ship", None)
-        first = await decisions_api.answer_by_link(
-            ship, decisions_api.LinkAnswer(), user=person, db=session
-        )
+        first = await decisions_api.answer_by_link(ship, decisions_api.LinkAnswer(), user=person, db=session)
         assert first["answered_now"] is True
         assert (first["decided"]["status"], first["decided"]["option"]) == ("answered", "A")
 
@@ -195,9 +193,7 @@ async def test_link_card_answers_once_for_its_recipient_and_is_edited_to_decided
         person = await session.get(User, alice.id)
         # A second click, on the same or another option, shows the decided state and answers nothing.
         hold = _token(links["Hold"])
-        second = await decisions_api.answer_by_link(
-            hold, decisions_api.LinkAnswer(), user=person, db=session
-        )
+        second = await decisions_api.answer_by_link(hold, decisions_api.LinkAnswer(), user=person, db=session)
         assert second["answered_now"] is False
         assert second["decided"]["option"] == "A"
         row = await session.get(Decision, decision.id)
@@ -247,9 +243,7 @@ async def test_a_refused_edit_leaves_the_decided_page_and_an_expired_link_answer
     async with sessions() as session:
         person = await session.get(User, alice.id)
         with pytest.raises(HTTPException) as gone:
-            await decisions_api.answer_by_link(
-                expired, decisions_api.LinkAnswer(), user=person, db=session
-            )
+            await decisions_api.answer_by_link(expired, decisions_api.LinkAnswer(), user=person, db=session)
         assert gone.value.status_code == 410
         assert (await session.get(Decision, decision.id)).status == "open"
 
@@ -313,9 +307,7 @@ async def test_the_text_link_page_answers_an_option_and_an_option_link_answers_i
     async with sessions() as session:
         person = await session.get(User, alice.id)
         with pytest.raises(HTTPException) as other:
-            await decisions_api.answer_by_link(
-                ship, decisions_api.LinkAnswer(option="B"), user=person, db=session
-            )
+            await decisions_api.answer_by_link(ship, decisions_api.LinkAnswer(option="B"), user=person, db=session)
         assert other.value.status_code == 400
         assert (await session.get(Decision, decision.id)).status == "open"
     async with sessions() as session:

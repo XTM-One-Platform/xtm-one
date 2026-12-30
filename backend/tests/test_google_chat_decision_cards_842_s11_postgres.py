@@ -316,22 +316,16 @@ async def test_without_the_app_the_user_posts_the_answer_links_and_they_answer_o
     async with sessions() as session:
         person = await session.get(User, bob.id)
         with pytest.raises(HTTPException) as forwarded:
-            await decisions_api.answer_by_link(
-                ship, decisions_api.LinkAnswer(), user=person, db=session
-            )
+            await decisions_api.answer_by_link(ship, decisions_api.LinkAnswer(), user=person, db=session)
         assert forwarded.value.status_code == 403
 
     async with sessions() as session:
         person = await session.get(User, alice.id)
-        first = await decisions_api.answer_by_link(
-            ship, decisions_api.LinkAnswer(), user=person, db=session
-        )
+        first = await decisions_api.answer_by_link(ship, decisions_api.LinkAnswer(), user=person, db=session)
         assert first["answered_now"] is True
     async with sessions() as session:
         person = await session.get(User, alice.id)
-        second = await decisions_api.answer_by_link(
-            hold, decisions_api.LinkAnswer(), user=person, db=session
-        )
+        second = await decisions_api.answer_by_link(hold, decisions_api.LinkAnswer(), user=person, db=session)
         assert second["answered_now"] is False and second["decided"]["option"] == "A"
         row = await session.get(Decision, decision.id)
         assert (row.status, row.surface) == ("answered", cards.LINK_SURFACE)

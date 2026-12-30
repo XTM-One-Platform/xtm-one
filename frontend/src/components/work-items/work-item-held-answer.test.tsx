@@ -61,6 +61,24 @@ function card(item: unknown, onAnswerSent = vi.fn()) {
   return onAnswerSent;
 }
 
+describe("an answer that needs an agent while AI may not run (#7346)", () => {
+  it("is read only with the reason the server names, and sends nothing", () => {
+    card({ ...ITEM, answer_blocked: { code: "ai_disabled", scope: "group" } });
+    expect(screen.getByText(/AI is disabled for your group\. Ask an administrator if you need it\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Approve the fix/ }));
+    expect(answer.send).not.toHaveBeenCalled();
+  });
+
+  it("says the reason of a refused answer on the card, never only a toast", async () => {
+    answer.send.mockRejectedValue(Object.assign(new Error("refused"), { status: 403, detail: { code: "ai_disabled" } }));
+    card(ITEM);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Approve the fix/ }));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("You can answer once an administrator enables AI.");
+  });
+});
+
 describe("a held close (#6580)", () => {
   it("shows the recorded answer and how many signals joined, the options folded", () => {
     card(HELD);

@@ -20,6 +20,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AnswerBlocked } from "@/components/decisions/answer-blocked";
 import type { AnswerOutcome, HeldAnswer } from "@/components/decisions/held-answer";
 import { api } from "@/lib/api";
 import { REFETCH_INTERVAL_STANDARD } from "@/lib/constants";
@@ -58,6 +59,10 @@ export interface WaitingDecision {
   link: string;
   /** False on a fleet read for a decision addressed to someone else: shown read only (#1493). */
   can_answer?: boolean;
+  /** Why nobody can answer it now: the answer starts an agent and AI may not run (#7346). Read only, with the reason. */
+  answer_blocked?: AnswerBlocked | null;
+  /** Whether the reader may end a blocked decision without answering it. */
+  can_dismiss?: boolean;
   /** The drafted rules a work item decision approves, shown as artifacts on its card (#5742). */
   artifacts?: DecisionArtifact[];
   /** The answer the platform recorded and holds, shown instead of the options (#6580). */
@@ -87,6 +92,21 @@ export function useWaitingDecisions(enabled = true, fleetId?: string) {
     // A failed read stays on its surface (an inline line), never the page error boundary.
     throwOnError: false,
     retry: 1,
+  });
+}
+
+/** End one decision without answering it (#7346): it starts nothing, so it works with AI off. The caller toasts. */
+export function useDismissDecision() {
+  const qc = useQueryClient();
+  return useMutation<{ id: string; status: string }, Error, string>({
+    mutationFn: (id) => api.post(`/decisions/${encodeURIComponent(id)}/dismiss`),
+    meta: { suppressGlobalErrorToast: true },
+    onSettled: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: WAITING_DECISIONS_KEY }),
+        qc.invalidateQueries({ queryKey: ["work-items"] }),
+      ]);
+    },
   });
 }
 

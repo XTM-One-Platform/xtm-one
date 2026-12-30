@@ -153,9 +153,7 @@ async def _answer(sessions: Any, ids: SimpleNamespace, channel: str, option: str
             decision = await session.scalar(select(Decision).where(Decision.source_id == ids.item))
             expires = decision_answer_links.expiry_for(None)
             token = decision_answer_links.mint_token(decision.id, option, ids.person, "email", expires)
-            await decisions_api.answer_by_link(
-                token, decisions_api.LinkAnswer(), user=person, db=session
-            )
+            await decisions_api.answer_by_link(token, decisions_api.LinkAnswer(), user=person, db=session)
         await session.commit()
 
 

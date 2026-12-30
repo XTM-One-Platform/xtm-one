@@ -278,6 +278,11 @@ assignment, flow or work item title), `agent`, `asked_at`, `deadline` and the
 (section 8 step 3; its verdict reused one minute per process); otherwise the
 answer is `{enabled: false, reason, items: []}` and the per-engine views stay.
 
+While agentic AI may not run, a row whose answer would start an agent carries
+`answer_blocked` (`{code, scope}`, the rule of section 6) and is shown read only
+with the reason; `can_dismiss` says whether the reader may end it without an
+answer (`POST /decisions/{id}/dismiss`).
+
 ## 5. D. One bell kind
 
 A new kind `decision` replaces `hitl`, `flow_hitl` and `work_item_waiting` in
@@ -316,6 +321,30 @@ writes `decision` only from slice 4 on.
 The three current endpoints stay as they are and call the same dispatch, so
 legacy clients, the Teams card answer and runs paused before the change keep
 answering.
+
+**AI off, per decision (#7346).** The router asks the AI condition for each
+decision (`services/decision_ai_gate.py`), so the inbox, the answer links, the
+channel cards and a delegate share one rule; `POST /work-items/{id}/answer`
+asks the same one.
+
+| Decision | While agentic AI may not run (switched off, or no licence) |
+|---|---|
+| A decision on a CTEM case (single or grouped), a work item no agent owns | answered: it records the person's choice, and the case moves |
+| A paused run, a tool approval | refused |
+| A flow's question | refused when the run's own graph needs a model; without a licence, always |
+| Any other work item an agent owns | refused |
+
+A refusal is the 403 of every AI gate (`detail.code` `ai_disabled` or
+`license_required`, `detail.scope` `group` when the person's group switches AI
+off). A person whose group has no AI is refused on a case decision too: the
+platform's AI is on, so the case's agent would start at once. A case answer
+recorded while the platform's AI may not run publishes no answered event and
+starts nothing: it keeps `payload.answer.unapplied_reason` `ai_off`, and the
+platform tick (`apply_answers_held_while_ai_off`, run only while AI is on) hands
+it to the case's agent once AI is back. `POST /decisions/{id}/dismiss` ends a
+decision without answering it, on any edition: the run ends with no action
+taken, the flow run or the work item is cancelled, each under its engine's own
+access rule.
 
 **Decision delegation (#2878).** An administrator may let one named agent
 answer, on their behalf, the decisions of one fleet or one workspace
@@ -380,8 +409,8 @@ answers left unapplied are those whose owner agent is disabled or whose owner
 account is deactivated, and those whose run may not be given the item's tools
 (below): `payload.answer.unapplied_reason` and the item's note
 name it, the card toast says it by the agent's name (`answer_warning`
-`owner_disabled`, `owner_deactivated`, `owner_tools_denied` or
-`owner_read_only`, `answer_warning_agent`; an answer held since the CTEM
+`owner_disabled`, `owner_deactivated`, `owner_tools_denied`,
+`owner_read_only` or `ai_off`, `answer_warning_agent`; an answer held since the CTEM
 case changed has its own codes, see `ctem-cases.md`), and the
 filing warning of `create_work_item` / `update_work_item` names it at filing.
 The card never says the automations are off. Every pending answer of an agent

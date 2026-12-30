@@ -22,6 +22,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useMutation, useQuery } from "@tanstack/react-query";
 
+import type { AnswerBlocked } from "@/components/decisions/answer-blocked";
 import type { AnswerOutcome, HeldAnswer } from "@/components/decisions/held-answer";
 import { api } from "@/lib/api";
 import type { DecisionArtifact, WorkItemAskOption } from "@/types";
@@ -62,6 +63,8 @@ export interface DecisionLinkView extends AnswerOutcome {
   artifacts?: DecisionArtifact[] | null;
   /** The answer the platform recorded and holds, shown instead of the options (#6580). */
   held_answer?: HeldAnswer | null;
+  /** Why the link cannot answer now: the answer starts an agent and AI may not run (#7346). */
+  answer_blocked?: AnswerBlocked | null;
   /**
    * On an answer: true when this click recorded it (a keep-waiting option leaves the decision open, #5653), false when
    * it was already closed.

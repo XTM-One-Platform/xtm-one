@@ -361,7 +361,8 @@ async def answer_by_link(
             # option (#5653): the page says it is recorded either way, never shows the card again.
             if fresh is not None:
                 # Recorded but held (#6580): the page says why instead of "sent".
-                held = {k: result[k] for k in ("answer_warning", "answer_warning_count") if result.get(k)}
+                warned = ("answer_warning", "answer_warning_count", "answer_warning_agent")
+                held = {k: result[k] for k in warned if result.get(k)}
                 return {**await _link_view(db, link, fresh), "answered_now": True, **held}
     # Single use: the second click (or a click after another surface answered) shows the decided state.
     await db.commit()

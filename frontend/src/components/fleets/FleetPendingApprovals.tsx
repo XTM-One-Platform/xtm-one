@@ -50,9 +50,11 @@ import {
   useRespondToHumanInput,
   useSubmitApprovalDecisions,
 } from "@/hooks/api/useAssignmentApi";
-import { changedDecisionToast, endDatePassedRefusal, heldAnswerToast } from "@/components/decisions/held-answer";
+import { answerBlockedNote, answerBlockedRefusal } from "@/components/decisions/answer-blocked";
+import { DismissDecision } from "@/components/decisions/DismissDecision";
+import { changedDecisionToast, endDatePassedRefusal } from "@/components/decisions/held-answer";
+import { unappliedAnswerToast } from "@/components/work-items/WorkItemAskAgent";
 import { useAnswerDecision, useWaitingDecisions, type WaitingDecision } from "@/hooks/api/useDecisionApi";
-import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
 import { toolDisplayName } from "@/lib/constants";
 import { formatShortDateTimeIntl, formatTimeAgo } from "@/lib/relative-time";
@@ -128,19 +130,18 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const answer = useAnswerDecision();
-  // The answer resumes an agent: with AI off the card is read only and says why (FR-018).
-  const aiOff = useAiActionDisabled();
-  const aiReason = useAiDisabledReason();
+  // The answer would start an agent while AI may not run: read only with the reason, dismissable (#7346).
+  const blocked = row.answer_blocked ?? null;
   const mine = row.can_answer !== false;
   // Why the server refused the last answer, when sending it again can never work (#7270, UX r1 B1).
   const [answerError, setAnswerError] = useState<string | null>(null);
   const send = async ({ option, text }: { option?: string; text?: string }) => {
-    if (aiOff || !mine || (!option && !text)) return;
+    if (blocked || !mine || (!option && !text)) return;
     setAnswerError(null);
     try {
       const outcome = await answer.mutateAsync({ id: row.id, option, text, ask_revision: row.ask.revision });
       toast(
-        heldAnswerToast(t_i18n, outcome) ?? {
+        unappliedAnswerToast(t_i18n, outcome) ?? {
           title: t_i18n("Answer sent"),
           description: t_i18n("The agent has your answer and goes on."),
           variant: "success",
@@ -149,7 +150,7 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
       onAnswered();
     } catch (e) {
       console.error("decision answer failed", e);
-      const refusal = endDatePassedRefusal(t_i18n, e);
+      const refusal = answerBlockedRefusal(t_i18n, e) ?? endDatePassedRefusal(t_i18n, e);
       if (refusal) {
         setAnswerError(refusal);
         return;
@@ -172,14 +173,22 @@ function FleetDecisionPanel({ row, onAnswered }: { row: WaitingDecision; onAnswe
       </Button>
       <DecisionCard
         view={waitingDecisionView(row, t_i18n)}
-        canAnswer={mine && !aiOff}
-        readOnlyNote={!mine ? t_i18n("Read only: this decision is addressed to someone else.") : (aiReason ?? undefined)}
+        canAnswer={mine && !blocked}
+        readOnlyNote={
+          !mine
+            ? t_i18n("Read only: this decision is addressed to someone else.")
+            : blocked
+              ? answerBlockedNote(t_i18n, blocked)
+              : undefined
+        }
         pending={answer.isPending}
         onAnswer={(a) => void send(a)}
         answerError={answerError}
         onAnswerErrorSeen={() => setAnswerError(null)}
         testId="fleet-pending-card"
-      />
+      >
+        {blocked && row.can_dismiss && <DismissDecision row={row} onDismissed={onAnswered} />}
+      </DecisionCard>
     </div>
   );
 }
@@ -231,7 +240,7 @@ function FleetPendingDecisions({ rows, isLoading, isError, onRetry }: {
               {row.question}
             </span>
           </Tip>
-          {row.can_answer === false && (
+          {(row.can_answer === false || row.answer_blocked) && (
             <span className="shrink-0 content-compact text-default-secondary" data-testid="fleet-pending-read-only">
               {t_i18n("Read only")}
             </span>

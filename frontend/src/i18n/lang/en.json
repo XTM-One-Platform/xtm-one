@@ -25960,5 +25960,16 @@
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.",
-  "No OpenCTI account": "No OpenCTI account"
+  "No OpenCTI account": "No OpenCTI account",
+  "AI is not available on this platform now. {agent} goes on with your answer once it is.": "AI is not available on this platform now. {agent} goes on with your answer once it is.",
+  "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.": "Answering this starts an agent, and AI is disabled for your group. Ask an administrator if you need it.",
+  "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.": "Answering this starts an agent, and AI is disabled on this platform. You can answer once an administrator enables AI.",
+  "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.": "Answering this starts an agent, and agents need Enterprise Edition. You can answer once Enterprise Edition is active.",
+  "Could not dismiss the decision": "Could not dismiss the decision",
+  "Decision dismissed": "Decision dismissed",
+  "Dismissing cancels the flow run.": "Dismissing cancels the flow run.",
+  "Dismissing cancels the work item.": "Dismissing cancels the work item.",
+  "Dismissing ends the run with no action taken.": "Dismissing ends the run with no action taken.",
+  "Try again, or reload the page if it changed.": "Try again, or reload the page if it changed.",
+  "Dismiss decision": "Dismiss decision"
 }

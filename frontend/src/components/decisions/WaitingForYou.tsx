@@ -32,14 +32,16 @@ import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@filigran/design-system";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
+import { answerBlockedNote, answerBlockedRefusal } from "@/components/decisions/answer-blocked";
 import { DecisionCard, type DecisionAnswer, type DecisionView } from "@/components/decisions/DecisionCard";
+import { DismissDecision } from "@/components/decisions/DismissDecision";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { changedDecisionToast, endDatePassedRefusal, heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
+import { changedDecisionToast, endDatePassedRefusal, heldAnswered } from "@/components/decisions/held-answer";
+import { unappliedAnswerToast } from "@/components/work-items/WorkItemAskAgent";
 import { useAnswerDecision, useWaitingDecisions, type WaitingDecision } from "@/hooks/api/useDecisionApi";
-import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 
@@ -109,19 +111,18 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
   const { pathname, search } = useLocation();
   const { toast } = useToast();
   const answer = useAnswerDecision();
-  // The answer resumes an agent: with AI off the card is read-only and says why (FR-018).
-  const aiOff = useAiActionDisabled();
-  const aiReason = useAiDisabledReason();
+  // The answer would start an agent while AI may not run: read only with the reason, dismissable (#7346).
+  const blocked = row.answer_blocked ?? null;
   // Why the server refused the last answer, when sending it again can never work (#7270, UX r1 B1).
   const [answerError, setAnswerError] = useState<string | null>(null);
 
   const send = async ({ option, text }: DecisionAnswer) => {
-    if (aiOff || (!option && !text)) return;
+    if (blocked || (!option && !text)) return;
     setAnswerError(null);
     try {
       const outcome = await answer.mutateAsync({ id: row.id, option, text, ask_revision: row.ask.revision });
       toast(
-        heldAnswerToast(t_i18n, outcome) ?? {
+        unappliedAnswerToast(t_i18n, outcome) ?? {
           title: t_i18n("Answer sent"),
           description: t_i18n("The agent has your answer and goes on."),
           variant: "success",
@@ -131,7 +132,7 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
       console.error("decision answer failed", e);
-      const refusal = endDatePassedRefusal(t_i18n, e);
+      const refusal = answerBlockedRefusal(t_i18n, e) ?? endDatePassedRefusal(t_i18n, e);
       if (refusal) {
         setAnswerError(refusal);
         return;
@@ -156,14 +157,16 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
         <DialogBody className="space-y-3" data-testid="waiting-for-you-panel">
           <DecisionCard
             view={waitingDecisionView(row, t_i18n)}
-            canAnswer={!aiOff}
-            readOnlyNote={aiReason ?? undefined}
+            canAnswer={!blocked}
+            readOnlyNote={blocked ? answerBlockedNote(t_i18n, blocked) : undefined}
             pending={answer.isPending}
             onAnswer={(a) => void send(a)}
             answerError={answerError}
             onAnswerErrorSeen={() => setAnswerError(null)}
             testId="waiting-decision"
-          />
+          >
+            {blocked && row.can_dismiss && <DismissDecision row={row} onDismissed={onClose} />}
+          </DecisionCard>
           {/* The run, flow or item stays a link under the card. */}
           <Link
             to={row.link}
@@ -204,7 +207,17 @@ export function WaitingForYou({ toolbarLead }: { toolbarLead?: ReactNode } = {})
     {
       key: "decision",
       header: "Decision",
-      cell: (row) => <TruncatedText text={row.question} />,
+      cell: (row) =>
+        row.answer_blocked ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <TruncatedText text={row.question} />
+            <span className="shrink-0 content-compact text-default-secondary" data-testid="waiting-for-you-read-only">
+              {t_i18n("Read only")}
+            </span>
+          </span>
+        ) : (
+          <TruncatedText text={row.question} />
+        ),
       csv: (row) => row.question,
       sortValue: (row) => row.question.toLowerCase(),
     },

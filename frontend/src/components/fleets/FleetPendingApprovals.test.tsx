@@ -38,6 +38,7 @@ vi.mock("@/hooks/api/useDecisionApi", () => ({
     return { data: decisions.data, isLoading: false, isError: false, refetch: vi.fn() };
   },
   useAnswerDecision: () => ({ mutateAsync: decisions.answer, isPending: false }),
+  useDismissDecision: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 const decision = (id: string, extra: Record<string, unknown>) => ({
@@ -168,6 +169,17 @@ describe("FleetPendingApprovals with the decisions read on (#1493)", () => {
     // A card shown read only never says "your decision" (UX r1 B2 of #1497).
     expect(screen.queryByText("Waiting for your decision")).toBeNull();
     expect(screen.getByText("Waiting for a decision")).toBeTruthy();
+  });
+
+  it("keeps a decision that starts an agent read only with its reason, dismissable by its recipient (#7346)", () => {
+    const block = { code: "ai_disabled", scope: "platform" };
+    decisions.data = { enabled: true, reason: null, items: [decision("work_item:3", { answer_blocked: block, can_dismiss: true })] };
+    renderWithProviders(<MemoryRouter><FleetPendingApprovals fleetId="f1" /></MemoryRouter>);
+    expect(screen.getByTestId("fleet-pending-read-only").textContent).toBe("Read only");
+    fireEvent.click(screen.getByTestId("fleet-pending-toggle"));
+    expect(screen.getByText(/You can answer once an administrator enables AI\./)).toBeTruthy();
+    expect(screen.getByText("Go").closest("button")).toBeDisabled();
+    expect(screen.getByTestId("decision-dismiss")).toHaveTextContent("Dismissing cancels the work item.");
   });
 
   it("names the source with the inbox cell, never a native title (UX r1 B1 of #1497)", () => {

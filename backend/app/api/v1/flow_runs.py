@@ -988,6 +988,15 @@ async def cancel_flow_run(
     return _run_summary(await _stop_run(db, user, run, request))
 
 
+async def may_dismiss_flow_park(db: AsyncSession, user: User, run_id: str) -> bool:
+    """Whether *user* may cancel this run (:func:`dismiss_flow_park`'s own access rule), for the waiting list."""
+    try:
+        await _get_controllable_run(db, user, run_id, action="cancel")
+    except HTTPException:
+        return False
+    return True
+
+
 async def dismiss_flow_park(db: AsyncSession, user: User, run_id: str) -> FlowRun:
     """Cancel a run parked on an Ask-user node without answering it (#7346).
 

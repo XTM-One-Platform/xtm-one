@@ -217,7 +217,9 @@ async def test_an_answer_link_follows_the_same_rule(world: Any, ai: dict[str, An
     async with world.sessions() as session:
         person = await session.get(User, world.person)
         row = (
-            await session.execute(select(Decision).where(Decision.source_id == uuid.UUID(ids["item"].partition(":")[2])))
+            await session.execute(
+                select(Decision).where(Decision.source_id == uuid.UUID(ids["item"].partition(":")[2]))
+            )
         ).scalar_one()
         token = answer_links.mint_token(row.id, "A", person.id, "email", int(time.time()) + 3600)
         view = await decisions_api.read_answer_link(token, user=person, db=session)

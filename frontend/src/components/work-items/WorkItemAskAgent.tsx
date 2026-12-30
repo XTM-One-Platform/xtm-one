@@ -138,6 +138,8 @@ const UNAPPLIED_ANSWER_REASONS = {
     "{agent} is not allowed to use the work item tools. Your answer is applied once it is or the work item goes to another agent.",
   owner_read_only:
     "{agent} may only read this work item. Your answer is applied once the work item goes to a company-managed agent.",
+  // The choice is on the case already; only the agent's next steps wait (#7346).
+  ai_off: "AI is not available on this platform now. {agent} goes on with your answer once it is.",
 } as const;
 
 /**
@@ -159,9 +161,9 @@ export function unappliedAnswerToast(
   if (!warning || !(warning in UNAPPLIED_ANSWER_REASONS)) return null;
   const agent = item?.answer_warning_agent || t_i18n("the owner agent");
   return {
-    title: t_i18n("Answer recorded, not applied yet"),
+    title: warning === "ai_off" ? t_i18n("Answer recorded") : t_i18n("Answer recorded, not applied yet"),
     description: t_i18n(UNAPPLIED_ANSWER_REASONS[warning as keyof typeof UNAPPLIED_ANSWER_REASONS], { agent }),
-    variant: "warning",
+    variant: warning === "ai_off" ? "success" : "warning",
   };
 }
 

@@ -207,25 +207,20 @@ async def _blocked_rows(
     The rule the answer route applies (:mod:`app.services.decision_ai_gate`), so
     the list never offers an answer the platform then refuses. A run or a work
     item is dismissed by whoever it is addressed to; a flow run is cancelled,
-    which needs control of it (:func:`flow_runs._get_controllable_run`).
+    which needs control of it (:func:`flow_runs.may_dismiss_flow_park`).
     """
-    from fastapi import HTTPException
-
+    from app.api.v1.flow_runs import may_dismiss_flow_park
     from app.services.decision_ai_gate import blocked_sources, current_block
 
     block = await current_block(db, user.id) if rows else None
     if block is None:
         return None, set(), set()
     blocked = await blocked_sources(db, [(row.source_type, row.source_id) for row in rows], block)
-    dismissable = {source for source in blocked if source[0] != "flow_run"}
-    for source in blocked - dismissable:
-        from app.api.v1.flow_runs import _get_controllable_run
-
-        try:
-            await _get_controllable_run(db, user, str(source[1]), action="cancel")
-        except HTTPException:
-            continue
-        dismissable.add(source)
+    dismissable = {
+        (kind, source_id)
+        for kind, source_id in blocked
+        if kind != "flow_run" or await may_dismiss_flow_park(db, user, str(source_id))
+    }
     return block.as_dict(), blocked, dismissable
 
 
