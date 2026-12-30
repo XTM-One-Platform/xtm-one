@@ -520,8 +520,8 @@ command never confirmed is sent again as soon as the same process is back, over
 a socket or a poll, while its agent still waits; the runner remembers what it
 accepted and only confirms a repeat. A confirmed command is never sent again,
 since it may have run. After a restart, what the previous process never
-confirmed is not sent again at once either: the new one could not tell whether
-it ran. The agent is told which of these happened. Either side may be older:
+confirmed is not sent again either: the new one could not tell whether it ran.
+The agent is told which of these happened. Either side may be older:
 a platform that does not know receipts ignores them, and a runner that sends
 none is served as before.
 

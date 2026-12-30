@@ -19,7 +19,8 @@ writes on every heartbeat and poll. Canonical pre-flight, one table at a time:
 idempotency probe -> terminate_lock_holders -> set_lock_timeout -> guarded DDL.
 
 Plus one partial index for the scheduler's sweep of the confirmed commands past
-their lease, built by ``create_index_concurrently`` in an autocommit block.
+their lease, built by ``create_index_in_place`` in an autocommit block (no row
+matches it yet, so the build is one scan of the table).
 
 Revision ID: m7335receipt01
 Revises: z3275runstate1
@@ -31,7 +32,7 @@ import sqlalchemy as sa
 
 from alembic import op
 from app.core.migration_ddl import (
-    create_index_concurrently,
+    create_index_in_place,
     set_lock_timeout,
     terminate_lock_holders,
 )
@@ -53,7 +54,7 @@ _COLUMNS = {
 _INDEX = "ix_runner_commands_received_dispatched"
 
 
-def _existing_columns(conn, table: str) -> set[str]:
+def _existing_columns(conn: sa.Connection, table: str) -> set[str]:
     # Scoped to the active schema: information_schema.columns spans them all.
     rows = conn.execute(
         sa.text(
@@ -77,7 +78,7 @@ def upgrade() -> None:
         added = ", ".join(f"ADD COLUMN IF NOT EXISTS {name} {kind}" for name, kind in missing.items())
         op.execute(f"ALTER TABLE {table} {added}")
     with op.get_context().autocommit_block():
-        create_index_concurrently(
+        create_index_in_place(
             conn,
             _INDEX,
             "runner_commands",
@@ -87,8 +88,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
-    with op.get_context().autocommit_block():
-        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {_INDEX}")
+    # Dropping received_at drops the index over it.
     for table, columns in reversed(_COLUMNS.items()):
         present = [name for name in columns if name in _existing_columns(conn, table)]
         if not present:

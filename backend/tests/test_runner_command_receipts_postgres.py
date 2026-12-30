@@ -227,10 +227,19 @@ async def test_another_process_is_not_handed_a_command_the_last_one_may_have_run
     # The runner restarted: its receipt may have been lost with it, and the
     # new process cannot tell that the command already ran.
     await _dead_socket(runner)
-    await _dispatch(runner)
+    command_id = await _dispatch(runner)
     back = _Socket({"type": "hello"})
     await runner_transport.serve_runner_websocket(back, runner, RESTARTED)
     assert back.sent == []
+    assert (await _row(maker, command_id)).status == "dispatched"
+
+    # Nor once its lease ran out: it ends there, and says why.
+    await _edit(maker, command_id, dispatched_at=_past_lease())
+    await runner_transport.serve_runner_websocket(back, runner, RESTARTED)
+    assert back.sent == []
+    row = await _row(maker, command_id)
+    assert row.status == "cancelled"
+    assert "it may have run" in row.error
 
 
 async def test_a_runner_without_receipts_keeps_the_lease_alone(maker, runner):
@@ -315,20 +324,14 @@ async def test_the_connection_the_runner_speaks_on_takes_its_commands_back(maker
     socket and was handed a command nobody will read: the socket's next
     heartbeat puts it right."""
     commands: list[str] = []
-
-    async def late_poll() -> None:
-        commands.append(await _dispatch(runner))
-
     socket = _Socket()
-    frames = iter([late_poll, None])
 
     async def receive() -> dict:
-        step = next(frames, late_poll)
-        if step is None or commands and socket.sent:
+        if commands:
             raise WebSocketDisconnect()
         orphan = RunnerLink(process_id=PROCESS)
         await runner_transport.touch_runner(runner.id, transport="long_poll", connection_id=orphan.id)
-        await step()
+        commands.append(await _dispatch(runner))
         assert socket.sent == []
         async with maker() as db:
             assert (await runner_transport.claim_next_command(db, runner.id, orphan))["id"] == commands[0]
@@ -346,9 +349,7 @@ async def test_a_new_connection_waits_for_the_claim_in_flight_on_the_old_one(mak
     async with maker() as claiming:
         assert await runner_transport._is_live_link(claiming, runner.id, old)
         new = RunnerLink(process_id=PROCESS)
-        connecting = asyncio.create_task(
-            runner_transport.touch_runner(runner.id, transport="ws", connection_id=new.id)
-        )
+        connecting = asyncio.create_task(runner_transport.touch_runner(runner.id, transport="ws", connection_id=new.id))
         done, _ = await asyncio.wait({connecting}, timeout=0.5)
         assert not done
         await claiming.commit()

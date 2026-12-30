@@ -61,7 +61,7 @@ import asyncio
 import functools
 import time
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.core.config import settings
 from app.core.database import async_session
@@ -333,7 +333,7 @@ def _undelivered_reason(runner_name: str, *, cut_short: bool) -> str:
     )
 
 
-def _unfinished_result(runner_name: str, result: dict, *, cut_short: bool) -> str:
+def _unfinished_result(runner_name: str, result: dict[str, Any], *, cut_short: bool) -> str:
     """What the agent reads when its wait ended on a command sent to a machine.
 
     Only what is known: that the machine has it when it confirmed so, that it

@@ -588,7 +588,9 @@ async def _is_live_link(session: AsyncSession, runner_id: Any, link: RunnerLink)
     return link.live
 
 
-async def claim_next_command(session: AsyncSession, runner_id: Any, link: RunnerLink | None = None) -> dict | None:
+async def claim_next_command(
+    session: AsyncSession, runner_id: Any, link: RunnerLink | None = None
+) -> dict[str, Any] | None:
     """Atomically claim the next deliverable command for a runner.
 
     Deliverable =
@@ -610,7 +612,9 @@ async def claim_next_command(session: AsyncSession, runner_id: Any, link: Runner
     kinds are idempotent; the mutating kinds are exactly the ones an operator
     gates behind the approval / ``full_control`` opt-in, and a duplicate
     terminal result is dropped by :func:`submit_result` (first result wins).
-    A command someone stopped is ended rather than sent again.
+    Ended rather than sent again: a command someone stopped, and one an earlier
+    process of the runner never confirmed. That process may have run it, and
+    the one here now could not tell.
 
     Never for a revoked runner - read in the same statement, so a socket whose
     revoke signal was lost is handed nothing once the revoke commits -
@@ -672,6 +676,15 @@ async def claim_next_command(session: AsyncSession, runner_id: Any, link: Runner
             refusal = f"Blocked by current runner policy at delivery: {refusal}"
         elif cmd.status == "dispatched" and (cmd.payload or {}).get(STOPPED_BY_KEY):
             refusal = "Stopped before the machine confirmed that it received the command: it is not sent again."
+        elif (
+            cmd.status == "dispatched"
+            and cmd.delivered_to is not None
+            and cmd.delivered_to != (link.process_id if link is not None else None)
+        ):
+            refusal = (
+                "The runner restarted without confirming that it received the command. "
+                "It is not sent again: it may have run."
+            )
         if refusal is None:
             break
         _finish(cmd, "cancelled", refusal)
@@ -706,7 +719,7 @@ async def record_receipt(runner_id: Any, command_id: Any) -> bool:
     try:
         cid = uuid.UUID(str(command_id))
         async with async_session() as db:
-            result = await db.execute(
+            recorded = await db.scalar(
                 update(RunnerCommand)
                 .where(
                     RunnerCommand.id == cid,
@@ -716,9 +729,10 @@ async def record_receipt(runner_id: Any, command_id: Any) -> bool:
                     RunnerCommand.received_at.is_(None),
                 )
                 .values(received_at=datetime.now(UTC))
+                .returning(RunnerCommand.id)
             )
             await db.commit()
-        return bool(result.rowcount)
+        return recorded is not None
     except Exception:
         logger.debug("Receipt of runner command %s not recorded", command_id, exc_info=True)
         return False

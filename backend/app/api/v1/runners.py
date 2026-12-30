@@ -1231,7 +1231,7 @@ async def poll_commands(
 async def confirm_command_received(
     command_id: str,
     runner: Runner = Depends(get_current_runner),
-):
+) -> dict[str, bool]:
     """A polling runner confirms that a command reached it (the ``received`` frame of the socket).
 
     ``recorded`` is false for a command already confirmed or finished, or one
