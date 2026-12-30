@@ -140,9 +140,10 @@ def test_a_derived_level_against_another_record(other: dict[str, Any], shown: st
 
 def test_a_declared_level_keeps_its_rank_over_a_typed_one() -> None:
     assert _merged(_crq("medium"), _other("manual", "very_high")).value == "medium"
-    # Under a derived level, the declared one still ranks first: the typed value stands against the derived one only.
-    value = _merged(_crq("low", _derived("high", "CRM")), _other("manual", "medium"))
-    assert (value.value, value.source, value.derived) == ("low", "opencrq", None)
+    # The declared level outranks the typed one, so the derived one still applies (#7355): typing never lowers the asset.
+    for typed in ("low", "medium", "very_high"):
+        value = _merged(_crq("low", _derived("high", "CRM")), _other("manual", typed))
+        assert (value.value, value.source) == ("high", "opencrq") and value.derived
 
 
 def test_an_administrators_own_order_is_followed() -> None:

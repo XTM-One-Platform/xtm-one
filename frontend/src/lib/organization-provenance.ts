@@ -65,14 +65,12 @@ export const SOURCE_KIND_LABELS = {
 
 /**
  * The fields of a synced row a person may still set (the source never sends them): kept
- * across runs as local enrichment. Same lists as the backend's SOURCED_FIELDS.
+ * across runs as local enrichment. Same lists as the backend's SOURCED_FIELDS. The assets and
+ * asset groups are not here: the backend serves theirs (`useEditableFields`, #7355).
  */
 export const LOCAL_FIELDS = {
   primary_assets: ["owner", "business_service", "assets"],
   software: ["vendor", "cpe", "version"],
-  // The CTEM Inventory's rows (#1367, point 3): what the sync never sends.
-  assets_exposure: ["environment", "asset_owner", "products", "group"],
-  asset_groups: ["environment", "owner", "products", "description"],
 } as const satisfies Record<string, readonly string[]>;
 
 /** Whether the column *key* of a row of *source* takes an edit: always for a hand row, only a local field for a platform row. */

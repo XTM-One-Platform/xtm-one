@@ -17,6 +17,8 @@ describe("asset group criticality and membership rule (#1773)", () => {
 
 const hand = { id: "r1", source: "manual", external_id: "5f0c" };
 const synced = { id: "r2", source: "intune", external_id: "dev-1" };
+/** The list the backend serves (#7355), shortened. */
+const EDITABLE = ["asset_owner", "group", "criticality"];
 
 describe("inventory entries (#1367, points 2 and 3; row APIs #1543)", () => {
   it("tells a synced row from a hand row", () => {
@@ -25,13 +27,11 @@ describe("inventory entries (#1367, points 2 and 3; row APIs #1543)", () => {
     expect(isSyncedRow({ source: "intune", external_id: "" })).toBe(false);
   });
 
-  it("locks every field a source sends, keeps the local ones", () => {
-    expect(fieldEditable("assets_exposure", synced, "criticality")).toBe(false);
-    expect(fieldEditable("assets_exposure", synced, "name")).toBe(false);
-    expect(fieldEditable("assets_exposure", synced, "asset_owner")).toBe(true);
-    expect(fieldEditable("assets_exposure", synced, "group")).toBe(true);
-    expect(fieldEditable("asset_groups", { source: "openaev", external_id: "g1" }, "description")).toBe(true);
-    expect(fieldEditable("assets_exposure", hand, "criticality")).toBe(true);
+  it("takes on a synced row the fields the backend lists, on a hand row every field", () => {
+    expect(fieldEditable(synced, "criticality", EDITABLE)).toBe(true);
+    expect(fieldEditable(synced, "name", EDITABLE)).toBe(false);
+    expect(fieldEditable(synced, "criticality", [])).toBe(false);
+    expect(fieldEditable(hand, "name", EDITABLE)).toBe(true);
   });
 
   it("addresses the records of canonical assets by id, skipping a ref without one", () => {
@@ -40,12 +40,12 @@ describe("inventory entries (#1367, points 2 and 3; row APIs #1543)", () => {
   });
 
   it("patches only what a row allows and counts the locked rows", () => {
-    const out = rowPatches("assets_exposure", [hand, synced], { criticality: "low" });
-    expect(out.patches).toEqual([{ id: "r1", patch: { criticality: "low" } }]);
+    const out = rowPatches([hand, synced], { internet_facing: "yes" }, EDITABLE);
+    expect(out.patches).toEqual([{ id: "r1", patch: { internet_facing: "yes" } }]);
     expect(out.locked).toBe(1);
-    const owner = rowPatches("assets_exposure", [hand, synced], { asset_owner: "SOC", criticality: "low" });
+    const owner = rowPatches([hand, synced], { asset_owner: "SOC", internet_facing: "yes" }, EDITABLE);
     expect(owner.patches).toEqual([
-      { id: "r1", patch: { asset_owner: "SOC", criticality: "low" } },
+      { id: "r1", patch: { asset_owner: "SOC", internet_facing: "yes" } },
       { id: "r2", patch: { asset_owner: "SOC" } },
     ]);
     expect(owner.locked).toBe(0);
