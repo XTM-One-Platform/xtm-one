@@ -63,7 +63,7 @@ from app.services.ctem.reporting import cases_view as view_of
 from app.services.ctem.reporting import loop_measures as measures
 from app.services.ctem.reporting.case_chat import CaseChatTarget
 from app.services.ctem.risks import accepted_risks
-from app.services.ctem.scoping import pending_events
+from app.services.ctem.scoping import named_updates, pending_events
 from app.services.ctem.signals import signals as signal_store
 from app.services.ctem.ticketing import ticketing
 from app.services.organizations import get_primary
@@ -1801,7 +1801,10 @@ async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewe
         )
         # The open decisions keyed outside the gate catalog (#2782): drawn with the same card, never twice.
         others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id, open_keys=open_keys)
-    return {**audit, "gates": gate_records, "other_decisions": others, **await _waits_of(db, rendered)}
+        # #7356: the open cases that fix one of its CVEs with another update, on another product line.
+        same_flaw = await named_updates.same_flaw_cases(db, case)
+    trail = {**audit, "gates": gate_records, "other_decisions": others, "same_flaw_cases": same_flaw}
+    return {**trail, **await _waits_of(db, rendered)}
 
 
 async def _running_versions_of(case: Any) -> dict[str, Any] | None:

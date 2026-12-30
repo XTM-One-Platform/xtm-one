@@ -15,10 +15,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import String, cast, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import CtemCase
+from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import fixed_version, product_keys
 from app.services.ctem.risks import case_keys
@@ -44,7 +44,8 @@ def named_update(fix: case_fix.CaseFix) -> NamedUpdate | None:
     return NamedUpdate(update, flaw, frozenset({flaw, *(k for k in fix.aliases if k != update)}))
 
 
-def _fix_keys(case: Any) -> list[str]:
+def update_keys(case: Any) -> list[str]:
+    """The keys of the updates *case* works (pure)."""
     return [k for k in case.keys or [] if isinstance(k, str) and k.startswith(fix_resolution.FIX_KEY_PREFIX)]
 
 
@@ -69,7 +70,7 @@ def _same_update(left: str, right: str) -> bool:
 
 def works_another_update(case: Any, update: str) -> bool:
     """Whether the fix keys of *case* all name an update other than *update* (pure); a case with none does not."""
-    held = _fix_keys(case)
+    held = update_keys(case)
     return bool(held) and not any(_same_update(update, key) for key in held)
 
 
@@ -101,7 +102,7 @@ async def missing_keys(
         for key in (named.fix, named.flaw)
         if not _holds(case, (key,)) and not any(_holds(other, (key,)) for other in cases if other is not case)
     ]
-    if named.fix in free and (_fix_keys(case) or await _signals_name_another(db, case, named.fix)):
+    if named.fix in free and (update_keys(case) or await _signals_name_another(db, case, named.fix)):
         free.remove(named.fix)
     return tuple(free)
 
@@ -174,6 +175,34 @@ async def open_case(
     return case, () if case is None else await missing_keys(db, cases, case, named)
 
 
+async def same_flaw_cases(db: AsyncSession, case: CtemCase) -> list[dict[str, Any]]:
+    """The other open cases that work a flaw of *case* under another update: ``{id, title, cves}``, oldest first."""
+    if case.state not in OPEN_STATES or not update_keys(case):
+        return []
+    about = (CtemSignal.subject_kind == "vulnerability", CtemSignal.organization_id == case.organization_id)
+    own = select(func.lower(CtemSignal.subject_ref)).where(*about, CtemSignal.case_id == case.id)
+    rows = await db.execute(
+        select(CtemCase, CtemSignal.subject_ref)
+        .join(CtemSignal, CtemSignal.case_id == CtemCase.id)
+        .where(
+            *about,
+            func.lower(CtemSignal.subject_ref).in_(own),
+            CtemCase.id != case.id,
+            CtemCase.vertical == case.vertical,
+            CtemCase.state.in_(OPEN_STATES),
+            CtemCase.demo.is_(False),
+        )
+    )
+    found: dict[uuid.UUID, tuple[CtemCase, set[str]]] = {}
+    for other, flaw in rows.all():
+        if update_keys(other):
+            found.setdefault(other.id, (other, set()))[1].add(str(flaw))
+    return [
+        {"id": str(other.id), "title": other.title, "cves": sorted(flaws)}
+        for other, flaws in sorted(found.values(), key=lambda pair: open_cases.age(pair[0]))
+    ]
+
+
 __all__ = [
     "NamedUpdate",
     "case_of",
@@ -183,5 +212,7 @@ __all__ = [
     "named_update",
     "open_case",
     "opening_fix",
+    "same_flaw_cases",
+    "update_keys",
     "works_another_update",
 ]
