@@ -25,6 +25,27 @@ import { profileFieldHref } from "../../../lib/organization-profile-tabs.ts";
 
 import { OPENCTI_VULNERABILITIES_PATH, openCtiListHref } from "./opencti-link.ts";
 
+/** The rules of the saved policy the After policy layer names (`funnel.policy_rules`, `policy_gate_rules`). @i18n-keys */
+const FUNNEL_RULE_LABEL = {
+  cvss_min: "CVSS minimum",
+  epss_min: "EPSS minimum",
+  vulnerability_severity_min: "Vulnerability severity minimum",
+  product_exclusions: "Product exclusions",
+  asset_group_exclusions: "Asset group exclusions",
+  tag_exclusions: "Tag exclusions",
+  accepted_risks: "Accepted risks",
+  min_primary_asset_criticality: "Primary asset minimum criticality",
+  scope_min_criticality: "Scope minimum criticality",
+  internet_exposure_required: "Internet exposure required",
+  require_risk_scenario: "Risk scenario required",
+} as const;
+
+/** A policy rule in words; a rule this version does not know keeps its name. */
+export function funnelRuleLabel(rule: string, t: (key: string) => string): string {
+  const label = (FUNNEL_RULE_LABEL as Readonly<Record<string, string>>)[rule];
+  return label ? t(label) : rule;
+}
+
 /** Narrowest a live layer is drawn, in percent of the first layer's width. */
 export const FUNNEL_MIN_WIDTH_PCT = 14;
 

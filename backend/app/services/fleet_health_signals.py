@@ -1231,6 +1231,7 @@ async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> tu
     from app.models.work_item import WorkItem
     from app.services.work_item_answer_consumers import (
         has_answer_consumer,
+        held_for_ai,
         items_with_runs_in_flight,
         pending_answer,
         waiting_answer,
@@ -1250,7 +1251,8 @@ async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> tu
             .limit(NOT_PICKED_UP_SCAN)
         )
     ).all()
-    owed = [wid for wid, payload, _at in rows if pending_answer(payload)]
+    # An answer held while AI is off is applied by the platform tick (#7346): no automation is missing.
+    owed = [wid for wid, payload, _at in rows if pending_answer(payload) and not held_for_ai(payload)]
     if owed:
         running = await items_with_runs_in_flight(db, owed)
         owed = [wid for wid in owed if wid not in running]

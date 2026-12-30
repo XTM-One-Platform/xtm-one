@@ -7,8 +7,8 @@
 never metered. What a failing check reports is a :class:`HealthCheckFinding`,
 one row per check and subject: its ``id`` is stable (``sha256(check_id|subject)``),
 so the same failure seen on every pass updates one row instead of adding one.
-A finding auto-resolves once its check passed twice in a row; a dismissed one
-stays silent until its dismissal expires.
+A finding auto-resolves once its check passed twice in a row; one dismissed until
+a date stays silent until then, unless the problem gets worse.
 
 :class:`HealthCheckRun` keeps what the last run of each deterministic check did.
 :class:`HealthScoreDay` keeps one row per day and checked module (score and open
@@ -117,7 +117,8 @@ class HealthCheckFinding(Base):
         DateTime(timezone=True), nullable=False, default=_now, server_default=sa.text("now()")
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    #: ``{"reason", "by", "by_name", "at", "until"}`` while dismissed, else ``None``.
+    #: ``{"reason", "by", "by_name", "at", "until", "severity", "measure"}`` while dismissed, else ``None``;
+    #: the last two are what was dismissed, to tell a problem that got worse (``engine.worse_than_dismissed``).
     dismissal: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
 

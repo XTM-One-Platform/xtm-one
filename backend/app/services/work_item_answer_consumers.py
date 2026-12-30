@@ -56,6 +56,12 @@ answer when a consumer appears: an owner agent enabled, a consumer assignment
 created, enabled or retriggered (the model hooks of ``Agent`` and
 ``Assignment``), a resume, and the fleet health safe fix of
 ``answered_decision_unapplied``.
+
+While agentic AI may not run (switched off, or no licence) nothing is started
+and no answered event leaves (#7346): a case decision's answer is recorded with
+the reason :data:`AI_OFF`, and :func:`apply_answers_held_while_ai_off`, a step
+of the platform tick that runs only while AI is on, applies it once AI is back.
+An event published meanwhile would be retried for a while, then lost.
 """
 
 from __future__ import annotations
@@ -68,7 +74,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, cast, false, func, select
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.utils import format_exception_message
 from app.services.work_item_run import ANSWER_ORIGIN, run_tools_refusal
@@ -91,6 +98,8 @@ OWNER_DEACTIVATED = "owner_deactivated"
 #: The owner may not be given the tools of the run (#6475, ``work_item_run.run_tools_refusal``).
 OWNER_TOOLS_DENIED = "owner_tools_denied"
 OWNER_READ_ONLY = "owner_read_only"
+#: Agentic AI may not run on this platform now (#7346): the answer is applied once it may.
+AI_OFF = "ai_off"
 #: The ``payload.answer`` key of the run the platform starts for an answer nothing takes (#5996).
 FALLBACK_KEY = "fallback"
 #: The person who answered, by id: the fallback run acts as them.
@@ -252,8 +261,46 @@ async def owner_unavailable(db: Any, item: Any) -> tuple[str, str] | None:
     return (refused, name) if refused is not None else None
 
 
+async def held_while_ai_off(db: Any, item: Any) -> tuple[str, str] | None:
+    """``(AI_OFF, agent name)`` when agentic AI may not run now and an agent owns *item* (#7346), else ``None``."""
+    from app.models.agent import Agent
+    from app.services import decision_ai_gate
+
+    owner = getattr(item, "owner_agent_id", None)
+    if owner is None or await decision_ai_gate.platform_refusal(db) is None:
+        return None
+    agent = await db.get(Agent, owner)
+    return AI_OFF, str(getattr(agent, "name", None) or "the owner agent")
+
+
+def hold_for_ai(item: Any, *, person: str | None) -> None:
+    """Stamp *item*'s recorded answer as waiting for AI, given by *person* (#7346). The caller commits."""
+    payload = dict(item.payload or {})
+    answer = {**(payload.get("answer") or {}), UNAPPLIED_KEY: True, UNAPPLIED_REASON_KEY: AI_OFF}
+    if person is not None:
+        answer[BY_USER_KEY] = person
+    item.payload = {**payload, "answer": answer}
+
+
+def held_for_ai(payload: Any) -> bool:
+    """Whether *payload* keeps an answer the platform applies once AI is available (:data:`AI_OFF`, #7346)."""
+    answer = unapplied_answer(payload)
+    return answer is not None and answer.get(UNAPPLIED_REASON_KEY) == AI_OFF
+
+
+def holds_an_answer_for_ai() -> ColumnElement[bool]:
+    """SQL: the work item keeps such an answer. It waits for AI, so it is never cancelled for inactivity."""
+    from app.core.json_sql import when_json_parseable
+    from app.models.work_item import WorkItem
+
+    reason = cast(WorkItem.payload, JSONB)["answer"][UNAPPLIED_REASON_KEY].astext
+    return func.coalesce(when_json_parseable(WorkItem.payload, reason == AI_OFF), false())
+
+
 def unavailable_owner_text(reason: str, name: str) -> str:
     """Why an answer waits, in words: the owner agent named, and what applies it (#5996)."""
+    if reason == AI_OFF:
+        return f"AI is off on this platform, so {name} runs nothing; {name} goes on with the answer once AI is back on"
     if reason == OWNER_DEACTIVATED:
         return (
             f"the account that owns {name} is deactivated, so {name} runs nothing; the answer is applied "
@@ -550,11 +597,14 @@ async def apply_unapplied_answers(
     stamped and nothing starts (``waiting``); else a run of the owner is
     started for it as the person who answered (``started``), the attempt
     stamped before the run leaves so a second call finds it in flight. A run
-    that could not start is ``failed``. Never raises.
+    that could not start is ``failed``. While agentic AI may not run nothing is
+    read or written (#7346): no attempt is spent on a run that would be refused.
+    Never raises.
     """
     from app.core.database import async_session
     from app.models.agent import Agent
     from app.models.work_item import WorkItem
+    from app.services import decision_ai_gate
     from app.services.work_item import publish_transition, stamped_note
 
     out: dict[str, list[uuid.UUID]] = {"replayed": [], "started": [], "waiting": [], "failed": []}
@@ -563,6 +613,8 @@ async def apply_unapplied_answers(
     to_start: list[tuple[uuid.UUID, uuid.UUID, str, dict[str, Any]]] = []
     try:
         async with async_session() as db:
+            if await decision_ai_gate.platform_refusal(db) is not None:
+                return out
             query = select(WorkItem.id, WorkItem.payload).where(
                 WorkItem.status == "open",
                 WorkItem.claimed_by_agent_id.is_(None),
@@ -650,6 +702,38 @@ async def apply_unapplied_answers(
             "Answers applied: %d replayed, %d run(s) of the owner started", len(out["replayed"]), len(out["started"])
         )
     return out
+
+
+async def apply_answers_held_while_ai_off() -> int:
+    """Apply the answers recorded while AI was off (:data:`AI_OFF`, #7346): how many left for their agent.
+
+    A step of the platform tick, called only while AI is on. An answer whose
+    owner cannot run gets that reason instead and leaves this list.
+    """
+    from app.core.database import async_session
+    from app.models.work_item import WorkItem
+
+    async with async_session() as db:
+        held = (
+            (
+                await db.execute(
+                    select(WorkItem.id)
+                    .where(
+                        WorkItem.status == "open",
+                        WorkItem.claimed_by_agent_id.is_(None),
+                        holds_an_answer_for_ai(),
+                    )
+                    .order_by(WorkItem.created_at.asc())
+                    .limit(REPLAY_SCAN)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    if not held:
+        return 0
+    applied = await apply_unapplied_answers(item_ids=list(held))
+    return len(applied["replayed"]) + len(applied["started"])
 
 
 async def replay_unapplied_answers(agent_id: uuid.UUID) -> list[uuid.UUID]:

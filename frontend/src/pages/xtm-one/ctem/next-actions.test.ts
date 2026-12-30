@@ -61,6 +61,18 @@ describe("deterministicNextActions", () => {
       { kind: "stage_no_data", stage: "scoping", label: "Scoping", products: ["opencti"] },
     ]);
   });
+
+  it("asks once for a first simulation, whatever the number of stages waiting for a result (#7354)", () => {
+    const waiting = { covered: false, not_measured: "no_simulation" as const };
+    const actions = deterministicNextActions(posture([stage("scoping"), stage("discovery", waiting), stage("validation", waiting)]));
+    expect(actions).toEqual([
+      { kind: "not_measured", reason: "no_simulation", stages: [{ key: "discovery", label: "Discovery" }, { key: "validation", label: "Validation" }] },
+    ]);
+  });
+
+  it("asks nothing when OpenAEV did not answer", () => {
+    expect(deterministicNextActions(posture([stage("validation", { covered: false, not_measured: "unread" })]))).toEqual([]);
+  });
 });
 
 describe("rankNextActions", () => {
@@ -92,7 +104,7 @@ describe("rankNextActions", () => {
       ...rankNextActions(deterministicNextActions(posture([
         stage("validation", { viz: { expectation_buckets: buckets } }),
         stage("remediation", { covered: false }),
-      ]))).map((a) => ({ id: a.kind === "stage_no_data" ? `no-data-${a.stage}` : a.type, priority: a.priority })),
+      ]))).map((a) => ({ id: a.kind === "stage_no_data" ? `no-data-${a.stage}` : a.kind === "expectation" ? a.type : a.kind, priority: a.priority })),
     ];
     const shown = rows.sort((a, b) => b.priority - a.priority).slice(0, 6).map((r) => r.id);
     expect(shown).toContain("no-data-remediation");

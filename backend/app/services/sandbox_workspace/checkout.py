@@ -158,6 +158,11 @@ class CheckoutRecord:
     #: Repository path -> ``A`` (added), ``M`` (modified) or ``D`` (deleted) by the commits made from the
     #: checkout since ``base_commit``: what a check on the branch's change still counts once committed.
     branch: Mapping[str, str] = field(default_factory=dict)
+    #: The paths first asked for (``sub_paths``, then each ``add_paths``) -> whether a file named there is that
+    #: file alone (``exact_files``). ``sub_paths`` holds what they resolved to; a rebase resolves them again at
+    #: the ref and keeps ``sub_paths`` as they are (``repository._recorded_scope``, #7414). Empty for the whole
+    #: tree and on a record written before it.
+    requested: Mapping[str, bool] = field(default_factory=dict)
 
     @property
     def baseline(self) -> str:
@@ -225,6 +230,8 @@ class CheckoutRecord:
             payload["pending"] = dict(self.pending)
         if self.base_commit:
             payload["base"] = {"commit": self.base_commit, "paths": dict(sorted(self.branch.items()))}
+        if self.requested:
+            payload["requested"] = dict(self.requested)
         return (json.dumps(payload, indent=1) + "\n").encode("utf-8")
 
     @classmethod
@@ -263,6 +270,10 @@ class CheckoutRecord:
             if isinstance(raw_paths, dict)
             else {}
         )
+        raw_requested = payload.get("requested")
+        requested = (
+            {str(p): exact is True for p, exact in raw_requested.items()} if isinstance(raw_requested, dict) else {}
+        )
         return cls(
             provider=str(payload.get("provider") or ""),
             repository=str(payload.get("repository") or ""),
@@ -276,6 +287,7 @@ class CheckoutRecord:
             pending=payload["pending"] if isinstance(payload.get("pending"), dict) else None,
             base_commit=str(base.get("commit") or ""),
             branch=branch,
+            requested=requested,
         )
 
     def carried(
@@ -358,10 +370,12 @@ def build_record(
     files: Iterable[tuple[str, bytes]],
     outside: Mapping[str, str] | None = None,
     run_id: str = "",
+    requested: Mapping[str, bool] | None = None,
 ) -> CheckoutRecord:
     """The record of a tree about to be written at *path*; *files* are repository-relative.
 
-    *outside* is the out-of-scope baseline (:func:`outside_baseline`); *run_id* the run writing it.
+    *outside* is the out-of-scope baseline (:func:`outside_baseline`); *run_id* the run writing it; *requested*
+    the paths asked for, before they were resolved to *sub_paths* (:attr:`CheckoutRecord.requested`).
     """
     return CheckoutRecord(
         provider=provider,
@@ -373,6 +387,7 @@ def build_record(
         files={p: RecordedFile(sha256=hashlib.sha256(data).hexdigest(), size=len(data)) for p, data in files},
         outside_baseline=dict(outside) if outside is not None else {},
         run_id=str(run_id or ""),
+        requested=dict(requested or {}),
     )
 
 
@@ -777,13 +792,21 @@ def stale_on_grow(record: CheckoutRecord, repo_path: str, entry: object, *, sinc
     return since is not None and mtime is not None and float(mtime) < float(since)
 
 
-def grown(record: CheckoutRecord, *, sub_paths: Iterable[str], files: Iterable[tuple[str, bytes]]) -> CheckoutRecord:
+def grown(
+    record: CheckoutRecord,
+    *,
+    sub_paths: Iterable[str],
+    files: Iterable[tuple[str, bytes]],
+    requested: Iterable[str] = (),
+) -> CheckoutRecord:
     """*record* grown by *sub_paths* and the *files* read for them at its commit.
 
     The sub_paths become the union (a path under another one is dropped),
     and each file the record does not hold yet is recorded with the hash it
     has at the record's commit: its base, so a later edit is a change and a
     rebase merges it. A file the record holds keeps its recorded hash.
+    *requested* names the ``add_paths`` asked for: a file among them is that file
+    alone when a rebase resolves them again.
     """
     merged = list(record.sub_paths)
     for sub in sub_paths:
@@ -796,7 +819,8 @@ def grown(record: CheckoutRecord, *, sub_paths: Iterable[str], files: Iterable[t
         rel = normalize(repo_path)
         if rel not in recorded:
             recorded[rel] = RecordedFile(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
-    return record.carried(sub_paths=kept, files=recorded)
+    asked = {**{normalize(sub): True for sub in requested}, **record.requested}
+    return dataclasses.replace(record.carried(sub_paths=kept, files=recorded), requested=asked)
 
 
 # -- git status / git diff of a checkout --------------------------------

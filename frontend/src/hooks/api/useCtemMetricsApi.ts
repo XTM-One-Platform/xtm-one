@@ -36,6 +36,8 @@ interface CtemPostureHistoryPoint {
 }
 interface CtemPostureHistoryResponse {
   vertical: string;
+  /** The day a new scoring rule moved the scores (#7354), else null. */
+  scoring_changed_on?: string | null;
   history: CtemPostureHistoryPoint[];
 }
 

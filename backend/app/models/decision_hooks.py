@@ -25,7 +25,7 @@ the ``decisions`` row and its ``decision_events`` line in the SAME transaction:
   status unanswered cancels it;
 - a :class:`~app.models.flow_run.FlowRun` whose ``state.waiting`` becomes an
   unreleased ``human`` park opens a ``flow_ask`` decision; the release answers
-  it; the park gone unreleased cancels it;
+  it; the park gone unreleased, or the run ended while parked, cancels it;
 - a :class:`~app.models.work_item.WorkItem` whose ``needs_human`` turns on
   opens a ``work_item`` decision; turning off answers it when the flush stores
   ``payload.answer``, else cancels it.
@@ -400,10 +400,14 @@ def _sync_run(session: Session, run: Any) -> None:
 
 
 def _sync_flow_run(session: Session, run: Any) -> None:
+    from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES
+
     old_state, new_state, changed = _old_new(run, "state")
-    if not changed:
-        return
-    transition = flow_transition(old_state, new_state)
+    _, status, status_changed = _old_new(run, "status")
+    transition = flow_transition(old_state, new_state) if changed else None
+    # A run cancelled while parked keeps its park in ``state``: its question ends with it (#7346).
+    if status_changed and status and status not in FLOW_RUN_ACTIVE_STATUSES and open_flow_park(new_state):
+        transition = ("cancel", f"flow run {status}")
     _apply(session, "flow_run", run.id, transition, lambda: flow_opening(run, new_state))
 
 

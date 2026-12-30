@@ -56,6 +56,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useState } from "react";
 
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
+import { type AnswerBlocked, answerBlockedNote, answerBlockedRefusal } from "@/components/decisions/answer-blocked";
 import {
   DecisionCard,
   type DecisionAnswer,
@@ -65,6 +66,7 @@ import {
 } from "@/components/decisions/DecisionCard";
 import { changedDecisionToast, endDatePassed, heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
 import { useToast } from "@/components/ui/toast";
+import { useAiDisabledGroup } from "@/hooks/useAiDisabledGroup";
 import { useOpenAcceptedRisk } from "@/hooks/useOpenAcceptedRisk";
 import { formatEndDay } from "@/lib/accepted-risk-end-day";
 import { WorkItemAskAgent, unappliedAnswerToast } from "@/components/work-items/WorkItemAskAgent";
@@ -280,6 +282,11 @@ export function WorkItemDecisionCard({
   const { toast } = useToast();
   const openAcceptedRisk = useOpenAcceptedRisk();
   const answer = useAnswerWorkItem();
+  // The answer would start an agent while AI may not run (#7346). A list row carries no `answer_blocked`: there, only a
+  // reader whose group has no AI is refused on a case decision, whose own item always has an agent.
+  const group = useAiDisabledGroup();
+  const blocked: AnswerBlocked | null =
+    item.answer_blocked ?? (group !== null && item.owner_agent_id ? { code: "ai_disabled", scope: "group" } : null);
   // Remounts the card after a sent answer, so the typed words are cleared.
   const [round, setRound] = useState(0);
   // Why the server refused the last answer, shown in the option's panel (#5174, UX r1 B2).
@@ -288,7 +295,7 @@ export function WorkItemDecisionCard({
   const [sending, setSending] = useState<{ label: string | null } | null>(null);
 
   const send = async ({ option, text, date }: DecisionAnswer) => {
-    if (!option && !text) return;
+    if (blocked || (!option && !text)) return;
     setAnswerError(null);
     const label = (option && item.ask?.options?.find((o) => o.key === option)?.label) || null;
     setSending({ label: option ? (label ?? option) : null });
@@ -348,7 +355,8 @@ export function WorkItemDecisionCard({
       setSending(null);
       // A refused acceptance says why in the panel, where the person fixes it; never only the generic toast.
       const message = e instanceof Error ? e.message : String(e);
-      const refusal = date || endDatePassed(message) ? acceptanceRefusal(message, t_i18n) : null;
+      const refusal =
+        answerBlockedRefusal(t_i18n, e) ?? (date || endDatePassed(message) ? acceptanceRefusal(message, t_i18n) : null);
       if (refusal) {
         setAnswerError(refusal);
         return;
@@ -367,13 +375,17 @@ export function WorkItemDecisionCard({
     <DecisionCard
       key={round}
       view={workItemDecisionView(item, t_i18n, { inCase })}
-      canAnswer={canAnswer}
+      canAnswer={canAnswer && !blocked}
       pending={answer.isPending}
       onAnswer={(a) => void send(a)}
       answerError={answerError}
       onAnswerErrorSeen={() => setAnswerError(null)}
       sending={sending}
-      readOnlyNote={readOnlyNote ?? t_i18n("Only an administrator can answer a company-managed work item.")}
+      readOnlyNote={
+        canAnswer && blocked
+          ? answerBlockedNote(t_i18n, blocked)
+          : (readOnlyNote ?? t_i18n("Only an administrator can answer a company-managed work item."))
+      }
       testId="work-item-decision"
     >
       {/* An answer on its way leaves nothing else to send (#5434, UX r1 B1): Ask the agent comes back with the options. */}

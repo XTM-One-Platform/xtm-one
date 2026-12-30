@@ -308,7 +308,7 @@ def modules_ctem_posture(environ: dict) -> bool:
     async def collect(db, user_id: str, vertical: str = ctem_sample.VERTICAL):
         if vertical != ctem_sample.VERTICAL:
             return await live(db, user_id, vertical)
-        return modules_posture(state, await profile_reachability(db))
+        return modules_posture(state, await profile_reachability(db), await funnel_scope(db))
 
     # The posture route calls the collector by the name it imported, so the route module's attribute is the one used.
     ctem_metrics.build_posture_for_user = collect
@@ -329,16 +329,32 @@ async def profile_reachability(db) -> dict[str, int] | None:
     return ctem_metrics_collector._profile_reachability(await ctem_metrics_collector._profile_asset_rows(db))
 
 
-def modules_posture(state: str, reachability: dict[str, int] | None = None) -> tuple[dict, set[str]]:
+async def funnel_scope(db) -> dict | None:
+    """The business impact and policy scope of the saved profile, as the live collector reads it (#7354).
+
+    A policy saved in the lab makes the After policy layer live, its rules named, on ``ctem_sample.SCOPE_COUNTS``.
+    """
+    from app.services.ctem.cases import stack_matcher
+    from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
+
+    if db is None:
+        return None
+    return await ctem_metrics_collector._funnel_scope(db, await stack_matcher.organization_software(db))
+
+
+def modules_posture(
+    state: str, reachability: dict[str, int] | None = None, scope: dict | None = None
+) -> tuple[dict, set[str]]:
     """The cyber facts and present products of one ``LAB_CTEM_MODULES`` state, through the collector's steps."""
     from app.services.ctem.reporting import metrics_collector as ctem_metrics_collector
 
     facts, present = ctem_sample.modules_facts(state)
-    if "openaev" in present:
+    if "openaev" in present and state != "cti-aev-untested":
         rows = [dict(row) for row in ctem_sample.OUTCOME_ROWS]
         phases = [dict(phase) for phase in ctem_sample.OUTCOME_PHASES]
         facts["validation"]["outcome_matrix"] = ctem_metrics_collector._outcome_matrix(rows, phases)
-    ctem_metrics_collector._attach_funnel(facts, present, reachability)
+    counts = dict(ctem_sample.SCOPE_COUNTS) if scope else None
+    ctem_metrics_collector._attach_funnel(facts, present, reachability, None, scope, counts)
     return facts, present
 
 

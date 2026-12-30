@@ -193,8 +193,13 @@ MODULE_STATES: dict[str, tuple[str, ...]] = {
     # #12220: OpenCTI alone with no ATT&CK detection coverage, so Discovery scores 0 and the page says it needs
     # OpenAEV (``scoreNeedsOpenAev``); and no module at all, every stage a blind spot.
     "cti-unscored": ("opencti",),
+    # #7354: OpenAEV connected and no simulation ever run, so Discovery, Validation and Remediation are not measured.
+    "cti-aev-untested": ("opencti", "openaev"),
     "none": (),
 }
+
+#: What OpenCTI counts for the business impact and After policy layers of a saved profile (#7354).
+SCOPE_COUNTS: dict[str, int] = {"business": 5, "policy": 4}
 
 #: The Scoping lists the collector reads from OpenCTI (``_stage_viz``, #12220), in the collector's shape: the
 #: observables by entity type (``_named_rows``, top 8, largest first) and the vulnerabilities by CVSS severity as
@@ -364,7 +369,33 @@ def modules_facts(state: str) -> tuple[dict[str, dict], set[str]]:
             facts["prioritization"].pop(key, None)
     if state == "cti-unscored":
         facts["discovery"]["detection_coverage_pct"] = 0
+    if state == "cti-aev-untested":
+        untested(facts)
     return facts, present
+
+
+def untested(facts: dict[str, dict]) -> None:
+    """*facts* as the collector answers them with OpenAEV connected and no simulation run (#7354), in place."""
+    techniques = facts["discovery"]["threat_techniques"]
+    facts["discovery"].pop("threat_informed_coverage_pct", None)
+    facts["discovery"].update(simulation_gap="no_simulation", exercised_techniques=0, untested_techniques=techniques)
+    facts["validation"].update(
+        simulation_gap="no_simulation",
+        finished_simulations=0,
+        expectation_buckets={},
+        prevention_success_pct=None,
+        detection_success_pct=None,
+        exercised_coverage_pct=None,
+    )
+    facts["remediation"].pop("fix_backlog", None)
+    facts["remediation"].update(
+        simulation_gap="no_simulation",
+        prevention_success_pct=None,
+        case_closure_pct=None,
+        playbook_automation_pct=None,
+        response_progress={"cases_closed": 0, "cases_total": 0, "playbooks_running": 0, "playbooks_total": 0},
+        response_mix=[],
+    )
 
 
 def _cti(n: int, cve: str, product: str, vendor: str, fixed: str | None, cvss: float, epss: float,

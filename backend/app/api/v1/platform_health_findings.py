@@ -49,6 +49,7 @@ from app.core.suite_products import PRODUCT_IDS
 from app.models.health_check import (
     MODULES,
     SEVERITIES,
+    STATUS_DISMISSED,
     STATUS_OPEN,
     STATUSES,
     HealthCheckFinding,
@@ -157,6 +158,8 @@ class FindingResponse(BaseModel):
     resolved_at: datetime | None
     dismissal: dict[str, Any] | None
     can_dismiss: bool
+    #: A dismissed finding whose check passes now: held until the end date of its dismissal, then resolved.
+    check_passes: bool = False
     #: Discovered by the Module Analyst (check id ``<module>.agentic.<slug>``), not by a check.
     agentic: bool = False
     #: The Module Analyst's newest recommendation on this finding, ``None`` when none (section 12.7).
@@ -195,8 +198,16 @@ class DismissRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=1, max_length=engine.MAX_DISMISSAL_REASON)
-    #: Days the dismissal lasts; ``None`` keeps it until the finding resolves.
-    days: int | None = Field(default=None, ge=1, le=365)
+    days: int | None = Field(
+        default=None,
+        ge=1,
+        le=365,
+        description=(
+            "Days the dismissal holds, even when the check passes and fails again before the end date; it ends "
+            "early only if the severity rises or the value is clearly worse than the one dismissed. "
+            "Omitted: until the finding resolves (two passing reads in a row)."
+        ),
+    )
 
 
 #: The most findings one bulk call dismisses or restores.
@@ -389,6 +400,8 @@ def _response(
         resolved_at=row.resolved_at,
         dismissal=row.dismissal,
         can_dismiss=can_dismiss and row.status == STATUS_OPEN,
+        check_passes=row.status == STATUS_DISMISSED
+        and row.pass_streak >= (1 if is_agentic(row.check_id) else engine.RESOLVE_AFTER_PASSES),
         agentic=is_agentic(row.check_id),
         analyst_recommendation=(analyst or {}).get(row.id),
         stale=row.status == STATUS_OPEN and is_stale(row.module, row.evidence),
