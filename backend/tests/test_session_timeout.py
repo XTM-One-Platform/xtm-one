@@ -679,8 +679,7 @@ class _PubSubClient:
         return None
 
 
-@pytest.mark.parametrize("form", ["header", "parameter"])
-async def test_the_activity_stream_ends_with_an_event_when_its_session_goes_idle(monkeypatch, redis, form):
+async def test_the_activity_stream_ends_with_an_event_when_its_session_goes_idle(monkeypatch, redis):
     from app.api.v1 import activity as activity_module
 
     _set(session_idle_timeout_minutes=30)
@@ -695,12 +694,10 @@ async def test_the_activity_stream_ends_with_an_event_when_its_session_goes_idle
     monkeypatch.setattr(activity_module, "SESSION_RECHECK_SECONDS", 0)
     monkeypatch.setattr(activity_module.asyncio, "sleep", AsyncMock())
     request = MagicMock()
-    request.headers = {"authorization": f"Bearer {token}"} if form == "header" else {}
+    request.headers = {"authorization": f"Bearer {token}"}
     request.is_disconnected = AsyncMock(return_value=False)
 
-    response = await activity_module.activity_stream(
-        request, token=token if form == "parameter" else None, db=_UserLookup(account)
-    )
+    response = await activity_module.activity_stream(request, db=_UserLookup(account))
     redis.store[_activity_key(token)] = str(_now() - 31 * 60)
     frames = [frame async for frame in response.body_iterator]
     assert frames[-1] == f"event: session_expired\ndata: {json.dumps({'reason': 'idle'})}\n\n"

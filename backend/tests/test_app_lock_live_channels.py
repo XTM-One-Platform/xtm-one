@@ -199,9 +199,8 @@ async def _fresh_session():
     yield object()
 
 
-@pytest.mark.parametrize("form", ["header", "parameter"])
 @pytest.mark.parametrize("state", ["locked", "ended"])
-async def test_the_activity_stream_ends_when_its_session_locks(monkeypatch, lock, state, form):
+async def test_the_activity_stream_ends_when_its_session_locks(monkeypatch, lock, state):
     async def _lock_after_connect(*_args, **_kwargs):
         lock.state = state
 
@@ -220,11 +219,9 @@ async def test_the_activity_stream_ends_when_its_session_locks(monkeypatch, lock
     monkeypatch.setattr(activity_module.asyncio, "sleep", AsyncMock())
     monkeypatch.setattr("app.core.database.async_session", _fresh_session)
     request = MagicMock()
-    request.headers = {"authorization": f"Bearer {token}"} if form == "header" else {}
+    request.headers = {"authorization": f"Bearer {token}"}
     request.is_disconnected = AsyncMock(return_value=False)
-    response = await activity_module.activity_stream(
-        request, token=token if form == "parameter" else None, db=_UserLookup(account)
-    )
+    response = await activity_module.activity_stream(request, db=_UserLookup(account))
     frames = [frame async for frame in response.body_iterator]
     # The stream just ends: the app's next request reads the 423 or the 401.
     assert frames == []
