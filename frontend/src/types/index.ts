@@ -6940,6 +6940,8 @@ export interface WorkItem {
   can_write?: boolean;
   /** Why the reader may not change it, when can_write is false (detail only, #1845). */
   read_only_reason?: string | null;
+  /** Why its decision cannot be answered now: the answer starts an agent and AI may not run (detail only, #7346). */
+  answer_blocked?: { code: "ai_disabled" | "license_required"; scope: "platform" | "group" } | null;
   /** Whether the reader may cancel it: a write tier or its decision recipient (detail only, #1910). */
   can_cancel?: boolean;
 }
@@ -7027,6 +7029,7 @@ export type WorkItemPickupState =
   | "blocked_on_items"
   | "waiting_for_refs"
   | "waiting_for_person"
+  | "waiting_for_ai"
   | "waiting_for_ci"
   | "unassigned"
   | "automatic"
@@ -17794,8 +17797,6 @@ export interface HealthFinding {
   resolved_at: string | null;
   dismissal: { reason: string; by_name?: string; at?: string; until?: string | null } | null;
   can_dismiss: boolean;
-  /** A dismissed finding whose check passes now: it stays dismissed until its end date, then resolves; absent on an older backend. */
-  check_passes?: boolean;
   /** Discovered by the Module Analyst (check id `<module>.agentic.<slug>`), not by a deterministic check. */
   agentic?: boolean;
   /** The Module Analyst's newest recommendation on this finding, null when none. */
