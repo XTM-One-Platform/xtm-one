@@ -18,13 +18,14 @@ from typing import Any
 
 import pytest
 from fastapi import Response
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.util import await_only
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.api.v1 import ctem_cases as api
-from app.models.ctem_case import CtemCase, CtemCaseIssue
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.organization_asset import (
@@ -34,7 +35,7 @@ from app.models.organization_asset import (
 )
 from app.models.user import User
 from app.services.ctem.assets import identifier_index, version_match
-from app.services.ctem.cases import view_generation
+from app.services.ctem.cases import kept_devices, view_generation
 from app.services.ctem.reporting import cases_view
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
@@ -43,6 +44,8 @@ pytestmark = pytest.mark.integration
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 ROUND_TRIP_SECONDS = 0.02
+#: The most statements a repeat open sends: 36 to 37 today, 64 to 95 before #6303 kept the device list.
+MAX_REPEAT_STATEMENTS = 45
 
 #: The four slow cases of ctem.one, by shape: remediation kind, devices, signals per device.
 SHAPES = {
@@ -72,6 +75,8 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeRedis]:
         return client
 
     monkeypatch.setattr(view_generation, "redis", own_redis)
+    monkeypatch.setattr(kept_devices, "_reading", {})
+    monkeypatch.setattr(kept_devices, "_slots", None)
     monkeypatch.setattr(cases_view, "_revalidate", lambda *_a, **_k: None)
     monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
     _cold_worker()
@@ -201,21 +206,108 @@ async def _open(db: ScratchDatabase, world: dict[str, Any], kept: bool = True) -
     return body, time.perf_counter() - started
 
 
+async def _settle() -> None:
+    while kept_devices._reading:
+        await asyncio.gather(*kept_devices._reading.values())
+        await asyncio.sleep(0)
+
+
+def _database_of_line(caplog: pytest.LogCaptureFixture) -> str:
+    line = next(r.getMessage() for r in reversed(caplog.records) if "case page of" in r.getMessage())
+    return line.partition("; database: ")[2]
+
+
 @pytest.mark.parametrize("shape", sorted(SHAPES))
-async def test_measure(shape: str, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
+async def test_a_repeat_open_reads_no_device_and_answers_under_two_seconds(
+    shape: str, caplog: pytest.LogCaptureFixture
+) -> None:
     caplog.set_level("INFO", logger=api.logger.name)
     async with _database() as db:
         async with db.sessions() as session:
             world = await _world(session, *SHAPES[shape])
+        first, _ = await _open(db, world, kept=False)
+        await _open(db, world)
+        await _settle()
         with _round_trips(db.engine) as seen:
-            for label in ("first", "repeat", "other pod"):
-                if label == "other pod":
-                    _cold_worker()
-                seen.clear()
+            for _pod in ("the same pod", "another pod"):
                 caplog.clear()
-                _body, took = await _open(db, world)
-                line = next(r.getMessage() for r in caplog.records if "case page of" in r.getMessage())
-                with capsys.disabled():
-                    print(f"\n### {shape} {label}: {took * 1000:.0f} ms, {len(seen)} statements\n{line}")
-                    print(_body["device_list"])
-                await asyncio.sleep(3)
+                seen.clear()
+                body, took = await _open(db, world)
+                assert body["device_list"]["state"] == "current"
+                assert body["device_list"]["as_of"]
+                assert len(body["asset_table"]["rows"]) == len(first["asset_table"]["rows"]) > 0
+                assert "case=" in _database_of_line(caplog)
+                assert "details-inventory" not in _database_of_line(caplog), "the device part sends no statement"
+                assert len(seen) <= MAX_REPEAT_STATEMENTS, seen
+                assert took < 2
+                _cold_worker()
+
+
+#: Fields that carry the instant of their read.
+_READ_AT = {"asset_count_as_of", "as_of", "device_list"}
+
+
+def _without_instants(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _without_instants(v) for k, v in value.items() if k not in _READ_AT}
+    if isinstance(value, list):
+        return [_without_instants(v) for v in value]
+    return value
+
+
+@pytest.mark.parametrize("shape", ["one-device", "upgrade-40", "patch-86"])
+async def test_the_kept_answer_is_the_live_one(shape: str) -> None:
+    async with _database() as db:
+        async with db.sessions() as session:
+            world = await _world(session, *SHAPES[shape])
+        live, _ = await _open(db, world, kept=False)
+        await _open(db, world)
+        await _settle()
+        kept, _ = await _open(db, world)
+    assert "device_list" not in live
+    assert _without_instants(jsonable_encoder(kept)) == _without_instants(jsonable_encoder(live))
+
+
+async def test_a_slow_first_read_answers_the_page_with_the_list_pending(monkeypatch: pytest.MonkeyPatch) -> None:
+    go = asyncio.Event()
+    devices_live = api._devices_live
+
+    async def slow(*args: Any) -> dict[str, Any]:
+        await go.wait()
+        return await devices_live(*args)
+
+    monkeypatch.setattr(api, "_devices_live", slow)
+    monkeypatch.setattr(kept_devices, "FIRST_READ_BUDGET_SECONDS", 0.0)
+    monkeypatch.setattr(kept_devices, "MIN_WAIT_SECONDS", 0.01)
+    async with _database() as db:
+        async with db.sessions() as session:
+            world = await _world(session, *SHAPES["upgrade-40"])
+        body, _ = await _open(db, world)
+        assert body["device_list"]["state"] == "pending"
+        assert "asset_table" not in body
+        assert body["title"] == "Slow case"
+        go.set()
+        await _settle()
+        body, _ = await _open(db, world)
+        assert body["device_list"]["state"] == "current"
+        assert len(body["asset_table"]["rows"]) == 40
+
+
+async def test_a_person_sees_their_own_write_and_an_agents_write_keeps_the_list() -> None:
+    async with _database() as db:
+        async with db.sessions() as session:
+            world = await _world(session, *SHAPES["one-device"])
+        first, _ = await _open(db, world)
+        await _settle()
+
+        async def write(actor: str) -> dict[str, Any]:
+            async with db.sessions() as session:
+                session.add(CtemCaseEvent(case_id=world["case"], actor=actor, kind="note", at=datetime.now(UTC)))
+                await session.commit()
+            body, _ = await _open(db, world)
+            return dict(body["device_list"])
+
+        assert (await write(str(uuid.uuid4())))["as_of"] == first["device_list"]["as_of"]
+        after = await write(str(world["admin"]))
+        assert after["state"] == "current"
+        assert after["as_of"] > first["device_list"]["as_of"]

@@ -239,7 +239,12 @@ def _waiting(item: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def _open_execution_faults(
-    case_id: str, *, user_id: str, fixed_version: str | None, answered: bool = False
+    case_id: str,
+    *,
+    user_id: str,
+    fixed_version: str | None,
+    answered: bool = False,
+    readable: list[uuid.UUID] | None = None,
 ) -> list[dict[str, Any]]:
     """The open OpenAEV execution faults of *case_id* (#4682): its next re-run waits on each.
 
@@ -251,7 +256,11 @@ async def _open_execution_faults(
 
     try:
         found = await work_item_service.list_work_items(
-            user_id=user_id, correlation_key_prefix=EXECUTION_FAILURE_PREFIX, open_only=True, limit=50
+            user_id=user_id,
+            correlation_key_prefix=EXECUTION_FAILURE_PREFIX,
+            open_only=True,
+            limit=50,
+            readable_workspaces=readable,
         )
     except Exception:
         logger.warning("CTEM case execution faults unreadable; the case read answers without them", exc_info=True)
@@ -322,7 +331,12 @@ def _legacy_single_threat(payload: Mapping[str, Any]) -> bool:
 
 
 async def _open_pir_desk_cards(
-    case_id: str, *, user_id: str, fixed_version: str | None, answered: bool = False
+    case_id: str,
+    *,
+    user_id: str,
+    fixed_version: str | None,
+    answered: bool = False,
+    readable: list[uuid.UUID] | None = None,
 ) -> list[dict[str, Any]]:
     """The open PIR desk cards waiting for a person that name *case_id* as their case (#5088).
 
@@ -340,7 +354,11 @@ async def _open_pir_desk_cards(
 
     try:
         found = await work_item_service.list_work_items(
-            user_id=user_id, correlation_key_prefix=PIR_DESK_PREFIX, open_only=True, limit=200
+            user_id=user_id,
+            correlation_key_prefix=PIR_DESK_PREFIX,
+            open_only=True,
+            limit=200,
+            readable_workspaces=readable,
         )
     except Exception:
         logger.warning("CTEM case PIR desk cards unreadable; the case read answers without them", exc_info=True)
@@ -372,7 +390,12 @@ async def _open_pir_desk_cards(
 
 
 async def _open_detection_gap_cards(
-    case_id: str, *, user_id: str, fixed_version: str | None, answered: bool = False
+    case_id: str,
+    *,
+    user_id: str,
+    fixed_version: str | None,
+    answered: bool = False,
+    readable: list[uuid.UUID] | None = None,
 ) -> list[dict[str, Any]]:
     """The open detection desk gap cards waiting for a person that were filed for *case_id* (#5206).
 
@@ -385,7 +408,11 @@ async def _open_detection_gap_cards(
 
     try:
         found = await work_item_service.list_work_items(
-            user_id=user_id, correlation_key_prefix=f"{REMEDIATION_PREFIX}{case_id}:", open_only=True, limit=200
+            user_id=user_id,
+            correlation_key_prefix=f"{REMEDIATION_PREFIX}{case_id}:",
+            open_only=True,
+            limit=200,
+            readable_workspaces=readable,
         )
     except Exception:
         logger.warning("CTEM case detection gap cards unreadable; the case read answers without them", exc_info=True)
@@ -433,7 +460,12 @@ def rule_change_cases(payload: object) -> set[str]:
 
 
 async def _open_rule_change_cards(
-    case_id: str, *, user_id: str, fixed_version: str | None, answered: bool = False
+    case_id: str,
+    *,
+    user_id: str,
+    fixed_version: str | None,
+    answered: bool = False,
+    readable: list[uuid.UUID] | None = None,
 ) -> list[dict[str, Any]]:
     """The open production change decisions of a detection rule that list *case_id* among their changes (#5530).
 
@@ -447,7 +479,11 @@ async def _open_rule_change_cards(
     try:
         for prefix in prefixes:
             found += await work_item_service.list_work_items(
-                user_id=user_id, correlation_key_prefix=prefix, open_only=True, limit=200
+                user_id=user_id,
+                correlation_key_prefix=prefix,
+                open_only=True,
+                limit=200,
+                readable_workspaces=readable,
             )
     except Exception:
         logger.warning("CTEM case rule change decisions unreadable; the case read answers without them", exc_info=True)
@@ -492,19 +528,29 @@ async def case_decisions(
     A case in a closed *state* answers ``[]``. Never raises.
     """
     from app.models.ctem_case import CLOSED_STATES
+    from app.services import work_item as work_item_service
 
     if state in CLOSED_STATES:
         return []
 
+    # #6303: the workspaces the viewer reads are the same for the five listings: resolved once, never in each.
+    readable: list[uuid.UUID] | None = None
+    try:
+        readable = await work_item_service.readable_workspaces_of(user_id)
+    except Exception:  # each listing then resolves them itself and says what it could not read
+        logger.info("CTEM case decisions: readable workspaces unread for %s", user_id, exc_info=True)
+    asked: dict[str, Any] = {
+        "user_id": user_id,
+        "fixed_version": fixed_version,
+        "answered": True,
+        "readable": readable,
+    }
+
     async def faults_then_pir() -> list[dict[str, Any]]:
-        rows = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
-        rows += await _open_pir_desk_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
-        return rows
+        return [*await _open_execution_faults(case_id, **asked), *await _open_pir_desk_cards(case_id, **asked)]
 
     async def gaps_then_rules() -> list[dict[str, Any]]:
-        rows = await _open_detection_gap_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
-        rows += await _open_rule_change_cards(case_id, user_id=user_id, fixed_version=fixed_version, answered=True)
-        return rows
+        return [*await _open_detection_gap_cards(case_id, **asked), *await _open_rule_change_cards(case_id, **asked)]
 
     # #6303: each reader opens its own session; two at a time, so a page open holds one more connection, not three.
     first, second = await asyncio.gather(faults_then_pir(), gaps_then_rules())

@@ -25993,5 +25993,8 @@
   "{count, plural, one {Join # case} other {Join # cases}}": "{count, plural, one {Join # case} other {Join # cases}}",
   "{count, plural, one {Joins # open case} other {Joins # open cases}}": "{count, plural, one {Joins # open case} other {Joins # open cases}}",
   "{count, plural, one {Open # case} other {Open # cases}}": "{count, plural, one {Open # case} other {Open # cases}}",
-  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Opens # case} other {Opens # cases}}"
+  "{count, plural, one {Opens # case} other {Opens # cases}}": "{count, plural, one {Opens # case} other {Opens # cases}}",
+  "Reading the devices of this case": "Reading the devices of this case",
+  "The devices of this case could not be read, trying again": "The devices of this case could not be read, trying again",
+  "The last update failed, trying again": "The last update failed, trying again"
 }

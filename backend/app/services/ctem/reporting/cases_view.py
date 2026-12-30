@@ -430,7 +430,9 @@ def database_text(phases: Phases) -> str:
     Phases nest and run at once: a phase counts what it holds, and the times of concurrent sessions add up.
     """
     return ", ".join(
-        f"{name}={sent.statements} stmts/{sent.seconds * 1000:.0f}ms" for name, sent in phases.db.items() if sent.statements
+        f"{name}={sent.statements} stmts/{sent.seconds * 1000:.0f}ms"
+        for name, sent in phases.db.items()
+        if sent.statements
     )
 
 

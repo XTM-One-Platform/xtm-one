@@ -95,6 +95,7 @@ import { CaseFindings } from "./ctem/CaseFindings";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
 import { CaseAssetsCard } from "./ctem/CaseAssetsCard";
+import { CaseAssetsPendingCard } from "./ctem/CaseDeviceListStatus";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
 import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
@@ -835,6 +836,9 @@ export default function CtemCaseDetail() {
   // A CTEM viewer reads the case and chats about it, never acts on it (#5130): no Accept risk, no primary, no menu.
   // #6307: the one asset table, when the API serves it (absent before #6307 PR A).
   const assetTable = kase.asset_table;
+  const devicesPending = assetTable ? undefined : kase.device_list;
+  // An API older than #6307 PR A: neither the table nor its state is served.
+  const oldSections = !assetTable && !devicesPending;
   const header = caseHeaderActions(kase.state, ctemRights.decide, caseDelete.allowed);
   const primaryKind = (header.buttons[header.buttons.length - 1] ?? primaryCaseAction(kase.state)) as "start" | "resolve" | "reopen";
   const primary = { label: t_i18n(caseActionDef(primaryKind).label), kind: primaryKind };
@@ -1003,12 +1007,15 @@ export default function CtemCaseDetail() {
         <CaseAssetsCard
           table={assetTable}
           titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null}
+          deviceList={kase.device_list}
         />
       )}
+      {/* #6303: the device list of a first open is still being read; the page reads the case again and fills it. */}
+      {devicesPending && <CaseAssetsPendingCard list={devicesPending} />}
 
       {/* Running versions next to Affected assets on a wide page, stacked below it or when one card stands alone (#2750);
           no row when neither card renders, so the page keeps no empty spacing slot. */}
-      {!assetTable && versionsOrAssetsRender(kase) && (
+      {oldSections && versionsOrAssetsRender(kase) && (
         <CaseVersionsAssetsRow pairable={pairable}>
           {/* The running versions come from the asset inventory, never typed by hand in the software inventory (#1252). */}
           {kase.remediation_kind === "upgrade" && (
@@ -1025,12 +1032,12 @@ export default function CtemCaseDetail() {
       )}
 
       {/* The hosts a signal's evidence named that the inventory lacks, apart from Affected assets (#2890). */}
-      {!assetTable && (
+      {oldSections && (
         <CaseAssetsNotInInventory names={kase.assets_not_in_inventory} issues={kase.issues} more={kase.more_assets_not_in_inventory} />
       )}
 
       {/* The exposure findings whose signal joined this case, each opening its own page (#5596). */}
-      {!assetTable && <CaseFindings caseId={kase.id} />}
+      {oldSections && <CaseFindings caseId={kase.id} />}
 
       {kase.details_unavailable.length > 0 && (
         <p className="content-compact text-default-secondary">

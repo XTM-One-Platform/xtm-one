@@ -2072,9 +2072,7 @@ async def _kept_inventory_of(
         answer, status = await kept_devices_store.read(
             want,
             lambda: _devices_live(snapshot, source, marks),
-            budget=max(
-                kept_devices_store.MIN_WAIT_SECONDS, kept_devices_store.FIRST_READ_BUDGET_SECONDS - spent
-            ),
+            budget=max(kept_devices_store.MIN_WAIT_SECONDS, kept_devices_store.FIRST_READ_BUDGET_SECONDS - spent),
         )
     if answer is None:
         return {"device_list": status, "assets": [dict(a) for a in rendered.get("assets") or []]}

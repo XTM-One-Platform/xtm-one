@@ -76,6 +76,10 @@ def listed(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]:
     async def no_derived(_item: Any, _db: Any = None) -> None:
         return None
 
+    async def no_workspaces(_user_id: str | None) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(work_item_service, "readable_workspaces_of", no_workspaces)
     monkeypatch.setattr(work_item_service, "list_work_items", fake_list)
     monkeypatch.setattr(ctem_case, "derived_cases", no_derived)
     return store

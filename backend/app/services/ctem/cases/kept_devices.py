@@ -64,8 +64,9 @@ _FORMAT = 1
 #: ``device_list.state``: up to date, shown while read again, not read yet, or not read because the read failed.
 CURRENT, UPDATING, PENDING, FAILED = "current", "updating", "pending", "failed"
 
-#: The product sources read with the viewer's own credentials: what they answer is the viewer's alone.
-_VIEWER_SOURCES = frozenset({"opencti", "openaev"})
+#: The one issue source every viewer reads the same way. Any other is a product read with the viewer's own
+#: credentials: what it answers is the viewer's alone.
+_SHARED_SOURCE = "signal"
 #: The issue fields that move at every read and change neither the devices nor who may see them.
 _MOVING_FIELDS = frozenset(
     {"cvss", "epss", "epss_percentile", "kev", "kev_cves", "last_tested_at", "retest_status", "retest_pending"}
@@ -119,7 +120,7 @@ def digest_of(rendered: Mapping[str, Any], viewer_id: object) -> str:
     shown = sorted(
         json.dumps({k: v for k, v in i.items() if k not in _MOVING_FIELDS}, sort_keys=True, default=str) for i in issues
     )
-    own = str(viewer_id) if any(i.get("source") in _VIEWER_SOURCES for i in issues) else ""
+    own = str(viewer_id) if any(i.get("source") != _SHARED_SOURCE and not i.get("restricted") for i in issues) else ""
     unread = json.dumps(rendered.get("details_unavailable") or [], sort_keys=True, default=str)
     return hashlib.sha256("\x00".join([own, unread, *shown]).encode()).hexdigest()
 
@@ -169,6 +170,8 @@ async def _entry(client: Any, want: Wanted) -> tuple[dict[str, Any] | None, bool
     """The entry to serve and whether it was read from exactly what the viewer sees now."""
     exact = await _load(client, want.key)
     if exact is not None:
+        # Read by whoever opened the case first: this viewer's next view of the case may start from it too.
+        await client.set(want.previous_key, want.digest, ex=KEEP_SECONDS)
         return exact, True
     previous = _text(await client.get(want.previous_key))
     if not previous or previous == want.digest:
