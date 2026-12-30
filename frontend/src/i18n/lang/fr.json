@@ -21183,7 +21183,7 @@
   "Scheduled run": "Exécution planifiée",
   "Settings changed": "Paramètres modifiés",
   "Disabled: enable it to run again": "Désactivée : activez-la pour la relancer",
-  "Not scheduled: repeat it to detect missing assets": "Non planifiée : répétez-la pour détecter les actifs disparus",
+  "Repeat it to detect missing assets": "À répéter pour voir ce qui a disparu",
   "{count, plural, one {# row} other {# rows}}": "{count, plural, one {# ligne} other {# lignes}}",
   "Group by: {group}": "Grouper par : {group}",
   "No automation works this case yet": "Aucune automatisation ne traite encore ce cas",
