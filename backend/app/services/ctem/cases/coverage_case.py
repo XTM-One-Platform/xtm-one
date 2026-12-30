@@ -14,7 +14,8 @@ def cause_of_key(keys: Iterable[Any]) -> tuple[str, str] | None:
     for key in keys or ():
         text_ = str(key)
         if text_.startswith(coverage_causes.COVERAGE_CAUSE_PREFIX):
-            provider, _, state = text_[len(coverage_causes.COVERAGE_CAUSE_PREFIX) :].partition("/")
+            # The state comes last: a tenant's name (#7326) may hold a slash, a state never does.
+            provider, _, state = text_[len(coverage_causes.COVERAGE_CAUSE_PREFIX) :].rpartition("/")
             if provider and state:
                 return provider, state
     return None

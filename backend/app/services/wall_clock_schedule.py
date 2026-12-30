@@ -100,6 +100,16 @@ SKILL_REFRESH = Job("skill_refresh", timedelta(hours=1), timedelta(minutes=15))
 AI_METRICS_SYNC = Job("ai_metrics_sync", timedelta(hours=1), timedelta(minutes=15))
 
 
+#: The steps that wait on an outside system (``off_tick``): asked at every tick, each decides itself what is due,
+#: and the lock keeps one pass at a time.
+RULE_SYNCS = Job("rule_syncs", timedelta(0), timedelta(minutes=15))
+CUSTOM_TOOL_SYNCS = Job("custom_tool_syncs", timedelta(0), timedelta(minutes=15))
+POLICY_REFRESH = Job("intelligence_policy_refresh", timedelta(0), timedelta(minutes=15))
+DASHBOARD_REFRESH = Job("dashboard_refresh", timedelta(0), timedelta(minutes=5))
+COMPONENT_VERSIONS = Job("component_versions", timedelta(0), timedelta(minutes=5))
+HEALTH_ANALYSIS = Job("health_analysis", timedelta(0), timedelta(minutes=15))
+
+
 def model_catalog_sync(minutes: int) -> Job:
     """The model catalog read from its GitHub file (and its prices, when enabled), at the cadence its setting gives."""
     return Job("model_catalog_sync", timedelta(minutes=max(1, int(minutes))), timedelta(minutes=10))

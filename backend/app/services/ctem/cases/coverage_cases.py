@@ -152,7 +152,8 @@ async def coverage_case_ids(
         query = query.where(CtemCase.id > after)
     rows = (await db.execute(query.order_by(CtemCase.id))).all()
     causes = ((case_id, coverage_case.cause_of_key(keys or [])) for case_id, keys in rows)
-    return [case_id for case_id, cause in causes if cause is not None and cause[0] == case_keys.norm(provider)]
+    source = case_keys.norm(provider)
+    return [case_id for case_id, cause in causes if cause is not None and coverage_causes.source_of(cause[0]) == source]
 
 
 async def settle_coverage_member(
@@ -198,6 +199,7 @@ async def settle_waiting_coverage(
     state: str,
     reason: str,
     asset_ids: set[str] | None = None,
+    cause: tuple[str, str] | None = None,
     now: datetime | None = None,
 ) -> int:
     """Set aside the blind-spot signals of one cause still waiting for a case (#5600); how many.
@@ -205,8 +207,9 @@ async def settle_waiting_coverage(
     A waiting signal (a gate state, no case id) of the ``(provider, state)`` cause is moved to
     ``discarded`` with a dismissal record by the platform and *reason*, so no case-opening pass
     opens its case again; a restore decides it again. With *asset_ids*, only the signals whose
-    measured assets are all among them. A signal already in a case is the case's to close. The
-    caller commits.
+    measured assets are all among them; with *cause* (#7326), only those of that very cause, so a tenant's
+    closed case never sets aside another tenant's blind spots. A signal already in a case is the case's to
+    close. The caller commits.
     """
     now = now or datetime.now(UTC)
     rows = (
@@ -231,6 +234,8 @@ async def settle_waiting_coverage(
     )
     settled = 0
     for signal in rows:
+        if cause is not None and coverage_causes.coverage_cause(signal) != cause:
+            continue
         if asset_ids is not None:
             assets = first_measurement.first_measured_asset_ids(signal)
             if not assets or not set(assets) <= asset_ids:
@@ -255,9 +260,10 @@ async def settle_waiting_of_closed_cause(db: AsyncSession, case: CtemCase, *, no
     return await settle_waiting_coverage(
         db,
         organization_id=case.organization_id,
-        provider=cause[0],
+        provider=coverage_causes.source_of(cause[0]),
         state=cause[1],
         reason=COVERAGE_CAUSE_CLOSED,
+        cause=cause,
         now=now,
     )
 

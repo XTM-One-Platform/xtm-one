@@ -48,6 +48,7 @@ backend/
 │   │   ├── pinned_request.py ← Send a request to the address the destination policy checked, not to a name
 │   │   ├── pinned_transport.py ← httpx transport connecting only to addresses a policy admits
 │   │   ├── platform_identity.py ← Who a registered platform is and where XTM One reaches it
+│   │   ├── pool_share.py    ← PoolShare: the few turns given to work that may hold two database connections at once
 │   │   ├── process_memory.py ← release_freed_memory(): the memory this process freed given back to the system (`malloc_trim`)
 │   │   ├── proxy_headers.py ← Which reverse proxy may speak for the client (startup report, uvicorn trust list)
 │   │   ├── queue.py         ← Shared SAQ queue helpers for web and worker processes
@@ -194,6 +195,7 @@ backend/
 │   │   ├── orchestration_adapters/ ← One adapter per execution kind (assignment, sub_agent, evaluation, flow, scheduled_work_item, autonomous_pentest, the Video Studio take / render / clip / music jobs); `browser_profiles.py` runs no execution, only the keep-alive's periodic hook
 │   │   ├── custom_tool_executor.py ← Sandboxed Docker/subprocess executor for custom JS + Python tools
 │   │   ├── autonomous.py    ← The scheduler tick (cron triggers, integration polling, KB sync, memory maintenance, skill refresh, housekeeping)
+│   │   ├── off_tick.py      ← The steps of the tick that wait on an outside system, run beside it
 │   │   ├── scheduled_work_items.py ← Scheduled work items: one-off actions every agent runs at a set time, no assignment; `scheduled_work_item_runner.py` dispatches and runs them
 │   │   ├── vector.py        ← pgvector CRUD (store/search embeddings)
 │   │   ├── learning.py      ← RAG ingestion + style learning

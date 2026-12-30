@@ -498,6 +498,7 @@ The worker container (`saq app.worker.settings`) runs three things in one proces
 |-----|----------|---------|
 | `process_document_job` | Via `enqueue_document_processing()` | Parse -> chunk -> embed documents for knowledge bases |
 | `organization_import_job` | `inventory/import_jobs.start` | Import the organization context from a platform, end to end |
+| `kb_sync_source_job` | The autonomous tick, and a scheduled sync that ends | Run one due knowledge base sync, two at most at once on the platform |
 | `workset_auto_pass_job` | Workset processing, on a transient provider failure | Run the summary pass for one embedded workset document |
 | `workset_cluster_job` | When a workset is sealed and fully processed | Cluster the workset's near-duplicates |
 | `send_notification_push_job` | `mobile_push.queue_push` | Push one notification to the person's linked phones |
@@ -573,7 +574,8 @@ The autonomous scheduler runs as an asyncio background task inside the platform 
 | **Scheduled assignments** | Every tick | Checks cron expressions for enabled assignments and creates orchestration executions for overdue ones |
 | **Work-item inbox assignments** | Every tick | Autonomous pickup of pending work items by inbox-triggered assignments |
 | **Integration event polling** | Every tick | Polls connected integrations for new events (emails, messages, etc.) |
-| **KB sync scheduling** | Every tick | Checks sync source intervals and triggers overdue syncs |
+| **KB sync scheduling** | Every tick | Reads which sync sources are due and queues them to the worker (`kb_sync_source_job`), `MAX_SCHEDULED_SYNCS` at most at once, the longest due first; with no live worker the platform process runs them in the background. A sync never runs inside the tick |
+| **Steps that wait on an outside system** | Every tick, or their own interval | Rule and custom tool repository syncs, skill refresh, intelligence policy PIRs, dashboard sources, component versions and the Platform Health analysis run beside the tick (`services/off_tick.py`): one pass of a step at a time on the platform, two steps at most in a process. A new step that calls outside goes there |
 | **Stuck/failed embedding recovery** | Every tick | Recovers stuck KB document embeddings, auto-retries failed ones, re-embeds stale documents |
 | **Orchestration recovery backstop** | Every tick | Worker-down safety net: reclaims stale orchestration executions if the worker's reconciler is not running |
 | **Scheduled evaluations** | Every tick | Triggers evaluation runs whose schedule is due |

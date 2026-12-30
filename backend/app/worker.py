@@ -958,6 +958,21 @@ async def process_document_job(ctx: dict, *, document_id: str, on_behalf_of: str
     await run_auto_pass(document_id)
 
 
+async def kb_sync_source_job(ctx: dict[str, object], *, source_id: str) -> None:
+    """Run one due knowledge base sync (#7325), queued by ``kb_sync_scheduler.process_scheduled_kb_syncs``.
+
+    A job skipped while AI is unavailable needs no retry of its own: the source
+    stays due, so the first tick after AI comes back queues it again. Never
+    raises: the sync records its own failure, timeout and next retry on the source.
+    """
+    if await _skip_because_ai_is_disabled("knowledge base sync", source_id):
+        return
+    del ctx
+    from app.services.kb_sync_scheduler import run_scheduled_sync
+
+    await run_scheduled_sync(source_id)
+
+
 async def workset_auto_pass_job(ctx: dict, *, document_id: str) -> None:
     """Run the workset summary pass for one already-embedded document.
 
@@ -1095,6 +1110,7 @@ settings = {
     "functions": [
         process_document_job,
         organization_import_job,
+        kb_sync_source_job,
         workset_auto_pass_job,
         workset_cluster_job,
         send_notification_push_job,
