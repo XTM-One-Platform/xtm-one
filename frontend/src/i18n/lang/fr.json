@@ -24096,6 +24096,10 @@
   "Becomes a case if OpenAEV links it to an asset": "Devient un dossier si OpenAEV le relie à un actif",
   "Becomes a case once your inventory holds this exact host": "Devient un dossier une fois cet hôte exact présent dans votre inventaire",
   "Decided again once OpenAEV can be read": "Décidé à nouveau dès qu'OpenAEV peut être lu",
+  "Same vulnerability as {cve}, which another signal follows": "Même vulnérabilité que {cve}, déjà suivie par un autre signal",
+  "No CVE and no affected product known for this vulnerability yet": "Aucune CVE ni aucun produit affecté connus pour cette vulnérabilité à ce jour",
+  "Decided again once OpenCTI names a CVE or an affected product for it": "Décidé à nouveau dès qu'OpenCTI lui associe une CVE ou un produit affecté",
+  "Decided with the signal of {cve}": "Décidé avec le signal de {cve}",
   "OpenAEV finding type": "Type de résultat OpenAEV",
   "Passive observation": "Observation passive",
   "Linked to nothing": "Sans lien",
@@ -25960,5 +25964,6 @@
   "Open CTEM > Signals > Configuration > Sources. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user. The waiting signals are then decided on their own.": "Ouvrez CTEM > Signaux > Configuration > Sources. Donnez à l’utilisateur « Exécuter en tant que » de la source OpenCTI un compte OpenCTI qui peut lire ses connaissances, ou choisissez un autre utilisateur. Les signaux en attente sont ensuite décidés sans autre action.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Depuis {time} : {count, plural, one {{shown} signal attend} other {{shown} signaux attendent}} dans Nouveau. Donnez à l’utilisateur « Exécuter en tant que » de la source OpenCTI un compte OpenCTI qui peut lire ses connaissances, ou choisissez un autre utilisateur.",
   "Since {time}: {count, plural, one {{shown} signal waits} other {{shown} signals wait}} in New. Ask an administrator to give XTM One an account that can read OpenCTI.": "Depuis {time} : {count, plural, one {{shown} signal attend} other {{shown} signaux attendent}} dans Nouveau. Demandez à un administrateur de donner à XTM One un compte qui peut lire OpenCTI.",
+  "Since {time}: {count, plural, one {# signal waits} other {# signals wait}} in New. Give the Run as user of the OpenCTI source an OpenCTI account that can read its knowledge, or choose another user.": "Depuis {time} : {count, plural, one {# signal attend} other {# signaux attendent}} dans Nouveau. Donnez à l’utilisateur « Exécuter en tant que » de la source OpenCTI un compte OpenCTI qui peut lire ses connaissances, ou choisissez un autre utilisateur.",
   "No OpenCTI account": "Aucun compte OpenCTI"
 }
