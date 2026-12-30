@@ -56,6 +56,8 @@ class _GitHub:
         if query.startswith("mutation"):
             self.mutations.append(query)
             return {"pr": {"pullRequest": {"number": 12, "isDraft": False}}}, None
+        if "mergeQueue(branch" in query:
+            return {"repository": {"mergeQueue": None, "pullRequest": {"id": "PR_x", "headRefOid": "a" * 40}}}, None
         if self.read_error:
             return None, self.read_error
         return {"repository": {"pullRequest": {"comments": {"nodes": self.comments or []}}}}, None
@@ -69,9 +71,8 @@ class _GitHub:
                 return None, "Error: 404"
             return httpx.Response(200, text=self.rules), None
         if method == "get" and url.endswith("/pulls/12"):
-            return httpx.Response(
-                200, json={"node_id": "PR_x", "title": "fix(x): y (#1)", "body": "", "head": {"sha": "a" * 40}}
-            ), None
+            pull = {"node_id": "PR_x", "title": "fix(x): y (#1)", "body": "", "head": {"sha": "a" * 40}}
+            return httpx.Response(200, json={**pull, "base": {"ref": "main"}}), None
         return httpx.Response(200, json=[] if url.endswith("/commits") else {}), None
 
 
