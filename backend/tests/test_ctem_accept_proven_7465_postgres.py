@@ -37,7 +37,7 @@ _platform = covers._platform
 _file, _answer, _entry, _line = covers._file, covers._answer, covers._entry, covers._line
 
 THREE = ("srv-a", "lap-c", "lap-d")
-LEFT = "Not covered, though a check proved them exposed: 2 devices: lap-c, lap-d. The case stays open on them."
+ALL = "Accepting covers 3 devices: lap-c, lap-d, srv-a."
 
 
 def _ref(host: str) -> str:
@@ -96,6 +96,14 @@ async def _case(
     return held
 
 
+async def _partly(world: Any, *card: Any) -> tuple[uuid.UUID, dict[str, Any]]:
+    """A case and its card, filed before a check proved two more servers exposed."""
+    case_id = await _case(world)
+    item = await _file(world, case_id, *card)
+    await _record(world, case_id, await _check(world, *THREE))
+    return case_id, item
+
+
 async def _state(world: Any, case_id: uuid.UUID) -> str:
     async with world.sessions() as session:
         case = await session.get(CtemCase, case_id)
@@ -130,15 +138,25 @@ async def test_a_reference_beside_a_hostname_is_no_second_device(world: Any) -> 
     item = await _file(world, await _case(world))
     assert _line(item["ask"]) == "Accepting covers 1 device: srv-a."
     offer = item["payload"][ledger.OFFER_KEY]
-    assert [raw["names"] for raw in offer["items"]] == [["srv-a"]] and acceptance_cover.NOT_COVERED not in offer
+    assert [raw["names"] for raw in offer["items"]] == [["srv-a"]]
 
 
-async def test_the_card_the_ledger_and_the_case_name_the_servers_an_accept_leaves_out(world: Any) -> None:
+async def test_the_first_card_covers_every_proven_server_and_ends_the_case(world: Any) -> None:
+    """#7484: a server a check proved exposed is a device of the case, so the card names it with the others."""
     case_id = await _case(world, await _check(world, *THREE))
     item = await _file(world, case_id)
-    assert _line(item["ask"]) == f"Accepting covers 1 device: srv-a. {LEFT}"
-    assert any(LEFT in said and "file the decision again" in said for said in item["warnings"])
-    assert item["payload"][ledger.OFFER_KEY][acceptance_cover.NOT_COVERED] == ["lap-c", "lap-d"]
+    assert _line(item["ask"]) == ALL and any(ALL in said for said in item["warnings"])
+    await _answer(world, item["id"])
+    assert _names(await _entry(world)) == set(THREE) and await _state(world, case_id) == "accepted_risk"
+    async with world.sessions() as session:
+        case = await session.get(CtemCase, case_id)
+        rows = {d.name: d.row["state"] for d in await case_asset_table.device_rows(session, case) or []}
+    assert rows == dict.fromkeys(THREE, "accepted"), "the card, the ledger and the table name the same servers"
+
+
+async def test_the_ledger_and_the_case_name_the_servers_an_earlier_card_leaves_out(world: Any) -> None:
+    case_id, item = await _partly(world)
+    assert _line(item["ask"]) == "Accepting covers 1 device: srv-a."
 
     await _answer(world, item["id"])
     entry = await _entry(world)
@@ -161,12 +179,11 @@ async def test_the_card_the_ledger_and_the_case_name_the_servers_an_accept_leave
 
 
 async def test_the_next_card_covers_every_server_left_and_ends_the_case(world: Any) -> None:
-    case_id = await _case(world, await _check(world, *THREE))
-    first = await _file(world, case_id)
+    case_id, first = await _partly(world)
     await _answer(world, first["id"])
     second = await _file(world, case_id, covers._ask(question="Accept the risk on the other servers?"))
     assert second["id"] != first["id"]
-    assert _line(second["ask"]) == "Accepting covers 3 devices: lap-c, lap-d, srv-a."
+    assert _line(second["ask"]) == ALL
     await _answer(world, second["id"])
     entry = await _entry(world)
     assert _names(entry) == set(THREE) and entry.origin == "case"
@@ -176,8 +193,7 @@ async def test_the_next_card_covers_every_server_left_and_ends_the_case(world: A
 
 
 async def test_a_partly_accepted_decision_is_applied_once_and_never_holds_the_next_card(world: Any) -> None:
-    case_id = await _case(world, await _check(world, *THREE))
-    first = await _file(world, case_id, covers.REMEDIATION_ASK, "remediation")
+    case_id, first = await _partly(world, covers.REMEDIATION_ASK, "remediation")
     await _answer(world, first["id"], "accept_risk")
     key = f"ctem:remediation:{case_id}"
     async with world.sessions() as session:
@@ -220,7 +236,7 @@ async def test_a_newer_pass_takes_its_server_off_and_a_pending_check_does_not(wo
         await _check(world, "lap-d", result="pending", minutes=6),
     )
     line = _line((await _file(world, case_id))["ask"])
-    assert "Not covered, though a check proved it exposed: 1 device: lap-d. The case stays open on it." in line
+    assert line == "Accepting covers 2 devices: lap-d, srv-a."
 
 
 async def test_a_newer_pass_on_all_of_them_leaves_the_case_as_before(world: Any) -> None:
@@ -250,7 +266,7 @@ async def test_a_server_a_signal_names_otherwise_is_not_left_out(world: Any, nam
 
 async def test_a_server_the_inventory_does_not_hold_is_named_too(world: Any) -> None:
     case_id = await _case(world, await _check(world, "srv-a", "ghost-1"))
-    assert "1 device: ghost-1. The case stays open on it." in _line((await _file(world, case_id))["ask"])
+    assert _line((await _file(world, case_id))["ask"]) == "Accepting covers 2 devices: ghost-1, srv-a."
 
 
 async def test_a_group_a_check_ran_on_is_no_server(world: Any) -> None:

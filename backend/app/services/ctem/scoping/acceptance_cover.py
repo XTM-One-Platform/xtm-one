@@ -206,21 +206,16 @@ async def offer_of(
     On a case accepted already an accept corrects the reason, the date and the owner of its entry, never what it
     covers (:func:`~app.services.ctem.risks.accepted_risks.follow_case`): the offer is then the entry itself.
 
-    A device a check proved exposed (*proven*) and no signal of the case names is left out, and the offer names it
-    (#7465). Once the rest is accepted, or when the case names no device of its own, these devices are what is left to
-    decide: the offer covers them, by name.
+    A device a check proved exposed (*proven*) is a device of the case (#7484): the offer covers it by name, beside those
+    the signals name.
     """
     held = await held_by(db, case)
     row = await ctem_accepted_risks.entry_of_case(db, case.id) if case.state == "accepted_risk" else None
     items = list(held.items if row is None else ctem_accepted_risks.entry_of(row).items)
     left = [] if row is not None else await left_out(db, case.organization_id, items, proven)
     keys = {*held.keys, *held.fix_keys} if row is None else set(row.keys or [])
-    if left and (
-        not any(item.devices.names for item in items)
-        or await ctem_accepted_risks.part_of_case(db, case.id, now=now) is not None
-    ):
-        keys |= {key for one in left for key in one.keys}
-        items, left = [*items, *(one.item for one in left)], []
+    keys |= {key for one in left for key in one.keys}
+    items += [one.item for one in left]
     named = {subject for item in items for subject in item.subjects}
     offer: dict[str, Any] = {
         "items": [ctem_accepted_risks.stored_item(item) for item in items],
@@ -232,17 +227,13 @@ async def offer_of(
     return {**offer, **({"accepted_already": True} if row is not None else {})}, held
 
 
-#: The devices of an offer a check proved exposed and accepting does not cover, by name (#7465).
-NOT_COVERED = "not_covered"
-
-
 async def left_open(
     db: AsyncSession, case: Any, *, accepted: ctem_accepted_risks.Acceptance, proven: Sequence[Proven]
 ) -> list[Proven]:
     """The devices of *proven* the acceptance *accepted* of an open *case* leaves with no decision (#7465).
 
-    An answered card accepts what it listed. A case accepted on its own page is accepted whole: the page lists its
-    devices, the proven ones included.
+    An answered card accepts what it listed: a device proven since, or one a card filed before #7484 did not list, stays
+    open. A case accepted on its own page is accepted whole: the page lists its devices, the proven ones included.
     """
     if not proven or (accepted.offer is None and accepted.item is None):
         return []

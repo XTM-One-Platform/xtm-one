@@ -25780,7 +25780,6 @@
   "{count, plural, one {{closes} The source ignored or deleted the finding on {shown} device: nothing proves it fixed there.} other {{closes} The source ignored or deleted the finding on {shown} devices: nothing proves it fixed there.}}": "{count, plural, other {{closes}デバイス {shown} 台では、ソースが検出事項を無視または削除しました。修正は証明されていません。}}",
   "{count, plural, one {No issue of this case names this device: it is not on the case's ticket, and a risk accepted on the case does not cover it.} other {No issue of this case names these {shown} devices: they are not on the case's ticket, and a risk accepted on the case does not cover them.}}": "{count, plural, other {このケースのどの課題にも示されていないデバイスが {shown} 台あります。ケースのチケットには含まれず、ケースで受容したリスクの対象にもなりません。}}",
   "{count, plural, one {{shown} device on this case, {left} to act on} other {{shown} devices on this case, {left} to act on}}": "{count, plural, other {このケースのデバイス {shown} 台、うち要対応 {left} 台}}",
-  "{shown} no check has cleared": "確認で問題なしとされていない {shown} 台",
   "{shown} the inventory reads below the fix": "インベントリで修正版未満 {shown} 台",
   "{shown} with a finding still open": "検出事項が未解決 {shown} 台",
   "Your inventory has no software yet": "インベントリにソフトウェアがまだありません",
