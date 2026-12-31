@@ -838,12 +838,26 @@ def required_facts(
 
 
 async def _statuses(client: Any, base: str, token: str) -> list[Any]:
-    """The head's commit statuses (the latest per context)."""
-    body = await _get(client, f"{base}/status", "read the commit statuses of a commit", token, {"per_page": "100"})
-    items = body.get("statuses") if isinstance(body, dict) else None
-    if not isinstance(items, list):
-        raise EnrichmentError("GitHub answered something that is not a list of commit statuses")
-    return items
+    """The head's commit statuses (the latest per context), every page of them.
+
+    A read that did not get them all fails, as :func:`_check_runs` does, rather
+    than answer a partial state that could read green: for good when the commit
+    holds more than the pages ever read, else (statuses created between two
+    pages) to be read again.
+    """
+    read = await gh_checks.read_commit_statuses(
+        client,
+        _headers(token),
+        base,
+        "read the commit statuses of a commit",
+        max_total_seconds=MAX_TOTAL_SECONDS,
+    )
+    if read.error:
+        raise EnrichmentError(read.error)
+    if not read.complete:
+        failure = PermanentEnrichmentError if read.past_the_bound else EnrichmentError
+        raise failure(f"partial read of the commit: {gh_checks.partial_note(read)}")
+    return read.items
 
 
 def _base_branch(pull_request: dict[str, Any] | None) -> str | None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -15,8 +15,8 @@ from ._common import _BASE_URL, _CONCLUSION_ICONS, _PROVIDER, _coerce_int, _enc,
 
 _SOURCE = "integration:github"
 
-# get_github_ci_status: every check run of a ref is read (GitHub pages
-# them by 100), bounded so a pathological ref cannot loop for ever.
+# Every check run and commit status of a ref is read (GitHub pages both
+# by 100), bounded so a pathological ref cannot loop for ever.
 _CI_PAGE_SIZE = 100
 _CI_MAX_PAGES = 10
 #: Failing GitHub Actions jobs whose failed step is looked up (one call each).
@@ -35,6 +35,8 @@ _CI_RUNS_PAGE = 100
 STALE_OPTIONAL_SECONDS = 30 * 60
 #: The verdict of such a head: every required check passed, only stale optional checks pending.
 GREEN_STALE_OPTIONAL = "green_required_stale_optional"
+#: The verdict of a head whose checks were read in part, none of those read failed or pending.
+INCOMPLETE = "incomplete"
 
 
 def is_conflict(mergeable: Any, merge_state: Any) -> bool:
@@ -50,7 +52,12 @@ def is_conflict(mergeable: Any, merge_state: Any) -> bool:
 
 
 def ci_verdict(
-    counts: dict[str, int], *, conflict: bool = False, running: list[str] | None = None, stale: int = 0
+    counts: dict[str, int],
+    *,
+    conflict: bool = False,
+    running: list[str] | None = None,
+    stale: int = 0,
+    partial: bool = False,
 ) -> str:
     """The one CI verdict of ``get_github_ci_status``, ``list_github_pr_states`` and ``get_github_pr``.
 
@@ -61,6 +68,9 @@ def ci_verdict(
     of the *stale* ones (:func:`stale_optional`: every required check passed),
     :data:`GREEN_STALE_OPTIONAL`; then any other pending check is ``pending``;
     else ``success`` (skipped or neutral only included), or ``none reported``.
+    *partial* says some checks were not read (:class:`PagedRead`): what was read
+    can prove a failure or a pending head, never a green one, so such a head is
+    :data:`INCOMPLETE` in place of any green verdict or ``none reported``.
     """
     if counts.get("failed"):
         return "failure"
@@ -69,10 +79,10 @@ def ci_verdict(
     if running:
         return "pending"
     pending = counts.get("pending") or 0
-    if pending and stale >= pending:
-        return GREEN_STALE_OPTIONAL
     if pending:
-        return "pending"
+        return GREEN_STALE_OPTIONAL if stale >= pending and not partial else "pending"
+    if partial:
+        return INCOMPLETE
     return "success" if any(counts.values()) else "none reported"
 
 
@@ -285,52 +295,131 @@ def classify_ci(check_runs: list[dict[str, Any]], statuses: list[dict[str, Any]]
     return buckets
 
 
-async def read_ci(
-    client: Any, headers: dict[str, str], owner: str, name: str, ref: str
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool, str | None]:
-    """Every check run (paged) and every commit status of *ref*: ``(check_runs, statuses, truncated, error)``.
+class PagedRead(NamedTuple):
+    """The check runs or the commit statuses of one commit, read page by page."""
 
-    The one read behind ``get_github_ci_status`` and the re-read of
-    ``list_github_pr_states``; ``classify_ci`` turns it into the verdict both
-    tools answer. *truncated* says the page bound was hit; on an error the
-    lists are empty and *error* is the tool-ready message.
+    #: What the items are, as an answer names them ("commit statuses").
+    what: str
+    #: Every item read, each once; those of the pages before the one that failed on an error.
+    items: list[dict[str, Any]]
+    #: GitHub's own count on the last page read, ``None`` when it gave none.
+    total: int | None
+    #: Whether every item was read: only then can the head read green.
+    complete: bool
+    #: GitHub's combined state on the last page (commit statuses only).
+    state: str
+    #: The tool-ready message of the page that could not be read.
+    error: str | None
+
+    @property
+    def past_the_bound(self) -> bool:
+        """Whether the commit holds more items than the pages ever read: a later read changes nothing."""
+        return not self.complete and (self.total is None or self.total > _CI_MAX_PAGES * _CI_PAGE_SIZE)
+
+
+def partial_note(*reads: PagedRead) -> str:
+    """``200 of 250 commit statuses read`` for each partial read of *reads*, empty when all are whole. Pure."""
+    return ", ".join(
+        f"{len(r.items)} of {r.total if r.total is not None else 'more'} {r.what} read" for r in reads if not r.complete
+    )
+
+
+async def _read_pages(
+    client: Any, headers: dict[str, str], url: str, key: str, identity: str, what: str, action: str, **request: Any
+) -> PagedRead:
+    """Every item under *key* of GitHub's paged answer at *url*, at most ``_CI_MAX_PAGES`` pages.
+
+    The read stops at the first page that is not full or once GitHub's
+    ``total_count`` is reached, so a commit with one page costs one request.
+    An item is known by its *identity* field: one that moved to the next page
+    between two reads counts once, and the read is then partial, since the item
+    that pushed it there was not read.
     """
-    repo = f"{owner}/{name}"
-    check_runs: list[dict[str, Any]] = []
-    truncated = False
+    items: list[dict[str, Any]] = []
+    seen: set[Any] = set()
+    received = 0
+    total: int | None = None
+    state = ""
     for page in range(1, _CI_MAX_PAGES + 1):
         resp, err = await _common.safe_request(
             client,
             "get",
-            f"{_BASE_URL}/repos/{owner}/{name}/commits/{_enc(ref)}/check-runs",
+            url,
             _PROVIDER,
-            f"get check runs for {ref} in {repo}",
+            action,
             headers=headers,
             params={"per_page": _CI_PAGE_SIZE, "page": page},
+            **request,
         )
-        if err:
-            return [], [], False, err
-        data = resp.json()
-        batch = data.get("check_runs") or []
-        check_runs.extend(batch)
-        total = _coerce_int(data.get("total_count")) or 0
-        if len(batch) < _CI_PAGE_SIZE or len(check_runs) >= total:
-            break
-    else:
-        truncated = True
-    resp, err = await _common.safe_request(
-        client,
-        "get",
-        f"{_BASE_URL}/repos/{owner}/{name}/commits/{_enc(ref)}/status",
-        _PROVIDER,
-        f"get commit status for {ref} in {repo}",
-        headers=headers,
-        params={"per_page": _CI_PAGE_SIZE},
+        data: Any = None
+        if not err and resp is not None:
+            try:
+                data = resp.json()
+            except ValueError:
+                err = f"Error: GitHub answered something that is not JSON ({action})"
+        batch = data.get(key) if isinstance(data, dict) else None
+        if err or not isinstance(batch, list):
+            err = err or f"Error: GitHub answered something that is not a list of {what} ({action})"
+            return PagedRead(what, items, total, False, state, err)
+        received += len(batch)
+        for item in batch:
+            if not isinstance(item, dict):
+                continue
+            known = item.get(identity)
+            if known is not None:
+                if known in seen:
+                    continue
+                seen.add(known)
+            items.append(item)
+        total = _coerce_int(data.get("total_count"))
+        state = str(data.get("state") or "")
+        if len(batch) < _CI_PAGE_SIZE or (total is not None and received >= total):
+            return PagedRead(what, items, total, total is None or len(items) >= total, state, None)
+    return PagedRead(what, items, total, False, state, None)
+
+
+async def read_check_runs(
+    client: Any, headers: dict[str, str], commit_url: str, action: str, **request: Any
+) -> PagedRead:
+    """Every check run of the commit at *commit_url* (``.../commits/{ref}``), page by page."""
+    return await _read_pages(
+        client, headers, f"{commit_url}/check-runs", "check_runs", "id", "check runs", action, **request
     )
-    if err:
-        return [], [], False, err
-    statuses = resp.json().get("statuses") or []
-    return check_runs, statuses, truncated, None
+
+
+async def read_commit_statuses(
+    client: Any, headers: dict[str, str], commit_url: str, action: str, **request: Any
+) -> PagedRead:
+    """Every commit status of the commit at *commit_url* (the latest per context), page by page.
+
+    The one read of GitHub's combined status, whoever consumes it: a failing
+    context past the first page must never read as green (#7516).
+    """
+    return await _read_pages(
+        client, headers, f"{commit_url}/status", "statuses", "context", "commit statuses", action, **request
+    )
+
+
+async def read_ci(
+    client: Any, headers: dict[str, str], owner: str, name: str, ref: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, str | None]:
+    """The check runs and commit statuses of *ref*, both paged: ``(check_runs, statuses, partial, error)``.
+
+    The one read behind ``get_github_ci_status`` and the re-read of
+    ``list_github_pr_states``; ``classify_ci`` turns it into the verdict both
+    tools answer. At most ``_CI_MAX_PAGES`` pages of each are read: *partial*
+    then says how much was (:func:`partial_note`), empty when everything was,
+    and the verdict takes it (:func:`ci_verdict`). On an error the lists are
+    empty and *error* is the tool-ready message.
+    """
+    commit_url = f"{_BASE_URL}/repos/{owner}/{name}/commits/{_enc(ref)}"
+    runs = await read_check_runs(client, headers, commit_url, f"get check runs for {ref} in {owner}/{name}")
+    if runs.error:
+        return [], [], "", runs.error
+    statuses = await read_commit_statuses(client, headers, commit_url, f"get commit status for {ref} in {owner}/{name}")
+    if statuses.error:
+        return [], [], "", statuses.error
+    return runs.items, statuses.items, partial_note(runs, statuses), None
 
 
 def required_contexts(rules: Any, protection: Any) -> frozenset[str]:
@@ -441,6 +530,7 @@ _OVERALL = {
     "pending": "⟳ PENDING",
     GREEN_STALE_OPTIONAL: "✓ GREEN - every required check passed, only stale optional check(s) pending",
     "success": "✓ SUCCESS - all passed",
+    INCOMPLETE: "? INCOMPLETE - not every check was read, the head is not known to be green",
     "none reported": "none reported",
 }
 
@@ -450,7 +540,7 @@ def format_ci_status(
     buckets: dict[str, list[dict[str, Any]]],
     failed_steps: dict[int, list[str]] | None = None,
     *,
-    truncated: bool = False,
+    partial: str = "",
     required: frozenset[str] | None = None,
     base: str = "",
     conflict: str = "",
@@ -466,6 +556,8 @@ def format_ci_status(
     feed :func:`ci_verdict`, so green checks never read as success over them. *stale*
     (:func:`stale_optional`) names the non-required checks pending too long to hold
     a head whose required checks passed: the verdict is :data:`GREEN_STALE_OPTIONAL`.
+    *partial* (:func:`partial_note`) says what was not read: it is written in the
+    answer and no verdict is green over it.
     """
     required = required or frozenset()
     failed, pending = buckets["failed"], buckets["pending"]
@@ -475,8 +567,13 @@ def format_ci_status(
         f"{len(buckets['skipped'])} skipped ({total} checks)"
     )
     verdict = ci_verdict(
-        {k: len(v) for k, v in buckets.items()}, conflict=bool(conflict), running=running, stale=len(stale or [])
+        {k: len(v) for k, v in buckets.items()},
+        conflict=bool(conflict),
+        running=running,
+        stale=len(stale or []),
+        partial=bool(partial),
     )
+    partial_line = f"Partial read: {partial}; a check not read may be failing or pending." if partial else ""
     conflict_line = (
         f"Conflict: the PR conflicts with its base (merge state {conflict}); no CI runs on its merge ref "
         "until the conflict is resolved."
@@ -487,7 +584,7 @@ def format_ci_status(
         if verdict == "none reported":
             return f"CI for {label}: no check runs and no commit statuses reported (yet)."
         lines = [f"CI for {label}: {_OVERALL[verdict]}, no check reported yet"]
-        lines += [line for line in (conflict_line, running_note(running)) if line]
+        lines += [line for line in (conflict_line, running_note(running), partial_line) if line]
         return "\n".join(lines)
     lines = [f"CI for {label}: {_OVERALL[verdict]}", counts]
     if conflict_line:
@@ -498,8 +595,8 @@ def format_ci_status(
         lines.append(stale_note(stale))
     if required:
         lines.append(format_required(base or "the base branch", summarize_required(buckets, required)))
-    if truncated:
-        lines.append(f"Note: only the first {_CI_MAX_PAGES * _CI_PAGE_SIZE} check runs were read.")
+    if partial_line:
+        lines.append(partial_line)
     if failed:
         lines.append(f"\nFailed ({len(failed)}):")
         for entry in sorted(failed, key=lambda e: e["name"]):
@@ -577,21 +674,22 @@ def register(
         if rerr:
             return rerr
         async with egress_client(timeout=30) as client:
-            resp, err = await _common.safe_request(
+            read = await read_commit_statuses(
                 client,
-                "get",
-                f"{_BASE_URL}/repos/{owner}/{name}/commits/{_enc(ref)}/status",
-                _PROVIDER,
+                headers,
+                f"{_BASE_URL}/repos/{owner}/{name}/commits/{_enc(ref)}",
                 f"get commit status for {ref} in {repo}",
-                headers=headers,
             )
-            if err:
-                return err
-            data = resp.json()
-            state = data.get("state", "unknown")
-            statuses = data.get("statuses", [])
+            if read.error:
+                return read.error
+            state, statuses = read.state or "unknown", read.items
+            partial = partial_note(read)
+            if partial and state == "success":
+                state = INCOMPLETE
             icon = _CONCLUSION_ICONS.get(state, "?")
             lines = [f"Combined status for {ref}: {icon} {state.upper()}"]
+            if partial:
+                lines.append(f"Partial read: {partial}; a status not read is not listed.")
             if statuses:
                 lines.append(f"\nIndividual statuses ({len(statuses)}):")
                 for s in statuses:
@@ -639,7 +737,7 @@ def register(
                     conflict = str(pr.get("mergeable_state") or "dirty")
                 if base:
                     required = await _required_for(client, owner, name, base)
-            check_runs, statuses, truncated, err = await read_ci(client, headers, owner, name, ref)
+            check_runs, statuses, partial, err = await read_ci(client, headers, owner, name, ref)
             if err:
                 return err
             head_sha = next((str(r["head_sha"]) for r in check_runs if r.get("head_sha")), "")
@@ -679,7 +777,7 @@ def register(
                 label,
                 buckets,
                 failed_steps,
-                truncated=truncated,
+                partial=partial,
                 required=required,
                 base=base,
                 conflict=conflict,

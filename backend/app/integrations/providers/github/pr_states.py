@@ -33,7 +33,8 @@ request whose rollup reports a failure (the only case a superseded run can
 flip) is read again through ``checks.read_ci`` and ``checks.classify_ci``,
 the read of ``get_github_ci_status`` keeping the latest run per name: its
 verdict and counts are the ones answered, so both tools never disagree. A
-re-read that fails keeps the rollup counts and says so.
+re-read that fails keeps the rollup counts and says so; one that did not read
+every check says it and never answers a green verdict (``checks.INCOMPLETE``).
 
 The verdict is ``checks.ci_verdict``, shared with ``get_github_ci_status`` and
 ``get_github_pr``: a pull request conflicting with its base (``mergeable``
@@ -136,10 +137,15 @@ def rollup_counts(node: dict[str, Any] | None) -> dict[str, int]:
 
 
 def verdict(
-    buckets: dict[str, int], *, conflict: bool = False, running: list[str] | None = None, stale: int = 0
+    buckets: dict[str, int],
+    *,
+    conflict: bool = False,
+    running: list[str] | None = None,
+    stale: int = 0,
+    partial: bool = False,
 ) -> str:
     """The checks verdict of ``get_github_ci_status`` from bucket counts (``checks.ci_verdict``)."""
-    return checks.ci_verdict(buckets, conflict=conflict, running=running, stale=stale)
+    return checks.ci_verdict(buckets, conflict=conflict, running=running, stale=stale, partial=partial)
 
 
 def waits_on_pending(node: dict[str, Any] | None) -> bool:
@@ -201,6 +207,7 @@ def format_pr(
     latest: dict[str, int] | str | None = None,
     running: list[str] | None = None,
     stale: list[dict[str, Any]] | None = None,
+    partial: str = "",
 ) -> str:
     """One line for one pull request (or why it could not be read).
 
@@ -210,7 +217,8 @@ def format_pr(
     checks (they replace the rollup's), or the error of that re-read.
     *running* names the workflow runs of a green head not finished yet; *stale*
     the checks the base does not require, pending too long to hold a head whose
-    required checks all passed (``checks.stale_optional``).
+    required checks all passed (``checks.stale_optional``). *partial* says how
+    much the REST re-read behind *latest* read when it was not everything.
     """
     if not isinstance(node, dict):
         return f"#{number}: not found"
@@ -238,7 +246,9 @@ def format_pr(
         conflict = node_conflict(node)
         if running and not conflict:
             note += "; " + checks.running_note(running)
-        answered = verdict(buckets, conflict=conflict, running=running, stale=len(stale or []))
+        if partial:
+            note += f"; partial read: {partial}"
+        answered = verdict(buckets, conflict=conflict, running=running, stale=len(stale or []), partial=bool(partial))
         if answered == checks.GREEN_STALE_OPTIONAL:
             note += "; " + checks.stale_note(stale)
         parts.append(
@@ -343,8 +353,11 @@ def register(
             ]
             reads = await asyncio.gather(*(checks.read_ci(client, headers, owner, name, sha) for _n, sha in suspect))
             latest: dict[int, dict[str, int] | str] = {}
-            for (number, _sha), (runs, statuses, _truncated, err) in zip(suspect, reads, strict=True):
+            partial_of: dict[int, str] = {}
+            for (number, _sha), (runs, statuses, partial, err) in zip(suspect, reads, strict=True):
                 latest[number] = err if err else latest_counts(runs, statuses)
+                if partial:
+                    partial_of[number] = partial
             # A head with nothing failed but something pending: re-read it with its
             # base's required checks, a stale optional check may be all that holds it.
             waiting = [
@@ -365,10 +378,11 @@ def register(
                 )
             )
             stale_of: dict[int, list[dict[str, Any]]] = {}
-            for (number, _sha, base), (runs, statuses, _truncated, err) in zip(
+            for (number, _sha, base), (runs, statuses, partial, err) in zip(
                 [w for w in waiting if required_of.get(w[2])], pending_reads, strict=True
             ):
-                if err:
+                if err or partial:
+                    # The rollup counts every check: its pending verdict stands.
                     continue
                 buckets = checks.classify_ci(runs, statuses)
                 found = checks.stale_optional(buckets, required_of[base])
@@ -376,7 +390,8 @@ def register(
                     latest[number] = {bucket: len(entries) for bucket, entries in buckets.items()}
                     stale_of[number] = found
             # A head whose reported checks all passed may still have a workflow
-            # run queued (its jobs not reported yet): read those heads' runs.
+            # run queued (its jobs not reported yet): read those heads' runs. So
+            # may one read in part: a known pending run then says more.
             green = [
                 (n, str(node.get("headRefOid")))
                 for n, node in nodes.items()
@@ -384,8 +399,10 @@ def register(
                 and str(node.get("state") or "").upper() == "OPEN"
                 and node.get("headRefOid")
                 and not node_conflict(node)
-                and verdict(_answered_counts(node, latest.get(n)), stale=len(stale_of.get(n, [])))
-                in ("success", checks.GREEN_STALE_OPTIONAL)
+                and verdict(
+                    _answered_counts(node, latest.get(n)), stale=len(stale_of.get(n, [])), partial=n in partial_of
+                )
+                in ("success", checks.GREEN_STALE_OPTIONAL, checks.INCOMPLETE)
             ]
             runs_of = await asyncio.gather(
                 *(checks.running_workflows(client, headers, owner, name, sha) for _n, sha in green)
@@ -407,6 +424,7 @@ def register(
                         latest.get(number),
                         running.get(number),
                         stale_of.get(number),
+                        partial_of.get(number, ""),
                     )
                 )
         text = "\n".join(lines)
