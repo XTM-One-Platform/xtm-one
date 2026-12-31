@@ -43,7 +43,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.integrations.signal_resync import SignalResync, register_signal_resync
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import SENT_PAGE, SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
 
@@ -71,6 +71,7 @@ register_signal_sources(
     SignalSource("code_flaw", "sync", "The GitLab findings read finds a vulnerable dependency in one of your projects"),
     order=25,
     code_host=f"{__name__}.code_host",
+    finding_page=SENT_PAGE,
 )
 
 # A CTEM resync cannot replay the dependency findings: the asset sync records them.

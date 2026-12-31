@@ -78,7 +78,7 @@ from app.integrations.http import (
     format_pagination_hint,
     parse_compound_token,
 )
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import SENT_PAGE, SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
@@ -137,6 +137,7 @@ register_signal_sources(
     pass_read=f"{__name__}.signals",
     crypto_read=f"{__name__}.crypto",
     deliveries=f"{__name__}.deliveries",
+    finding_page=SENT_PAGE,
 )
 
 _SOURCE = "integration:wiz"
