@@ -26322,5 +26322,7 @@
   "External work runs as the chosen user": "外部作業は選択したユーザーとして実行されます",
   "Change user": "ユーザーを変更",
   "Partners read fleets and runs as this user": "パートナーがこのユーザーとしてフリートと実行を読み取る",
-  "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.": "パートナーのタスクは、{user} が読み取れるフリート、その状態、実行、および稼働中のビルドを読み取ります。書き込みは行いません。各読み取りはパートナーのタスクとともに監査されます。"
+  "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.": "パートナーのタスクは、{user} が読み取れるフリート、その状態、実行、および稼働中のビルドを読み取ります。書き込みは行いません。各読み取りはパートナーのタスクとともに監査されます。",
+  "A partner's task reads the fleets, fleet health and runs that user can read, and the running build. Never a write; each read is audited with the partner task.": "パートナーのタスクは、そのユーザーが読み取れるフリート、その状態、実行、および稼働中のビルドを読み取ります。書き込みは行いません。各読み取りはパートナーのタスクとともに監査されます。",
+  "External work runs as a user an administrator chose: partners see exactly what that user sees.": "外部作業は管理者が選択したユーザーとして実行されます。パートナーには、そのユーザーに見えるものがそのまま見えます。"
 }
