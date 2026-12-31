@@ -35,6 +35,7 @@ from typing import Final
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.services.ctem.core import product_credentials
 from app.services.ctem.core.module_account import AccountState, classify_status, probe_identity
 
 logger = logging.getLogger(__name__)
@@ -174,12 +175,10 @@ def credential_resolver(
     """The credential *user_id*'s run sends to a module, read on *db* (*integration_id*: that integration alone)."""
 
     async def _resolve(module: str) -> tuple[str, str, str] | None:
-        from app.services.ctem.core.product_credentials import user_creds
-
         if integration_id is None:
-            creds = await user_creds(db, user_id, module)
+            creds = await product_credentials.user_creds(db, user_id, module)
         else:
-            creds = await user_creds(db, user_id, module, integration_id=integration_id)
+            creds = await product_credentials.user_creds(db, user_id, module, integration_id=integration_id)
         if creds is None:
             return None
         base_url, headers = creds
