@@ -160,6 +160,7 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
         from app.models.user import User
         from app.services.ctem.assets import case_versions
         from app.services.ctem.cases import cases_store as store
+        from app.services.ctem.cases import signals_read
         from app.services.ctem.core.verticals import normalize_vertical
         from app.services.ctem.reporting import case_history
         from app.services.ctem.reporting import cases_view as view_of
@@ -252,6 +253,8 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 # The fields both get_ctem_case handlers add (#2825): version match, catch-up, decisions.
                 extra = {
                     **base,
+                    # #7456: what this read showed, given back with a write.
+                    "signals_read": await signals_read.shown(case.id, rows),
                     "opened_by": opened_by(events),
                     "empty_sections": empty_sections(rendered, served, sources, software_assets),
                     "scope": await case_signal_scope(db, scope, view.signals, case_id=case.id),

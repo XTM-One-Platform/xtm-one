@@ -67,46 +67,57 @@ def _weight(signal: Any) -> dict[str, Any]:
     return new_facts.signal_facts(signal.evidence, signal.decision, signal.trigger_path, signal.source_provider)
 
 
+class Known:
+    """What the *members* of a case already say, read once and compared with many signals (pure)."""
+
+    def __init__(self, members: Iterable[Any]) -> None:
+        held = list(members)
+        self._empty = not held
+        self._places: dict[tuple[Any, ...], set[str]] = {}
+        self._said: set[tuple[str, ...]] = set()
+        for member in held:
+            for place, advisories in _findings(member).items():
+                self._places.setdefault(place, set()).update(advisories)
+            self._said |= _said(member)
+        self._all_passive = all(surface_source.is_passive(m) for m in held)
+        weights = [_weight(m) for m in held]
+        self._proven = any(w["proven"] for w in weights)
+        self._weights = new_facts.add_up(weights) if weights else {}
+
+    def new_fact(self, signal: Any) -> str:
+        """What *signal* brings that none of the members carried, ``""`` when nothing."""
+        if self._empty:
+            return "first signal"
+        for place, advisories in _findings(signal).items():
+            if place not in self._places or not advisories <= self._places[place]:
+                return "finding, device or version"
+        if added := _said(signal) - self._said:
+            return sorted(added)[0][0]
+        if self._all_passive and not surface_source.is_passive(signal):
+            return "active read"
+        facts, before = _weight(signal), self._weights
+        if facts["proven"] and not self._proven:
+            return "exploitation proven"
+        for name in ("kev", "pir"):
+            if facts[name] and not before[name]:
+                return name
+        for name in ("cvss", "epss"):
+            value = facts[name]
+            if value is not None and (why := new_facts.new_score(before, name, value, facts[f"{name}_source"])):
+                return why
+        return ""
+
+
 def new_fact(signal: Any, members: Iterable[Any]) -> str:
     """What *signal* brings that none of *members* carried, ``""`` when nothing; pure."""
-    held = list(members)
-    if not held:
-        return "first signal"
-    known: dict[tuple[Any, ...], set[str]] = {}
-    said: set[tuple[str, ...]] = set()
-    for member in held:
-        for place, advisories in _findings(member).items():
-            known.setdefault(place, set()).update(advisories)
-        said |= _said(member)
-    for place, advisories in _findings(signal).items():
-        if place not in known or not advisories <= known[place]:
-            return "finding, device or version"
-    if added := _said(signal) - said:
-        return sorted(added)[0][0]
-    if not surface_source.is_passive(signal) and all(surface_source.is_passive(m) for m in held):
-        return "active read"
-    weights = [_weight(m) for m in held]
-    facts, before = _weight(signal), new_facts.add_up(weights)
-    if facts["proven"] and not any(w["proven"] for w in weights):
-        return "exploitation proven"
-    for name in ("kev", "pir"):
-        if facts[name] and not before[name]:
-            return name
-    for name in ("cvss", "epss"):
-        value = facts[name]
-        if value is not None and (why := new_facts.new_score(before, name, value, facts[f"{name}_source"])):
-            return why
-    return ""
+    return Known(members).new_fact(signal)
 
 
-async def brings_new_fact(db: Any, signal: Any, case: Any, *, beside: Collection[str] = ()) -> bool:
-    """Whether *signal* brings *case* a fact its other members, those of *beside* left out, did not carry.
-
-    True when the members cannot be read. The read runs in a savepoint: a failure rolls back only itself.
-    """
+def fact_columns() -> tuple[Any, ...]:
+    """The signal columns the comparison reads."""
     from app.models.ctem_signal import CtemSignal
 
-    columns = (
+    return (
         CtemSignal.id,
         CtemSignal.evidence,
         CtemSignal.decision,
@@ -116,9 +127,18 @@ async def brings_new_fact(db: Any, signal: Any, case: Any, *, beside: Collection
         CtemSignal.subject_ref,
         CtemSignal.subject_label,
     )
+
+
+async def brings_new_fact(db: Any, signal: Any, case: Any, *, beside: Collection[str] = ()) -> bool:
+    """Whether *signal* brings *case* a fact its other members, those of *beside* left out, did not carry.
+
+    True when the members cannot be read. The read runs in a savepoint: a failure rolls back only itself.
+    """
+    from app.models.ctem_signal import CtemSignal
+
     try:
         async with db.begin_nested():
-            query = select(*columns).where(CtemSignal.case_id == case.id, CtemSignal.id != signal.id)
+            query = select(*fact_columns()).where(CtemSignal.case_id == case.id, CtemSignal.id != signal.id)
             rows = (await db.execute(query.limit(advisory_members.MEMBER_SCAN_LIMIT))).all()
         why = new_fact(signal, [row for row in rows if str(row.id) not in beside])
     except Exception:
