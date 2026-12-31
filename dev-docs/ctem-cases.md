@@ -987,7 +987,7 @@ sighting, compared with every other source but OpenAEV (#4803 reopen).
 | `other_member_holds` | At least one member no longer holds but another one holds, or a member of another source is open. The members a fact of their source ended close one by one (#6854). | Every member no longer holding. |
 | `validation_plan` | The case carries a validation plan (#857). | Its passing validation. |
 | `still_drifting` | A `surface_drift` host or asset still undeclared, in scope and not excluded. | Declared, excluded or out of scope. |
-| `declared_but_exposed` | Declared, but the latest evidence still records an open port, a service or a CVE (#4235, #4300). | Newer evidence without the exposure, or the exposure older than `drift_exposure_max_age_days`. |
+| `declared_but_exposed` | Declared, but the latest evidence still records an open port, a service or a CVE (#4235, #4300), or the newest conclusive validation of the case failed (#7451). | Newer evidence without the exposure, or the exposure older than `drift_exposure_max_age_days`. |
 
 **Re-scoping the stale_asset signals that opened no case (#4283).** A
 `stale_asset` signal the gate left in `to_validate` or `watchlist` holds no
