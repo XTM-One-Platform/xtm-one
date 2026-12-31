@@ -2822,6 +2822,10 @@ async def create_work_item(
 
         # A card that offers to accept the risk says what that covers, and the item keeps it as data (#7282).
         structured_ask, payload, covers = await with_accept_covers(db, key, structured_ask, payload)
+        from app.services.ctem.cases import cancel_holds
+
+        # Who cancels a case decision is the platform's to say, never its writer's (#7462).
+        payload = cancel_holds.carry_marks(payload)
         ask_warnings += covers
         # The agent is told when the platform's lines left none of its own text on the card (#6185).
         ask_warnings += hidden_context_warning(written_ask, structured_ask)
@@ -3879,10 +3883,13 @@ async def update_work_item(
             # partner's task writes the payload (``a2a.partner_scope``).
             # So is what accepting on its card covers (#7282).
             # So is where the due date of a case decision comes from (#7328).
+            # So is who cancelled a case decision (#7462).
+            from app.services.ctem.cases import cancel_holds
             from app.services.ctem.cases.decision_due import carry_marks
             from app.services.ctem.risks.accepted_risks import carry_offer
 
             payload = carry_marks(carry_offer(payload, item.payload), item.payload)
+            payload = cancel_holds.carry_marks(payload, item.payload)
             item.payload = carry_partner_scope(
                 carry_requeued_at(
                     carry_past_due_mark(
@@ -4049,11 +4056,19 @@ async def update_work_item(
             item.needs_human = None
             item.ask = None
         _clear_person_wait_if_finished(item)
+        from app.services.ctem.decisions import card_withdrawal
+
+        if note:
+            card_withdrawal.mark_spoken(item, writer, writer_run_ids, now)
         if item.status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
             await _refuse_withdrawing_held_close(db, item, writer)
+            # Who cancels the decision of a case says whether it may be filed again (#7462).
+            await card_withdrawal.record_cancel(db, item, writer, writer_run_ids, now)
             await _end_withdrawn_gate(db, item, now)
         elif item.status == "done" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
             await _end_merged_gate(db, item, now)
+        elif previous_status in WORK_ITEM_TERMINAL_STATUSES and item.status not in WORK_ITEM_TERMINAL_STATUSES:
+            await card_withdrawal.reopen(db, item)
         if fleet_impact is not None:
             await check_targets(
                 db, impact, owner_agent_id=item.owner_agent_id, created_by_agent_id=item.created_by_agent_id
@@ -5236,7 +5251,11 @@ async def complete_work_item(
         item.status = status
         _clear_person_wait_if_finished(item)
         if status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            from app.services.ctem.decisions import card_withdrawal
+
             await _refuse_withdrawing_held_close(db, item, writer)
+            # Who cancels the decision of a case says whether it may be filed again (#7462).
+            await card_withdrawal.record_cancel(db, item, writer, writer_run_ids, now)
             await _end_withdrawn_gate(db, item, now)
         elif status == "done" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
             await _end_merged_gate(db, item, now)
