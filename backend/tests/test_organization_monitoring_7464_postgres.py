@@ -24,6 +24,7 @@ from app.api import deps
 from app.api.v1 import organization_monitoring, organizations
 from app.core.config import settings
 from app.core.database import get_db
+from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.ctem_signal_source import CtemSignalSource
 from app.models.integration import Integration
@@ -221,7 +222,11 @@ async def test_from_the_switch_to_the_case_of_the_linked_primary_asset(world: _W
     await world.link(acme, VAULT)
     assert await world.deliver(_report("acme-vault")) == [str(acme)]
     [signal] = await world.signals()
-    assert signal.state in ("confirmed", "case_opened"), signal.decision
+    assert signal.state == "case_opened", (signal.state, signal.reason_code, signal.decision)
+    async with world.sessions() as db:
+        [case] = (await db.execute(select(CtemCase))).scalars()
+    assert case.id == signal.case_id
+    assert signal.decision is not None
     scope = signal.decision["scope"]
     assert (scope["criticality"], scope["primary_asset_basis"]) == ("critical", "proven")
 
@@ -232,6 +237,7 @@ async def test_without_a_link_the_event_is_watched_and_says_what_to_do(world: _W
     await world.deliver(_report("acme-vault"))
     [signal] = await world.signals()
     assert (signal.state, signal.reason_code) == ("watchlist", "no_dependency")
+    assert signal.decision is not None
     assert signal.decision["reason"] == "no primary asset is linked to this organization"
 
 
@@ -273,6 +279,7 @@ async def test_a_leak_an_agent_records_about_a_linked_organization_reaches_its_p
         await signal_admission.evaluate_after_record(db, row, created=created)
         await db.commit()
     [signal] = await world.signals()
+    assert signal.decision is not None
     assert signal.decision["reconcile"]["primary_assets_named"] == [VAULT]
 
 

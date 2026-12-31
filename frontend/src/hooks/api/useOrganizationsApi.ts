@@ -105,7 +105,7 @@ export function useUpdateOrganization() {
 }
 
 /** What keeps an organization from being watched (`services/organization/monitoring.py` REQUIREMENTS). */
-export type MonitoringRequirement = "not_recorded" | "opencti_not_connected" | "source_off" | "path_off" | "not_linked";
+type MonitoringRequirement = "not_recorded" | "opencti_not_connected" | "source_off" | "path_off" | "not_linked";
 
 /** The real state of the monitoring (#7464): `connected` only once OpenCTI's trigger was read and watches it. */
 export interface MonitoringStatus {

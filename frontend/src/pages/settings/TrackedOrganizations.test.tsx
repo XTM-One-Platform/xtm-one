@@ -201,7 +201,7 @@ describe("TrackedOrganizations", () => {
     expect(screen.getByText("How your organization depends on it or serves it.")).toBeTruthy();
     expect(screen.getByText("How hard a breach at this organization would hit yours.")).toBeTruthy();
     expect(screen.getByText("Search the connected OpenCTI by name or alias. Optional.")).toBeTruthy();
-    expect(screen.getByText("Off. Nothing is watched in OpenCTI and no run is counted until an administrator enables it.")).toBeTruthy();
+    expect(screen.getByText("Create the organization first, then open it to turn on its monitoring.")).toBeTruthy();
     expect(screen.queryByLabelText("OpenCTI organization id (optional)")).toBeNull();
   });
 

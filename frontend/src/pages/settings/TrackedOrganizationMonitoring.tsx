@@ -17,6 +17,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { useOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { type MonitoringDetail, type MonitoringStatus, type Organization, useMonitoringPreview, useSwitchMonitoring } from "@/hooks/api/useOrganizationsApi";
 import { useFormatter } from "@/i18n";
+import { formatCount } from "@/lib/number-format";
 import { LabelledSwitch } from "@/pages/xtm-one/ctem/loop/LabelledSwitch";
 import { platformSourceFixRoute } from "@/pages/xtm-one/ctem/loop/platform-sources";
 
@@ -169,7 +170,7 @@ export function PrimaryAssetsField({
   value: string[];
   onChange: (names: string[]) => void;
 }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, locale } = useFormatter();
   const id = useId();
   const context = useOrganizationContext();
   const names = (context.data?.profile?.primary_assets ?? []).map((asset) => asset.name).filter(Boolean);
@@ -184,8 +185,8 @@ export function PrimaryAssetsField({
       helper={
         detail && detail.held_events > 0
           ? t_i18n(
-              "{count, plural, one {# past event about it waits on the watchlist because no primary asset is linked.} other {# past events about it wait on the watchlist because no primary asset is linked.}} Linking one decides them again, a few at a time.",
-              { count: detail.held_events },
+              "{count, plural, one {{shown} past event about it waits on the watchlist because no primary asset is linked.} other {{shown} past events about it wait on the watchlist because no primary asset is linked.}} Linking one decides them again, a few at a time.",
+              { count: detail.held_events, shown: formatCount(locale, detail.held_events) },
             )
           : t_i18n("An event about this organization opens a case only when a primary asset depends on it. With none, it stays on the watchlist.")
       }

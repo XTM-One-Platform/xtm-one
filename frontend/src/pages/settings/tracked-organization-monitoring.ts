@@ -56,7 +56,7 @@ export function monitoringReason(status: MonitoringStatus, t_i18n: Translate): s
 /** The volume of the last days in one sentence, its figures compact. */
 export function previewText(preview: MonitoringPreview, locale: string, t_i18n: Translate): string {
   const text = t_i18n(
-    "{reports, plural, =0 {No report} one {{shownReports} report} other {{shownReports} reports}} and {incidents, plural, =0 {no incident} one {{shownIncidents} incident} other {{shownIncidents} incidents}} named it in OpenCTI in the last {days} days.",
+    "{reports, plural, =0 {No report} one {{shownReports} report} other {{shownReports} reports}} and {incidents, plural, =0 {no incident} one {{shownIncidents} incident} other {{shownIncidents} incidents}} named it in OpenCTI in the last {days, plural, one {# day} other {# days}}.",
     {
       reports: preview.reports,
       shownReports: formatCount(locale, preview.reports),
