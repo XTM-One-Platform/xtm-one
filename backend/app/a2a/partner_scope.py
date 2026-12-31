@@ -14,7 +14,8 @@
 """Whether the work in progress answers an A2A partner's task.
 
 An A2A task runs as its exposure's run-as identity (``exposure.resolve_run_as``):
-for a built-in agent, the account it was seeded with, usually an administrator.
+for a built-in agent, the account it was seeded with, usually an administrator,
+or the user an administrator chose (``run_as``).
 The caller is still an external partner, like a channel sender with no
 account, so the platform-builder surface of its turn must not act with that
 identity's reach for it: no trace inspection (an agent's traces hold its users'
@@ -59,6 +60,8 @@ from sqlalchemy import event, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
+from app.core.utils import safe_uuid
+
 if TYPE_CHECKING:
     from app.tools.base import CompositeToolExecutor
 
@@ -78,16 +81,21 @@ PLATFORM_TOOLS_WITHHELD_REASON = (
 class PartnerPrincipal:
     """The partner a task answers: the exposure it reached and the OAuth client it
     authenticated as. Task reads are already scoped to this pair. *task_id* names
-    the partner task, for the audit row of each read the opt-in lends (#2638)."""
+    the partner task, for the audit row of each read the opt-in lends (#2638).
+    *run_as_user_id* is the identity the task acts as: the opt-in lends the reads
+    of that identity alone, never of one chosen while the task runs (#7507)."""
 
     exposure_id: uuid.UUID
     client_id: str
     task_id: uuid.UUID | None = None
+    run_as_user_id: uuid.UUID | None = None
 
     def as_payload(self) -> dict[str, str]:
         payload = {"exposure_id": str(self.exposure_id), "client_id": self.client_id}
         if self.task_id is not None:
             payload["task_id"] = str(self.task_id)
+        if self.run_as_user_id is not None:
+            payload["run_as_user_id"] = str(self.run_as_user_id)
         return payload
 
 
@@ -277,7 +285,12 @@ def queued_partner_principal(payload: Any) -> PartnerPrincipal | None:
         task_id = uuid.UUID(str(value["task_id"])) if value.get("task_id") else None
     except ValueError:
         task_id = None
-    return PartnerPrincipal(exposure_id=exposure_id, client_id=client_id, task_id=task_id)
+    return PartnerPrincipal(
+        exposure_id=exposure_id,
+        client_id=client_id,
+        task_id=task_id,
+        run_as_user_id=safe_uuid(value.get("run_as_user_id")),
+    )
 
 
 def queued_partner_task(payload: Any) -> bool:

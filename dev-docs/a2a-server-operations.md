@@ -134,25 +134,58 @@ field is refused, whatever else it carries.
 
 Both may be bound to one agent; each admits its own partner.
 
-### Run-as identity — inherited, not chosen
+### Run-as identity: the owner, or a user an administrator chose
 
-External work runs as the agent's **owner**, and for a company-managed agent —
-a built-in included — that is whoever seeded it (usually an administrator).
-Because exposure follows a binding, there is no moment at which to demand an
-explicit choice, so the identity is inherited and then **stated plainly** on the
-agent's Tools tab, in the Integrations list, and in the audit trail.
+A new exposure runs external work as the agent's **owner**, and for a
+company-managed agent, a built-in included, that is whoever seeded it (usually
+an administrator). Exposure follows a binding, so there is no moment at which
+to demand a choice: the identity is inherited, then **stated plainly** in the
+Integrations card of the agent's Tooling tab and in the audit trail.
 
 For built-ins this resolves to one account for all of them: the seed owner,
 which is `ADMIN_EMAIL` where it is configured and otherwise the oldest admin.
-**Check what that account can see before binding** — it is the reach every
-partner tasking a built-in inherits.
+That account often has no user in OpenCTI or OpenAEV. **Check what it can see
+before binding**: it is the reach every partner tasking a built-in inherits,
+their personal and group-shared data included. An agent with no owner at all is
+never exposed: resolution fails closed rather than inventing an identity.
 
-**This is an accepted trade-off, and it is the one to check before binding:**
-the partner sees exactly what that user sees — their personal and
-group-shared data included. If that is wrong for a given agent, the agent
-should not be exposed, or should be duplicated under an owner whose reach is
-appropriate. An agent with no owner at all is never exposed: resolution fails
-closed rather than inventing an identity.
+**An administrator may choose another active user on the live exposure of a
+company-managed agent** (`PUT /api/v1/agents/{id}/a2a/run-as`, `a2a/run_as.py`,
+#7507). Prefer a dedicated account with only the rights the partner needs. A
+personal agent always runs as its owner (409), and no agent tool makes the choice.
+
+- **What is checked.** The connection check of a fleet automation's run-as
+  (`services/fleet_run_as.py`). A module every seeded automation of the agent
+  requires (`FLEET_REQUIRED_MODULES`) must be connected for the user. Any other
+  one is optional: the user needs one of the modules the agent carries, not all.
+- **What does not change.** The card URL, the partner's credentials, and who
+  pays: the run records the exposed agent's owner (`a2a_payer` in its
+  `trigger_context`), who keeps the quota and the cost of the task and of every
+  hop of it.
+- **What is switched off.** `partner_owner_reads`: it lends one person's runs
+  and fleets, and is asked again for the next one.
+- **A task already open.** A run keeps the identity it was created with to its
+  end, a resume after a worker restart included. A task waiting for its caller's
+  answer continues in a new run, which acts as the identity in force then. That
+  run receives the caller's own message and the question the caller already read.
+- **A new exposure starts as the owner again.** Disabling then enabling the
+  agent, or unbinding then binding, mints a new exposure. The choice is not
+  carried over, and the reset is said: in the exposure notice, to the
+  administrator who chose too, and on the Tooling tab until someone chooses.
+- **What is recorded.** One audit row with the user before and after, and an
+  activity notice to both.
+
+### Modules that refuse the run-as user
+
+Before its first model call, a partner's task is told in one line which of the
+agent's modules have no account for the user it acts as (`a2a/partner_modules.py`).
+Every hop reads it for its own agent: consult, transfer, background delegation
+and assignment run. It reuses the account read of the CTEM stage preflight and
+its cache. Only a clear "no account" adds the line: a timeout, a 5xx or a missing
+credential adds nothing, and the reads hold a turn for 3 seconds at most. The
+line names no person, and asks nobody to sign in: the caller is not the account.
+The Tooling tab names the same modules beside the identity
+(`GET /api/v1/agents/{id}/a2a/run-as/modules`).
 
 ### What a partner's task can reach
 
@@ -197,7 +230,7 @@ can start, the tools of their agents and what the acting user may do with them.*
 | `list_work_items` | The tickets the same partner's own tasks filed only (`a2a/partner_runs.partner_work_items_clause`): the items whose `origin_run_id` is a run of that partner's run tree, on top of the desk's scope, so one call reads the status of every ticket the partner filed. Another partner's tickets and the run-as identity's other items are never listed. The scope line of the answer (list, empty answer, grouped count) states this limit, and names the home fleet when the row below applies (`partner_work_items_limit`, #6486). The run tree is read once per call, before the listing (`partner_filing_run_ids`, #6487) | The same limit, on top of the scope of the run's agent |
 | `list_work_items`, exposure opted in | Also the work items of the exposed agent's home fleet (`a2a/partner_runs.partner_fleet_work_items_clause`, #2202) when the live exposure carries `partner_fleet_reads` (off by default) | The same |
 | `list_fleets`, `get_fleet`, `get_fleet_health` | Wired in every partner task that names its partner (`agent_chat._add_partner_fleet_tools`), scoped by `a2a/partner_fleet.py` (#2202): with `partner_fleet_reads` off (the default) or the exposure revoked every call refuses; on, the three answer the exposed agent's HOME fleet alone, `list_fleets` adds the running build, any other fleet answers like an unknown id and `get_fleet_health` never applies a fix. Read at each call, never cached on the task. No fleet write is registered | The partner reads are not wired and neither opt-in applies. An agent that carries `fleets` gets the whole suite, writes included, as the acting user; any other gets no fleet tool |
-| Owner reads, exposure opted in (#2638) | With `partner_owner_reads` on (off by default, `PUT .../a2a/partner-owner-reads`, audited) the three fleet reads answer every fleet the run-as identity (the owner) reads, and `list_runs` / `get_run` answer the runs it sees (`run_visible_filter`: own and company-managed, never `scope=all` nor the admin bypass), both with the running build. It wins over the #2202 home-fleet scope and the partner's own-runs scope. `a2a/partner_owner_reads.py`: read at each call; every lent read writes one system audit row (actor `a2a-partner-owner-reads`, anchored on the owner, entity `a2a_task`) naming the partner task (`PartnerPrincipal.task_id`). Writes stay unregistered and the builder stays anonymous | `list_runs` and `get_run` as in the turn, when the run's agent carries `agent_builder`; the fleet reads follow the row above |
+| Owner reads, exposure opted in (#2638) | With `partner_owner_reads` on (off by default, `PUT .../a2a/partner-owner-reads`, audited) the three fleet reads answer every fleet the run-as identity (the owner, or the user an administrator chose) reads, and `list_runs` / `get_run` answer the runs it sees (`run_visible_filter`: own and company-managed, never `scope=all` nor the admin bypass), both with the running build. It wins over the #2202 home-fleet scope and the partner's own-runs scope. `a2a/partner_owner_reads.py`: read at each call; changing the run-as identity switches it off, and a task started before the change never borrows the reads of the user chosen since (`PartnerPrincipal.run_as_user_id`, #7507); every lent read writes one system audit row (actor `a2a-partner-owner-reads`, anchored on that identity, entity `a2a_task`) naming the partner task (`PartnerPrincipal.task_id`). Writes stay unregistered and the builder stays anonymous | `list_runs` and `get_run` as in the turn, when the run's agent carries `agent_builder`; the fleet reads follow the row above |
 | `flow_builder`, the evaluation tools | Not wired | Wired when the run's agent carries them (the evaluation tools come with `agent_builder`), as the acting user |
 | `computer_use` (runners) | Not wired, withheld with its reason so the model is told why (`partner_scope.withhold_runner_tools`, called by the agent chat and the assignment engine): the suite would drive the run-as identity's enrolled machines. No exposure opts in | Not wired either, withheld with the same reason |
 | `platform_insights`, `roi` | Not wired | Wired when the run's agent carries them, as the acting user |
@@ -583,9 +616,9 @@ card URL and credentials both stop working.
 An owner transfer counts because a personally-owned agent's run-as identity
 *is* its owner: leaving the exposure live would keep running the partner's work
 inside the previous owner's data boundary. A **company-managed** agent's
-`user_id` is provenance rather than boundary — the run-as identity was resolved
-once and pinned on the exposure — so transferring one moves nothing a partner
-can reach, and it deliberately does not revoke.
+`user_id` is provenance rather than boundary: the run-as identity is recorded on
+the exposure, and only an administrator's choice changes it. Transferring one
+moves nothing a partner can reach, and it deliberately does not revoke.
 
 `unbound` is the ordinary way to stop being reachable now: remove the A2A
 integration from the agent's Tools tab. **Upgrading also converges existing
@@ -623,9 +656,11 @@ table above: reactivating the user restores the exposure with the same card URL
 and the same credentials. A suspension that permanently destroyed a partner
 integration would be a worse answer than one that pauses it. So there is no
 `owner_deactivated` reason to look for in `revoked_reason` — an exposure that has
-gone quiet for this reason still reads as live in the UI, and `GET
-/api/v1/agents/{id}/a2a` still shows it, which is what lets you find it and
-unbind the integration deliberately if the person is not coming back.
+gone quiet for this reason still reads as exposed on `GET
+/api/v1/agents/{id}/a2a`, with `run_as_inactive: true`, and the agent's Tooling
+tab warns that partners cannot reach it, which is what lets you find it. There is
+no fallback to the agent's owner. If the person is not coming back, choose
+another user (company-managed agent) or unbind the integration.
 
 Deleting the user is the permanent form: the `ON DELETE CASCADE` on
 `run_as_user_id` removes the exposure row outright.
@@ -771,7 +806,7 @@ runs). Its posture is the OPPOSITE of Foundry's on both axes that matter:
 
 ## Known limits this phase
 
-- **No API for exposing, revoking, or re-scoping.** Binding an A2A integration is the whole surface, and `GET /api/v1/agents/{id}/a2a` is read-only. A second way to reach the same state would disagree with the binding the moment either was used, and an exposure created without a binding is reachable with nothing to show for it in the UI. The gap this leaves: a run-as user cannot be nominated, so an exposed agent always runs as its owner. The one write on that router, `PUT /api/v1/agents/{id}/a2a/partner-fleet-reads` (#2202), exposes nothing: it switches the partner fleet reads opt-in on the LIVE exposure and answers 404 when the agent is not exposed.
+- **No API for exposing or revoking.** Binding an A2A integration is the whole surface. A second way to reach the same state would disagree with the binding the moment either was used, and an exposure created without a binding is reachable with nothing to show for it in the UI. The writes under `/api/v1/agents/{id}/a2a` expose nothing: `partner-fleet-reads` (#2202), `partner-owner-reads` (#2638) and `run-as` (#7507) set the LIVE exposure and answer 404 when the agent is not exposed.
 - **No task listing.** Partners hold the ids of tasks they created and read them individually.
 - **Cards are unsigned.** Neither target platform verifies signatures today; the representation stays forward-compatible so adding one later needs no partner re-registration.
 - **The card is version-shaped, including its security requirement** (`security` under v0.3, `securityRequirements` under v1.0). A partner that reports "the agent says it needs no authentication" is reading a card rendered for the wrong version, not a misconfigured exposure.

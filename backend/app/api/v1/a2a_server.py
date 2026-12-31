@@ -1035,19 +1035,22 @@ async def a2a_jsonrpc(
         # fail-open like the platform default, because the executor's own
         # metering (which also catches an exhaustion racing this gate) is
         # the layer that actually charges.
+        from app.a2a.run_as import partner_origin, payer_context
         from app.services.quota import (
             ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE,
             QuotaExceededError,
             check_agentic_quota,
             quota_payer,
         )
-        from app.services.run_origin import started_by_nobody
+        from app.services.run_origin import with_origin
 
         existing = await task_svc.find_existing_task(db, client_id, message_id)
         if existing is None:
             try:
-                # A partner is no account of the platform: the agent's owner pays (#7490).
-                with started_by_nobody():
+                # A partner is no account of the platform: the agent's owner pays
+                # (#7490), whoever an administrator chose for it to act as (#7507).
+                context_of_payer = {"source": "a2a", **await payer_context(db, exposure)}
+                with with_origin(await partner_origin(db, agent, context_of_payer)):
                     payer = await quota_payer(db, agent, exposure.run_as_user_id)
                 await check_agentic_quota(db, payer)
             except QuotaExceededError:

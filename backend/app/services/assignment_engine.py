@@ -3706,18 +3706,8 @@ async def _skip_by_module_preflight(
         return False
     user_id = str(effective_user_id)
 
-    async def _resolve(module: str) -> tuple[str, str, str] | None:
-        from app.services.ctem.core.product_credentials import user_creds
-
-        creds = await user_creds(db, user_id, module)
-        if creds is None:
-            return None
-        base_url, headers = creds
-        token = str(headers.get("Authorization", "")).removeprefix("Bearer ")
-        return (base_url, base_url, token) if token else None
-
     try:
-        verdict = await preflight_mod.preflight(need, user_id, _resolve)
+        verdict = await preflight_mod.preflight(need, user_id, preflight_mod.credential_resolver(db, user_id))
     except Exception as exc:  # the preflight never blocks a run
         logger.warning(
             "Assignment '%s': CTEM module preflight failed (%s) - the run proceeds",
@@ -6790,6 +6780,16 @@ async def execute_assignment_run(
                 integration_notice, system_message = _report_skipped_integration_bindings(
                     composite, _withheld_bindings, agent.output_format or "markdown", system_message
                 )
+
+            # An external partner's task is told which modules refuse the
+            # account it acts as, before the first model call (#7507).
+            from app.a2a.partner_modules import partner_modules_line
+
+            _refused_modules = await partner_modules_line(effective_bindings, effective_user_id)
+            if _refused_modules:
+                from app.services.prompt_guard import insert_before_safety_anchor
+
+                system_message = insert_before_safety_anchor(system_message, _refused_modules)
 
             # --- Channel/Bot tools (from channel_config) ---
             # Resolve effective channel_config: assignment overrides agent if set.

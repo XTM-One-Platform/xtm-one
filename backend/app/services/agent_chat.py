@@ -6089,6 +6089,15 @@ async def run_agent_chat(
                 )
                 system_prompt = "\n".join(system_parts)
 
+        # An external partner's task, and every hop of it, is told which modules
+        # refuse the account it acts as, before the first model call (#7507).
+        from app.a2a.partner_modules import partner_modules_line
+
+        _refused_modules = await partner_modules_line(effective_bindings, user_id)
+        if _refused_modules:
+            system_parts.insert(len(system_parts) - (2 if _untrusted_policy_needed else 1), _refused_modules)
+            system_prompt = "\n".join(system_parts)
+
         # --- Channel/Bot tools (from channel_config) ---
         if agent.channel_config:
             from app.services.integration_tools import build_channel_tools

@@ -286,6 +286,7 @@ async def answer_question(
             "duplicate_message_id",
             "That messageId belongs to another task; use a new one.",
         )
+    from app.a2a.run_as import payer_context
     from app.a2a.run_exchange import ANSWERED_BY_RUN_KEY, PREVIOUS_RUN_KEY
 
     asked = task.caller_question
@@ -299,6 +300,9 @@ async def answer_question(
     run = AssignmentRun(
         assignment_id=None,
         agent_id=agent.id,
+        # The identity in force now: an administrator may have chosen another
+        # one since the question was asked (#7507). What it receives is the
+        # caller's own message and the question that caller already read.
         user_id=exposure.run_as_user_id,
         status="pending",
         trigger_payload={
@@ -315,6 +319,7 @@ async def answer_question(
             "source": "a2a",
             "client_id": client_id,
             **({"a2a_provider": provider} if provider else {}),
+            **await payer_context(db, exposure),
         },
     )
     db.add(run)
@@ -387,6 +392,7 @@ async def create_task(
             return existing, False
 
     message_text = validate_submission(parts)
+    from app.a2a.run_as import payer_context
 
     run = AssignmentRun(
         assignment_id=None,  # assignment-less: an established shape here
@@ -414,6 +420,7 @@ async def create_task(
             "source": "a2a",
             "client_id": client_id,
             **({"a2a_provider": provider} if provider else {}),
+            **await payer_context(db, exposure),
         },
     )
     db.add(run)
@@ -1580,20 +1587,21 @@ async def resume_handed_back_tasks(db: AsyncSession, *, limit: int = 20) -> list
     return due
 
 
-def _executing_user_id(exposure: A2AExposure) -> str:
+def _executing_user_id(exposure: A2AExposure, run: AssignmentRun | None = None) -> str:
     """The identity an external run executes as.
 
-    Always the exposure's recorded run-as user. Resolved once when the agent
-    became reachable - its owner (see ``exposure.resolve_run_as``), or, on a
-    legacy row, an administrator's explicit nomination - so nothing is
-    inferred here.
+    The one its run was created with: the exposure's run-as user at that
+    moment, the agent's owner (``exposure.resolve_run_as``) or the user an
+    administrator chose (``run_as``). A choice made since never changes the
+    identity of a run halfway, queued and resumed runs included (#7507).
 
     Never derive it from ``agent.user_id`` instead. That column is preserved
     when an agent becomes company-managed (see ``models/agent.py``), so
     reading it here silently runs external work as whoever seeded the agent,
     with that person's personal and group-shared data in reach.
     """
-    return str(exposure.run_as_user_id)
+    recorded = getattr(run, "user_id", None)
+    return str(recorded if recorded is not None else exposure.run_as_user_id)
 
 
 #: How often the lease is refreshed: a quarter of it, so a run heartbeats
@@ -1920,7 +1928,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
     rather than borrowing the request's.
 
     One bound applies, and it is an identity rather than a tool list: the run
-    executes as the exposure's run-as user, whatever the agent's tier
+    executes as the run-as user it was created with, whatever the agent's tier
     (``_executing_user_id``). Two things follow, both deliberate:
 
     - **no session scope.** Omitting the ``session_*_ids`` arguments is the
@@ -1941,9 +1949,10 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
     transfer the artifact is not the addressed agent's work.
     """
     from app.a2a.partner_scope import PartnerPrincipal, partner_task_scope
+    from app.a2a.run_as import partner_origin
     from app.core.database import async_session
     from app.services.agent_chat import QUOTA_REFUSAL_ERROR_CODES, run_agent_chat
-    from app.services.run_origin import started_by_nobody
+    from app.services.run_origin import with_origin
 
     async with async_session() as db:
         task = (await db.execute(select(A2ATask).where(A2ATask.id == task_id))).scalar_one_or_none()
@@ -2078,6 +2087,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
 
         run_id = run.id
         client_id = str((run.trigger_context or {}).get("client_id", ""))
+        acting_user_id = _executing_user_id(exposure, run)
 
         # A cancel request lands on whichever replica serves the RPC, almost
         # never this one, so it arrives through the database. The supervisor
@@ -2089,7 +2099,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
         # boundary, so a worker asked to stop winds the run down there and
         # hands it back (``_hand_back``) instead of failing the task.
         checkpoint = assignment_run_resume.checkpoint_for(
-            run_id, replay=resume_replay, attempt=attempt, user_id=_executing_user_id(exposure)
+            run_id, replay=resume_replay, attempt=attempt, user_id=acting_user_id
         )
         handed_back = False
 
@@ -2122,15 +2132,22 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
             # is its own tasks' (``a2a.partner_runs``), never the run-as
             # identity's.
             partner = (
-                PartnerPrincipal(exposure_id=exposure.id, client_id=client_id, task_id=task.id)
+                PartnerPrincipal(
+                    exposure_id=exposure.id,
+                    client_id=client_id,
+                    task_id=task.id,
+                    run_as_user_id=safe_uuid(acting_user_id),
+                )
                 if client_id and getattr(exposure, "id", None)
                 else None
             )
-            # A partner is no account of the platform: the agent's owner pays (#7490).
-            with partner_task_scope(principal=partner), started_by_nobody():
+            # A partner is no account of the platform: the agent's owner pays
+            # (#7490), whoever an administrator chose for it to act as (#7507).
+            origin = await partner_origin(db, agent, run.trigger_context)
+            with partner_task_scope(principal=partner), with_origin(origin):
                 response_text, transferred_to = await run_agent_chat(
                     db=db,
-                    user_id=_executing_user_id(exposure),
+                    user_id=acting_user_id,
                     agent=agent,
                     history=prior_history,
                     user_message=message,

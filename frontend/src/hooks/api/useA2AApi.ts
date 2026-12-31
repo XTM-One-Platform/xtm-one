@@ -24,12 +24,12 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * two integration-scoped calls that belong to the partner rather than to any
  * one agent.
  *
- * Nothing exposes an agent any other way, and nothing nominates the identity
- * external work runs as: a second path to one state disagrees with the first
- * the moment either is used. The identity is inherited from the
- * agent's stored owner. The one write on a live exposure is its #2202
- * opt-in (`useSetA2APartnerFleetReads`): it widens nothing about WHO can
- * reach the agent, only what an already-admitted partner task may read.
+ * Nothing exposes an agent any other way: a second path to one state
+ * disagrees with the first the moment either is used. The writes on a live
+ * exposure change nothing about WHO can reach the agent: its read opt-ins
+ * (`useSetA2APartnerFleetReads`), and, for an administrator on a
+ * company-managed agent, the user external work runs as (`useSetA2ARunAs`,
+ * #7507), which starts as the agent's stored owner.
  */
 
 import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -128,9 +128,20 @@ export function useA2APartnerActivity(integrationId: string, enabled = true) {
 export interface A2AExposureStatus {
   exposed: boolean;
   card_url?: string | null;
-  /** The user external work executes as, inherited from the agent's owner
-   * when the binding exposed it. Never choosable. */
+  /** The user external work executes as: the agent's owner when the binding
+   * exposed it, or the user an administrator chose since (#7507). */
   run_as_user_id?: string | null;
+  /** Whether an administrator chose that user; else they are the agent's owner. */
+  run_as_chosen?: boolean;
+  /** That user is deactivated: partners cannot reach the agent until they are
+   * reactivated or another user is chosen. */
+  run_as_inactive?: boolean;
+  /** Whether the reader may choose that user: an administrator, on a
+   * company-managed agent. */
+  can_choose_run_as?: boolean;
+  /** The user an administrator had chosen before the agent was exposed again,
+   * which put external work back on its owner. Null once someone chooses. */
+  run_as_reset_from_user_id?: string | null;
   /** The re-displayable half of a LEGACY per-exposure credential, null on
    * everything created since. A partner credential belongs to the
    * `oauth_a2a` integration now and is shown there — it is valid on every
@@ -145,8 +156,9 @@ export interface A2AExposureStatus {
    * work items and the running build. Read at each partner call. */
   partner_fleet_reads?: boolean;
   /** The per-exposure opt-in of #2638, off by default: a partner's task on
-   * this exposure reads fleets, fleet health and runs with the owner's read
-   * scope, and the running build. Writes stay refused; each read is audited. */
+   * this exposure reads fleets, fleet health and runs with the read scope of
+   * `run_as_user_id`, and the running build. Changing that user switches it
+   * off. Writes stay refused; each read is audited. */
   partner_owner_reads?: boolean;
 }
 
@@ -161,6 +173,46 @@ export function useSetA2APartnerFleetReads(
   return useMutation<A2AExposureStatus, Error, boolean>({
     mutationFn: (enabled) => api.put<A2AExposureStatus>(`/agents/${agentId}/a2a/${optIn}`, { enabled }),
     // The switch says what went wrong in its own toast: no second, generic one.
+    meta: { suppressGlobalErrorToast: true },
+    onSuccess: (status) => {
+      qc.setQueryData(["a2a-exposure", agentId], status);
+    },
+  });
+}
+
+/** What the user external work runs as can read, by module name (#7507). */
+export interface A2ARunAsModules {
+  /** Connected, and it refuses this user: no account there. */
+  without_account: string[];
+  /** On this platform, but this user has no connection to it. */
+  not_connected: string[];
+  /** The ones of `not_connected` this user cannot be chosen without. */
+  blocking: string[];
+}
+
+/** The agent's modules that refuse the user external work runs as, or `userId`
+ * before an administrator chooses them. It asks the modules, so it is read
+ * apart from the exposure and a failure stays on its own line. */
+export function useA2ARunAsModules(agentId: string, userId: string | null | undefined, candidate = false) {
+  const offered = useChatSendEnabled();
+  return useQuery<A2ARunAsModules>({
+    queryKey: ["a2a-run-as-modules", agentId, userId],
+    queryFn: () => api.get(`/agents/${agentId}/a2a/run-as/modules${candidate ? `?user_id=${userId}` : ""}`),
+    enabled: offered && !!agentId && !!userId,
+    staleTime: 60_000,
+    retry: false,
+    throwOnError: false,
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Choose the user external work on the agent's LIVE exposure runs as. The card
+ * URL and the partners' credentials stay. */
+export function useSetA2ARunAs(agentId: string) {
+  const qc = useQueryClient();
+  return useMutation<A2AExposureStatus, Error, string>({
+    mutationFn: (userId) => api.put<A2AExposureStatus>(`/agents/${agentId}/a2a/run-as`, { user_id: userId }),
+    // The dialog shows the refusal under its field: no second, generic toast.
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (status) => {
       qc.setQueryData(["a2a-exposure", agentId], status);

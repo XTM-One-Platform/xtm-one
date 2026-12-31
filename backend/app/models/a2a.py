@@ -127,11 +127,26 @@ class A2AExposure(Base):
     #
     # Never the actor who bound the integration: a config-tier group member
     # may edit someone else's agent, and doing so must not lend their reach.
+    #
+    # An administrator may choose another user on the live exposure of a
+    # company-managed agent (#7507, ``a2a.run_as``): the next task acts as that
+    # user, a run already created keeps its own (``AssignmentRun.user_id``).
     run_as_user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+
+    # When an administrator chose ``run_as_user_id`` (#7507), and who. NULL: it
+    # was inherited from the agent's owner when the exposure was created. A new
+    # exposure always starts there: the choice of a revoked one is never
+    # carried over, and the reset is said (``run_as.reset_from``).
+    run_as_chosen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    run_as_chosen_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     # Recorded for audit ONLY. Never consulted when resolving access, and
@@ -169,6 +184,8 @@ class A2AExposure(Base):
     # the run-as identity (``a2a.partner_owner_reads``), plus the running
     # build; every write stays refused and each read is audited with the
     # partner task named. Read at each call, like ``partner_fleet_reads``.
+    # Switched off when an administrator changes the run-as identity: it lends
+    # one person's runs, and is asked again for the next one.
     partner_owner_reads: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
