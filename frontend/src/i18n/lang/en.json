@@ -26198,5 +26198,6 @@
   "Primary asset: none linked": "Primary asset: none linked",
   "Primary asset: {level} ≥ {minimum}": "Primary asset: {level} ≥ {minimum}",
   "Primary asset: {level} < {minimum}": "Primary asset: {level} < {minimum}",
-  "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}"
+  "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}",
+  "No source gives this date": "No source gives this date"
 }

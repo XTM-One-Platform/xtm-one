@@ -12,6 +12,7 @@ import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { useToast } from "@/components/ui/toast";
 import { DetailTabs } from "@/components/ui/detail-tabs";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
@@ -23,6 +24,7 @@ import {
   useDeleteAssetRecords,
   useRecordAssetDecision,
   type AssetFilterKey,
+  type AssetSortKey,
   type CanonicalAssetSummary,
 } from "@/hooks/api/useInventoryApi";
 import { useEffectiveOwners } from "@/hooks/api/useAssetOwnersApi";
@@ -52,6 +54,8 @@ const ASSETS_URL_KEY = "a_";
 const ASSETS_STORAGE_KEY = "ctem-inventory-assets";
 const PAGE_SIZE = 50;
 const NAME_SORT = { key: "name", direction: "asc" } as const;
+/** The columns the server sorts (#7460); any other key of an old link reads as the name. */
+const ASSET_SORTS: readonly AssetSortKey[] = ["name", "first_seen", "last_seen"];
 
 
 /**
@@ -74,8 +78,11 @@ function AssetsTab({ add }: { add: AddRequest }) {
   });
   // The sidebar's facets (#1501): OR within one, AND across them; the counts follow the search and the other picks.
   const picked = Object.fromEntries(SIDEBAR_FACETS.map((key) => [key, table.filters[key] ?? []])) as Record<AssetFilterKey, string[]>;
+  const sort = ASSET_SORTS.find((key) => key === table.sort?.key);
   const { data, isLoading, isError, refetch } = useCanonicalAssets({
     q: table.search,
+    sort: sort ?? "name",
+    order: sort ? table.sort?.direction : "asc",
     offset: table.page * table.pageSize,
     limit: table.pageSize,
     filters: picked,
@@ -139,7 +146,6 @@ function AssetsTab({ add }: { add: AddRequest }) {
       header: "Asset",
       cell: (a) => <TruncatedText text={a.name} className="max-w-[16rem] font-medium" />,
       csv: (a) => a.name,
-      // The store answers by name: the one server sort.
       sortValue: (a) => a.name.toLowerCase(),
     },
     {
@@ -212,6 +218,23 @@ function AssetsTab({ add }: { add: AddRequest }) {
       hideable: true,
       hideBelow: "6xl",
     },
+    // When its sources first and last saw it (#7460): off by default, sorted by the server.
+    ...([
+      ["first_seen", "First seen"],
+      ["last_seen", "Last seen"],
+    ] as const).map(
+      ([key, header]): DataTableColumn<CanonicalAssetSummary> => ({
+        key,
+        header,
+        cell: (a) => <DateTimeCell value={a[key]} />,
+        csv: (a) => a[key] ?? "",
+        sortValue: (a) => a[key] ?? "",
+        firstSort: "desc",
+        hideable: true,
+        defaultHidden: true,
+        hideBelow: "6xl",
+      }),
+    ),
     {
       key: "software",
       header: "Software",

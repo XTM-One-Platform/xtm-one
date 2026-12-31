@@ -101,6 +101,7 @@ def host_row(host: dict[str, Any]) -> dict[str, Any]:
         "os_version": _text(host.get("os_version"), 80),
         "os_build": _text(host.get("os_build"), 80),
         "last_seen": _seen(host.get("last_seen")),
+        "first_seen": _seen(host.get("first_seen")),
     }
 
 

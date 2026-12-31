@@ -291,7 +291,7 @@ An outbound run writes with the token of the administrator who saved the sync, l
 | Asset groups | OpenAEV | Inbound (outbound planned) |
 | PIRs | OpenCTI | Inbound (outbound planned) |
 | Assets | OpenCTI | Inbound: Systems are owned by OpenCTI connectors |
-| Assets | OpenCRQ (supporting assets) | Inbound, Outbound: each XTM One asset is written through OpenCRQ's identity matcher, so an asset OpenCRQ already holds gets XTM One as an extra source instead of a duplicate. The push needs an OpenCRQ version that serves it (OpenCRQ #669); an older one refuses the run and writes nothing. |
+| Assets | OpenCRQ (supporting assets) | Inbound, Outbound: each XTM One asset is written through OpenCRQ's identity matcher, so an asset OpenCRQ already holds gets XTM One as an extra source instead of a duplicate. The push needs an OpenCRQ version that serves it (OpenCRQ #669); an older one refuses the run and writes nothing. The first and last seen dates are sent when the OpenCRQ version takes them (OpenCRQ #1097). |
 | Assets of category AI target | OpenAEV (AI targets) | Inbound, Outbound: XTM One-owned AI target assets are created and updated in OpenAEV |
 | Software | OpenAEV | Inbound: the software inventory is read from OpenAEV agents |
 

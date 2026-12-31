@@ -154,6 +154,7 @@ const PROFILE_FIELDS = {
   os_family: "OS family",
   os_version: "OS version",
   os_build: "OS build",
+  first_seen: "First seen",
   last_seen: "Last seen",
   resource_id: "Resource ID",
   url: "URL",
@@ -248,7 +249,7 @@ interface MappingRow {
 
 const ASSET_FIELDS: ProfileField[] = ["name", "type", "criticality", "exposure", "environment", "owner", "group", "tags", "external_id"];
 /** An endpoint source also fills the identity keys and the operating system of the asset (#1251). */
-const DEVICE_FIELDS: ProfileField[] = [...ASSET_FIELDS, "hostname", "fqdn", "serial", "device_id", "os_family", "os_version", "os_build", "last_seen"];
+const DEVICE_FIELDS: ProfileField[] = [...ASSET_FIELDS, "hostname", "fqdn", "serial", "device_id", "os_family", "os_version", "os_build", "first_seen", "last_seen"];
 /** A code source fills the repository's identity key, its link and its dependencies. */
 const REPOSITORY_FIELDS: ProfileField[] = [...ASSET_FIELDS, "resource_id", "url", "last_seen", "software"];
 /** A cloud source fills the resource's identity key, a VM's host name and the workload's software (#3925). */
@@ -281,7 +282,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
   },
   // #4193: OpenCRQ supporting assets, their criticality first in the merge (DEFAULT_PRECEDENCE).
   "assets:opencrq": {
-    fields: [...ASSET_FIELDS, "hostname", "fqdn", "device_id", "resource_id", "url", "last_seen"],
+    fields: [...ASSET_FIELDS, "hostname", "fqdn", "device_id", "resource_id", "url", "first_seen", "last_seen"],
     rows: [
       { to: "name", from: ["name", "derivedName"] },
       { to: "type", from: ["categoryId", "subcategoryId"] },
@@ -295,7 +296,8 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "device_id", from: ["properties.directoryDeviceId"] },
       { to: "resource_id", from: ["properties.cloudResourceId"] },
       { to: "url", from: ["url"] },
-      { to: "last_seen", from: ["lastSeenAt"] },
+      { to: "first_seen", from: ["sources.firstSeenAt"] },
+      { to: "last_seen", from: ["sources.lastSeenAt"] },
     ],
   },
   "assets:intune": {
@@ -329,6 +331,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "os_family", from: ["osPlatform"] },
       { to: "os_version", from: ["version"] },
       { to: "os_build", from: ["osBuild"] },
+      { to: "first_seen", from: ["firstSeen"] },
       { to: "last_seen", from: ["lastSeen"] },
     ],
   },
@@ -344,6 +347,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "serial", from: ["serialNumber"] },
       { to: "os_family", from: ["os.platform"] },
       { to: "os_version", from: ["os.generation"] },
+      { to: "first_seen", from: ["eidFirstSeen"] },
       { to: "last_seen", from: ["eidLastSeen"] },
     ],
   },
@@ -360,6 +364,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "os_family", from: ["platform_name"] },
       { to: "os_version", from: ["os_version"] },
       { to: "os_build", from: ["os_build"] },
+      { to: "first_seen", from: ["first_seen"] },
       { to: "last_seen", from: ["last_seen"] },
     ],
   },
@@ -394,6 +399,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "serial", from: ["serial_number"] },
       { to: "os_family", from: ["os"] },
       { to: "os_version", from: ["os_version"] },
+      { to: "first_seen", from: ["first_discovered"] },
       { to: "last_seen", from: ["last_discovered"] },
     ],
   },
@@ -468,6 +474,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "fqdn", from: ["names"] },
       { to: "os_family", from: ["os"] },
       { to: "os_version", from: ["os_version"] },
+      { to: "first_seen", from: ["first_seen"] },
       { to: "last_seen", from: ["last_seen"] },
       { to: "software", from: ["software_vendor", "software_product", "software_version"], note: "runzeroSoftware" },
     ],
@@ -502,7 +509,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     ],
   },
   "assets:tenable": {
-    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "serial", "os_family", "os_version", "last_seen", "software"],
+    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "serial", "os_family", "os_version", "first_seen", "last_seen", "software"],
     rows: [
       { to: "name", from: ["fqdns", "hostnames", "ipv4s"] },
       { to: "type", from: ["operating_systems", "system_types"], note: "tenableTaxonomy" },
@@ -514,6 +521,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "serial", from: ["serial_number", "bios_uuid"] },
       { to: "os_family", from: ["operating_systems"] },
       { to: "os_version", from: ["operating_systems"] },
+      { to: "first_seen", from: ["first_seen"] },
       { to: "last_seen", from: ["last_seen"] },
       { to: "software", from: ["installed_software"], note: "tenableSoftware" },
     ],
@@ -527,7 +535,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
   },
   // #3928 S2b: the Qualys host list and the InsightVM assets; neither lists installed software.
   "assets:qualys": {
-    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "os_family", "os_version", "last_seen"],
+    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "os_family", "os_version", "first_seen", "last_seen"],
     rows: [
       { to: "name", from: ["DNS_DATA.FQDN", "DNS", "NETBIOS", "IP"] },
       { to: "type", from: ["OS"], note: "tenableTaxonomy" },
@@ -538,6 +546,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
       { to: "fqdn", from: ["DNS_DATA.FQDN"] },
       { to: "os_family", from: ["OS"] },
       { to: "os_version", from: ["OS"] },
+      { to: "first_seen", from: ["FIRST_FOUND_DATE"] },
       { to: "last_seen", from: ["LAST_ACTIVITY", "LAST_VULN_SCAN_DATETIME"], note: "scannerLastSeen" },
     ],
   },
@@ -549,7 +558,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     ],
   },
   "assets:rapid7": {
-    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "os_family", "os_version", "last_seen"],
+    fields: [...ASSET_FIELDS, "resource_id", "hostname", "fqdn", "os_family", "os_version", "first_seen", "last_seen"],
     rows: [
       { to: "name", from: ["host_name", "ip"] },
       { to: "type", from: ["os_description"], note: "tenableTaxonomy" },

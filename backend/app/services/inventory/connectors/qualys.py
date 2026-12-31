@@ -74,6 +74,7 @@ def host_row(host: Mapping[str, Any]) -> dict[str, Any]:
         groups=[(gid, name) for gid, name in host.get("tags") or [] if gid and name],
         cloud_id=_text(host.get("cloud_resource_id"), 300),
         last_seen=max((s for s in seen if s), default=""),
+        first_seen=_seen(host.get("first_found_date")),
     )
 
 
@@ -85,6 +86,7 @@ _FIELDS = (
     "DNS",
     "NETBIOS",
     "OS",
+    "FIRST_FOUND_DATE",
     "LAST_ACTIVITY",
     "LAST_VULN_SCAN_DATETIME",
     "LAST_VM_SCANNED_DATE",
