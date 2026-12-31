@@ -111,7 +111,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["reads"].append("fixes")
         return state["fix"]
 
-    async def every_device_fixed(_db: Any, _row: Any, facts: Any, resolution: Any, *_a: Any) -> Any:
+    async def every_device_fixed(_db: Any, _row: Any, facts: Any, resolution: Any, *_a: Any, **_kw: Any) -> Any:
         fixed = DeviceCheck(compared=1) if gate.closes_not_affected(facts, resolution) else None
         return resolution, fixed
 
