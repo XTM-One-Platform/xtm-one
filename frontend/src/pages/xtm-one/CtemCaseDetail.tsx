@@ -1117,6 +1117,8 @@ export default function CtemCaseDetail() {
           caseState={kase.state}
           nextCheck={kase.next_check}
           stalledSince={kase.stalled_since}
+          contradiction={kase.validation_contradiction}
+          remediationKind={kase.remediation_kind}
         />
 
         {/* One Risk card: the treatment plan and the loss figures, each filled as its phase produces it (#5346). */}

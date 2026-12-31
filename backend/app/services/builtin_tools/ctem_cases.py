@@ -5866,7 +5866,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "provider": {"type": "string"},
                     "ref": {"type": "string"},
-                    "source": {"type": "object", "description": "Record read: platform,type,id,url"},
+                    "source": {"type": "object", "description": "{platform,type,id,url}"},
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "retest (default) or validation."},
                     "mitigation_only": {"type": "boolean"},
@@ -5874,7 +5874,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "No step",
+                        "description": "Ids with no step.",
                     },
                     "evidence_type": {
                         "type": "string",
@@ -5899,7 +5899,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": "{kind:case_assets|default|sample|custom,assets,label}",
                     },
-                    "control": {"type": "object", "description": "{target,answered,source}"},
+                    "control": {"type": "object", "description": "Port check {target, answered, source}"},
                     "source_mode": {
                         "type": "string",
                         "enum": ["active", "passive"],

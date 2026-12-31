@@ -13,11 +13,16 @@ import { CaseIcon } from "./case-icons";
 
 export function CaseDetailsDisclosure({
   children,
+  label,
+  hideLabel,
   toggleTestId,
   panelTestId,
 }: {
   /** What the panel shows once open; drawn only while open. */
   children: ReactNode;
+  /** What the toggle says closed and open, already translated; "Details" and "Hide details" by default. */
+  label?: string;
+  hideLabel?: string;
   toggleTestId?: string;
   panelTestId?: string;
 }) {
@@ -37,7 +42,7 @@ export function CaseDetailsDisclosure({
         data-testid={toggleTestId}
       >
         <CaseIcon name={open ? "chevron-up" : "chevron-down"} />
-        {open ? t_i18n("Hide details") : t_i18n("Details")}
+        {open ? (hideLabel ?? t_i18n("Hide details")) : (label ?? t_i18n("Details"))}
       </Button>
       {open && (
         <div id={panelId} className="flex min-w-0 flex-col gap-2 border-l-2 border-elevation-subtle pl-3" data-testid={panelTestId}>

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from app.services.ctem.assets import case_assets
 from app.services.ctem.cases import check_source, check_source_types
 from app.services.ctem.reporting import validation_steps as steps_of
 from app.services.ctem.scoping import openaev_injects
@@ -148,11 +149,12 @@ async def _links(
 
     monkeypatch.setattr(steps_of, "link_bases", bases)
     monkeypatch.setattr(steps_of, "_runs", runs)
-    monkeypatch.setattr(steps_of.case_assets, "resolve_names", names)
-    rendered: dict[str, Any] = {"validations": steps_of.served_checks(checks, [], view), "assets": []}
+    monkeypatch.setattr(case_assets, "resolve_names", names)
+    rows = steps_of.served_checks(checks, [], view)
+    rendered: dict[str, Any] = {"validations": rows, "assets": []}
     db: Any = None
     await steps_of.with_links(db, str(uuid.uuid4()), SimpleNamespace(validations=checks), rendered, view)
-    return rendered["validations"]
+    return rows
 
 
 @pytest.mark.parametrize(
