@@ -95,10 +95,14 @@ def _patch(monkeypatch: pytest.MonkeyPatch, profile: dict[str, Any], connected: 
     async def _ids(db: Any) -> list[str]:
         return list(connected)
 
+    async def _no_delivery(_db: Any, _providers: Any) -> dict[tuple[str, str], str]:
+        return {}
+
     monkeypatch.setattr(helpers, "integration_visible_filter", _visible)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(oc, "current_version", _version)
     monkeypatch.setattr(evidence_pass, "connected_integration_ids", _ids)
+    monkeypatch.setattr(sources, "last_deliveries", _no_delivery)
 
 
 async def _bound(

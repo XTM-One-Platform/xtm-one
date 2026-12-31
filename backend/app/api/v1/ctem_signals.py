@@ -198,7 +198,8 @@ async def list_ctem_signal_paths(
     bound = await bound_sources(db, user.id)
     # #2736: each source names the integrations it reads, with their own state and switch.
     bound.integrations = await provider_integrations(db, user.id)
-    webhooks = webhook_sources.path_sources_of(await webhook_sources.list_sources(db))
+    own = await webhook_sources.list_sources(db)
+    webhooks = webhook_sources.path_sources_of(own, await webhook_sources.refused(db, own), manages=user.is_admin)
     # #2642: path 6's own inventory evaluation says why the path records nothing.
     from app.services.ctem.cases.inventory_staleness import last_outcome
 

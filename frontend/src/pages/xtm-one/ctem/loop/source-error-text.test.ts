@@ -87,6 +87,14 @@ describe("source error lines (#2637, UX round 1 on #2653)", () => {
     expect(sourceReasonLine({ reason_code: "read_failed_untold", reason_params: {} }, null, t)).toMatch(/^Last read failed\. /);
   });
 
+  it("says since when the calls are refused, the date worded, and who fixes it (#7523)", () => {
+    const entry = { reason_code: "calls_refused", reason_params: { since: "2026-12-28T09:00:00+00:00" } } as const;
+    const line = sourceReasonLine(entry, "GitHub", t, null, () => "Dec 28, 9:00 AM");
+    expect(line).toContain("GitHub: Its calls have been refused since Dec 28, 9:00 AM: ");
+    expect(line).toContain(PLATFORM_SOURCE_FIX.calls_refused);
+    expect(sourceReasonLine({ ...entry, reason_code: "calls_refused_ask" }, null, t)).toContain(PLATFORM_SOURCE_FIX.calls_refused_ask);
+  });
+
   it("keeps a failed read in error when its platform line says connected (#7331)", () => {
     const line = { provider: "opencti", kind: "listener", status: "connected" };
     expect(sourceDisplayState({ ...base, bound: true, error_count: 1 }, new Set(["opencti"]), [line])).toBe("error");

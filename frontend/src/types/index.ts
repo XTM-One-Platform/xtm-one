@@ -1600,6 +1600,12 @@ export interface ManagedWebhook {
   last_delivery_at?: string | null;
   last_delivery_code?: number | null;
   github_state?: "ok" | "missing" | "unreadable" | null;
+  /** Whether GitHub was sent the integration's current secret (#7523); none for a webhook whose secret never changed. */
+  secret_state?: "pending" | "sent" | "failed" | null;
+  /** Why it was not, GitHub's own words, and when it was tried. */
+  secret_error?: string | null;
+  secret_detail?: string | null;
+  secret_at?: string | null;
 }
 
 interface ExtraFieldOption {

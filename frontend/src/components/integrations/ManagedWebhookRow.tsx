@@ -47,11 +47,19 @@ function managedWebhookEventWords(
  * one place for the Webhooks card and the Configuration card (UX round 1 B1 and A1 on #5214).
  */
 export function managedWebhookMeta(
-  hook: Pick<ManagedWebhook, "events" | "target" | "created_at">,
+  hook: Pick<ManagedWebhook, "events" | "target" | "created_at" | "secret_state" | "secret_at">,
   eventLabels: Readonly<Record<string, string>>,
-  { t_i18n, t_text, intl }: { t_i18n: (id: string) => string; t_text: (text: string) => string; intl: Pick<IntlShape, "formatRelativeTime"> },
+  { t_i18n, t_text, intl }: { t_i18n: (id: string, values?: Record<string, string>) => string; t_text: (text: string) => string; intl: Pick<IntlShape, "formatRelativeTime"> },
 ): string {
+  // The result of the last secret sent (#7523) comes first: the line is cut at its end.
+  const secret =
+    hook.secret_state === "sent" && hook.secret_at
+      ? t_i18n("Secret updated {time}", { time: formatTimeAgo(intl, hook.secret_at) })
+      : hook.secret_state === "failed" || hook.secret_state === "pending"
+        ? t_i18n("Secret not updated")
+        : "";
   return [
+    secret,
     managedWebhookEventWords(hook.events, eventLabels, t_text),
     hook.target === "assignment" ? t_i18n("Assignment") : t_i18n("Integration"),
     hook.created_at ? formatTimeAgo(intl, hook.created_at) : "",

@@ -44,11 +44,13 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { readTableState, storedPageSize, type DataTableDefaults } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
+import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { AddSourceDialog } from "./AddSourceDialog";
 import { itemsOfSource, PRODUCED_ITEM_LABEL, producedItemLabel } from "./produced-items";
 import { ProducedIcons, SignalCount } from "./ProducedItems";
+import { sourceReasonLine } from "./platform-sources";
 import { SignalPathsTab } from "./SignalPathsTab";
 import { SignalsDestinationsTab } from "./SignalsDestinationsTab";
 import { SignalsOverviewTab } from "./SignalsOverviewTab";
@@ -157,7 +159,7 @@ const SOURCES_SORT = { key: "name", direction: "asc" } as const;
  * and right-aligned, the state at its longest label, the paths as a plain count with the names in a tooltip.
  */
 function SourcesTab() {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   // Every CTEM right reads the sources (#5130); only an administrator adds, pauses, resumes or removes one.
   const { configure: isAdmin } = useCtemRights();
   const { toast } = useToast();
@@ -352,6 +354,15 @@ function SourcesTab() {
       header: "State",
       cell: (r) => {
         const state = addedSourceState(r);
+        // #7523: a source whose signed calls are refused says since when and what to do.
+        if (state === "error" && r.refused_calls) {
+          const entry = { reason_code: isAdmin ? "calls_refused" : "calls_refused_ask", reason_params: { since: r.refused_calls.since } } as const;
+          return (
+            <Tip content={sourceReasonLine(entry, null, t_i18n, null, (iso) => formatShortDateTimeIntl(intl, iso))}>
+              <ReadError data-testid="ctem-signals-source-state" data-state={state} />
+            </Tip>
+          );
+        }
         // #7331: a source whose last read failed says why here, the Last read column being hidden by default.
         if (state === "error" && r.findings_reader && r.last_run?.error) {
           return (

@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/api/useIntegrationApi", () => ({
+  useSendGitHubWebhookSecret: () => ({ mutateAsync: () => Promise.resolve({}) }),
   useGitHubWebhooks: (...args: unknown[]) => {
     state.queried.push(args);
     return { data: { webhooks: state.hooks } };

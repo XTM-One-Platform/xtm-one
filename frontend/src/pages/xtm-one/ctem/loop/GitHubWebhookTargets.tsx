@@ -16,6 +16,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { ManagedWebhookRow } from "@/components/integrations/ManagedWebhookRow";
+import { ManagedWebhookSecretNotice } from "@/components/integrations/ManagedWebhookSecretNotice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -286,6 +287,7 @@ export function GitHubWebhookTargets({
       data-testid="ctem-path-source-webhook-targets"
       data-integration={integration.id}
     >
+      <ManagedWebhookSecretNotice integrationId={integration.id} hooks={hooks} />
       {hooks.length > 0 && (
         <ul className="flex flex-col gap-1" aria-label={t_i18n("Webhooks on GitHub")}>
           {hooks.map((hook) => {

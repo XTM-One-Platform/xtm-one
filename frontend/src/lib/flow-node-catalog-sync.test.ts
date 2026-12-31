@@ -60,6 +60,8 @@ const CANNOT_CHANGE_THE_CATALOG = new Set([
   // A pending sign-in handoff changes no integration's name or listing.
   "useIntegrationApi.ts: useRequestSignInHandoff",
   "useIntegrationApi.ts: useCancelSignInHandoff",
+  // Sending GitHub the stored secret again changes a webhook's result, not the integration the catalog lists.
+  "useIntegrationApi.ts: useSendGitHubWebhookSecret",
 ]);
 
 test("every hook that invalidates the list of an entity the catalog lists also syncs the catalog", () => {

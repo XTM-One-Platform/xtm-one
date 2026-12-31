@@ -108,8 +108,10 @@ export function useUpdateIntegration() {
   const qc = useQueryClient();
   return useMutation<Integration, Error, { id: string } & UpdateIntegrationRequest>({
     mutationFn: ({ id, ...data }) => api.put(`/integrations/${id}`, data),
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
       invalidateIntegrationsAndUser(qc);
+      // A new webhook secret was sent to the managed webhooks before the answer (#7523).
+      if (vars.extra_config) qc.invalidateQueries({ queryKey: ["github-webhooks", vars.id] });
       syncFlowNodeCatalog(qc);
     },
   });
@@ -466,6 +468,20 @@ export function useCreateGitHubWebhook() {
 export function usePingGitHubWebhook() {
   return useMutation<void, Error, { integrationId: string; hookId: number }>({
     mutationFn: ({ integrationId, hookId }) => api.post(`/integrations/${integrationId}/github-webhooks/${hookId}/ping`, {}),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Sends GitHub the integration's webhook secret again for one managed webhook (#7523): the answer carries its result. */
+export function useSendGitHubWebhookSecret() {
+  const qc = useQueryClient();
+  return useMutation<ManagedWebhook, Error, { integrationId: string; hookId: number }>({
+    mutationFn: ({ integrationId, hookId }) => api.post(`/integrations/${integrationId}/github-webhooks/${hookId}/secret`, {}),
+    onSuccess: (_data, vars) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["github-webhooks", vars.integrationId] }),
+        qc.invalidateQueries({ queryKey: ["integrations"] }),
+      ]),
     meta: { suppressGlobalErrorToast: true },
   });
 }
