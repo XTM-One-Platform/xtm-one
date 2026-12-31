@@ -2,7 +2,7 @@
 
 /**
  * Suggested owners to map (#5152, #5393): the owner texts a sync suggested that no account (email) or team (name)
- * matched, listed for administrators on the inventory sources page. The shared data table in server mode, its state in
+ * matched, listed for administrators on the inventory Configuration page. The shared data table in server mode, its state in
  * the URL under `uo_`: the API searches the text and the asset or group name, filters by source and by kind, sorts and
  * pages, and lists only the suggestions whose asset or asset group still exists. The whole row opens the asset or the
  * group; Set owner opens the team and people picker under the row. Rows are selected across pages ("select all N")

@@ -186,6 +186,7 @@ async def run_flow_for_entry(
     entry_id: uuid.UUID | None,
     input_prompt: str | None,
     owner_id: uuid.UUID | None,
+    by_hand: bool,
     timeout_seconds: float,
     is_cancelled: Callable[[], Awaitable[bool]],
     case_ref: str | None = None,
@@ -195,7 +196,9 @@ async def run_flow_for_entry(
     The run is a manual run owned by *owner_id*, marked as an evaluation's in
     its ``trigger_context`` (``evaluation_entry_id`` is how a sandbox replay
     finds the entry's recorded tool outputs). A cancelled evaluation run stops
-    the flow run. A sandbox copy (level 2) starts through
+    the flow run. *by_hand*: a person launched the evaluation, not its schedule
+    or a change of an agent: the agentic quota counts on *owner_id* then, else
+    on the owner of each agent (#7490). A sandbox copy (level 2) starts through
     ``start_sandbox_flow_run``, its writes intercepted, as case *case_ref*,
     replaying the entry's recordings.
 
@@ -255,6 +258,7 @@ async def run_flow_for_entry(
                         "evaluation_entry_id": str(entry_id) if entry_id else None,
                     },
                     user_id=owner_id,
+                    started_by=owner_id if by_hand else None,
                 )
     except FlowOwnerDeactivatedError:
         raise FlowSubjectUnavailableError("The flow's owner is deactivated.") from None

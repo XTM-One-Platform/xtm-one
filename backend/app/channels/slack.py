@@ -793,6 +793,8 @@ async def slack_events(request: Request):
                 channel_message_id=raw_ts,
                 file_attachments=slack_file_attachments,
                 raw=event,
+                # The signature was checked at the top of the endpoint.
+                sender_verified=True,
                 metadata={
                     "channel_type": channel_type,
                     "event_type": event_type,  # "message" or "app_mention"

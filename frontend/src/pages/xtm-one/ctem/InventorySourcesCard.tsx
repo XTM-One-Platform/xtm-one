@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * CTEM > Inventory > Sources (#1178 slice 3): how the inventory is fed and merged.
+ * CTEM > Inventory > Configuration (#1178 slice 3): how the inventory is fed and merged.
  * The Sources tab is the shared Sources and syncs table (#1276) scoped to "inventory" alone (the business profile's
  * syncs stay in Settings), so its table is the one scroller of the screen (UX round 2 on #1254,
  * B7). Asset matching opens in a view of its own from the page header: the identifiers that merge

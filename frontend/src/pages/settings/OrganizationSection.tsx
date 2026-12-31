@@ -7,7 +7,7 @@
  * version. The overview names how complete it is and the fields not filled,
  * the same list the agents report instead of guessing; a missing field opens
  * the form on it. The primary assets sync from OpenCRQ as an Inventory source
- * (CTEM > Inventory > Sources, #1754): the card names that source and its last
+ * (CTEM > Inventory > Configuration, #1754): the card names that source and its last
  * sync, and has no OpenCRQ button. Administrators
  * only. Built on the settings form kit (#9173, S1c). Five real tabs (#12329):
  * every card sits in one tab (lib/organization-profile-tabs.ts), the tab is a
@@ -223,7 +223,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const linkAssets = useCanonicalAssets({ offset: 0, limit: 200 });
   // The stored links counted per primary asset (#1978 S2): an OpenCRQ or rule sync writes links, never asset_names.
   const linkCounts = usePrimaryAssetLinkCounts();
-  // Primary assets are an Inventory source (#1754): their sources are configured and run in CTEM > Inventory > Sources
+  // Primary assets are an Inventory source (#1754): their sources are configured and run in CTEM > Inventory > Configuration
   // like every other source, nothing is pre-provisioned and the card names none of them (Sam, 24 Nov 2026, #1883).
   const [form, setForm] = useState<ProfileForm | null>(null);
   // The revision the form was opened on, sent with its whole-profile save: a card of the same page (Validation sample

@@ -403,7 +403,7 @@ def present_activity(activity: Any, *, flows_enabled: bool) -> NotificationItem 
         # A platform import run in the background ended (#5216, ``organization_import_jobs.notify``): its sources table.
         return item(
             "organization_import",
-            "/ctem/inventory/sources",
+            "/ctem/inventory/configuration",
             "Organization import",
             critical=_str(metadata, "state") == "failed",
         )

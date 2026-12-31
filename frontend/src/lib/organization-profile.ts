@@ -66,7 +66,7 @@ export interface ProfileLike {
   signal_sources?: SignalSourcesSettings;
   /** How one asset is matched across sources and which source a field shows (#1178), set in CTEM > Inventory; kept whole through the form. */
   asset_identity?: AssetIdentitySettings;
-  /** The OpenAEV asset group each platform's validation sample runs on (#3023), set in CTEM > Inventory, Sources; kept whole. */
+  /** The OpenAEV asset group each platform's validation sample runs on (#3023), set in CTEM > Inventory > Configuration; kept whole. */
   validation_sample_groups?: ValidationSampleGroup[];
   /** The default case owner (#4963), set in CTEM > Cases routing; kept whole through the form. */
   case_default_owner?: string;
@@ -133,7 +133,7 @@ export const DEFAULT_ATTACK_SURFACE: AttackSurfacePass = {
   integration: "",
   integrations: [],
   cadence_hours: 24,
-  stale_after_days: 14,
+  stale_after_days: 30,
 };
 /** The most provider integrations one pass reads: `integration` plus the backend's 10 `integrations`. */
 export const MAX_ATTACK_SURFACE_INTEGRATIONS = 11;
@@ -155,6 +155,15 @@ export function withIntegrationIds(pass: AttackSurfacePass, ids: string[]): Atta
 }
 /** The bounds the backend's `AttackSurfacePass` enforces. */
 export const ATTACK_SURFACE_BOUNDS = { cadence_hours: { min: 1, max: 24 * 30 }, stale_after_days: { min: 1, max: 365 } } as const;
+
+/** When an asset no source has seen leaves the inventory (#7459, backend `AssetRetention`), the backend's defaults below. */
+export interface AssetRetentionSettings {
+  enabled: boolean;
+  remove_after_days: number;
+}
+
+export const DEFAULT_ASSET_RETENTION: AssetRetentionSettings = { enabled: true, remove_after_days: 90 };
+export const ASSET_RETENTION_BOUNDS = { remove_after_days: { min: 2, max: 3650 } } as const;
 
 /**
  * The evidence health pass (CTEM-28, backend `EvidenceHealthPass`). `enabled` unset (null) means

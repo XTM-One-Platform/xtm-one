@@ -2,15 +2,15 @@
 
 /**
  * The tabs of CTEM > Inventory (#1178, #1511). A tab is a segment of the page path (`/ctem/inventory/<tab>`, the
- * first tab the bare path). Sources is a page of its own reached by the header button, not a drawn tab (#1367).
+ * first tab the bare path). Configuration is a page of its own reached by the header button, not a drawn tab (#1367).
  * The Exposure policy tab moved to CTEM > Cases > Configuration (#5131): its old path redirects there.
  */
 import type { ProfileCard } from "@/lib/organization-profile-tabs";
 
-export type InventoryTab = "assets" | "asset-groups" | "software" | "business" | "exposure" | "sources";
+export type InventoryTab = "assets" | "asset-groups" | "software" | "business" | "exposure" | "configuration";
 
-/** The tab the Software tab replaced (#1495): an old link lands on Software. */
-export const RETIRED_TABS: Record<string, InventoryTab> = { "tech-stack": "software" };
+/** The former tabs, whose links land on what replaced them: Software (#1495), Configuration (#7459). */
+export const RETIRED_TABS: Record<string, InventoryTab> = { "tech-stack": "software", sources: "configuration" };
 
 /**
  * The profile cards that are settings, not rows (#1178 slice 2b): owned domains, address ranges and the outside lens

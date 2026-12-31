@@ -37,6 +37,7 @@ from app.services.orchestration_adapters.base import (
     AdapterResult,
     OrchestrationAdapter,
 )
+from app.services.run_origin import queued_origin, with_origin
 
 logger = logging.getLogger(__name__)
 
@@ -611,6 +612,7 @@ class SubAgentAdapter(OrchestrationAdapter):
             reopened_partner_scope(payload),
             reopened_limit(payload),
             acting_for(user_id),
+            with_origin(queued_origin(payload)),
             pinned_models(queued_models_pinned(payload)),
         ):
             outcome = await _execute_sub_agent_task(
@@ -867,7 +869,8 @@ class SubAgentAdapter(OrchestrationAdapter):
                 )
 
             await ctx.db.commit()
-            _schedule_parent_wake_if_needed(woke_task, agent_name=agent_name, terminal_status="failed")
+            with with_origin(queued_origin(payload)):
+                _schedule_parent_wake_if_needed(woke_task, agent_name=agent_name, terminal_status="failed")
             committed = True
         else:
             committed = False

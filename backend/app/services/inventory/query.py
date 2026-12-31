@@ -159,6 +159,7 @@ def _filters(
     source: Sequence[str] | str = (),
     group: Sequence[str] | str = (),
     status: Sequence[str] | str = (),
+    stale: bool | None = None,
 ) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for name, value in (
@@ -170,6 +171,7 @@ def _filters(
         ("source", source),
         ("group", group),
         ("status", status),
+        (store.STALE, () if stale is None else str(bool(stale)).lower()),
     ):
         values = [value] if isinstance(value, str) else list(value or ())
         values = [str(v).strip() for v in values if str(v or "").strip()]
@@ -193,7 +195,17 @@ async def search_assets(
     """
     wanted = _filters(**filters)
     size, start = _limit(limit), _offset(offset)
-    found = await store.list_assets(db, organization_id, q=str(query or ""), offset=start, limit=size, filters=wanted)
+    from app.services.ctem.assets.live_devices import stale_since
+
+    found = await store.list_assets(
+        db,
+        organization_id,
+        q=str(query or ""),
+        offset=start,
+        limit=size,
+        filters=wanted,
+        stale_since=await stale_since(db, organization_id),
+    )
     held = await store.held_values(db, organization_id, wanted) if not found.total and wanted else None
     items = [compact_asset(item) for item in found.items]
     extra: dict[str, Any] = {"held": held} if held else {}
@@ -319,6 +331,7 @@ async def get_asset(
     software_limit: object = DEFAULT_PAGE,
 ) -> dict[str, Any] | None:
     """One asset by id, 8+ hex prefix or exact identifier, with its software page, groups and primary assets."""
+    from app.services.ctem.assets.live_devices import stale_since
     from app.services.ctem.assets.primary_assets import asset_primary_assets
 
     resolved = await _resolve_asset(db, organization_id, asset)
@@ -331,6 +344,7 @@ async def get_asset(
         asset_id,
         software_offset=_offset(software_offset),
         software_limit=_limit(software_limit),
+        stale_since=await stale_since(db, organization_id),
     )
     if detail is None:
         return None

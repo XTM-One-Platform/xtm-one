@@ -1312,6 +1312,9 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
                     # #6723: the records kept and newly marked as no longer returned, said on the run: a filter change
                     # or a lost permission shows here as a sudden number.
                     result["missing"] = plan.newly_missing
+                if plan.still_unseen:
+                    # #7459: listed by the source, removed here as unseen, not seen since.
+                    result["still_unseen"] = len(plan.still_unseen)
         elif (plan.new or plan.updated or result["removed"]) and plan.profile is not None:
             saved = await org_context.save_version(
                 db, plan.profile, source="import", author_user_id=owner.id, sources=sync_provenance(plan, sync, owner)

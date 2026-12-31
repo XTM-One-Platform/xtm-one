@@ -4,7 +4,7 @@
  * CTEM > Cases > Configuration (#5131, #5151, Sam 12 Dec 2026): how cases are opened and handled, in three tabs.
  * - Exposure policy: the prioritization and intelligence policies, the outside lens and the evidence health pass,
  *   moved from CTEM > Inventory (#1511), each card's own Edit for administrators.
- * - Validation & Risk (Sam, 14 Dec 2026, #5511): the validation sample groups, moved from CTEM > Inventory > Sources,
+ * - Validation & Risk (Sam, 14 Dec 2026, #5511): the validation sample groups, moved from CTEM > Inventory > Configuration,
  *   first and saved on their own; then the risk
  *   appetite and costs and the reference rates, moved from Settings > Organization (#1975), edited with the whole
  *   profile form, its Edit in the Risk appetite and costs card header.

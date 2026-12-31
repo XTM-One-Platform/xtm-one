@@ -58,7 +58,7 @@ def kept_files_note(files: list[dict], read_error: str | None) -> str:
     """What an edit adds about the files of the message it edited."""
     if read_error:
         return (
-            " Warning: the message could not be read before the edit, so a file it carried may no longer show"
+            " Warning: the message could not be read before the edit, so a file or an image it carried may no longer show"
             f" ({read_error.removeprefix('Error: ')})."
         )
     if not files:

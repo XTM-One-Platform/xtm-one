@@ -313,6 +313,7 @@ async def _set_task(watch_id: uuid.UUID, task_id: uuid.UUID | None) -> None:
 
 async def deliver(watch: Any, name: str, payload: Mapping[str, Any]) -> str:
     """Start the task of one matching watch; what happened."""
+    from app.services.run_origin import started_by_nobody
     from app.services.sub_agent import create_sub_agent_task
 
     claimed = await _claim(watch.id, name, payload)
@@ -320,24 +321,28 @@ async def deliver(watch: Any, name: str, payload: Mapping[str, Any]) -> str:
         return f"watch {watch.id} already fired or changed"
     triggered_at = datetime.now(UTC).isoformat()
     task = None
+    # The task opens its own session: the first argument is kept for API compatibility only.
+    no_session: Any = None
     try:
-        task = await create_sub_agent_task(
-            None,
-            user_id=str(claimed.user_id),
-            parent_agent_id=str(claimed.created_by_agent_id or claimed.agent_id),
-            target_agent_id=str(claimed.agent_id),
-            task_description=task_text(claimed, name, payload),
-            allow_self=True,
-            extra_metadata={
-                "origin": ORIGIN,
-                "platform_event_watch_id": str(claimed.id),
-                "event": name,
-                "event_id": payload.get("event_id"),
-                # With the task's own start, the event-to-task latency is a measure.
-                "occurred_at": payload.get("occurred_at"),
-                "triggered_at": triggered_at,
-            },
-        )
+        # The event starts it, not a person: the agent's owner pays (#7490).
+        with started_by_nobody():
+            task = await create_sub_agent_task(
+                no_session,
+                user_id=str(claimed.user_id),
+                parent_agent_id=str(claimed.created_by_agent_id or claimed.agent_id),
+                target_agent_id=str(claimed.agent_id),
+                task_description=task_text(claimed, name, payload),
+                allow_self=True,
+                extra_metadata={
+                    "origin": ORIGIN,
+                    "platform_event_watch_id": str(claimed.id),
+                    "event": name,
+                    "event_id": payload.get("event_id"),
+                    # With the task's own start, the event-to-task latency is a measure.
+                    "occurred_at": payload.get("occurred_at"),
+                    "triggered_at": triggered_at,
+                },
+            )
     except Exception as exc:
         logger.warning("Platform event watch %s: task not started: %s", claimed.id, format_exception_message(exc))
     await _set_task(claimed.id, task.id if task is not None else None)

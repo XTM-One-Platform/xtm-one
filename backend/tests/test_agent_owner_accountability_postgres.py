@@ -1,7 +1,8 @@
 """The owner of an agent carries its whole cost, whoever uses it (#6650), against PostgreSQL.
 
-The quota (``quota.quota_payer``) and the department of the cost
-(``tracing/attribution.py``) name the same owner on every path. Synthetic
+The quota (``quota.quota_payer``) counts for the person who starts the run, or
+the owner when nobody does (#7490); the department of the cost
+(``tracing/attribution.py``) is the owner's on every path. Synthetic
 tenant of ``test_analytics_cost_department_postgres``: an owner of the Office
 department, people of two others.
 """
@@ -26,6 +27,7 @@ from app.models.user import User
 from app.models.user_deactivation import UserDeactivation
 from app.services.agent_ownership import OwnerChange, owner_at, settle_changes
 from app.services.quota import quota_payer
+from app.services.run_origin import queued_origin, with_origin, with_origin_record
 from app.services.tracing.attribution import BASIS_OWNER, BASIS_PERSON
 from tests.test_analytics_cost_department_postgres import (
     Tenant,
@@ -129,7 +131,7 @@ async def test_a_company_managed_agent_used_by_three_departments_counts_in_one()
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_every_path_names_the_same_owner_for_the_quota_and_the_department() -> None:
+async def test_the_quota_follows_who_started_the_run_and_the_department_the_owner() -> None:
     async with _tenant() as tenant:
         people = await _people(tenant)
         agent = await _agent(tenant, tenant.owner, is_company_managed=True)
@@ -151,19 +153,33 @@ async def test_every_path_names_the_same_owner_for_the_quota_and_the_department(
             widget = Conversation(user_id=None, agent_id=agent.id, channel="web")
             session.add_all([by_colleague, scheduled, widget])
             await session.commit()
-        # The acting identity the quota gate reads, and the trace the same use writes.
-        paths: dict[str, tuple[Any, dict[str, Any]]] = {
-            "chat, extension, A2A": (people.legal.id, {"user_id": people.legal.id}),
-            "assignment by hand": (people.legal.id, {"assignment_run_id": by_colleague.id, "source": "assignment"}),
-            "scheduled assignment": (tenant.owner.id, {"assignment_run_id": scheduled.id, "source": "assignment"}),
-            "webhook": (None, {}),
-            "channel": ("anonymous", {"conversation_id": widget.id}),
+        # The acting identity the quota gate reads, who started the run (None: nobody), whose quota it
+        # counts on, and the trace the same use writes.
+        colleague, owner = people.legal.id, tenant.owner.id
+        paths: dict[str, tuple[Any, uuid.UUID | None, uuid.UUID, dict[str, Any]]] = {
+            "chat, extension": (colleague, colleague, colleague, {"user_id": colleague}),
+            "assignment by hand": (
+                colleague,
+                colleague,
+                colleague,
+                {"assignment_run_id": by_colleague.id, "source": "assignment"},
+            ),
+            "scheduled assignment": (
+                people.finance.id,
+                None,
+                owner,
+                {"assignment_run_id": scheduled.id, "source": "assignment"},
+            ),
+            "webhook": (None, None, owner, {}),
+            "channel": ("anonymous", None, owner, {"conversation_id": widget.id}),
         }
-        for name, (acting, refs) in paths.items():
+        for name, (acting, started_by, payer, refs) in paths.items():
             trace = _trace(now, **{"source": "agent-chat", "agent_id": agent.id, **refs})
             row = (await _flush(tenant, trace))[trace.id]
+            origin = queued_origin(with_origin_record({}, started_by))
             async with tenant.sessions() as session:
-                assert str(await quota_payer(session, agent, acting)) == str(tenant.owner.id), name
+                with with_origin(origin):
+                    assert str(await quota_payer(session, agent, acting)) == str(payer), name
             assert _placed(row) == (tenant.departments["Office"], BASIS_OWNER), name
 
 

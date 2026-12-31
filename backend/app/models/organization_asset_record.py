@@ -24,6 +24,8 @@ write touches the rows it names:
 - ``organization_asset_changes``: one row per write (create, update, delete,
   restore, import), who, when, from where, and the row before and after: the
   audit trail and what a restore replays.
+- ``organization_asset_removals``: the records removed because no source had seen
+  their asset for too long, until their source sees it again (#7459).
 
 Design: ``dev-docs/asset-model.md`` section 10.
 """
@@ -270,6 +272,40 @@ class OrganizationAssetImport(Base):
     profile_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now, server_default=text("now()")
+    )
+
+
+class OrganizationAssetRemoval(Base):
+    """A record removed because no source had seen its asset for too long (#7459, ``inventory/asset_retention.py``).
+
+    Its source may still list it: while ``blocks`` holds, a sync writes the record again only with a last seen date
+    newer than ``last_seen_at``. The row then goes, and what people had set on the record is given back.
+    """
+
+    __tablename__ = "organization_asset_removals"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "source", "external_id", name="uq_organization_asset_removals_ref"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), _org_fk(), nullable=False)
+    source: Mapped[str] = mapped_column(String(80), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    #: The sync that wrote the record: only its complete read says the source no longer lists it (empty: any).
+    sync_id: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    #: The newest last seen date of the whole asset at its removal, whichever source gave it.
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    removed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, server_default=text("now()")
+    )
+    #: Whether the record stays out until a newer date (``False``: the settings no longer remove it).
+    blocks: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    #: When a complete read of its source first came back without it (``None``: still listed).
+    gone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: What people had set on the record (fields, groups, primary asset links, the asset's key); empty: nothing.
+    kept: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
 
 

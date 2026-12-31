@@ -231,6 +231,7 @@ async def start_platform_flow(
             },
             trigger_context=trigger_context,
             user_id=user.id,
+            started_by=user.id,
         )
     except FlowOwnerDeactivatedError:
         raise FlowPlatformError(409, "The owner of this flow is deactivated: its runs are paused.") from None

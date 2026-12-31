@@ -11,13 +11,14 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""The carrier: whom an administrator charges the quota and the cost of an agent or a fleet to (#6669).
+"""The carrier: whom an administrator charges the cost of an agent or a fleet to (#6669).
 
-One rule for the quota (``quota.quota_payer``) and the cost
-(``tracing/attribution.py``, ``tracing/attribution_backfill.py``): the agent's
-carrier, else its home fleet's, else the accountable owner
-(``agent_ownership.py``). A built-in agent has a payer once a carrier is set.
-Ownership, access, integrations and the identity a run acts as never change.
+The cost (``tracing/attribution.py``, ``tracing/attribution_backfill.py``)
+counts for the agent's carrier, else its home fleet's, else the accountable
+owner (``agent_ownership.py``). A built-in agent has one once a carrier is set.
+The quota does not follow (#7490, ``quota.quota_payer``): the person who starts
+a run pays it, the owner a run nobody starts. Ownership, access, integrations
+and the identity a run acts as never change.
 
 A carrier is dated (``CostCarrier``): usage counts for the one in force when it
 happened, so setting one never moves past usage unless the administrator names
@@ -154,36 +155,12 @@ async def carriers[K: Hashable](
     return answer
 
 
-async def current_carrier(db: AsyncSession, agent: Any) -> uuid.UUID | None:
-    """Who carries *agent* now, when an administrator named someone."""
-    agent_id = getattr(agent, "id", None)
-    if agent_id is None:
-        return None
-    return (await carriers(db, {agent_id: (agent_id, None)})).get(agent_id)
-
-
 async def paid_agents(db: AsyncSession, user_id: uuid.UUID) -> dict[uuid.UUID, str]:
-    """``id -> name`` of the agents whose quota *user_id* pays now: carried, or owned and carried by nobody else."""
-    carried_fleets = select(CostCarrier.fleet_id).where(
-        CostCarrier.user_id == user_id, CostCarrier.fleet_id.is_not(None)
-    )
+    """``id -> name`` of the agents whose runs nobody starts count on the quota of *user_id*: the ones they own."""
     rows = (
-        await db.execute(
-            select(Agent.id, Agent.name, Agent.user_id, Agent.is_builtin).where(
-                or_(
-                    Agent.user_id == user_id,
-                    Agent.id.in_(select(CostCarrier.agent_id).where(CostCarrier.user_id == user_id)),
-                    Agent.id.in_(
-                        select(FleetMember.agent_id).where(
-                            FleetMember.role == FLEET_ROLE_MEMBER, FleetMember.fleet_id.in_(carried_fleets)
-                        )
-                    ),
-                )
-            )
-        )
+        await db.execute(select(Agent.id, Agent.name, Agent.user_id, Agent.is_builtin).where(Agent.user_id == user_id))
     ).all()
-    carried = await carriers(db, {row.id: (row.id, None) for row in rows})
-    return {row.id: row.name for row in rows if carried.get(row.id, accountable_owner(row)) == user_id}
+    return {row.id: row.name for row in rows if accountable_owner(row) == user_id}
 
 
 async def find_person(db: AsyncSession, ref: str) -> uuid.UUID:
@@ -241,7 +218,7 @@ async def set_carrier(
         if person is None:
             raise CarrierError(f"No person {user_id}.")
         if not person.is_active:
-            raise CarrierError(f"{person.email} is deactivated and cannot carry a quota.")
+            raise CarrierError(f"{person.email} is deactivated and cannot carry a cost.")
     start = datetime.combine(since, datetime.min.time(), tzinfo=UTC) if since is not None else now
     await db.execute(delete(CostCarrier).where(_column(kind) == entity_id, CostCarrier.effective_from >= start))
     db.add(
@@ -266,7 +243,7 @@ async def set_carrier(
         entity_type=kind,
         entity_id=entity_id,
         entity_name=entity.name,
-        summary=f"Charged the quota and cost of {kind} '{entity.name}' {whom} from {start.isoformat()}",
+        summary=f"Charged the cost of {kind} '{entity.name}' {whom} from {start.isoformat()}",
         details={"carrier_user_id": str(user_id) if user_id else None, "effective_from": start.isoformat()},
         request=request,
     )

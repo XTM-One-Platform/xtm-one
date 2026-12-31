@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from app.services.teams_format import MessageImage, build_graph_chat_body, ensure_full_width_card
+from app.services.teams_format import MessageImage, PlatformImage, build_graph_chat_body, ensure_full_width_card
 
 ADAPTIVE_CARD_CONTENT_TYPE = "application/vnd.microsoft.card.adaptive"
 
@@ -173,24 +173,35 @@ def build_chat_message(
     *,
     mention_texts: Sequence[str] = (),
     card: dict | None = None,
+    platform_images: list[PlatformImage] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """The Graph chatMessage of *message* (its ``body``, and ``attachments`` when it has cards).
 
     *card* is attached below the body. The images of the body on a trusted
     media host follow in a card of their own, except those *card* already
-    shows; when that card would not fit, the body keeps their alt text.
+    shows; when that card would not fit, the body keeps their alt text. With
+    *platform_images*, the images naming a platform file are listed there, the
+    body holding their tokens (:func:`._message_images.embed_images`).
     Returns ``(payload, error)``; on an error nothing is to be sent.
     """
     images: list[MessageImage] = []
     payload: dict[str, Any] = {
-        "body": build_graph_chat_body(message, content_type, mention_texts=mention_texts, images=images)
+        "body": build_graph_chat_body(
+            message, content_type, mention_texts=mention_texts, images=images, platform_images=platform_images
+        )
     }
     if card is not None and (err := attach_card(payload, card)):
         return payload, err
     shown = json.dumps(card, ensure_ascii=False) if card is not None else ""
     images = [image for image in images if json.dumps(image.url, ensure_ascii=False) not in shown]
     if images and not _attach_image_card(payload, images):
-        payload = {"body": build_graph_chat_body(message, content_type, mention_texts=mention_texts)}
+        if platform_images is not None:
+            platform_images.clear()
+        payload = {
+            "body": build_graph_chat_body(
+                message, content_type, mention_texts=mention_texts, platform_images=platform_images
+            )
+        }
         if card is not None and (err := attach_card(payload, card)):
             return payload, err
     return payload, None

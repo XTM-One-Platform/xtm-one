@@ -12,6 +12,7 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from sqlalchemy import func, select
@@ -27,6 +28,7 @@ from app.services.evaluation.flow_subject import (
 )
 from app.services.flow_runner import TriggerParametersError, manual_run_trigger
 from app.services.run_ledger import calls_from_spans, ledger_from_trace
+from app.services.run_origin import QUOTA_ORIGIN_KEY
 
 MANUAL = {"id": "start", "kind": "trigger.manual", "config": {}}
 TYPED = {
@@ -156,7 +158,16 @@ async def _finish(db, *, status: str, output: str | None = None, error: str | No
         await asyncio.sleep(0.05)
 
 
-async def _run(db, flow_id, owner_id, *, timeout: float = 30, cancelled: bool = False, text: str = "Go"):
+async def _run(
+    db: Any,
+    flow_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    *,
+    timeout: float = 30,
+    cancelled: bool = False,
+    text: str = "Go",
+    by_hand: bool = True,
+) -> flow_subject.FlowEntryOutcome:
     from app.models.flow import Flow
 
     async def _is_cancelled() -> bool:
@@ -171,6 +182,7 @@ async def _run(db, flow_id, owner_id, *, timeout: float = 30, cancelled: bool = 
             entry_id=uuid.UUID(int=2),
             input_prompt=text,
             owner_id=owner_id,
+            by_hand=by_hand,
             timeout_seconds=timeout,
             is_cancelled=_is_cancelled,
         )
@@ -213,10 +225,27 @@ async def test_a_completed_run_answers_its_final_output_uncut():
         "evaluation_entry_id": str(uuid.UUID(int=2)),
         # Served by the models it names: its worker reopens the pin.
         MODELS_PINNED_KEY: True,
+        # Launched by hand: whose quota its agents count on (#7490).
+        QUOTA_ORIGIN_KEY: str(owner_id),
     }
     assert [step["node_id"] for step in outcome.timeline] == ["answer"]
     # No trace landed: the totals are unavailable, never a measured zero.
     assert (outcome.trace_ids, outcome.ledger) == ([], None)
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("quick")
+async def test_a_scheduled_evaluation_is_started_by_nobody() -> None:
+    import app.models  # noqa: F401
+    from tests.scratch_database import ALL_TABLES, scratch_database
+
+    async with scratch_database("evalflowsched", tables=ALL_TABLES, extensions=("vector",)) as db:
+        owner_id, flow_id = await _world(db, {"nodes": [MANUAL]})
+        await asyncio.gather(_run(db, flow_id, owner_id, by_hand=False), _finish(db, status="completed", output="ok"))
+        async with db.sessions() as s:
+            run = (await s.execute(select(FlowRun))).scalar_one()
+
+    assert run.user_id == owner_id and QUOTA_ORIGIN_KEY not in run.trigger_context
 
 
 @pytest.mark.integration
