@@ -47,7 +47,7 @@ from urllib.parse import quote
 
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, parse_compound_token, safe_request
-from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
 
@@ -59,11 +59,14 @@ logger = logging.getLogger(__name__)
 register_signal_sources(
     "okta",
     SignalSource(
-        "credential_leak", "sync", "The Okta risk read finds an identity Okta rates at risk", default_on=False
+        "credential_leak",
+        "sync",
+        "The Okta risk read finds an identity Okta rates at risk",
+        default_on=False,
+        produces="risky_account",
     ),
     order=115,
     scheduled_read=f"{__name__}.signals",
-    finding_page=NO_PAGE,
 )
 
 _PROVIDER = "Okta"

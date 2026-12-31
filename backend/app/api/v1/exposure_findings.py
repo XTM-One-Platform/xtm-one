@@ -29,7 +29,6 @@ from app.core.database import get_db
 from app.models.exposure_finding import FINDING_KINDS, FINDING_STATES
 from app.models.user import User
 from app.services import exposure_findings as findings
-from app.services.exposure_finding_page import with_pages
 from app.services.organizations import get_primary
 
 router = APIRouter()
@@ -101,8 +100,7 @@ async def list_exposure_findings(
     if primary is None:
         # No organization context (optional, #5020): every finding belongs to one, so none exists yet.
         return {"findings": [], "next_cursor": None, "total": 0}
-    page = await findings.list_findings(db, primary.id, flt, limit=limit, cursor=after)
-    return {**page, "findings": await with_pages(db, page["findings"])}
+    return await findings.list_findings(db, primary.id, flt, limit=limit, cursor=after)
 
 
 @router.get("/by-day")
@@ -156,10 +154,9 @@ async def list_source_findings(
     primary = await get_primary(db)
     if primary is None:
         return {"findings": [], "total": 0}
-    page = await findings.list_source_findings(
+    return await findings.list_source_findings(
         db, primary.id, flt, sort=sort, direction=direction, offset=offset, limit=limit
     )
-    return {**page, "findings": await with_pages(db, page["findings"])}
 
 
 class IntakeSwitch(BaseModel):
@@ -183,7 +180,7 @@ async def list_exposure_intake(
         for s in sources:
             paths.setdefault(s.provider, set()).add(path)
             if path in findings.PATH_KINDS:
-                kinds.setdefault(s.provider, set()).add(findings.PATH_KINDS[path])
+                kinds.setdefault(s.provider, set()).add(findings.stored_kind(s.provider, path))
     rows = (
         await db.execute(
             select(Integration.id, Integration.provider, Integration.name, Integration.status).where(
@@ -616,8 +613,7 @@ async def get_exposure_finding(
     user: User = Depends(require_ctem_reader),
 ) -> dict[str, Any]:
     """One finding for its page (#5596): every field of the row, the inventory asset it sits on (``asset_id``,
-    ``asset_name``), every case its signals joined (``cases``), where it opens at its source (``source_page``:
-    ``{url, opens}`` or ``None``, #7485), when a destination pushed it to OpenCRQ its page
+    ``asset_name``), every case its signals joined (``cases``), when a destination pushed it to OpenCRQ its page
     there (``opencrq``: ``{url}`` or ``None``) and, when OpenAEV holds the same CVE finding on the same asset, its
     page there read as the viewer (``openaev``: ``{url}`` or ``None``). Read by every CTEM right,
     organization-scoped."""
@@ -629,5 +625,4 @@ async def get_exposure_finding(
     for product, page_of in FINDING_PAGES.items():
         url = await page_of(db, found, user)
         pages[product] = {"url": url} if url else None
-    [shown] = await with_pages(db, [found])
-    return {**shown, **pages}
+    return {**found, **pages}

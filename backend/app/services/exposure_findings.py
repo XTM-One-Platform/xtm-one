@@ -40,10 +40,10 @@ from typing import Any
 from sqlalchemy import String, Text, and_, cast, delete, false, func, literal, or_, select, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.signal_sources import declared_finding_kind
 from app.services import exposure_finding_issues as finding_issues
 from app.services.ctem.core import evidence_scores
 from app.services.exposure_finding_holds import DeviceActivity, settle_device
-from app.services.exposure_finding_page import sent_address
 from app.services.software_names import display_software
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ _MAX = {
     "key": 300,
     "title": 300,
     "version": 200,
+    "link": 1000,
     "vendor": 200,
     "product": 300,
     "ecosystem": 50,
@@ -440,8 +441,21 @@ def named_cve(title: Any, assets: Iterable[str] = ()) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
+def stored_kind(provider: str, trigger_path: str, finding_key: str = "") -> str:
+    """The kind a finding *provider* routes to *trigger_path* is stored under (pure): its path's, unless the provider
+    declares another (#7468: a cloud configuration finding routed to the code flaw path is a misconfiguration).
+
+    A finding keyed on a CVE keeps the kind of its path, which the pushes read it as a vulnerability by; a secret is
+    always a secret, whose fingerprint alone is kept.
+    """
+    kind = PATH_KINDS[trigger_path]
+    if kind == "secret" or _CVE.match(finding_key):
+        return kind
+    return declared_finding_kind(provider_key(provider), trigger_path) or kind
+
+
 def from_signal_fields(
-    fields: Mapping[str, Any], *, asset_key: str, trigger_path: str, provider: str = ""
+    fields: Mapping[str, Any], *, asset_key: str, trigger_path: str, provider: str = "", kind_provider: str = ""
 ) -> FindingRow | None:
     """The finding a reader's signal fields describe (pure); ``None`` without an asset or a finding key.
 
@@ -452,6 +466,9 @@ def from_signal_fields(
     only when that class is an exposure: a note, a passive observation or a finding on nothing stays at its source. It
     is keyed on the CVE its words name, so it meets the same CVE another source found; its source's id stays its
     ``external_id``.
+
+    *kind_provider* names the source of a sync read for :func:`stored_kind` alone (#7468): the scope gate gives its
+    class to a delivered finding only, whose *provider* is used for both.
     """
     if trigger_path not in PATH_KINDS:
         return None  # a threat, a rating, a stale asset: not an exposure finding of an asset
@@ -471,7 +488,7 @@ def from_signal_fields(
         key = f"{SOURCE_ID_PREFIX}{external}"
     if not key or not asset:
         return None
-    kind = PATH_KINDS[trigger_path]
+    kind = stored_kind(kind_provider or provider, trigger_path, key)
     secret = ""
     if kind == "secret":
         # Only a fingerprint of what the source names the secret by; a value in the evidence is never read.
@@ -500,7 +517,7 @@ def from_signal_fields(
         cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
         description=_text(fields.get("description"), _MAX["description"]),
-        source_link=sent_address(evidence),
+        source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
         secret_fingerprint=secret,
         identity_keys=identity,
         trigger_path=trigger_path,
@@ -531,8 +548,12 @@ def rows_of_read(
     fields_of: Callable[[Mapping[str, Any]], dict[str, Any] | None],
     *,
     trigger_path: str,
+    provider: str = "",
 ) -> tuple[dict[str, list[FindingRow]], dict[str, str]]:
-    """The finding rows of a sync read (per asset key, each read whole) and each external id's finding key (pure)."""
+    """The finding rows of a sync read (per asset key, each read whole) and each external id's finding key (pure).
+
+    *provider*: the source read, for the kind it declares (:func:`stored_kind`).
+    """
     out: dict[str, list[FindingRow]] = {}
     keys: dict[str, str] = {}
     for asset, items in findings.items():
@@ -541,7 +562,7 @@ def rows_of_read(
             fields = fields_of(finding)
             if fields is None:
                 continue
-            row = from_signal_fields(fields, asset_key=str(asset), trigger_path=trigger_path)
+            row = from_signal_fields(fields, asset_key=str(asset), trigger_path=trigger_path, kind_provider=provider)
             if row is not None:
                 rows.append(row)
                 keys[str(fields["external_id"])] = row.finding_key
@@ -1032,7 +1053,6 @@ async def record(
     result = RecordResult()
     if not complete or not rows:
         return result
-    from sqlalchemy import case as sql_case
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     from app.models.exposure_finding import ExposureFinding
@@ -1103,17 +1123,6 @@ async def record(
                         | {
                             "last_seen_at": func.greatest(ExposureFinding.last_seen_at, stmt.excluded.last_seen_at),
                             "listed_at": func.coalesce(stmt.excluded.listed_at, ExposureFinding.listed_at),
-                            # #7485: a sighting without an address keeps the one stored, of the same record alone.
-                            "source_link": func.coalesce(
-                                stmt.excluded.source_link,
-                                sql_case(
-                                    (
-                                        ExposureFinding.external_id == stmt.excluded.external_id,
-                                        ExposureFinding.source_link,
-                                    ),
-                                    else_=None,
-                                ),
-                            ),
                         },
                     )
                     await db.execute(stmt)
@@ -1513,6 +1522,9 @@ class FindingFilter:
     #: #5136 (decision recorded on the PR): a ``code_flaw`` whose finding key is a CVE (a Dependabot or GitLab
     #: dependency alert) is read as a vulnerability when ``kinds`` names ``vulnerability``.
     cve_code_flaws_as_vulnerabilities: bool = False
+    #: #7468: a finding routed to the code flaw path and stored as a misconfiguration (a cloud configuration finding)
+    #: is still taken when ``kinds`` names ``code_flaw``, so a destination filtered on code flaws keeps it.
+    configuration_as_code_flaws: bool = False
 
 
 def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
@@ -1529,10 +1541,12 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
     if flt.integration_ids:
         clauses.append(F.integration_id.in_([i.lower() for i in flt.integration_ids]))
     if flt.kinds:
+        taken: list[Any] = [F.kind.in_(flt.kinds)]
         if flt.cve_code_flaws_as_vulnerabilities and "vulnerability" in flt.kinds and "code_flaw" not in flt.kinds:
-            clauses.append(or_(F.kind.in_(flt.kinds), and_(F.kind == "code_flaw", F.finding_key.like("CVE-%"))))
-        else:
-            clauses.append(F.kind.in_(flt.kinds))
+            taken.append(and_(F.kind == "code_flaw", F.finding_key.like("CVE-%")))
+        if flt.configuration_as_code_flaws and "code_flaw" in flt.kinds and "misconfiguration" not in flt.kinds:
+            taken.append(and_(F.kind == "misconfiguration", F.trigger_path == "code_flaw"))
+        clauses.append(or_(*taken) if len(taken) > 1 else taken[0])
     if flt.states:
         clauses.append(F.state.in_(flt.states))
     if flt.severities:
