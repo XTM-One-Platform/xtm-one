@@ -603,7 +603,7 @@ def annotate(
             gates.append((i, event.get("from") or "", event.get("to")))
             if event.get("to") == "waited":
                 event["answer"] = None
-    answers, _ = pair_gates(gates, {i: out[i].get("work_item_id") for i, _key, _outcome in gates})
+    answers, _ = pair_gates(gates, out)
     for i, asks in answers.items():
         event = out[i]
         answer = {
@@ -805,8 +805,8 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
 
     ``phase``, ``waiting_on`` and ``stalled_since``: what :func:`current_phase`, :func:`open_wait`
     and :func:`stalled_since` answer for the same history, without building the served events.
-    Each of *events* carries ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor``, ``at`` and
-    ``work_item_id`` (an event row, or those columns alone), in the order the history is read. The three
+    Each of *events* carries ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor``, ``at``, ``work_item_id``
+    and a wait's ``wait_evidence`` (an event row, or those columns alone), in the order the history is read. The three
     functions annotate every event twice per case (a copy, its headline, its references): on the
     Cases list and the overview that was 0.1 s of the web event loop a page, and seconds for the
     overview of every visible case.
@@ -853,7 +853,7 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
         at = rows[index].at
         return at.isoformat() if at else None
 
-    _, unanswered = pair_gates(gates, {i: getattr(rows[i], "work_item_id", None) for i, _key, _outcome in gates})
+    _, unanswered = pair_gates(gates, rows)
     asked_at = _first_newest(unanswered, dates) if unanswered else None
     if asked_at is not None:
         # Only an evidence park newer than the newest open gate outranks it (#4839).

@@ -207,6 +207,9 @@ async def end_merged_waits(db: AsyncSession, target: CtemCase, brought: Brought,
             if card is not None and card.open:
                 # A run holds it, or it serves the survivor now: its own end or answer is written then.
                 wait.work_item_id = card.id
+                if card.carries(gate, str(case_id)):
+                    # Still the merged case's own card: its end is told apart from the survivor's (``gate_pairs``).
+                    wait.evidence = gate_answers.CASE_MERGED
                 kept.append(wait)
             elif card is not None or wait.work_item_id:
                 ended.setdefault((gate, card.id if card is not None else str(wait.work_item_id)), []).append(wait)

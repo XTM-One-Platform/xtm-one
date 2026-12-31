@@ -1858,7 +1858,8 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
     evidence and every device snapshot of the ``versions`` records, materialised on the web event
     loop. Those records are left out (:func:`latest_versions_of` reads the newest one where a row
     needs it) and a note is read up to :data:`POSITION_NOTE_CHARS` characters. ``asked_on`` is the evidence of an
-    ``evidence_request`` alone: the machine it asks about (#6705), ``None`` on every other event.
+    ``evidence_request`` alone: the machine it asks about (#6705), ``None`` on every other event. ``wait_evidence`` is
+    the evidence of a ``waited`` gate alone: whether a merge brought it (#7441, ``gate_pairs``).
     """
     out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
     if not case_ids:
@@ -1871,6 +1872,8 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
         (event.kind == "note", func.substr(event.reason, 1, POSITION_NOTE_CHARS)), else_=event.reason
     ).label("reason")
     asked_on = sql_case((event.kind == "evidence_request", event.evidence), else_=None).label("asked_on")
+    is_wait = and_(event.kind == "gate", event.to_value == "waited")
+    wait_evidence = sql_case((is_wait, event.evidence), else_=None).label("wait_evidence")
     rows = await db.execute(
         select(
             event.case_id,
@@ -1882,6 +1885,7 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
             event.at,
             event.work_item_id,
             asked_on,
+            wait_evidence,
         )
         .where(
             event.case_id.in_(case_ids),

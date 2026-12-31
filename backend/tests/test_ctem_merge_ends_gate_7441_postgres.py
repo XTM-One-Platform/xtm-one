@@ -25,7 +25,7 @@ from app.models.organization import Organization
 from app.models.platform_timer import PlatformTimer
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.services.ctem.cases import case_audit, case_fold, case_merge, case_stall, cases_store, gate_answers
+from app.services.ctem.cases import case_audit, case_fold, case_merge, case_stall, cases_store, gate_answers, gate_pairs
 from app.services.ctem.cases.threat_package import record_gate
 from app.services.ctem.decisions import case_gate_records, gate_answer
 from app.services.ctem.reporting import case_waits, cases_view
@@ -296,6 +296,64 @@ async def test_a_card_left_to_its_run_keeps_its_wait_until_it_is_answered(world:
     # The card was about the merged case: its answer is kept, and accepts nothing on the survivor by itself.
     assert (await world.waits_on(survivor))["kind"] == "check"
     assert survivor.state == "remediating"
+
+
+async def _both_open(world: World, *, named: bool, own_first: bool) -> tuple[CtemCase, WorkItem, WorkItem, str]:
+    """A survivor waiting on its own card, and on the card of a merged case a run holds, on one gate."""
+    survivor = await world.case("analyzing")
+    own = await world.card(survivor)
+    at = ASKED + timedelta(minutes=-5 if own_first else 5)
+    await world.asked(survivor, at=at, item=own if named else None)
+    merged, held = await _waiting(world, claimed_by_run_id=uuid.uuid4(), claimed_at=NOW)
+    held.status = "claimed"
+    await world.session.commit()
+    await world.merge(survivor, merged)
+    await world.session.refresh(held)
+    assert held.status == "claimed"
+    return survivor, own, held, at.isoformat()
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("own_first", [False, True])
+async def test_the_answer_to_a_merged_card_leaves_the_survivors_own_decision_open(
+    world: World, named: bool, own_first: bool
+) -> None:
+    from app.services.builtin_tools.ctem_cases import _same_gate
+
+    survivor, own, held, at = await _both_open(world, named=named, own_first=own_first)
+    assert await gate_answer.apply_answer(world.session, held, option="act_now", by=str(world.user), now=NOW)
+    await world.session.commit()
+    wait = await world.waits_on(survivor)
+    assert (wait["kind"], wait["gate"], wait["at"]) == ("decision", GATE, at)
+    assert survivor.state == "waiting_decision"
+    # The run that reads the merged card's answer writes it again: already recorded.
+    again = {"key": GATE, "outcome": "answered", "option": "act_now", "work_item_id": str(held.id)}
+    assert _same_gate(await world.history(survivor), again)
+
+    later = NOW + timedelta(minutes=5)
+    assert await gate_answer.apply_answer(world.session, own, option="act_now", by=str(world.user), now=later)
+    await world.session.commit()
+    answers = [e.work_item_id for e in await world.history(survivor) if e.to_value == "answered"]
+    assert answers == [str(held.id), str(own.id)]
+    assert survivor.state != "waiting_decision"
+    assert gate_pairs.open_waits(await world.history(survivor)) == []
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("own_first", [False, True])
+async def test_the_survivors_own_answer_never_loses_the_merged_cards(
+    world: World, named: bool, own_first: bool
+) -> None:
+    survivor, own, held, _at = await _both_open(world, named=named, own_first=own_first)
+    assert await gate_answer.apply_answer(world.session, own, option="act_now", by=str(world.user), now=NOW)
+    await world.session.commit()
+    assert [w.work_item_id for w in gate_pairs.open_waits(await world.history(survivor))] == [str(held.id)]
+    later = NOW + timedelta(minutes=5)
+    assert await gate_answer.apply_answer(world.session, held, option="accept_risk", by=str(world.user), now=later)
+    await world.session.commit()
+    history = await world.history(survivor)
+    assert [e.work_item_id for e in history if e.to_value == "answered"] == [str(own.id), str(held.id)]
+    assert gate_pairs.open_waits(history) == []
 
 
 @pytest.mark.parametrize("status", ["done", "cancelled"])

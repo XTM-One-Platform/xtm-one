@@ -67,7 +67,8 @@ DECISION_WITHDRAWN = "decision_withdrawn"
 
 
 #: The evidence of the end a merge writes on a gate the merged case was waiting on (#7441): its card ended with it.
-CASE_MERGED = "case_merged"
+#: On a wait: the merge brought it with its card still open, so it ends with that card alone.
+CASE_MERGED = gate_pairs.BROUGHT
 
 
 #: Who ends a gate a close or a withdrawal ended (#4677).

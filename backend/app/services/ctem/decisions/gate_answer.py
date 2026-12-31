@@ -519,6 +519,7 @@ async def end_merged_wait(db: AsyncSession, item: Any, *, now: datetime | None =
 async def _answer_merged(db: AsyncSession, item: Any, *, option: str, by: str | None, now: datetime) -> bool:
     """Record on the survivor the answer to a merged case's card (#7441); whether written.
 
+    It ends the wait of its own card alone: the survivor's own decision on the same gate stays open (``gate_pairs``).
     The answer is kept in the history, under the person's name, and the survivor's loop is asked to read it. It moves
     no state and accepts no risk by itself: the card was about the merged case, not all the survivor now holds.
     """
