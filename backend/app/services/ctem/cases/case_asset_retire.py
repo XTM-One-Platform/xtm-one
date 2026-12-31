@@ -65,8 +65,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Select, String, cast, func, or_, select
+from sqlalchemy import Select, String, cast, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
@@ -76,6 +77,7 @@ from app.services.ctem.cases import (
     case_topics,
     close_cancel,
     decision_notes,
+    decision_route,
     first_measurement,
     gate_answers,
     gate_keys,
@@ -132,6 +134,8 @@ PROPOSED_CLOSE_OPTION = "close_proposed"
 PROPOSED_CLOSE_PAYLOAD = "proposed_close"
 #: The result of the decision item whose person accepted the proposed close (#4194).
 PROPOSED_CLOSE_RESULT = "Closed: CTEM case {case_id} resolved {resolution}, {evidence}, on the answer of {who}."
+#: How the history note of a proposed close a person accepted begins (#4194).
+CLOSE_ACCEPTED_LEAD = "close accepted by "
 #: What the cancelled decision of a case resolved through a held gate on its source's lifecycle fact says (#4381).
 SOURCE_CLOSE = "closed on its source's evidence through the held gate (#4381)"
 #: The reason of a heal reopen (#3802).
@@ -438,6 +442,36 @@ async def _open_gate(db: AsyncSession, case_id: uuid.UUID) -> bool:
     return row is not None
 
 
+async def _open_decision(db: AsyncSession, case_id: uuid.UUID) -> bool:
+    """Whether a decision of the gate catalog waits for a person on *case_id*, whatever the fleet's level (#7451).
+
+    A card is filed at a level that does not wait too: a pinned gate, a loss above the threshold or unknown, a
+    change past the case, an irreversible option. An evidence request or any other ``ctem:`` card is no decision:
+    it holds a close at a level that waits only (:func:`_open_gate`). A grouped decision counts while the card
+    of its group still waits: nobody can answer the member of a group that ended.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    group = aliased(WorkItem)
+    waiting_group = select(group.id).where(
+        WorkItem.blocked_reason == literal(stale_decisions.GROUPED_REASON_LEAD, String) + cast(group.id, String),
+        group.needs_human.is_(True),
+        group.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+    )
+    row = (
+        await db.execute(
+            select(WorkItem.id)
+            .where(
+                or_(WorkItem.needs_human.is_(True), waiting_group.exists()),
+                WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+                WorkItem.correlation_key.in_([f"{prefix}{case_id}" for prefix in decision_route.CASE_GATE_PREFIXES]),
+            )
+            .limit(1)
+        )
+    ).first()
+    return row is not None
+
+
 async def autonomy_waits(db: AsyncSession, case: CtemCase, gate_key: str | None = None) -> bool:
     """Whether *gate_key* (default: the remediation decision) waits for a person at the owning fleet's level.
 
@@ -561,10 +595,13 @@ async def _validation_owed(db: AsyncSession, case: CtemCase) -> bool:
 async def _gate_holds(db: AsyncSession, case: CtemCase) -> bool:
     """Whether an automatic close of *case* must go through its open gate (#3802).
 
-    A reopened case whose loop has filed no decision since the reopen holds as if gated (#4231).
+    A decision filed for a person holds whatever the fleet's level (#7451): the level says whether a gate waits
+    when it is reached, never that a card already waiting may be answered for its person. A reopened case whose
+    loop has filed no decision since the reopen holds as if gated (#4231), at a level that waits only.
     """
-    gated = await _open_gate(db, case.id) or await _reopened_ungated(db, case.id)
-    return gated and await autonomy_waits(db, case)
+    if await _open_gate(db, case.id):
+        return await _open_decision(db, case.id) or await autonomy_waits(db, case)
+    return await _reopened_ungated(db, case.id) and await autonomy_waits(db, case)
 
 
 async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, now: datetime) -> bool:
@@ -813,7 +850,7 @@ async def apply_proposed_close(
             system_actor.SYSTEM_ACTOR,
             "note",
             now,
-            reason=f"close accepted by {who} on {item.correlation_key}"[:300],
+            reason=f"{CLOSE_ACCEPTED_LEAD}{who} on {item.correlation_key}"[:300],
             evidence=evidence,
         )
     )
