@@ -293,6 +293,16 @@ counts, failed with its reason and Retry). A job whose run lock lapsed (a worker
 The person who started it gets a bell notification at the end. The Microsoft pager ends a read whose next
 page link repeats a page already read, instead of reading it forever.
 
+### First and last seen (#7460)
+
+`asset_identity.seen_span` is the one rule: first seen is the earliest `first_seen` of the asset's records, last seen the
+latest `last_seen`, both the source's own dates. No source date means none (`null`, said on the asset page): the import
+date never stands in. `GET /inventory/assets` answers both per asset and sorts on them (`sort`, `order`; no date last).
+The sources that give a first seen date: Defender (`firstSeen`), CrowdStrike (`first_seen`), Tanium (`eidFirstSeen`),
+ServiceNow (`first_discovered`), runZero (`first_seen`), Tenable (`first_seen`), Qualys (`FIRST_FOUND_DATE`) and OpenCRQ.
+An enrolment, registration or creation date (Intune, SentinelOne, a repository, a cloud resource) is not a sighting and
+is not read as one.
+
 ### Outbound to OpenCRQ (#4230)
 
 An outbound `assets` sync to `opencrq` (`backend/app/services/inventory/outbound_opencrq.py`)
@@ -304,6 +314,11 @@ endpoint URL). The OS name and version (`operatingSystem`, `osVersion`) go with 
 declares the fields in its push input (`served_features`, OpenCRQ #1044), each the value the field precedence below
 picks among the non-OpenCRQ records; without the declaration, or without a known version, they are left out. The
 findings push sends the same two values: OpenCRQ writes the block whole, so omitting them would erase the version.
+`firstSeenAt` and `lastSeenAt` (#7460, OpenCRQ #1097) follow the same rule in both pushes: sent only when declared, the
+earliest first seen and the latest last seen of the non-OpenCRQ records (`asset_identity.seen_span`), ISO 8601 with its
+zone; an unreadable date is left out, since OpenCRQ refuses the whole batch on it. Read back, a supporting asset takes its
+dates from OpenCRQ's other sources only (`supporting_assets.own_sightings`), never from the source keyed `xtm_one:<id>`:
+a date XTM One pushed is no new sighting and never keeps a gone asset alive.
 A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
 
 Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
