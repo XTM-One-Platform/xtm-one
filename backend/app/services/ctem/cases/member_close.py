@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import OPEN_STATES, CtemCaseIssue
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import signal_facts
 from app.services.ctem.cases import (
@@ -121,63 +121,83 @@ async def close_signal_members(
         )
         await db.flush()
         case = await ctem_open_cases.locked_case(db, case_id)
-        if case is not None and case.state == "accepted_risk" and state != "fixed":
-            continue  # #6858: nothing proves the accepted risk is gone
-        if case is not None and case.state == "accepted_risk":
-            # #6841: what a person accepted as a risk is fixed: the case resolves, the accepted risk ends with it.
-            written = note or "closed at source"
-            await acceptance_settle.close_if_fixed(
-                db, case, now=now, note=written, provider=provider, ref=external_id, events=events
-            )
-            continue
-        if case is None or case.state not in OPEN_STATES:
-            continue
-        still_open = (
-            await db.execute(
-                select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True)).limit(1)
-            )
-        ).first()
-        if still_open is None:
-            # #4493: a source close is the platform's word; a person's open decision or a version
-            # still read below the fix keeps the case as it is, the rescan stored inconclusive.
-            hold = await close_hold.source_close_hold(db, case)
-            written = (note or "closed at source")[:300]
-            if unfixed := await issue_fold.case_ended_unfixed(db, case.id):
-                if hold:
-                    db.add(
-                        case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300])
-                    )
-                    continue
-
-                if state == "fixed":
-                    written = f"closed at source, another finding of the case {unfixed} there"
-                await acceptance_settle.resolve(
-                    db, case, now=now, evidence=written, kind=rules.CLOSED_AT_SOURCE_KIND, events=events
-                )
-                continue
-            passed_before = any(
-                (v.get("provider"), v.get("ref"), v.get("result")) == (provider, external_id, "passed")
-                for v in case.validations or ()
-                if isinstance(v, dict)
-            )
-            await validation_record.record_validation(
-                db,
-                case,
-                provider=provider,
-                kind=RESCAN_KIND,
-                ref=external_id,
-                result="passed",
-                note=f"{hold}; {written}"[:300] if hold else written,
-                conclusive=False if hold else None,
-                events=events,
-                now=now,
-            )
-            if hold:
-                db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
-            elif passed_before and case.state in OPEN_STATES:
-                # #6858: closed, reopened and closed again: the same reference is a repeat and moves nothing (#1692).
-                await acceptance_settle.resolve(db, case, now=now, evidence=written, events=events)
+        await settle_case(
+            db, case, provider=provider, external_id=external_id, note=note, state=state, events=events, now=now
+        )
     return closed
+
+
+async def settle_case(
+    db: AsyncSession,
+    case: CtemCase | None,
+    *,
+    provider: str,
+    external_id: str,
+    now: datetime,
+    note: str | None = None,
+    state: str = "fixed",
+    events: pending_events.PendingEvents | None = None,
+    decisions: bool = True,
+) -> None:
+    """What the close of a member does to its *case*, locked: resolved when no member is open and nothing holds it.
+
+    The arguments are those of :func:`close_signal_members`; *decisions* is that of ``close_hold.source_close_hold``.
+    """
+    if case is not None and case.state == "accepted_risk" and state != "fixed":
+        return  # #6858: nothing proves the accepted risk is gone
+    if case is not None and case.state == "accepted_risk":
+        # #6841: what a person accepted as a risk is fixed: the case resolves, the accepted risk ends with it.
+        written = note or "closed at source"
+        await acceptance_settle.close_if_fixed(
+            db, case, now=now, note=written, provider=provider, ref=external_id, events=events
+        )
+        return
+    if case is None or case.state not in OPEN_STATES:
+        return
+    still_open = (
+        await db.execute(
+            select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True)).limit(1)
+        )
+    ).first()
+    if still_open is not None:
+        return
+    # #4493: a source close is the platform's word; a person's open decision or a version
+    # still read below the fix keeps the case as it is, the rescan stored inconclusive.
+    hold = await close_hold.source_close_hold(db, case, decisions=decisions)
+    written = (note or "closed at source")[:300]
+    if unfixed := await issue_fold.case_ended_unfixed(db, case.id):
+        if hold:
+            db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
+            return
+
+        if state == "fixed":
+            written = f"closed at source, another finding of the case {unfixed} there"
+        await acceptance_settle.resolve(
+            db, case, now=now, evidence=written, kind=rules.CLOSED_AT_SOURCE_KIND, events=events
+        )
+        return
+    passed_before = any(
+        (v.get("provider"), v.get("ref"), v.get("result")) == (provider, external_id, "passed")
+        for v in case.validations or ()
+        if isinstance(v, dict)
+    )
+    await validation_record.record_validation(
+        db,
+        case,
+        provider=provider,
+        kind=RESCAN_KIND,
+        ref=external_id,
+        result="passed",
+        note=f"{hold}; {written}"[:300] if hold else written,
+        conclusive=False if hold else None,
+        events=events,
+        now=now,
+    )
+    if hold:
+        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
+    elif passed_before and case.state in OPEN_STATES:
+        # #6858: closed, reopened and closed again: the same reference is a repeat and moves nothing (#1692).
+        await acceptance_settle.resolve(db, case, now=now, evidence=written, events=events)
 
 
 async def close_first_measured(

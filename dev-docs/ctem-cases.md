@@ -141,6 +141,12 @@ person, an asset retirement, a rescope or another module closed stays closed. A 
 reopens with it (`reopen_signal_members`), or goes back under the accepted risk that ended with it (#6841); an
 accepted risk or a case a person resolved keeps its state.
 
+A finding closed on proof is not reopened by a later silence of its device (#7453, `exposure-findings.md`). The issues
+an earlier build reopened that way are closed again once, by the upgrade step `silent_reopening_undo`: the newest
+reopening carries that reason, a source close came before it, and a passing check of the device, or its sensor data in
+the inventory, is dated after the last listing. A check-in proves nothing, and with no date the issue stays open. The
+case follows only when no issue is left open and no person acted since; its cards end with it, nobody is notified.
+
 
 **A signal's device id wins over its name (#6688).** `case_signal_devices` is the one rule: the device id of a
 signal is the head of an EDR finding's `source_external_id` when `evidence.assets` lists it, else

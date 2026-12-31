@@ -16,7 +16,12 @@ from typing import Any
 import pytest
 
 from app.services import background_role
-from app.services.ctem.repairs import merged_gate_backfill, reopened_proof_backfill, signal_routes_upgrade
+from app.services.ctem.repairs import (
+    merged_gate_backfill,
+    reopened_proof_backfill,
+    signal_routes_upgrade,
+    silent_reopening_undo,
+)
 from app.services.ctem.repairs import upgrade_repairs as repairs
 
 STEPS = ["first", "second", "third"]
@@ -41,6 +46,7 @@ def test_the_steps_of_this_release() -> None:
         ("ctem-signal-routes-upgrade", signal_routes_upgrade.run_upgrade_repair),
         ("ctem-reopened-proof-backfill", reopened_proof_backfill.run_repair),
         ("ctem-merged-gate-backfill", merged_gate_backfill.run_repair),
+        ("ctem-silent-reopening-undo", silent_reopening_undo.run_repair),
     ]
 
 

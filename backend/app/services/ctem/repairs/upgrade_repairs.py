@@ -23,7 +23,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.core.utils import format_exception_message
-from app.services.ctem.repairs import merged_gate_backfill, reopened_proof_backfill, signal_routes_upgrade
+from app.services.ctem.repairs import (
+    merged_gate_backfill,
+    reopened_proof_backfill,
+    signal_routes_upgrade,
+    silent_reopening_undo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +46,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-reopened-proof-backfill", reopened_proof_backfill.run_repair),
         # #7441: the waits a merge left open on a decision it had cancelled (a wait it ended is the marker).
         ("ctem-merged-gate-backfill", merged_gate_backfill.run_repair),
+        # #7453: the issues reopened on a silence that came after their fix (the close it writes is the marker).
+        ("ctem-silent-reopening-undo", silent_reopening_undo.run_repair),
     ]
 
 
