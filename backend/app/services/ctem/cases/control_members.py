@@ -21,6 +21,7 @@ from app.services.ctem.assets import live_devices
 from app.services.ctem.cases import (
     case_open,
     case_rescope,
+    coverage_cases,
     decision_titles,
     member_ends,
     sensor_coverage,
@@ -33,7 +34,7 @@ from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.core.deadline import past_deadline
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events, case_keys
-from app.services.ctem.scoping import case_fix, control_signals, pending_events
+from app.services.ctem.scoping import case_fix, control_signals, pending_events, person_choice
 from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -325,10 +326,16 @@ async def record_control_members(
                     continue
                 await _retitle_control_case(db, case, key, answer, now=now)
                 devices = list(answer.devices)
+                if source_control_reads.silence_not_read(answer, key):
+                    # #7531: no activity read, no silence: nobody joins or reopens, and the open members stay.
+                    if len(read_keys(fix.key)) == 1:
+                        changed += await _reconcile_control_members(db, case, key, answer, now=now)
+                    continue
                 if len(read_keys(fix.key)) > 1:
                     # #7319: the daily evaluation ends a silent sensor; the read lists the devices and brings one back.
                     devices = await _not_replaced(db, case, answer, now=now)
                     changed += await _reopen_silent_members(db, case, key, devices, answer, now=now)
+                    changed += await _leave_never_silent(db, case, key, devices, answer, now=now)
                 else:
                     # #5987: the read is the members' truth: recovered members close, returning ones reopen.
                     changed += await _reconcile_control_members(db, case, key, answer, now=now)
@@ -410,6 +417,10 @@ def _days_since(value: str, now: datetime) -> int | None:
     return max(0, (now - at).days)
 
 
+#: What the evidence of a device says when its sensor activity was not read.
+ACTIVITY_NOT_KNOWN = "not known"
+
+
 def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, *, now: datetime) -> dict[str, Any]:
     """*evidence* with what the control read knows of one device (#5987, pure).
 
@@ -431,7 +442,7 @@ def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, 
     elif info:
         out.pop("days_silent", None)
         none_in = info.get("no_activity_days")
-        out["sensor_activity"] = f"none in the last {none_in} days" if none_in else "not known"
+        out["sensor_activity"] = f"none in the last {none_in} days" if none_in else ACTIVITY_NOT_KNOWN
     if out.get("health_status"):
         out["stale_policy"] = source_control_reads.STALE_POLICY_LINE
     return out
@@ -548,6 +559,126 @@ async def _reopen_silent_members(
     return reopened
 
 
+#: #7531: the evidence key of a member a read with no activity brought in, once a later read found it silent.
+SILENCE_READ_AT = "silence_read_at"
+
+
+async def _silence_never_read(db: AsyncSession, case: CtemCase, signals: Sequence[CtemSignal]) -> set[uuid.UUID]:
+    """The *signals* a control read brought into *case* without reading their activity, none found silent since (#7531).
+
+    Such a read recorded the device with its activity not known, or reopened it at that same time. A later reading
+    that found the device silent, or a later close or reopen for another reason, settles it.
+    """
+    rows = (
+        await db.execute(
+            select(CtemCaseEvent.kind, CtemCaseEvent.issue, CtemCaseEvent.reason, CtemCaseEvent.at)
+            .where(
+                CtemCaseEvent.case_id == case.id,
+                CtemCaseEvent.kind.in_((side.EVENT_KIND, "issue_closed", "issue_reopened")),
+            )
+            .order_by(CtemCaseEvent.at.asc())
+        )
+    ).all()
+    unread: set[str] = set()
+    read: set[str] = set()
+    unread_at: set[datetime] = set()
+    latest: dict[str, tuple[str, str, datetime]] = {}
+    for kind, issue, reason, at in rows:
+        if kind != side.EVENT_KIND:
+            latest[str(issue)] = (kind, str(reason or ""), at)
+            continue
+        try:
+            data = json.loads(reason or "{}")
+        except ValueError:
+            continue
+        if not isinstance(data, dict) or data.get("source") != CONTROL_MEMBER_SOURCE:
+            continue
+        evidence = data.get("evidence")
+        if (
+            isinstance(evidence, dict)
+            and evidence.get("sensor_activity") == ACTIVITY_NOT_KNOWN
+            and evidence.get("health_status") in source_control_reads.SILENT_STATES
+        ):
+            unread.add(str(issue))
+            unread_at.add(at)
+        else:
+            read.add(str(issue))
+    out: set[uuid.UUID] = set()
+    for signal in signals:
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        if evidence.get(SILENCE_READ_AT):
+            continue
+        issue = f"{SIGNAL_SOURCE}:{signal.id}"
+        if issue in latest:
+            kind, reason, at = latest[issue]
+            doubtful = kind == "issue_reopened" and reason.startswith(CONTROL_MEMBER_FAILING_AGAIN) and at in unread_at
+        else:
+            # Its evidence holds an activity, or the days with none, only when a later read found the device silent.
+            known = evidence.get("sensor_last_event") or evidence.get("sensor_activity") != ACTIVITY_NOT_KNOWN
+            doubtful = issue in unread - read and not known
+        if doubtful:
+            out.add(signal.id)
+    return out
+
+
+async def _leave_never_silent(
+    db: AsyncSession, case: CtemCase, key: str, devices: list[str], answer: Any, *, now: datetime
+) -> int:
+    """Close the open members whose silence was never read and whose sensor is active; how many (#7531).
+
+    Whatever the case's validation: it proves the repair of a sensor that was silent, and theirs never was. One the read
+    finds silent is marked and ends as any other. One the read no longer lists ends on the inventory's own reading
+    (``silence_ended``). A member a person opened the case on stays, and a case never loses its last open member here.
+    """
+    if not answer.threshold_days:
+        return 0
+    members = (
+        (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True))))
+        .scalars()
+        .all()
+    )
+    held = {m.external_id: m for m in members if m.source == SIGNAL_SOURCE}
+    if not held:
+        return 0
+    signals = (
+        (
+            await db.execute(
+                select(CtemSignal).where(CtemSignal.case_id == case.id, cast(CtemSignal.id, String).in_(list(held)))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    doubtful = await _silence_never_read(db, case, signals)
+    silent = {device.strip().lower() for device in devices}
+    active = {device.strip().lower() for device in answer.left_out}
+    leaving: list[tuple[CtemSignal, str]] = []
+    unlisted: list[CtemSignal] = []
+    for signal in signals:
+        if signal.id not in doubtful or person_choice.opened_by_person(signal):
+            continue
+        name = str(signal.subject_ref or "").strip().lower()
+        if name in silent:
+            signal.evidence = {**(signal.evidence or {}), SILENCE_READ_AT: answer.tried_at or now.isoformat()}
+        elif name in active:
+            last = answer.details[name]["sensor_last_event"]
+            leaving.append((signal, f"last sensor activity {last}, within the {answer.threshold_days}-day threshold"))
+        else:
+            unlisted.append(signal)
+    ended = await silence_ended.ended(db, unlisted, now=now) if unlisted else {}
+    leaving += [(signal, ended[signal.id].evidence) for signal in unlisted if signal.id in ended]
+    if not leaving or len(leaving) >= len(members):
+        return 0
+    for signal, why in leaving:
+        held[str(signal.id)].open = False
+        reason = f"{SENSOR_MEMBER_LEFT}: it was never read as silent, {why}, {signal.subject_ref}"
+        issue = f"{SIGNAL_SOURCE}:{signal.id}"
+        db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "issue_closed", now, issue=issue, reason=reason[:300]))
+    await coverage_cases.settle_coverage_case(db, case, now=now)
+    logger.info("CTEM case %s: %s member(s) never read as silent left it (#7531)", case.id, len(leaving))
+    return len(leaving)
+
+
 async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
     """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
 
@@ -560,12 +691,13 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
     validation decides that), closes nothing. A closed member reopens only when this reconcile closed
     it (:func:`_closed_by_control_reconcile`): a retired asset the source still lists stays closed.
     A ``blind_spot`` issue an earlier reconcile closed reopens once, whatever the read lists (#6544).
-    Each member listed gets the read's facts on its
-    evidence. Never raises (logged); the caller commits.
+    Each member listed gets the read's facts on its evidence. A read whose sensor activity is unknown neither
+    reopens nor refreshes a member (#7531). Never raises (logged); the caller commits.
     """
     try:
         failing = {str(d).strip().lower() for d in answer.devices}
         details = dict(getattr(answer, "details", None) or {})
+        unread = source_control_reads.silence_not_read(answer, key)
         signals = (
             (
                 await db.execute(
@@ -660,7 +792,7 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
             )
         for signal, member in rows:
             name = str(signal.subject_ref or "").strip().lower()
-            if name not in failing:
+            if name not in failing or unread:
                 continue
             evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
             refreshed = control_device_facts(evidence, details.get(name), now=now)
@@ -706,8 +838,13 @@ def source_read_text(key: str, answer: Any) -> str:
         count = len(answer.devices)
         noun = "device" if count == 1 else "devices"
         text_ = f"{label} reports {count} {noun} failing {control}"
-        if answer.telemetry_error:
+        if source_control_reads.silence_not_read(answer, key):
             # In the first sentence: the history row shows that one alone.
+            return (
+                f"{label} lists {count} {noun} for {control}, {count} not judged as the last sensor activity was not "
+                f"read: {answer.telemetry_error}.{tried}"
+            )
+        if answer.telemetry_error:
             return f"{text_}, none left out as the last sensor activity was not read: {answer.telemetry_error}.{tried}"
         if not answer.threshold_days:
             return f"{text_}.{tried}"

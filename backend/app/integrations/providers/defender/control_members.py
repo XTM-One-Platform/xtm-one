@@ -45,6 +45,8 @@ ACTIVITY_TABLES = (
 ACTIVITY_MARGIN_SECONDS = 2.0
 #: #7319: the time one batch of the activity read may take, inside a background pass.
 ACTIVITY_READ_SECONDS = 20.0
+#: Why an activity answer holding a time that cannot be read is not used.
+UNREADABLE_TIME = f"{SOURCE_LABEL}: the activity query answered an unreadable time"
 #: #5987: a Defender machine id, checked before it is written into a query.
 _MACHINE_ID = re.compile(r"^[0-9a-f]{16,64}$")
 
@@ -152,7 +154,7 @@ async def read_defender(bearer: str, kind: str, value: str, *, client: Any = Non
     #5584 reopen 4: a configuration check is read by the advanced query; when Defender refuses it
     (the permission missing) or it fails, the secure configuration export is read instead, and an
     error names both reasons in plain words. A sensor health read answers every device listed, with its last
-    activity; an activity query that is slow, refused or fails keeps them with the reason (#6852).
+    activity; an activity query that is slow, refused or fails answers them with the reason, none judged (#7531).
     """
     from urllib.parse import quote
 
@@ -180,7 +182,7 @@ async def read_defender(bearer: str, kind: str, value: str, *, client: Any = Non
                 http, headers, [str(v.get("device_id") or "").lower() for v in details.values()], timeout=left
             )
             if telemetry_error:
-                logger.warning("CTEM sensor health %s: every device kept: %s", value, telemetry_error)
+                logger.warning("CTEM sensor health %s: no device judged silent: %s", value, telemetry_error)
                 return SourceRead(devices=devices, details=details, telemetry_error=telemetry_error)
             note_activity(details, last_events)
             return SourceRead(devices=devices, details=details, lookback_days=ACTIVITY_LOOKBACK_DAYS)
@@ -217,9 +219,12 @@ async def _last_events(
 ) -> tuple[dict[str, str], str]:
     """The last sensor activity per machine id, and why it was not read (#5987). Never raises.
 
-    A read that fails or outlasts *timeout* keeps every device (``({}, why)``): a device is never dropped on a guess.
+    A read that fails, outlasts *timeout* or answers a time that cannot be read tells nothing (``({}, why)``): a device
+    is never judged on a guess.
     """
     events, error, _status = await _activity_rows(http, headers, machine_ids, timeout=timeout)
+    if not error and any(stamp(at) is None for at in events.values()):
+        return {}, UNREADABLE_TIME
     return events, error
 
 
@@ -278,7 +283,7 @@ async def read_activity(bearer: str, machine_ids: list[str], *, client: Any = No
         return ActivityRead(error=error, refused=status == 403)
     events = {device: at for device, value in rows.items() if (at := stamp(value)) is not None}
     if len(events) < len(rows):
-        return ActivityRead(events=events, error=f"{SOURCE_LABEL}: the activity query answered an unreadable time")
+        return ActivityRead(events=events, error=UNREADABLE_TIME)
     return ActivityRead(events=events, lookback_days=ACTIVITY_LOOKBACK_DAYS)
 
 
