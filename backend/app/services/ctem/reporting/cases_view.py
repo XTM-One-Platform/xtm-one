@@ -1542,15 +1542,9 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     agg = rules.aggregates(details)
     # One device count (#6596): a member closed at source is still a device of the case, as its title, its owner
     # ratio and its asset table count it. The devices of the open members alone are ``open_asset_count``.
+    open_assets = 0 if case.state in CLOSED_STATES else agg["asset_count"]
     members = [view.issues[_member_id(r)] for r in visible if _member_id(r) in view.issues]
-    # #7484: with the devices its checks proved exposed that no issue names, as its asset table counts them.
-    proven = case_check_evidence.added_devices(
-        case.validations, case.remediation_kind, case_check_evidence.devices_named(members)
-    )
-    named_open: Any = agg["asset_count"]
-    named: Any = rules.aggregates(members)["asset_count"]
-    open_assets = 0 if case.state in CLOSED_STATES else named_open + sum(1 for _device, exposed in proven if exposed)
-    agg["asset_count"] = named + len(proven)
+    agg["asset_count"] = rules.aggregates(members)["asset_count"]
     if agg["asset_count"]:
         agg["opened_on"] = []
     # One KEV CVE is counted once, from its product member, when a signal names it too (#2041).
@@ -2773,12 +2767,7 @@ def hydrate(
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395),
         # then the hosts the case's pending evidence requests ask about (#6306), and how many more past the cap (#7276).
         "assets": case_assets.merged_assets(
-            issues,
-            [
-                *case_assets.proven_assets(case.validations, case.remediation_kind),
-                *case_assets.attached_assets(case.validations),
-            ],
-            case_assets.decision_hosts(events),
+            issues, case_assets.attached_assets(case.validations), case_assets.decision_hosts(events)
         ),
         **({"more_assets_asked": more} if (more := case_assets.more_decision_hosts(events)) else {}),
         # #2890: the hosts its visible signals' evidence named that the inventory lacks, each once.

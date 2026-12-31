@@ -33,6 +33,11 @@ class SignalSource:
     default_on: bool = True
     #: False: what it reads is no scan of a weakness, so it never counts as a measuring source (#5173).
     measures: bool = True
+    #: What its page says it produces (a key of ``produced_items.ITEMS``), when the word of its path is not the
+    #: right one (#7468). The sources of a provider on one path declare the same. Display only.
+    produces: str = ""
+    #: The kind its findings are stored under, when the kind of its path is not the right one (#7468).
+    finding_kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -46,9 +51,6 @@ class ProviderSignals:
     order: int = 1000
     #: The evidence events (``evidence.event``) whose ``assets`` are the identifiers of one device (#6306).
     one_device_events: tuple[str, ...] = ()
-    #: The evidence events about one device whose signal is keyed on the id the source gives that device (#7484): the
-    #: inventory holds the same id as the source record of the device.
-    device_keyed_events: tuple[str, ...] = ()
     #: The module reading what a finding sits on when the evidence also holds the source's own ids (#6672): its
     #: ``read_subject(evidence)`` answers a ``finding_subject.FindingSubject``. Imported at the first read.
     finding_subject: str = ""
@@ -95,7 +97,6 @@ def register_signal_sources(
     aliases: tuple[str, ...] = (),
     order: int = 1000,
     one_device_events: tuple[str, ...] = (),
-    device_keyed_events: tuple[str, ...] = (),
     finding_subject: str = "",
     scheduled_read: str = "",
     pass_read: str = "",
@@ -115,7 +116,6 @@ def register_signal_sources(
         aliases,
         order,
         one_device_events,
-        device_keyed_events,
         finding_subject,
         scheduled_read,
         pass_read,
@@ -134,6 +134,14 @@ def register_signal_sources(
 def signal_sources() -> Mapping[str, ProviderSignals]:
     """Every declaration by provider; a new object after each registration."""
     return _PROVIDERS
+
+
+def declared_finding_kind(provider: str, path: str) -> str:
+    """The kind *provider* declares for its findings on *path* (#7468); empty: the kind of the path."""
+    declared = _PROVIDERS.get((provider or "").strip().lower())
+    if declared is None:
+        return ""
+    return next((s.finding_kind for s in declared.sources if s.path == path and s.finding_kind), "")
 
 
 def attack_surface_sources() -> tuple[SignalSource, ...]:

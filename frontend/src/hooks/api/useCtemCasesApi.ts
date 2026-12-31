@@ -993,6 +993,7 @@ interface CtemCaseAssetClosing {
   added_holding?: number;
   added_joined?: number;
   added_finding?: number;
+  added_validation?: number;
   added_free?: number;
   /** Those the close waits for whose state no fix alone settles, and among them the ones whose fix is not known. */
   added_unsettled?: number;
