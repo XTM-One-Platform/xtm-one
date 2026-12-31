@@ -85,7 +85,6 @@ from app.services.ctem.core import case_header_text, own_session
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.core.verticals import VERTICAL_CYBER, normalize_vertical
 from app.services.ctem.decisions.remediation_decision import checks_versions
-from app.services.ctem.reporting import validation_steps
 from app.services.ctem.risks import accepted_presence
 from app.services.ctem.scoping import case_relevance, exposure_read, trigger_rules
 from app.services.ctem.signals import case_link
@@ -185,8 +184,6 @@ class ViewerView:
     #: The signal members (``signal:<id>``) this viewer may read, read fresh on
     #: every call and never cached: the signals API judges them, not a product.
     signals: set[str] = field(default_factory=set)
-    #: The platforms of the case's checks this viewer has an integration of (#7475), read per case and never cached.
-    check_sources: frozenset[str] = frozenset()
     #: What each signal member of ``signals`` is (#1936): its name, path, lens and
     #: source, read fresh with ``signals`` so a row never shows a bare id.
     signal_details: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -1545,9 +1542,15 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     agg = rules.aggregates(details)
     # One device count (#6596): a member closed at source is still a device of the case, as its title, its owner
     # ratio and its asset table count it. The devices of the open members alone are ``open_asset_count``.
-    open_assets = 0 if case.state in CLOSED_STATES else agg["asset_count"]
     members = [view.issues[_member_id(r)] for r in visible if _member_id(r) in view.issues]
-    agg["asset_count"] = rules.aggregates(members)["asset_count"]
+    # #7484: with the devices its checks proved exposed that no issue names, as its asset table counts them.
+    proven = case_check_evidence.added_devices(
+        case.validations, case.remediation_kind, case_check_evidence.devices_named(members)
+    )
+    named_open: Any = agg["asset_count"]
+    named: Any = rules.aggregates(members)["asset_count"]
+    open_assets = 0 if case.state in CLOSED_STATES else named_open + sum(1 for _device, exposed in proven if exposed)
+    agg["asset_count"] = named + len(proven)
     if agg["asset_count"]:
         agg["opened_on"] = []
     # One KEV CVE is counted once, from its product member, when a signal names it too (#2041).
@@ -1683,8 +1686,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "risk_currency": case.risk_currency if view.opencrq else None,
         # #5415, #6227: a ticket the pass has not read in a full lap reads out of date with read_overdue.
         "tickets": _tickets_as_read(case),
-        # #7475: without the record of a platform this viewer cannot read.
-        "validations": [validation_steps.shown(v, view) for v in case.validations or [] if isinstance(v, Mapping)],
+        "validations": list(case.validations or []),
         "validation_plan": bool(case.validation_plan),
         "resolution_kind": case.resolution_kind,
         # A running version not read, or that OpenCTI cannot place (#2004): priority and SLA unchanged. What is
@@ -2771,7 +2773,12 @@ def hydrate(
         # The issues' assets, then the hosts a validation ran on, each with its provenance (#2395),
         # then the hosts the case's pending evidence requests ask about (#6306), and how many more past the cap (#7276).
         "assets": case_assets.merged_assets(
-            issues, case_assets.attached_assets(case.validations), case_assets.decision_hosts(events)
+            issues,
+            [
+                *case_assets.proven_assets(case.validations, case.remediation_kind),
+                *case_assets.attached_assets(case.validations),
+            ],
+            case_assets.decision_hosts(events),
         ),
         **({"more_assets_asked": more} if (more := case_assets.more_decision_hosts(events)) else {}),
         # #2890: the hosts its visible signals' evidence named that the inventory lacks, each once.
@@ -2781,12 +2788,7 @@ def hydrate(
         # #6430: the parts of the open evidence requests' assets not read as hosts, until rewritten.
         **({"evidence_assets_not_read": not_read} if (not_read := case_assets.decision_parts_not_read(events)) else {}),
         # The running-versions record (#1694) is served by the case read's ``running_versions.history``.
-        "history": validation_steps.shown_events(
-            [_event(e, view) for e in _served_history(events, history_page)], case.validations, events, view
-        ),
-        # #7475: each check with its step, and the decision a newer check contradicts.
-        "validations": validation_steps.served_checks(case.validations, events, view),
-        "validation_contradiction": validation_steps.contradiction(case.validations, events),
+        "history": [_event(e, view) for e in _served_history(events, history_page)],
         "exploitation": exploitation_for(case, view),
         "attack_path": attack_path_for(case, view),
         "treatment_plan": treatment_plan_for(events, view),

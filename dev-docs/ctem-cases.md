@@ -166,7 +166,9 @@ lists the assets of its checks: a scan can prove a port open on servers no signa
 inventory id when the check holds one, else by name. Only a case the viewer sees an issue of is kept, so the answer
 reveals no other one. Its row carries `listed_by_check` (`why`, `asset`, `asset_id`, `result`, `at`), absent when an
 issue names the asset, with the newest result that settles the asset (`check_of`): a passed check is listed too and
-says `passed`; `pending` and `inconclusive` prove nothing. The device counts of the case do not change (#6724).
+says `passed`; `pending` and `inconclusive` prove nothing. This read changes no device
+count of the case: which devices its checks put on it is another rule (#7484, "The devices a check proved exposed").
+A server that rule puts on the case is in `asset_count` and still carries `listed_by_check`, since no issue names it.
 
 A finding of an inventory pass (provider `xtm_one`) has no device id: it names the record it was raised on
 (`evidence.record_id`, then `evidence.source` with `evidence.external_id` when that record was deleted and synced
@@ -1768,8 +1770,19 @@ then the existing AI assessment and facts grid unchanged.
   (`decision_assets`: a Defender signal names its host only there), over every signal of the case, as the title reads
   them (#6596); the assets running the product (`running_asset_names`) only when the signals name no asset at all
   (#5114).
+- **The devices a check proved exposed (#7484)**: on a case no version closes (`case_check_evidence.CHECK_KINDS`), a
+  device that a conclusive failed exposure check names is a device of the case, as those its members name.
+  `case_check_evidence.proven_devices` is the one rule: the asset table, the counts of the page and of the list, the
+  closing line, what a pass left open, the ticket, the title count, the owner ratio and the accept card ask it, each
+  through `added_devices` for the ones no member names. It stays a device of the case once a later pass clears it, so the
+  total does not drop as servers are fixed; the newest conclusive check says whether it is still open. A host a check only
+  ran on, or that an inconclusive check or a failed test names, is not one, and a patch or upgrade case has none. Two
+  inventory assets of one name are two devices. A device its source names by id keeps the name its signal gives (#6688)
+  and lists the name of the check among its aliases. A source declares the events whose signal is keyed on the id it
+  gives the device (`device_keyed_events` of `register_signal_sources`), so such a signal is read as the inventory asset
+  that carries that id.
 - **One device count (#5924, #6596, #6724)**: the devices of a case are those its members name, open or closed at
-  source. A patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`),
+  source, and those of #7484 above. A patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`),
   `asset_table.total` and `member_count` count them; `open_asset_count` is the devices an open member still names (0 on
   a closed case, null when `aggregates_restricted`), and a coverage title counts open devices (#6682). The Assets column of the
   list shows and sorts by the open ones of an open case no version closes, "2 of 29" (#7240, `case-open-assets.ts` and
@@ -1780,7 +1793,7 @@ then the existing AI assessment and facts grid unchanged.
   case is past one inventory read), per reason in `joined_count` (the inventory runs them below the fix),
   `finding_only_count` (row `added_by` `finding`: the finding of a member's signal sits on an inventory record no
   member names, another device or another record of the same one, never merged on a guess) and `validation_only_count`
-  (`added_by` `validation`); `count_note` says it in words, null when every row is a member. They are on none of the
+  (`added_by` `validation`: a check ran on it and did not prove it exposed); `count_note` says it in words, null when every row is a member. They are on none of the
   case's issues, not on its ticket and not covered by a risk accepted on it. `affected_count`, `state_counts` and
   `closing.counts` are the case's alone; `open_at_source` counts both groups, since it says what contradicts a closed
   case. A case whose members name no device is about its rows (`_mark_case_rows`: the hosts its validations ran on,
@@ -2339,9 +2352,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   acceptance does not cover it, and the sentence says so.
 - What the close waits for beside the case (#6724, `holds_close`): a device the
   inventory adds below the fix, unless its old reading set it aside (#6723), and a
-  device only a finding of the case names, while that finding is open. A host only a
-  validation ran on holds a case its checks close, no other. `closing` counts them in
-  `added_holding` (`added_joined`, `added_finding`, `added_validation`), the ones that
+  device only a finding of the case names, while that finding is open. A host a check
+  only ran on holds nothing; one a check proved exposed is on the case (#7484).
+  `closing` counts them in `added_holding` (`added_joined`, `added_finding`), the ones that
   do not hold it in `added_free`, and every one still to act on in `added_left`. A
   closed case waits for nothing: `closed` is true, the sentence says the case is
   closed, then what is left to act on, on the case (`case_left`) and beside it. The
@@ -3000,6 +3013,8 @@ How a person's decision is compared (`decision_devices`, #6703), for an acceptan
 
 - A pass that names devices (`running_versions`, `run_order`, or a name kept in `checked_assets` when its row had no version or was past the cap) closes nothing while it leaves out one that is still exposed: `passed`, `not_exposed` and `mitigation_only` alike, since `mitigated_watching` leaves the open work too. The pass is recorded, the case keeps its state, and the devices left out are in the entry (`left_open`), in the history and in the answer of the tool. The scope and the count it states never stand for a device it does not name.
 - Still exposed (`still_exposed`): a source reports the device open, or the table reads it `exposed`, or nothing reads it and an open member names it. A device that is fixed at its source, not affected, accepted for every flaw of the case, no longer listed, or named by OpenCTI alone does not hold the close. A host a pending evidence request asks about is read too (#7276, `case_input`), and holds it only when a source or a reading proves it exposed.
+- The devices a check proved exposed are devices of the case (#7484), so a pass on one of three proven servers closes nothing and `left_open` names the two others.
+- A close that is undone reopens its issues (#7484, `cases/undone_close`): when a person, an agent or a failed check reopens a case, the issues whose newest `issue_closed` event is of the instant of that close open again in the same write, each with an `issue_reopened` event. An issue its source closed stays closed. `repairs/reopened_issue_backfill` does it once, at the worker's start, for the open cases an earlier build reopened without their issues: every issue closed by "host declared since" and a check that still proves the exposure. It writes issues and their events alone: no state, no card, no notification, no run.
 - A pass that names no device closes as before (a source re-scan, an OpenAEV run on a group); `left_open` then only says which devices are still exposed. A `run_order` that matches no device of the case holds the names of groups.
 - Several passes add up. The one being recorded covers every device it names; an earlier one covers a device until a source lists it again or a later check proves it exposed.
 - The same provider and reference again is judged again when it names a device more, or when the first answer closed nothing and this one does. When it names other devices, both entries are kept.
@@ -3014,17 +3029,6 @@ How a person's decision is compared (`decision_devices`, #6703), for an acceptan
 - Every reader honours the mark: `check_results.passing` (the close of an agent), `case_check_evidence` (the device rows), `validated_versions` and the pass coverage of #7279. A person can still close the case by decision; it is never recorded as proven by the old pass.
 - Evidence older than the reopening, recorded after it, is kept with the same mark and closes nothing: its `observed_at` decides, else the same answer on the same reference. A source re-scan and a pass that names one more device are new evidence. `record_ctem_case_validation` says so in `before_reopening`.
 - `repairs/reopened_proof_backfill` marks at the worker's start the open cases reopened before this rule. It writes the mark alone: no state, no event, no run.
-
-**A case's checks are served in steps, each with the page of its proof (#7475).** `ctem/reporting/validation_steps` reads the stored checks and the history; it stores nothing and changes no state, result or decision.
-
-- `validations[].step` is `exposure` (the check says whether the weakness is there) or `retest`: evidence of type `remediation`, a check after an `applied_change` event, or one after a proof when its own evidence is not `exposure`. `kind` alone never decides.
-- `validations[].earlier` marks a check older than the last reopening, whatever its result. The failed check that proved the exposure while the case was closed stays current: it is why the case was reopened.
-- `validation_contradiction` (`{closed_at, check_at}`) is set when the newest conclusive check (#7451) proves the exposure after a close no check made. The page then says that the decision is no longer current.
-- `record_ctem_case_validation` takes an optional `source` (`{platform, type, id, url}`), kept as `ctem/cases/check_source.parse` checks it. An address is kept only when it is http(s) on a host of that platform. A check without a source is recorded as before, and the answer says so in `source_missing`.
-- `validations[].link` is `{url, opens, type, platform}`. `opens` is `record` (the proof), `device` (only the device it is about) or `run` (the agent run that read it, for a viewer who may open it); `device_link` is the device beside a run. `inventory/record_links.record_link` builds every address from the source catalog and `aev_ui_url`. No reliable address: no link.
-- A stored OpenAEV id says neither simulation nor atomic test. `ctem/cases/check_source_types` asks OpenAEV once per id in the background and keeps the answer as the check's `source`; a page view never asks. Until then the check has no link.
-- A viewer who cannot read the platform of a check gets no id, reference, address or source record of it, in `validations`, the history, the device table and the running versions alike (`without_records` runs on the finished answer): `restricted` is true and `ref` is empty. The result, the date and the device names stay. This holds for the API and for `get_ctem_case`.
-- The note of a planned scan is served without the issue number stored before #7475; the stored text is not rewritten.
 
 **A case closed as not relevant holds a settled score, or the devices it covered (#5902, #6685).** When no open case holds a fix key and the #5618 passive hold did not apply, `open_from_signal` reads `settled_relevance.hold_on_settled`: when the newest resolved case of the key closed `not_relevant` and its newest `relevance` record says not relevant (its `relevant` verdict, else its score under its bar), a signal (active or passive) that brings no new fact opens nothing. It goes to the watchlist with reason code `settled_not_relevant` (`reason_params`: `case_id`, `score`, `bar`, `resolved`) and the resolved case records it as a `signal` event, no state change, no gate, no SLA. A new fact opens a case as before: a KEV flag or exploited-in-the-wild none of the members carried, a PIR match none carried, a proving path or verdict, a CVSS rise of `CVSS_STEP` (1.0) or an EPSS rise of `EPSS_STEP` (0.1) over the members' highest, or a score when the members held none. A score is compared with the members' highest from the same source (#6438): the signal's `source_provider` for a score of its evidence, else the source the gate recorded (`opencti`, `opencrq`). When the settled case holds that score from other sources only, the difference is no new fact. A case closed `not_relevant` without a relevance record (an exposure proof, a person's dismissal) does not hold the key.
 
@@ -3153,8 +3157,6 @@ The refusal names what holds the close, the answer read and why it does not lift
 - **Limit:** a person's words an agent relays only in a case note are not seen.
 
 **The header's scoping figures (#5329).** The case header (`cases_view.scoping_of`, served as `scoping`) shows the verdict of the newest `Verdict scoping:` note (the case's own before a merged case's, #6450) and the relevance score and bar of the `relevance` event written with it, at the same instant: `update_ctem_case` takes `relevance` `{score, bar, relevant, pir_score, pir_bar}` (the Threat Relevance Analyst's finalized answer, whose schema declares `pir_id`, `pir_score` and `pir_bar`, the figures null when that PIR does not count, #7470) only with a note stating the verdict, `relevance_record.relevance_record` checks it and `cases_store.update_case` writes it (`evidence` the record as JSON). No figure is ever read from the note's wording: a verdict with no record shows none. Migration `s5329relev01` backfilled the record of each case's newest scoping note from its text with a parser anchored on the relevance wording (never a PIR figure, nothing when a score or bar is not certain); that parser lives in the migration alone. Migration `t5329relev02` (#5329 reopened) runs the same backfill once more with a parser that also reads `rescored at 44` and `scored <threat name> 44` (a `re` prefix, up to three words between the verb and the number, never `bar`), for the cases `s5329relev01` left without a record; a case whose newest note has its record is skipped. A rescore is a new `Verdict scoping:` note with its `relevance` (orchestrator persona); a plain note never moves the header's figures.
-
-**The header's scoping figures (#5329).** The case header (`cases_view.scoping_of`, served as `scoping`) shows the verdict of the newest `Verdict scoping:` note and the relevance score and bar of the `relevance` event written with it, at the same instant: `update_ctem_case` takes `relevance` `{score, bar, relevant, pir_score, pir_bar}` (the Threat Relevance Analyst's finalized answer, whose schema declares `pir_id`, `pir_score` and `pir_bar`, the figures null when that PIR does not count, #7470) only with a note stating the verdict, `relevance_record.relevance_record` checks it and `cases_store.update_case` writes it (`evidence` the record as JSON). No figure is ever read from the note's wording: a verdict with no record shows none. Migration `s5329relev01` backfilled the record of each case's newest scoping note from its text with a parser anchored on the relevance wording (never a PIR figure, nothing when a score or bar is not certain); that parser lives in the migration alone.
 
 **The exposure read of a scoping verdict (#5355).** `update_ctem_case` takes `exposure_read` `{sources: [{name, read_at, window, result}], unreadable: [{name, reason}]}` only with a `Verdict scoping:` note (refused otherwise): `exposure_read_record.exposure_read_record` checks it (`name` and `result` required, `read_at` ISO-8601, at most 20 entries of each list and 200 characters a field, at least one entry) and the store writes one `exposure_read` event at the note's instant. `case_facts.exposure_read_of` serves it as `exposure_read` `{recorded, sources, unreadable, at}` for the newest verdict; a verdict written without one serves `recorded: false` and empty lists (no migration: older cases read "Sources not recorded"), never anything parsed from the note. The Exposure tile of the case header is a button opening that panel (`CaseExposureRead.tsx`).
 

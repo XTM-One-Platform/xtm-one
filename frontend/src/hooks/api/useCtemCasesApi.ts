@@ -329,26 +329,6 @@ interface CtemCaseValidation {
   source_mode?: string | null;
   /** #6849: a re-test launched from the case; `state` "unknown" or "launching": the platform did not confirm its start; `reported`: what it answered. */
   run?: { state?: string; reported?: string } | null;
-  /** The port check that proves the scanner reached the network (#4305): `answered` null when the writer did not say. */
-  control?: { target?: string; answered?: boolean | null } | null;
-  /** #7475: "exposure" (it says whether the weakness is there) or "retest" (made after the fix); absent on an older API. */
-  step?: "exposure" | "retest";
-  /** #7475: made before the last reopening of the case. */
-  earlier?: boolean;
-  /** #7475: the viewer cannot read the platform of the check, so nothing names its record. */
-  restricted?: boolean;
-  /** #7475: the page of the record the check was read on, else of its one device, else the agent run that read it. */
-  link?: CtemCaseCheckLink;
-  /** The device of a check whose `link` is the agent run that read it. */
-  device_link?: CtemCaseCheckLink;
-}
-
-/** The page a check opens (#7475): `record` is the proof itself, `device` only the device it is about. */
-export interface CtemCaseCheckLink {
-  url: string;
-  opens: "record" | "device" | "run";
-  type: string;
-  platform: string;
 }
 
 /** A member issue the caller sees. */
@@ -1013,7 +993,6 @@ interface CtemCaseAssetClosing {
   added_holding?: number;
   added_joined?: number;
   added_finding?: number;
-  added_validation?: number;
   added_free?: number;
   /** Those the close waits for whose state no fix alone settles, and among them the ones whose fix is not known. */
   added_unsettled?: number;
@@ -1199,8 +1178,6 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
   scenario?: CtemCaseScenario | null;
-  /** #7475: a conclusive check proves the exposure after a decision closed the case; absent on an older API. */
-  validation_contradiction?: { closed_at: string; check_at: string } | null;
   /** Null before scoping wrote a verdict; absent on an older API. */
   scoping?: CtemCaseScoping | null;
   /**
