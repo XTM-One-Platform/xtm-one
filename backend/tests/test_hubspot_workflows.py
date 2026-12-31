@@ -846,6 +846,74 @@ async def test_a_workflow_is_switched_on_and_off() -> None:
     assert [body["isEnabled"] for _, _, body in portal.writes] == [True, False]
 
 
+# ---------------------------------------------------------------------------
+# Internal emails to teams: an audience setting HubSpot's API does not return
+# ---------------------------------------------------------------------------
+
+_HIDDEN_SETTING = "Notify default team members only"
+_CHECK = "check it on each of these actions in the HubSpot editor"
+_RENAME = [{"op": "rename", "name": "Renamed"}]
+
+
+def _emails_flow() -> dict[str, Any]:
+    """Two internal emails to teams (1 and 3), one to a user only (2)."""
+    text = {"subject": "News", "body": "<p>Hello</p>"}
+    actions = [
+        _single("1", "0-8", {"team_ids": ["10"], "user_ids": [], **text}, "2"),
+        _single("2", "0-8", {"team_ids": [], "user_ids": ["20"], **text}, "3"),
+        _single("3", "0-8", {"team_ids": ["11"], **text}),
+    ]
+    return _flow(actions=actions, nextAvailableActionId="4")
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("update_hubspot_workflow", {"workflow_id": "77", "operations": _RENAME, "preview": True}),
+        ("update_hubspot_workflow", {"workflow_id": "77", "operations": _RENAME}),
+        ("set_hubspot_workflow_status", {"workflow_id": "77", "enabled": True}),
+        ("create_hubspot_workflow", {"copy_from": "77", "preview": True}),
+        ("create_hubspot_workflow", {"copy_from": "77"}),
+        ("create_hubspot_workflow", {"name": "A", "definition": _emails_flow()}),
+    ],
+)
+async def test_a_write_names_the_team_emails_whose_audience_it_can_change(tool: str, arguments: dict[str, Any]) -> None:
+    result = await _run(_Portal(_emails_flow()), tool, **arguments)
+    assert not result.is_error, result.content
+    assert f"(action 1, 3): HubSpot's API does not show whether '{_HIDDEN_SETTING}' is on" in result.content
+    assert result.content.count(_CHECK) == 1
+    without = await _run(_Portal(_flow()), tool, **{k: v for k, v in arguments.items() if k != "definition"})
+    assert _HIDDEN_SETTING not in without.content
+
+
+async def test_a_write_whose_outcome_is_unknown_names_the_team_emails_too() -> None:
+    portal = _Portal(_emails_flow())
+    portal.override["PUT", "/automation/v4/flows/77"] = httpx.Response(503, json={"message": "down"})
+    result = await _run(portal, "set_hubspot_workflow_status", workflow_id="77", enabled=True)
+    assert result.is_error and "is unknown" in result.content and _CHECK in result.content
+
+
+async def test_a_removed_team_email_is_not_named() -> None:
+    operations = [{"op": "remove_action", "action_id": "3"}]
+    result = await _run(_Portal(_emails_flow()), "update_hubspot_workflow", workflow_id="77", operations=operations)
+    assert "(action 1): HubSpot's API" in result.content
+
+
+@pytest.mark.parametrize("definition", [False, True])
+async def test_a_read_says_the_audience_setting_is_not_visible(definition: bool) -> None:
+    portal = _Portal(_emails_flow(), _flow(id="78"))
+    result = await _run(portal, "get_hubspot_workflow", workflow_ids="77,78", definition=definition)
+    assert "Workflow 77. Internal email to teams (action 1, 3)" in result.content and _CHECK not in result.content
+    assert result.content.count(_HIDDEN_SETTING) == 1
+
+
+def test_the_descriptions_name_the_setting_the_api_hides() -> None:
+    definitions, _ = _tools()
+    assert _HIDDEN_SETTING in definitions["get_hubspot_workflow"].description
+    for name in ("create_hubspot_workflow", "update_hubspot_workflow", "set_hubspot_workflow_status"):
+        assert "limited to default team members" in definitions[name].description
+
+
 async def test_a_deleted_workflow_leaves_its_definition() -> None:
     portal, persist = _Portal(_flow()), RecordingPersist()
     result = await _run(portal, "delete_hubspot_workflow", persist, workflow_id="77")
