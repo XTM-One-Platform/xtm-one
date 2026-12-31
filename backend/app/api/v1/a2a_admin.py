@@ -343,5 +343,6 @@ async def set_run_as(
             },
             request=request,
         )
-        await db.commit()
+    # Nothing changed: it still lets go of the row before the answer.
+    await db.commit()
     return await _status_of(request, db, exposure, agent, user)
