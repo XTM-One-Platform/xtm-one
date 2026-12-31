@@ -5756,7 +5756,7 @@
 <li>A reply without a marker is posted as before.</li>
 </ul>
 <p>The other markers of an answer become links, on Teams as on every account (Outlook, Gmail, WhatsApp): a deck, a report, a video or a dashboard (<code>[[PRESENTATION:id]]</code>, <code>[[REPORT:id]]</code>, <code>[[VIDEO:id]]</code>, <code>[[DASHBOARD:id]]</code>) is posted as a link to its page on XTM One, labelled with its title, and a deck marker that names a slide (<code>[[PRESENTATION:id#/slide]]</code>) opens the deck on that slide. A marker naming an item of another user is dropped, never posted raw; an investigation or a scheduled work item marker is removed.</p>
-<p>Editing a message keeps its file. <code>update_microsoft_chat_message</code> and <code>update_microsoft_channel_message</code> send a message whole again, and Teams drops a file card the edit leaves out, so both tools read the message first and send its files back with the new text. The answer names the files kept. A card the message carried is replaced by the edit's own <code>card</code>, as before. A message that cannot be read is still edited, and the answer warns that a file it carried may no longer show. Files in a channel need no new grant: they sit in the channel's Files folder, which the team's members already read.</p>
+<p>Editing a message keeps its file. <code>update_microsoft_chat_message</code> and <code>update_microsoft_channel_message</code> send a message whole again, and Teams drops a file card the edit leaves out, so both tools read the message first and send its files back with the new text. The answer names the files kept. A card the message carried is replaced by the edit's own <code>card</code>, as before. When the message cannot be read (Microsoft is limiting requests or does not answer), the edit is not sent and the answer says that nothing was changed. One case differs: an account allowed to edit the message but not to read it (<code>ChannelMessage.ReadWrite</code> granted without <code>ChannelMessage.Read.All</code>). The message is then edited, and the answer warns that a file or an image it carried may no longer show. Files in a channel need no new grant: they sit in the channel's Files folder, which the team's members already read.</p>
 <h3 id="microsoft-365-people-in-a-teams-group-chat">Microsoft 365: people in a Teams group chat</h3>
 <p>An agent can see who is in a Teams chat and change the members of a group chat, as the account that authorized the integration. The chat keeps its thread: no new chat is created.</p>
 <ul>
@@ -5809,11 +5809,11 @@
 <h3 id="microsoft-365-images-in-teams-messages">Microsoft 365: images in Teams messages</h3>
 <p>An agent can show images inside a Teams message, between its paragraphs, instead of sending them as separate files: a screenshot after the step it illustrates, a chart under the sentence that comments on it.</p>
 <ul>
-<li><strong>Which tools.</strong> <code>send_microsoft_chat_message</code>, <code>update_microsoft_chat_message</code>, <code>send_microsoft_channel_message</code>, <code>reply_microsoft_channel_message</code> and <code>update_microsoft_channel_message</code>.</li>
+<li><strong>Which tools.</strong> <code>send_microsoft_chat_message</code>, <code>send_microsoft_channel_message</code> and <code>reply_microsoft_channel_message</code>.</li>
 <li><strong>How.</strong> The agent writes <code>![description](file:FILE_ID)</code> where the image goes, <code>FILE_ID</code> being a file of the conversation (a screenshot, a chart, an uploaded picture). The description is the image's alternative text.</li>
 <li><strong>What can be shown.</strong> PNG, JPEG and GIF, at their original resolution, 4 MB in all per message. A larger image can be sent as a file.</li>
 <li><strong>When an image cannot be shown.</strong> The message is not posted, and the agent is told which image is at fault and why (too large, another type, a file it cannot read).</li>
-<li><strong>Editing.</strong> An edit that changes the text alone keeps the images already in the message, below the new text. An edit that places images replaces the ones the message showed. The message is read back after such an edit, and the result says when Teams did not keep an image.</li>
+<li><strong>Editing.</strong> An edit keeps the images already in the message, below the new text. The message is read back after such an edit, and the result says when Teams did not keep an image. An edit cannot add an image: Teams does not show it. Such an edit is refused, the message stays as it was, and the agent is told to send a new message instead.</li>
 <li><strong>Images on the web.</strong> The address of an image outside the platform is not sent to Teams; its description is written instead, except for the media hosts the platform trusts (a GIF from GIPHY), shown in a card below the text.</li>
 </ul>
 <h3 id="microsoft-365-folders-shared-in-sharepoint-and-onedrive">Microsoft 365: folders shared in SharePoint and OneDrive</h3>
@@ -6495,7 +6495,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 12:49:28 UTC"><span class="timeago" datetime="2026-12-31T12:49:28+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 12:49:28 UTC">2026-12-31</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 31, 2026 14:11:55 UTC"><span class="timeago" datetime="2026-12-31T14:11:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 31, 2026 14:11:55 UTC">2026-12-31</span>
   </span>
 
     
