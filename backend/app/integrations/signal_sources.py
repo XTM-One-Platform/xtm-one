@@ -15,11 +15,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-#: What a finding of a provider opens there (#7485): the address its reader or its delivery sends with the finding
-#: (``exposure_finding_page.ADDRESS_KEYS``), the page of the device it is on (the ``portal_route`` of the source
-#: catalog), or nothing.
-SENT_PAGE, DEVICE_PAGE, NO_PAGE = "sent", "device", "none"
-
 
 @dataclass(frozen=True)
 class SignalSource:
@@ -56,6 +51,9 @@ class ProviderSignals:
     order: int = 1000
     #: The evidence events (``evidence.event``) whose ``assets`` are the identifiers of one device (#6306).
     one_device_events: tuple[str, ...] = ()
+    #: The evidence events about one device whose signal is keyed on the id the source gives that device (#7484): the
+    #: inventory holds the same id as the source record of the device.
+    device_keyed_events: tuple[str, ...] = ()
     #: The module reading what a finding sits on when the evidence also holds the source's own ids (#6672): its
     #: ``read_subject(evidence)`` answers a ``finding_subject.FindingSubject``. Imported at the first read.
     finding_subject: str = ""
@@ -90,8 +88,6 @@ class ProviderSignals:
     #: The module that proves the activity of the provider's endpoint sensors (#7319): its ``ACTIVITY`` is a
     #: ``services.sensor_activity.ActivityReading``. Without one, a check-in is the sensor's activity.
     sensor_activity: str = ""
-    #: What one of its findings opens (#7485): :data:`SENT_PAGE`, :data:`DEVICE_PAGE` or :data:`NO_PAGE`.
-    finding_page: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -104,6 +100,7 @@ def register_signal_sources(
     aliases: tuple[str, ...] = (),
     order: int = 1000,
     one_device_events: tuple[str, ...] = (),
+    device_keyed_events: tuple[str, ...] = (),
     finding_subject: str = "",
     scheduled_read: str = "",
     pass_read: str = "",
@@ -115,7 +112,6 @@ def register_signal_sources(
     code_host: str = "",
     control_members: str = "",
     sensor_activity: str = "",
-    finding_page: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
@@ -124,6 +120,7 @@ def register_signal_sources(
         aliases,
         order,
         one_device_events,
+        device_keyed_events,
         finding_subject,
         scheduled_read,
         pass_read,
@@ -135,7 +132,6 @@ def register_signal_sources(
         code_host,
         control_members,
         sensor_activity,
-        finding_page,
     )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 

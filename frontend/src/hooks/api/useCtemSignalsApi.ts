@@ -600,6 +600,9 @@ export type CtemPlatformSourceReasonCode =
   | "organization_context_missing"
   | "objects_not_removed"
   | "not_provisioned_yet"
+  | "trigger_missing"
+  | "trigger_not_watching"
+  | "no_answer"
   | "read_failed"
   | "read_failed_ask"
   | "read_failed_untold"
@@ -1015,8 +1018,6 @@ export interface ExposureFindingRow {
   ended_at?: string | null;
   title: string | null;
   source_link: string | null;
-  /** #7485: where it opens at its source, and what that page is; null when no address is reliable. */
-  source_page?: { url: string; opens: "record" | "device" } | null;
   trigger_path: string | null;
   first_seen_at: string | null;
   last_seen_at: string | null;
