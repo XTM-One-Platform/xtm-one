@@ -28,7 +28,7 @@ from app.services import exposure_distribution_opencrq as crq
 from app.services import exposure_finding_counts
 from app.services import exposure_findings as ef
 from app.services.ctem.repairs import finding_kind_correction as correction
-from app.services.ctem.signals import signals
+from app.services.ctem.signals import signal_sources, signals
 from app.services.ctem.sources import added_sources as added
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -181,9 +181,9 @@ async def test_the_upgrade_neither_stops_nor_starts_a_gitlab_read() -> None:
             assert sources == {(org, read): False, (org, off): True, (org, down): False}
             assert routes == [(org, "code_flaw", "")]
             assert all(o != untouched for o, _ in sources)
-            _paths, taken_off = await added.signal_sources.routed_maps(session, org) or ({}, {})
+            maps = await signal_sources.routed_maps(session, org)
             # The one read before is read after; the one whose intake is off stays off.
-            assert taken_off.get("gitlab:sync") == {off}
+            assert maps is not None and maps[1].get("gitlab:sync") == {off}
         await _run(db.engine, "downgrade")
         async with db.sessions() as session:
             assert await _gitlab(session) == ({}, [])

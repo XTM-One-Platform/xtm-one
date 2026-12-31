@@ -47,6 +47,8 @@ import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { AddSourceDialog } from "./AddSourceDialog";
+import { itemsOfSource, PRODUCED_ITEM_LABEL, producedItemLabel } from "./produced-items";
+import { ProducedIcons, SignalCount } from "./ProducedItems";
 import { SignalPathsTab } from "./SignalPathsTab";
 import { SignalsDestinationsTab } from "./SignalsDestinationsTab";
 import { SignalsOverviewTab } from "./SignalsOverviewTab";
@@ -63,8 +65,6 @@ import {
   addedSourceKey,
   addedSourceName,
   addedSourceState,
-  FINDING_KIND_LABEL,
-  findingKindLabel,
   sourceRefOfKey,
   sourcesApiSort,
   type AddedSourceState,
@@ -189,7 +189,7 @@ function SourcesTab() {
   const pathLabel = new Map((pathData?.paths ?? []).map((p) => [p.id, t_i18n(p.label)]));
   const rows = sources.data?.sources ?? [];
   const pathNames = (r: CtemAddedSource) => r.paths.map((p) => pathLabel.get(p) ?? p).join(", ");
-  const kindsText = (r: CtemAddedSource) => (r.kinds ?? []).map((k) => t_i18n(findingKindLabel(k))).join(", ");
+  const kindsText = (r: CtemAddedSource) => (r.kinds ?? []).map((k) => t_i18n(producedItemLabel(k))).join(", ");
   const nameOf = (r: CtemAddedSource) => addedSourceName(r, providerName);
 
   const run = (action: "pause" | "resume" | "remove", refs: CtemSourceRef[]) =>
@@ -243,9 +243,10 @@ function SourcesTab() {
     {
       key: "kinds",
       header: "Produces",
-      // Capped with an ellipsis and the full list in its tooltip, so the free width goes to Source (B1, B4 on #4736).
-      // 9rem since #5598 (Signals and Last signal added): at 1728 in fr the Source column fell to 50 px with 12rem.
-      cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[9rem]" />,
+      // #7468: the icons of its page's tiles, each named on hover. Capped at 9rem, so the free width goes to Source
+      // (B1, B4 on #4736; #5598).
+      cell: (r) => (r.kinds?.length ? <ProducedIcons items={itemsOfSource(r)} className="max-w-[9rem]" /> : "-"),
+      interactive: true,
       sortValue: (r) => kindsText(r),
       csv: (r) => kindsText(r),
       hideable: true,
@@ -258,13 +259,9 @@ function SourcesTab() {
       header: "Signals (30 days)",
       hint: t_i18n("Events recorded on a trigger path in the last 30 days, as on the Overview. A finding can record several, or none if no path takes it. A signal several sources saw counts for each, so the rows can add up to more than the total."),
       align: "right",
-      cell: (r) => (
-        <CompactFigure className="tabular-nums" exact={exactCount(r.signals_30d ?? 0)}>
-          {count(r.signals_30d ?? 0)}
-        </CompactFigure>
-      ),
-      sortValue: (r) => r.signals_30d ?? 0,
-      csv: (r) => r.signals_30d ?? 0,
+      cell: (r) => <SignalCount value={r.signals_30d} />,
+      sortValue: (r) => r.signals_30d ?? -1,
+      csv: (r) => r.signals_30d ?? "",
       firstSort: "desc",
       hideable: true,
     },
@@ -424,7 +421,7 @@ function SourcesTab() {
           {
             key: "kind",
             label: "Produces",
-            options: Object.entries(FINDING_KIND_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })),
+            options: Object.entries(PRODUCED_ITEM_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })),
           },
           {
             key: "state",

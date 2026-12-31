@@ -159,7 +159,8 @@ async def test_one_grouped_read_counts_per_path() -> None:
     )
     assert out == {"relevant_threat": {("opencti", "i"): _row(4, at.isoformat())}}
     assert len(statements) == 1
-    assert "ctem_signals.trigger_path" in str(statements[0].compile(dialect=postgresql.dialect())).split("GROUP BY")[1]
+    dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
+    assert "ctem_signals.trigger_path" in str(statements[0].compile(dialect=dialect)).split("GROUP BY")[1]
 
 
 # ── what is stored ────────────────────────────────────────────────────────
@@ -200,8 +201,8 @@ def test_a_risky_account_keeps_only_a_fingerprint_and_stays_home(provider: str) 
 
 def _where(kinds: list[str]) -> str:
     clauses = ef.filter_clauses(uuid.uuid4(), crq.finding_filter({"finding_kinds": kinds}))
-    literal = {"literal_binds": True}
-    return " AND ".join(str(c.compile(dialect=postgresql.dialect(), compile_kwargs=literal)) for c in clauses)
+    dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
+    return " AND ".join(str(c.compile(dialect=dialect, compile_kwargs={"literal_binds": True})) for c in clauses)
 
 
 def test_a_destination_on_code_flaws_keeps_the_configuration_findings() -> None:
