@@ -689,6 +689,10 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    per resolve, and the prefetch resolves a row up to three times. Those scans
    now read only the references sharing a word with the row
    (`ProductIndex.sharing`) or the repository token, with the same answers.
+   #7318: a CVE can list thousands of versions of one product. `ProductIndex.matching`
+   finds the inventory labels a version names by their words and their name without
+   version, so it does not compare each version with every label sharing the first word,
+   and the platform of a version is read once per OS family, not once per device.
    `recheck_lookup_failed` decides its rows
    `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
    starting none past the deadline less the reserve: a decided row leaves the

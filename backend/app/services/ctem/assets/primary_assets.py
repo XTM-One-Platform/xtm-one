@@ -941,6 +941,7 @@ def product_matches(product: str, ref: str, *, family_exact: bool = True, ref_ex
     return contains_word(p, r)
 
 
+@lru_cache(maxsize=4096)
 def device_platform(os_family: str) -> str | None:
     """The platform a device's reported *os_family* names, else ``None`` (#2680).
 
@@ -951,7 +952,9 @@ def device_platform(os_family: str) -> str | None:
     return systems.reported(os_family)
 
 
+@lru_cache(maxsize=65536)
 def _platform_of_ref(ref: str) -> str | None:
+    """The platform software *ref* is built for, kept (#7318): each device asked it again for each version."""
     text = str(ref or "")
     cpe = text if text.strip().lower().startswith("cpe:") else ""
     return ctem_fixed_version.platform_of_software("" if cpe else text, None, cpe or None)
@@ -1203,6 +1206,75 @@ def _label_names_reference(ref: str, label: str) -> bool:
     return ref_words[:size] == candidate or ref_words[1 : 1 + size] == candidate
 
 
+class _SameName(NamedTuple):
+    """#7318: the values of one name, versions left out, by position."""
+
+    #: Package names and long titles (:func:`_named_whole`).
+    whole: list[int]
+    short: list[int]
+    #: CPEs and host names: never named by their name words alone.
+    other: list[int]
+
+
+class _ValueNames:
+    """#7318: the values of a :class:`ProductIndex` by what a match reads of them, so versions cost no comparison."""
+
+    def __init__(self, values: list[str]) -> None:
+        #: The values with no ``[a-z0-9]`` word, and the generic CPEs whose product part reads as nothing or a host.
+        self.unworded: list[int] = []
+        self.by_name: dict[tuple[str, ...], _SameName] = {}
+        #: Every word of the CPEs alone: the index's own words are those of their product part.
+        self.cpe_tokens: dict[str, list[int]] = {}
+        #: (vendor, product) of a generic CPE -> the values naming both (:meth:`ProductIndex._holding_generic`).
+        self.generic_holders: dict[tuple[str, str], frozenset[int]] = {}
+        self._runs: dict[tuple[str, ...], list[int]] = {}
+        #: First word -> the lengths of the values it opens.
+        self._lengths: dict[str, set[int]] = {}
+        #: Generic product word -> vendor -> the CPEs of that product.
+        self._generic: dict[str, dict[str, list[int]]] = {}
+        for i, value in enumerate(values):
+            needle = _needle(value)
+            words = tuple(_TOKEN.findall(needle))
+            if not words:
+                self.unworded.append(i)
+                continue
+            self._runs.setdefault(words, []).append(i)
+            self._lengths.setdefault(words[0], set()).add(len(words))
+            cpe = needle.startswith("cpe:")
+            if cpe:
+                for word in set(words):
+                    self.cpe_tokens.setdefault(word, []).append(i)
+            generic = _generic_cpe(value)
+            if generic is not None:
+                part = _haystack(value)
+                if part and not is_url_like(part):
+                    self._generic.setdefault(generic[1], {}).setdefault(generic[0], []).append(i)
+                else:
+                    self.unworded.append(i)
+            name = _name_words(value)[0]
+            if name:
+                same = self.by_name.setdefault(name, _SameName([], [], []))
+                if cpe or is_url_like(needle):
+                    same.other.append(i)
+                else:
+                    (same.whole if _named_whole(value) else same.short).append(i)
+
+    def in_run(self, words: list[str]) -> Iterator[int]:
+        """The values whose words are consecutive *words*."""
+        for start, word in enumerate(words):
+            for size in self._lengths.get(word, ()):
+                if start + size <= len(words):
+                    yield from self._runs.get(tuple(words[start : start + size]), ())
+
+    def generic_named(self, needle: str, words: list[str]) -> Iterator[int]:
+        """The generic CPEs whose vendor and product are both words of *needle*."""
+        for product in self._generic.keys() & set(words):
+            if contains_word(product, needle):
+                for vendor, held in self._generic[product].items():
+                    if contains_word(vendor, needle):
+                        yield from held
+
+
 class ProductIndex:
     """Software names matched against references in either direction, by token (#2032).
 
@@ -1217,7 +1289,6 @@ class ProductIndex:
         inventory products, so a family value (``Windows``) may name a product of it (#2628)."""
         self.values: list[str] = list(dict.fromkeys(str(v) for v in values if str(v or "").strip()))
         self._values_are_refs = values_are_refs
-        self._by_first: dict[str, list[int]] = {}
         self._by_token: dict[str, list[int]] = {}
         #: #7318: the words of the package names and long titles alone (:func:`_named_whole`), for :meth:`sharing`.
         self._by_title_token: dict[str, list[int]] = {}
@@ -1225,15 +1296,12 @@ class ProductIndex:
         self._titles: dict[frozenset[str], list[int]] = {}
         self._untokened: list[int] = []
         self._by_text: dict[str, list[int]] = {}
+        #: #7318: what :meth:`matching` reads, built at its first call (:meth:`sharing` alone needs none of it).
+        self._names: _ValueNames | None = None
         for i, value in enumerate(self.values):
             self._by_text.setdefault(_key(value), []).append(i)
-            first = _TOKEN.search(_needle(value))
-            if _generic_cpe(value) is not None:
-                # #2685: a generic CPE matches a label by its vendor, whatever word the label starts with.
-                self._untokened.append(i)
-            elif first:
-                self._by_first.setdefault(first.group(), []).append(i)
-            else:
+            # #2685: a generic CPE matches a label by its vendor, whatever word the label starts with.
+            if _generic_cpe(value) is not None or not _TOKEN.search(_needle(value)):
                 self._untokened.append(i)
             tokens = set(_TOKEN.findall(_haystack(value)))
             for token in tokens:
@@ -1287,31 +1355,75 @@ class ProductIndex:
         text = str(ref or "")
         if not text.strip():
             return []
-        candidates = set(self._untokened)
-        for token in set(_TOKEN.findall(_haystack(text))):
-            candidates.update(self._by_first.get(token, ()))
-        first = _TOKEN.search(_needle(text))
-        if first and _generic_cpe(text) is None:
-            candidates.update(self._by_token.get(first.group(), ()))
-        else:
-            candidates = set(range(len(self.values)))
-        return [
-            self.values[i]
-            for i in sorted(candidates)
-            # #2628: an inventory label that is a bare family (a device's ``Windows``) names only
-            # itself; a family reference (a CVE naming only ``Windows``) may name a product of it.
-            if self._match(self.values[i], text)
-        ]
+        sure, possible = self._candidates(text)
+        return [self.values[i] for i in sorted(sure | possible) if i in sure or self._match(self.values[i], text)]
+
+    def _candidates(self, text: str) -> tuple[set[int], set[int]]:
+        """#7318: ``(sure, possible)``: the values *text* matches whatever its version, and those left to compare.
+
+        Every other value is ruled out by its words, so the thousands of versions of one product are not each
+        compared with every value sharing its first word (``Microsoft``). A value matches *text* only when:
+
+        - its words are a run of the words of *text*, or it holds every word of *text*, version included;
+        - or both have the same name words, versions left out, and one is a package name or a long title
+          (:func:`_named_whole`): sure, unless one is a CPE or a host name;
+        - or one is a CPE of a generic product (``trueconf:client``) and the other holds its vendor and product: sure.
+        """
+        needle = _needle(text)
+        words = _TOKEN.findall(needle)
+        if not words:
+            return set(), set(range(len(self.values)))
+        if self._names is None:
+            self._names = _ValueNames(self.values)
+        names = self._names
+        haystack = _haystack(text)
+        possible = self._holding_all(self._by_token, frozenset(words))
+        possible.update(names.unworded, names.in_run(_TOKEN.findall(haystack)))
+        sure: set[int] = set()
+        host = is_url_like(needle)
+        if not host:
+            sure.update(names.generic_named(needle, words))
+        generic = _generic_cpe(text)
+        if generic is not None and haystack and not is_url_like(haystack):
+            sure.update(self._holding_generic(names, generic))
+        same = names.by_name.get(_name_words(text)[0])
+        if same is not None:
+            named = same.whole + same.short if _named_whole(text) else same.whole
+            (possible if host or needle.startswith("cpe:") else sure).update(named)
+            possible.update(same.other)
+        return sure, possible - sure
+
+    def _holding_generic(self, names: _ValueNames, generic: tuple[str, str]) -> frozenset[int]:
+        """#7318: the values naming the vendor and the product of a *generic* CPE, kept: its versions ask for the same."""
+        held = names.generic_holders.get(generic)
+        if held is None:
+            vendor, product = generic
+            words = frozenset(_TOKEN.findall(f"{vendor} {product}"))
+            found = self._holding_all(self._by_token, words) | self._holding_all(names.cpe_tokens, words)
+            held = names.generic_holders[generic] = frozenset(
+                i
+                for i in found
+                if contains_word(vendor, needle := _needle(self.values[i]))
+                and contains_word(product, needle)
+                and not is_url_like(needle)
+            )
+        return held
 
     def _match(self, value: str, text: str) -> bool:
         # #2711: the reference is always the haystack the compound rule reads, never the label.
+        # #2628: an inventory label that is a bare family (a device's ``Windows``) names only itself; a family
+        # reference (a CVE naming only ``Windows``) may name a product of it.
         if self._values_are_refs:
             return product_matches(value, text, family_exact=False, ref_exact=False) or product_matches(text, value)
         return product_matches(value, text) or product_matches(text, value, family_exact=False, ref_exact=False)
 
     def any_match(self, ref: Any) -> bool:
         """Whether one value matches *ref* in either direction."""
-        return bool(self.matching(ref))
+        text = str(ref or "")
+        if not text.strip():
+            return False
+        sure, possible = self._candidates(text)
+        return bool(sure) or any(self._match(self.values[i], text) for i in possible)
 
 
 @dataclass(frozen=True)
@@ -1651,6 +1763,9 @@ class PrimaryAssetIndex:
         # every reference whether it ran each candidate, a CVE's thousand references times thousands of
         # candidates (40 million lookups for 20 signals, 18 s of a 46 s profile on 5,000 assets).
         runs: dict[int, list[int]] = {}
+        # #7318: OS family -> whether each reference runs on it, read once: a device of another OS passes over
+        # every version of a product built for one platform.
+        compatible: dict[str, list[bool]] = {}
         for n, (ref, _is_family) in enumerate(refs):
             running = self._running(ref, titles_by_word=titles_by_word)
             if not keys_only:
@@ -1662,6 +1777,10 @@ class PrimaryAssetIndex:
             if keys_only and i not in by_name:
                 continue
             named = family = ""
+            fits = compatible.get(reacher.os_family)
+            if fits is None:
+                fits = [platform_compatible(ref, reacher.os_family) for ref, _is_family in refs]
+                compatible[reacher.os_family] = fits
             for n in runs.get(i, ()):
                 ref, is_family = refs[n]
                 if family if is_family else named:
@@ -1671,7 +1790,7 @@ class PrimaryAssetIndex:
                         ref, reacher.os_family, repository=reacher.repository, labels=reacher.products.values()
                     ):
                         family = ref
-                elif platform_compatible(ref, reacher.os_family) and not (
+                elif fits[n] and not (
                     reacher.repository
                     and (
                         is_generic_word(ref)
