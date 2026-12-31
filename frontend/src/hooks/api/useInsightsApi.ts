@@ -88,7 +88,7 @@ export function useSetMainDepartment() {
   });
 }
 
-/** Who carries the quota and the cost of an agent or a fleet: a side read of its settings, never the page's error. */
+/** Who carries the cost of an agent or a fleet, and its quota when moved: a side read of its settings, never the page's error. */
 export function useCostCarrier(kind: "agent" | "fleet", id: string, enabled = true) {
   return useQuery<{ carriers: CostCarrierView[] }, Error, CostCarrierView | null>({
     queryKey: [...CARRIER_KEY, kind, id],
@@ -102,7 +102,7 @@ export function useCostCarrier(kind: "agent" | "fleet", id: string, enabled = tr
 
 export function useSetCostCarrier() {
   const qc = useQueryClient();
-  return useMutation<CostCarrierView, Error, { kind: "agent" | "fleet"; id: string; person: string | null; since: string | null }>({
+  return useMutation<CostCarrierView, Error, { kind: "agent" | "fleet"; id: string; person: string | null; since: string | null; quota: boolean }>({
     mutationFn: (body) => api.put("/insights/carriers", body),
     // A fleet's carrier is also what its agents read.
     onSuccess: () => qc.invalidateQueries({ queryKey: CARRIER_KEY }),

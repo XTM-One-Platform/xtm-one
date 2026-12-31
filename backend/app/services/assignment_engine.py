@@ -11754,13 +11754,17 @@ async def _notify_quota_exhausted(assignment: Any, agent: Any, refusal: QuotaExc
     """The once-a-day notice of an agent that stopped; never raises.
 
     To the administrators, and to the agent's owner when the quota spent is not
-    their own: ``quota.py`` tells them about theirs, once per window.
+    their own: ``quota.py`` tells whose it is about theirs, once per window.
     """
     try:
-        from app.services.agent_ownership import accountable_owner
+        from app.core.database import async_session
+        from app.services.agent_carriers import unattended_payer
         from app.services.quota_exhausted_notice import notify_quota_exhausted_once
 
-        payer = None if refusal.platform_wide else accountable_owner(agent)
+        payer = None
+        if not refusal.platform_wide:
+            async with async_session() as db:
+                payer = await unattended_payer(db, agent)
         await notify_quota_exhausted_once(assignment, agent, refusal, where=where, payer_told=payer)
     except Exception as exc:
         logger.debug("Quota exhausted notice skipped for assignment %s: %r", getattr(assignment, "id", None), exc)

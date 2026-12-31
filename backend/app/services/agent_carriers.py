@@ -16,9 +16,10 @@
 The cost (``tracing/attribution.py``, ``tracing/attribution_backfill.py``)
 counts for the agent's carrier, else its home fleet's, else the accountable
 owner (``agent_ownership.py``). A built-in agent has one once a carrier is set.
-The quota does not follow (#7490, ``quota.quota_payer``): the person who starts
-a run pays it, the owner a run nobody starts. Ownership, access, integrations
-and the identity a run acts as never change.
+The quota follows only when the administrator chooses it (``carries_quota``, off
+by default), and only for the runs nobody starts (:func:`unattended_payer`): the
+person who starts a run always pays its quota (#7490, ``quota.quota_payer``).
+Ownership, access, integrations and the identity a run acts as never change.
 
 A carrier is dated (``CostCarrier``): usage counts for the one in force when it
 happened, so setting one never moves past usage unless the administrator names
@@ -106,10 +107,18 @@ def _in_force(rows: Sequence[Any], at: datetime) -> Any | None:
     return current if current is not None and current.user_id is not None else None
 
 
-async def carriers[K: Hashable](
+@dataclass(frozen=True)
+class Carrier:
+    """Who carries an agent: its whole cost, and the quota of the runs nobody starts when *carries_quota*."""
+
+    user_id: uuid.UUID
+    carries_quota: bool
+
+
+async def decided_carriers[K: Hashable](
     db: AsyncSession, usage: Mapping[K, tuple[uuid.UUID, datetime | None]]
-) -> dict[K, uuid.UUID]:
-    """``key -> carrier`` of each ``(agent, when it was used)`` of *usage*, a time of None being now.
+) -> dict[K, Carrier]:
+    """``key -> Carrier`` of each ``(agent, when it was used)`` of *usage*, a time of None being now.
 
     A key nobody carries is absent: its owner is accountable.
     """
@@ -121,7 +130,13 @@ async def carriers[K: Hashable](
     )
     rows = (
         await db.execute(
-            select(CostCarrier.agent_id, CostCarrier.fleet_id, CostCarrier.user_id, CostCarrier.effective_from)
+            select(
+                CostCarrier.agent_id,
+                CostCarrier.fleet_id,
+                CostCarrier.user_id,
+                CostCarrier.effective_from,
+                CostCarrier.carries_quota,
+            )
             .where(or_(CostCarrier.agent_id.in_(agent_ids), CostCarrier.fleet_id.in_(home_fleets)))
             .order_by(CostCarrier.effective_from, CostCarrier.created_at)
         )
@@ -141,7 +156,7 @@ async def carriers[K: Hashable](
         homes = {row.agent_id: row.fleet_id for row in members.all()}
     people = await _people(db, [row.user_id for row in rows if row.user_id is not None])
     now = datetime.now(UTC)
-    answer: dict[K, uuid.UUID] = {}
+    answer: dict[K, Carrier] = {}
     for key, (agent_id, used_at) in usage.items():
         at = _aware(used_at) if used_at is not None else now
         decided = _in_force(of_entity.get(agent_id, ()), at)
@@ -151,16 +166,58 @@ async def carriers[K: Hashable](
             continue
         person = people.get(decided.user_id)
         if person is not None and person.carries_at(at):
-            answer[key] = decided.user_id
+            answer[key] = Carrier(decided.user_id, bool(decided.carries_quota))
     return answer
 
 
+async def carriers[K: Hashable](
+    db: AsyncSession, usage: Mapping[K, tuple[uuid.UUID, datetime | None]]
+) -> dict[K, uuid.UUID]:
+    """``key -> who carries its cost``, as :func:`decided_carriers`."""
+    return {key: carrier.user_id for key, carrier in (await decided_carriers(db, usage)).items()}
+
+
+async def unattended_payer(db: AsyncSession, agent: Any) -> uuid.UUID | None:
+    """Whose quota a run of *agent* nobody starts counts on now.
+
+    The carrier's when the administrator moved it, else the owner's; None for a
+    built-in agent or one with no owner.
+    """
+    agent_id = getattr(agent, "id", None)
+    if agent_id is not None:
+        carrier = (await decided_carriers(db, {agent_id: (agent_id, None)})).get(agent_id)
+        if carrier is not None and carrier.carries_quota:
+            return carrier.user_id
+    return accountable_owner(agent)
+
+
 async def paid_agents(db: AsyncSession, user_id: uuid.UUID) -> dict[uuid.UUID, str]:
-    """``id -> name`` of the agents whose runs nobody starts count on the quota of *user_id*: the ones they own."""
+    """``id -> name`` of the agents whose runs nobody starts count on the quota of *user_id*.
+
+    The ones they carry with their quota, and the ones they own whose quota nobody else carries.
+    """
+    moved = select(CostCarrier).where(CostCarrier.user_id == user_id, CostCarrier.carries_quota)
+    fleets = moved.with_only_columns(CostCarrier.fleet_id).where(CostCarrier.fleet_id.is_not(None))
+    home = select(FleetMember.agent_id).where(FleetMember.role == FLEET_ROLE_MEMBER, FleetMember.fleet_id.in_(fleets))
     rows = (
-        await db.execute(select(Agent.id, Agent.name, Agent.user_id, Agent.is_builtin).where(Agent.user_id == user_id))
+        await db.execute(
+            select(Agent.id, Agent.name, Agent.user_id, Agent.is_builtin).where(
+                or_(
+                    Agent.user_id == user_id,
+                    Agent.id.in_(moved.with_only_columns(CostCarrier.agent_id)),
+                    Agent.id.in_(home),
+                )
+            )
+        )
     ).all()
-    return {row.id: row.name for row in rows if accountable_owner(row) == user_id}
+    decided = await decided_carriers(db, {row.id: (row.id, None) for row in rows})
+    paid = {}
+    for row in rows:
+        carrier = decided.get(row.id)
+        payer = carrier.user_id if carrier is not None and carrier.carries_quota else accountable_owner(row)
+        if payer == user_id:
+            paid[row.id] = row.name
+    return paid
 
 
 async def find_person(db: AsyncSession, ref: str) -> uuid.UUID:
@@ -194,9 +251,13 @@ async def set_carrier(
     user_id: uuid.UUID | None,
     admin: User,
     since: date | None = None,
+    carries_quota: bool = False,
     request: Any = None,
 ) -> dict[str, Any]:
     """Charge the agent or fleet to *user_id* (None: to nobody) from now, or from the day *since* on.
+
+    The cost, and with *carries_quota* the quota of the runs nobody starts from
+    now on: quota already spent never moves, whatever *since* is.
 
     In the caller's transaction, audited as *admin*'s: the caller checked they
     administer the platform. A decision replaces the later ones: from its
@@ -212,6 +273,8 @@ async def set_carrier(
     now = datetime.now(UTC)
     if since is not None and since > now.date():
         raise CarrierError("since is a past day.")
+    if carries_quota and user_id is None:
+        raise CarrierError("The quota moves to a person: name one.")
     person = None
     if user_id is not None:
         person = await db.get(User, user_id)
@@ -227,6 +290,7 @@ async def set_carrier(
             fleet_id=entity_id if kind == ENTITY_FLEET else None,
             user_id=user_id,
             effective_from=start,
+            carries_quota=carries_quota,
             set_by=admin.id,
         )
     )
@@ -236,6 +300,7 @@ async def set_carrier(
 
         await restart_walk(db, rewrite=True, since=since)
     whom = f"to {person.email}" if person is not None else "to nobody"
+    quota = ", with the quota of the runs nobody starts" if carries_quota else ""
     await log_audit(
         db,
         user=admin,
@@ -243,8 +308,12 @@ async def set_carrier(
         entity_type=kind,
         entity_id=entity_id,
         entity_name=entity.name,
-        summary=f"Charged the cost of {kind} '{entity.name}' {whom} from {start.isoformat()}",
-        details={"carrier_user_id": str(user_id) if user_id else None, "effective_from": start.isoformat()},
+        summary=f"Charged the cost of {kind} '{entity.name}' {whom} from {start.isoformat()}{quota}",
+        details={
+            "carrier_user_id": str(user_id) if user_id else None,
+            "effective_from": start.isoformat(),
+            "carries_quota": carries_quota,
+        },
         request=request,
     )
     [view] = await describe_carriers(db, kind=kind, entity_id=entity_id)
@@ -252,19 +321,33 @@ async def set_carrier(
 
 
 def _payer_view(
-    carried_by: uuid.UUID | None, decided: Any, owner: uuid.UUID | None, users: Mapping[uuid.UUID, User]
+    carrier: Carrier | None, decided: Any, owner: uuid.UUID | None, users: Mapping[uuid.UUID, User]
 ) -> dict[str, Any] | None:
-    """Who pays for an agent now and through what; None for a built-in agent nobody carries."""
-    if carried_by is None and owner is None:
+    """Who carries the cost of an agent now and through what; None for a built-in agent nobody carries."""
+    payer = carrier.user_id if carrier is not None else owner
+    if payer is None:
         return None
-    via = "owner" if carried_by is None else ENTITY_AGENT if decided is not None else ENTITY_FLEET
-    user = users.get(carried_by or owner)  # type: ignore[arg-type]
+    user = users.get(payer)
     return {
-        "via": via,
-        "user_id": str(carried_by or owner),
+        "via": "owner" if carrier is None else ENTITY_AGENT if decided is not None else ENTITY_FLEET,
+        "user_id": str(payer),
         "email": user.email if user is not None else None,
         "full_name": user.full_name if user is not None else None,
+        # Whether the runs nobody starts count on their quota too.
+        "quota": carrier is None or carrier.carries_quota,
     }
+
+
+def _charged_since(rows: Sequence[Any], decided: Any) -> datetime:
+    """Since when the person of *decided* carries without a break: the quota option set later does not restart it."""
+    start = _aware(decided.effective_from)
+    for row in reversed(rows):
+        if _aware(row.effective_from) > start:
+            continue
+        if row.user_id != decided.user_id:
+            break
+        start = _aware(row.effective_from)
+    return start
 
 
 async def describe_carriers(
@@ -303,9 +386,10 @@ async def describe_carriers(
     if fleet_ids:
         fleets = await db.execute(select(Fleet.id, Fleet.name).where(Fleet.id.in_(fleet_ids)))
         names.update({(ENTITY_FLEET, fleet.id): fleet.name for fleet in fleets.all()})
-    effective = await carriers(db, {agent_id: (agent_id, None) for agent_id in agent_ids})
+    effective = await decided_carriers(db, {agent_id: (agent_id, None) for agent_id in agent_ids})
     user_ids = {row.user_id for row in current.values() if row is not None}
-    user_ids |= {user_id for user_id in (*effective.values(), *owners.values()) if user_id is not None}
+    user_ids |= {carrier.user_id for carrier in effective.values()}
+    user_ids |= {owner for owner in owners.values() if owner is not None}
     users = {user.id: user for user in (await db.execute(select(User).where(User.id.in_(user_ids)))).scalars()}
     answer = []
     # An agent or a fleet deleted since keeps its rows for its past usage, and is not listed.
@@ -322,14 +406,16 @@ async def describe_carriers(
                 "user_id": str(decided.user_id),
                 "email": user.email if user is not None else None,
                 "full_name": user.full_name if user is not None else None,
-                "since": _aware(decided.effective_from).isoformat(),
-                # False: deactivated or deleted, the owner pays meanwhile.
+                "since": _charged_since(of_entity[key], decided).isoformat(),
+                # False: deactivated or deleted, the owner carries it all meanwhile.
                 "active": bool(user is not None and user.is_active),
+                # Whether the runs nobody starts count on their quota too.
+                "quota": decided.carries_quota,
             },
         }
         if key[0] == ENTITY_AGENT:
             carried_by = effective.get(key[1])
-            view["carried_by_user_id"] = str(carried_by) if carried_by else None
+            view["carried_by_user_id"] = str(carried_by.user_id) if carried_by else None
             view["payer"] = _payer_view(carried_by, decided, owners.get(key[1]), users)
         answer.append(view)
     return answer

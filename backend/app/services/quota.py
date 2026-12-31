@@ -349,7 +349,7 @@ async def quota_store_out() -> bool:
     return await quota_store_outage() is not None
 
 
-async def quota_payer(_db: AsyncSession, agent: Any, acting_user_id: Any) -> Any:
+async def quota_payer(db: AsyncSession, agent: Any, acting_user_id: Any) -> Any:
     """Who pays the agentic quota of a run of *agent* acted for *acting_user_id* (#7490).
 
     How the run was started decides (``services/run_origin.py``), never the
@@ -361,14 +361,14 @@ async def quota_payer(_db: AsyncSession, agent: Any, acting_user_id: Any) -> Any
       task, assignment it triggers): that payer.
     * A run nobody started (schedule, webhook, event, work item inbox) or with
       no account behind it (``None``, ``"anonymous"``, a platform key): the
-      agent's owner. A built-in agent and an agent with no owner have none:
-      the acting identity is charged, or the platform-wide tiers alone.
+      agent's owner, or the person an administrator charges the agent to when
+      they moved its quota too (``agent_carriers.unattended_payer``). A
+      built-in agent and an agent with no owner have none: the acting identity
+      is charged, or the platform-wide tiers alone.
 
-    The person an administrator charges the agent to (``agent_carriers``)
-    carries its cost, not its quota. The value keeps the type it was given
-    (UUID or text; a UUID for ``None``).
+    The value keeps the type it was given (UUID or text; a UUID for ``None``).
     """
-    from app.services.agent_ownership import accountable_owner
+    from app.services.agent_carriers import unattended_payer
     from app.services.run_origin import current_origin
 
     origin = current_origin()
@@ -378,7 +378,7 @@ async def quota_payer(_db: AsyncSession, agent: Any, acting_user_id: Any) -> Any
     elif origin is None and safe_uuid(acting_user_id) is not None:
         return acting_user_id
     else:
-        payer = accountable_owner(agent)
+        payer = await unattended_payer(db, agent)
     if payer is None or str(acting_user_id) == str(payer):
         return acting_user_id
     return str(payer) if isinstance(acting_user_id, str) else payer
@@ -388,7 +388,7 @@ def quota_refusal_text(exc: QuotaExceededError | None, payer: Any, reader: Any, 
     """What *reader* is told when *payer*'s quota refused the run.
 
     Their own quota: *own*, else the refusal with its figures. Someone else's
-    (the owner of an agent whose run nobody started): that it is not theirs
+    (who pays the runs of an agent nobody starts): that it is not theirs
     and what to do, never the payer's figures.
     """
     if payer is None or str(payer) == str(reader):
