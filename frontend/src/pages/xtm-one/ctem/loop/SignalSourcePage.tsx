@@ -3,7 +3,8 @@
 /**
  * The page of one added signal source (#4686 slice 3b), `/ctem/signals/configuration/sources/<provider:integration>`,
  * opened from a row of the Sources tab or of a path page. Everything about the source in one place:
- * - Overview: its provider, its state, the kinds of finding it produces, who added it and when;
+ * - Overview: its provider, its state, who added it and when;
+ * - Produces (#7468): one tile per item, its signals with their own count then the inventory it feeds;
  * - Routing: the trigger paths it feeds, a path added (the catalog's paths it can feed) or removed there;
  * - Destinations: the modules its findings are pushed to, each with its live state, or Purged when this source's
  *   findings are purged from it (#4787);
@@ -55,6 +56,7 @@ import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { FACT_TILE_CLASS } from "../fact-tile";
 import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
+import { ProducedCard, SignalCount } from "./ProducedItems";
 import { PATH_ICON } from "./signal-sources";
 import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL, DESTINATION_STATE_TONE, signalPathHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
@@ -64,7 +66,6 @@ import {
   addedSourceName,
   addedSourceState,
   addSourceRoutes,
-  findingKindLabel,
   providerDisplayName,
   PATH_FEED_STATE_LABEL,
   type PathFeedState,
@@ -372,7 +373,7 @@ export default function SignalSourcePage() {
   const key = decodeURIComponent(rawKey);
   const ref = sourceRefOfKey(key);
   // The one source, read by its key (B4 of UX round 1 on #4760): never looked up in a first page of sources.
-  const { data: added, isLoading } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, !!ref.provider);
+  const { data: added, isLoading, refetch } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, !!ref.provider);
   const source = (added?.sources ?? []).find((s) => addedSourceKey(s) === key) ?? null;
   const destinations = useDestinationModules();
   // The state chip of each destination, coloured (#5284): On green, Off grey; Purged reads grey, nothing read is no chip.
@@ -470,6 +471,7 @@ export default function SignalSourcePage() {
   };
 
   const fed = (source?.paths ?? []).map((id) => pathById.get(id)).filter((p): p is CtemSignalPath => !!p);
+  const pathSignals = (id: string): number | null => (source.signals_unread ? null : (source.signals_by_path?.[id]?.signals_30d ?? 0));
   const pathColumns: DataTableColumn<CtemSignalPath>[] = [
     {
       key: "name",
@@ -490,9 +492,10 @@ export default function SignalSourcePage() {
       align: "right",
       hideable: true,
       firstSort: "desc",
-      sortValue: (p) => p.count_30d ?? 0,
-      csv: (p) => p.count_30d ?? 0,
-      cell: (p) => <ExactCount value={p.count_30d ?? 0} />,
+      // The signals of this source on the path, never the path's own total (#7468).
+      sortValue: (p) => pathSignals(p.id) ?? -1,
+      csv: (p) => pathSignals(p.id) ?? "",
+      cell: (p) => <SignalCount value={pathSignals(p.id)} testId="ctem-signal-source-path-signals" />,
     },
     {
       // The path page's word for this source on that path (B1 of UX round 2 on #4760): Not used here when the path
@@ -516,9 +519,9 @@ export default function SignalSourcePage() {
       hideable: true,
       // Low priority: steps aside below 56rem (the card at 1080), still in Columns and the CSV.
       hideBelow: "4xl",
-      sortValue: (p) => p.last_signal_at ?? "",
-      csv: (p) => p.last_signal_at ?? "",
-      cell: (p) => <DateTimeCell value={p.last_signal_at ?? null} />,
+      sortValue: (p) => source.signals_by_path?.[p.id]?.last_signal_at ?? "",
+      csv: (p) => source.signals_by_path?.[p.id]?.last_signal_at ?? "",
+      cell: (p) => <DateTimeCell value={source.signals_by_path?.[p.id]?.last_signal_at ?? null} />,
     },
   ];
   const lineColumns: DataTableColumn<CtemPlatformSource>[] = [
@@ -581,11 +584,8 @@ export default function SignalSourcePage() {
               <CardTitle>{t_i18n("Overview")}</CardTitle>
             </CardHeader>
             <CardContent>
-              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 <Fact label={t_i18n("Provider")}>{providerDisplayName(source.provider)}</Fact>
-                <Fact label={t_i18n("Produces")}>
-                  {(source.kinds ?? []).map((k) => t_i18n(findingKindLabel(k))).join(", ") || t_i18n("None")}
-                </Fact>
                 <Fact label={t_i18n("Added on")}>
                   <DateTimeCell value={source.created_at} />
                 </Fact>
@@ -600,6 +600,8 @@ export default function SignalSourcePage() {
               )}
             </CardContent>
           </Card>
+
+          <ProducedCard source={source} onRetry={() => void refetch()} />
 
           <Card data-testid="ctem-signal-source-routing">
             <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
@@ -755,7 +757,7 @@ export default function SignalSourcePage() {
               <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {/* #5598: the signals beside the findings, as on the Sources tab and the Overview. */}
                 <Fact label={t_i18n("Signals (30 days)")} testId="ctem-signal-source-signals">
-                  <ExactCount value={source.signals_30d ?? 0} />
+                  <SignalCount value={source.signals_30d} />
                 </Fact>
                 <Fact label={t_i18n("Last signal")}>
                   <DateTimeCell value={source.last_signal_at ?? null} />

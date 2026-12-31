@@ -69,13 +69,13 @@ async def test_the_integrations_of_a_signal_are_read_from_their_list() -> None:
 
     class _Db:
         async def execute(self, _stmt: Any) -> Any:
-            listed = [("a", '["i-1", "i-2"]', 3, at), ("a", "i-1", 2, at), ("b", "[odd", 1, at)]
+            listed = [("a", '["i-1", "i-2"]', "p", 3, at), ("a", "i-1", "p", 2, at), ("b", "[odd", "p", 1, at)]
             return SimpleNamespace(all=lambda: listed)
 
-    out = await signals.activity_by_integration(
+    out = await signals.activity_by_path(
         cast(AsyncSession, _Db()), organization_id=uuid.UUID(int=1), recorded_by=None, since=at
     )
-    assert {key: value["signals_30d"] for key, value in out.items()} == {
+    assert {key: value["signals_30d"] for key, value in out["p"].items()} == {
         ("a", "i-1,i-2"): 3,
         ("a", "i-1"): 2,
         ("b", "[odd"): 1,

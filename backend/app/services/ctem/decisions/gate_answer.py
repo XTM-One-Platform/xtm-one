@@ -789,7 +789,8 @@ async def _accept_risk(
             offer=ledger.offered_in(getattr(item, "payload", None)),
         ),
     )
-    if item is None:
+    if item is None or case.state != "accepted_risk":
+        # #7465: accepted in part, the case is open on the rest: its owner's run reads the answer and decides that.
         return
     # The answer is the decision: the item ends done, never cancelled with the case's other work.
     item.status = "done"
@@ -852,6 +853,12 @@ async def answered_acceptance(
     if once and any(marker in str(getattr(e, "evidence", None) or "") for e in applied):
         raise refused(f"decision {item_id} is already applied on the case")
     ask, card_option = _card_option(await _decision_asks(db, [str(item.correlation_key)]), option, label)
+    if once and await ledger.part_accepted_by(db, case.id, item_id):
+        # #7465: what the card covered is accepted already; what it left out needs a decision of its own.
+        raise refused(
+            f"decision {item_id} is already applied: it accepted a part of the case, which stays open on the devices "
+            "its history names. File the decision again: the new card covers them"
+        )
     # An answer by option keeps the option rule: an option that is not an accept refuses.
     if option.strip() and not option_accepts(gate, option, label, ask=ask if card_option else None):
         raise refused(f"decision {item_id} was not answered with an accept")
@@ -989,7 +996,7 @@ async def apply_answer(
         .scalars()
         .all()
     )
-    wrote = False
+    wrote = in_part = False
     item_id = str(getattr(item, "id", "") or "") or None
     # #5966: an accept a person applies is always on the gate's history, a card filed without a waited event
     # included, so the case's trace (and the #5939 reason repair) names who accepted and with which option.
@@ -1023,7 +1030,9 @@ async def apply_answer(
             events=pending,
             own_words=bool(str(text or "").strip()),
         )
-        return True
+        if case.state == "accepted_risk":
+            return True
+        wrote = in_part = True
     free_text = not str(option or "").strip() and bool(str(text or "").strip())
     # #5892: an accept option on a gate that applies no accept (``ctem.mobilize``) starts nothing and is read
     # as the person's words: the run decides, the case never keeps waiting on the answered gate.
@@ -1032,7 +1041,7 @@ async def apply_answer(
     starts = (
         approves_mobilize(option, label) if gate == gate_order.MOBILIZE else gate_answers.starts_work(option, label)
     )
-    if case.state != "waiting_decision" or not (starts or free_text or accept_elsewhere):
+    if case.state != "waiting_decision" or not (starts or free_text or accept_elsewhere or in_part):
         return wrote
     own_key = getattr(item, "correlation_key", None)
     others = {k for k in await open_gates.open_gate_item_keys(db, str(case.id)) if k != own_key}
@@ -1042,6 +1051,18 @@ async def apply_answer(
     ordered = sorted(events, key=lambda e: gate_answers.utc(getattr(e, "at", None)))
     if evidence_requests.person_evidence_requests(ordered):
         # #5892: only a request a person answers holds the hand-back; an agent read or an unreadable fact does not.
+        return wrote
+    if in_part:
+        # #7465: what the card covered is accepted; the devices it left out wait for a decision nobody filed yet.
+        handed = case_status.move(
+            case,
+            "analyzing",
+            now,
+            actor=by or system_actor.SYSTEM_ACTOR,
+            reason=f"gate {gate} answered with an accept that leaves proven devices out: they need a decision",
+        )
+        if handed is not None:
+            db.add(handed)
         return wrote
     if free_text or accept_elsewhere:
         # #5483: the answer starts no work by code (#1675), but nothing is pending any more: the run decides.

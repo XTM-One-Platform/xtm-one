@@ -59,7 +59,11 @@ logger = logging.getLogger(__name__)
 register_signal_sources(
     "okta",
     SignalSource(
-        "credential_leak", "sync", "The Okta risk read finds an identity Okta rates at risk", default_on=False
+        "credential_leak",
+        "sync",
+        "The Okta risk read finds an identity Okta rates at risk",
+        default_on=False,
+        produces="risky_account",
     ),
     order=115,
     scheduled_read=f"{__name__}.signals",

@@ -50,6 +50,7 @@ register_signal_sources(
         "sync",
         "The Cloudflare crypto sync reads the TLS settings and certificates of your zones",
         measures=False,
+        produces="misconfiguration",
     ),
     order=50,
     crypto_read=f"{__name__}.crypto",

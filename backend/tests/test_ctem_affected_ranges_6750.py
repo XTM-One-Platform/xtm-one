@@ -30,7 +30,12 @@ def _answers(monkeypatch: pytest.MonkeyPatch, *pages: tuple[Any, str | None]) ->
 
 
 async def _read() -> Any:
-    return await cve_reads.read_cve_ranges(None, "https://octi.example", {}, ["v1"])  # type: ignore[arg-type]
+    return await _ranges("v1")
+
+
+async def _ranges(*ids: str) -> Any:
+    found = await cve_reads.read_cve_ranges(None, "https://octi.example", {}, list(ids))  # type: ignore[arg-type]
+    return None if found is None else found[0]
 
 
 async def test_every_page_is_read_and_a_software_without_a_range_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -57,9 +62,8 @@ async def test_several_flaws_state_ranges_only_when_each_does(monkeypatch: pytes
     for edge, target in zip(edges, ("v1", "v2"), strict=True):
         edge["node"]["to"] = {"id": target}
     _answers(monkeypatch, (page, None), (page, None))
-    read = cve_reads.read_cve_ranges
-    assert len(await read(None, "https://octi.example", {}, ["v1", "v2"]) or ()) == 2  # type: ignore[arg-type]
-    assert await read(None, "https://octi.example", {}, ["v1", "v3"]) == ()  # type: ignore[arg-type]
+    assert len(await _ranges("v1", "v2")) == 2
+    assert await _ranges("v1", "v3") == ()
 
 
 def test_a_cut_evidence_list_states_nothing() -> None:

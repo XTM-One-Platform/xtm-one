@@ -84,6 +84,8 @@ register_signal_sources(
         "sync",
         "The Prisma Cloud alerts read finds an open configuration policy alert on a cloud resource",
         default_on=False,
+        produces="misconfiguration",
+        finding_kind="misconfiguration",
     ),
     SignalSource(
         "new_exposure",

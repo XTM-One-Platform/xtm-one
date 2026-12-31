@@ -19,7 +19,7 @@
                 "name": {"type": "string", "enum": ["sector", "region", "software", "primary_assets", "pir", "activity"]},
                 "score": {"type": "integer", "minimum": 0, "maximum": 100},
                 "evidence": {"type": "string"},
-                "applicable": {"type": "boolean", "description": "False for a sector or region with nothing to match (an untargeted vulnerability): left out of the weighted sum."}
+                "applicable": {"type": "boolean", "description": "False for a sector or region with nothing to match (an untargeted vulnerability), and for pir when the organization has no active PIR: left out of the weighted sum. Else true."}
               },
               "required": ["name", "score", "evidence", "applicable"],
               "additionalProperties": false
@@ -61,6 +61,22 @@
               "additionalProperties": false
             }
           },
+          "pir_id": {"type": ["string", "null"], "description": "The id of the active PIR whose score was read, as the profile's pir_ids writes it; null when none was read or none is active. Without it the platform does not count the pir factor."},
+          "pir_score": {"type": ["number", "null"], "minimum": 0, "maximum": 100, "description": "The live score of the threat in that PIR, read in OpenCTI; null when pir_id is null."},
+          "pir_bar": {"type": ["number", "null"], "minimum": 0, "maximum": 100, "description": "The policy's pir_min_score_threat, the bar pir_score is compared with; null when pir_id is null."},
+          "name_match_cves": {
+            "type": "array",
+            "description": "The CVEs a source links to the threat by a name match alone, CVE ids only; empty when none.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cve": {"type": "string"},
+                "confidence": {"type": "integer", "minimum": 0, "maximum": 100, "description": "The confidence of the relation, as the source holds it. A link with none is left out."}
+              },
+              "required": ["cve", "confidence"],
+              "additionalProperties": false
+            }
+          },
           "mapped_cves": {
             "type": "array",
             "description": "The CVEs the case's vendor advisory id (GHSA-..., AIKIDO-...) maps to, CVE ids only; empty when none.",
@@ -79,7 +95,7 @@
           "missing_context": {"type": "array", "items": {"type": "string"}, "description": "Organization profile fields that were empty."},
           "reason": {"type": "string", "description": "One sentence: why relevant or not."}
         },
-        "required": ["stix_id", "name", "relevant", "score", "factors", "exposure_confirmed", "known_exploited", "known_exploited_evidence", "relevance_override", "context_fields", "missing_context", "reason"],
+        "required": ["stix_id", "name", "relevant", "score", "factors", "exposure_confirmed", "known_exploited", "known_exploited_evidence", "relevance_override", "pir_id", "context_fields", "missing_context", "reason"],
         "additionalProperties": false
       }
     }
