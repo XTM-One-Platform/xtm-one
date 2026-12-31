@@ -111,9 +111,7 @@ async def mark_removed(
         part = ids[start : start + _CHUNK]
         for record_id, group_id in (
             await db.execute(
-                select(member.record_id, member.group_id).where(
-                    member.record_id.in_(part), member.source == "manual"
-                )
+                select(member.record_id, member.group_id).where(member.record_id.in_(part), member.source == "manual")
             )
         ).all():
             groups.setdefault(record_id, []).append(str(group_id))
@@ -345,9 +343,7 @@ async def note_read(
     for start in range(0, len(unlisted), _CHUNK):
         part = rem.external_id.in_(list(unlisted[start : start + _CHUNK]))
         await db.execute(delete(rem).where(*mine, part, rem.kept == {}))
-        await db.execute(
-            update(rem).where(*mine, part, rem.gone_at.is_(None)).values(gone_at=now or datetime.now(UTC))
-        )
+        await db.execute(update(rem).where(*mine, part, rem.gone_at.is_(None)).values(gone_at=now or datetime.now(UTC)))
 
 
 async def tidy(

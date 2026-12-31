@@ -201,6 +201,11 @@ async def _store(key: str, value: dict[str, Any] | None, seconds: int = 0) -> No
         logger.debug("Asset removal: %s not kept, Redis unavailable", key)
 
 
+def effective_days(stale_after_days: int, remove_after_days: int) -> int:
+    """The age a removal applies: never before the asset is stale, even for ages saved before #7459 (pure)."""
+    return max(remove_after_days, stale_after_days + 1)
+
+
 async def last_run() -> dict[str, Any] | None:
     """What the last whole run did: ``at``, ``remove_after_days``, ``removed``, ``kept`` per reason."""
     return await _load(_LAST_KEY)
@@ -228,7 +233,7 @@ async def run(
     from app.services.inventory import asset_records
 
     begun = now or datetime.now(UTC)
-    days = int(settings.remove_after_days)
+    days = effective_days(int(profile.attack_surface.stale_after_days), int(settings.remove_after_days))
     syncs = await _syncs(db)
     sources = {s.source for s in syncs if s.section == "assets" and s.direction != "outbound"}
     if not settings.enabled:
@@ -250,9 +255,7 @@ async def run(
             "sources": {},
             "names": [],
         }
-        await asset_retention.tidy(
-            db, organization_id, cutoff=begun - timedelta(days=days), sources=sources, now=begun
-        )
+        await asset_retention.tidy(db, organization_id, cutoff=begun - timedelta(days=days), sources=sources, now=begun)
         await db.commit()
     at = datetime.fromisoformat(cursor["at"])
     cutoff = at - timedelta(days=days)
@@ -266,9 +269,7 @@ async def run(
             break
         # Judged under the lock of the inventory writes: a sync that sees the asset again is before or after.
         await asset_records.lock_organization(db, organization_id)
-        going, stay = await _judge(
-            db, organization_id, page, {str(s.id): s for s in syncs}, cutoff=cutoff, now=begun
-        )
+        going, stay = await _judge(db, organization_id, page, {str(s.id): s for s in syncs}, cutoff=cutoff, now=begun)
         records = [r for held in going for r in held]
         if records:
             names = [held[0].name for held in going]
@@ -333,7 +334,7 @@ async def preview(
     ``complete`` False: the count of the assets to remove is a lower bound (:data:`PREVIEW_SECONDS`).
     """
     now = datetime.now(UTC)
-    cutoff = now - timedelta(days=remove_after_days)
+    cutoff = now - timedelta(days=effective_days(stale_after_days, remove_after_days))
     stale = (
         select(Rec.asset_id)
         .where(Rec.organization_id == organization_id, Rec.asset_id.is_not(None))

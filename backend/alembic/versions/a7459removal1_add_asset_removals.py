@@ -63,7 +63,7 @@ def upgrade() -> None:
         )
     if tables.has_table(_SETTINGS):
         op.execute(
-            f"UPDATE {_SETTINGS} SET settings = jsonb_set(settings, '{{attack_surface,stale_after_days}}', '30'), "
+            "UPDATE signals_settings SET settings = jsonb_set(settings, '{attack_surface,stale_after_days}', '30'), "
             "revision = revision + 1, updated_at = now() "
             "WHERE settings #>> '{attack_surface,stale_after_days}' = '14'"
         )

@@ -15,7 +15,7 @@ import type { CtemContextState } from "@/types";
 import { INVENTORY_PATH } from "./inventory";
 
 /** Where the sources that fill the inventory are connected. */
-export const INVENTORY_SOURCES_PATH = `${INVENTORY_PATH}/sources`;
+export const INVENTORY_SOURCES_PATH = `${INVENTORY_PATH}/configuration`;
 
 /** What is empty. @i18n-keys */
 const GAP_TITLE = {

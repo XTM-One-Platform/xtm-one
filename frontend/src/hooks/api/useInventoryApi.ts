@@ -39,6 +39,8 @@ export interface CanonicalAssetSummary {
   asset_owner?: string | null;
   /** The person using the device as an endpoint manager or an EDR reports it (#5583). */
   device_user?: string | null;
+  /** No source has seen it for the number of days set in Inventory > Configuration (#7459); absent on an older API. */
+  stale?: boolean;
   os_family: string | null;
   os_version: string | null;
   sources: string[];
@@ -247,7 +249,7 @@ function pageQuery(params: Record<string, string | number | readonly string[] | 
 }
 
 /** The asset fields the list filters on, the source of a record and the asset group by id (`GET /assets/facets`). */
-export type AssetFilterKey = "category" | "subcategory" | "criticality" | "internet_facing" | "source" | "group" | "asset_owner" | "device_user";
+export type AssetFilterKey = "category" | "subcategory" | "criticality" | "internet_facing" | "source" | "group" | "asset_owner" | "device_user" | "stale";
 
 /** One facet value with the assets it holds; a subcategory names its category, a group its name (`label`). */
 export interface AssetFacetValue {
@@ -332,6 +334,28 @@ export interface AssetIdentityResponse {
   saved: IdentitySettings;
   defaults: IdentitySettings & { weak_keys: string[]; fallback_precedence: string[]; local_fields: string[] };
   effective: IdentitySettings;
+}
+
+/** What two ages would do to the inventory as it stands (`GET /assets/retention`, #7459). */
+export interface AssetRetentionPreview {
+  stale: number;
+  to_remove: number;
+  /** Why the other assets unseen for as long stay: reason, assets. */
+  kept: Record<string, number>;
+  /** False: the count was stopped, `to_remove` is a lower bound. */
+  complete: boolean;
+}
+
+/** The preview of two ages; not read while one of them is not a valid number, or removes before it marks stale. */
+export function useAssetRetentionPreview(staleAfterDays: number | null, removeAfterDays: number | null) {
+  return useQuery<AssetRetentionPreview>({
+    queryKey: [...KEY, "retention", staleAfterDays, removeAfterDays],
+    queryFn: () => api.get(`/inventory/assets/retention?stale_after_days=${staleAfterDays}&remove_after_days=${removeAfterDays}`),
+    enabled: staleAfterDays !== null && removeAfterDays !== null,
+    placeholderData: keepPreviousData,
+    throwOnError: false,
+    meta: { suppressGlobalErrorToast: true },
+  });
 }
 
 export function useAssetIdentity() {

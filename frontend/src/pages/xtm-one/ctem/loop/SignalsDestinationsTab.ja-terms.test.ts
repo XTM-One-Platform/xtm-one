@@ -22,7 +22,7 @@ const keys = [...source.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => JSON.pa
 describe("the Japanese copy of the findings destinations", () => {
   it("reads the component's catalog keys", () => {
     expect(keys).toContain("Which findings");
-    expect(keys).toContain("Nothing found: no source has written an open finding yet. Check the source syncs in Inventory sources.");
+    expect(keys).toContain("Nothing found: no source has written an open finding yet. Check the source syncs in CTEM > Inventory > Configuration.");
   });
 
   it("calls a finding 検出事項, never 検出結果", () => {

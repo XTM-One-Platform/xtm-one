@@ -301,7 +301,7 @@ async def apply_changes(
     except ValueError as exc:
         raise ProfileChangeError(str(exc)) from None
     if target.role == "primary":
-        problem = org_context.retention_problem(org_context.profile_json(current), profile)
+        problem = org_context.retention_problem(org_context.profile_json(current), org_context.parse_profile(data))
         if problem:
             raise ProfileChangeError(problem)
     fields = [entry["field"] + (" (confirmed)" if entry.get("confirmed") else "") for entry in kept]

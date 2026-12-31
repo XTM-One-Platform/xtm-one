@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import type { FxRate, PirDetail } from "@/lib/organization-reference";
 import type {
   AssetIdentitySettings,
+  AssetRetentionSettings,
   AttackSurfacePass,
   CaseAttentionProfile,
   PrioritizationPolicy,
@@ -81,8 +82,10 @@ export interface OrganizationProfile {
   cases_recompute?: Record<string, unknown>;
   /** The sources taken off one CTEM trigger path (#1445), edited in CTEM > Signals, Sources. */
   signal_sources?: SignalSourcesSettings;
-  /** Asset matching and field precedence (#1178), edited in CTEM > Inventory, Sources. */
+  /** Asset matching and field precedence (#1178), edited in CTEM > Inventory > Configuration. */
   asset_identity?: AssetIdentitySettings;
+  /** When an asset no source has seen leaves the inventory (#7459), edited there too; absent on an older backend: the defaults. */
+  asset_retention?: AssetRetentionSettings;
 }
 
 export interface OrganizationContextResponse {

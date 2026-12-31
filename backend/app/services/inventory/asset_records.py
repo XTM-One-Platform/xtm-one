@@ -1485,7 +1485,9 @@ async def upsert_records(
     if changed:
         await _write_identifiers(db, organization_id, changed)
         await _write_memberships(db, organization_id, changed)
-    inserted = await _insert_records(db, organization_id, [validate_asset(v) if back else v for v in fresh], actor=actor)
+    inserted = await _insert_records(
+        db, organization_id, [validate_asset(v) if back else v for v in fresh], actor=actor
+    )
     await asset_retention.give_back(db, organization_id, inserted, back)
     for record in inserted:
         _log(

@@ -227,9 +227,7 @@ def owned_retired_of(
         hit = owners.get(repository) if repository else None
         if hit is None or categories.get(key, set()) - {SOURCE_CODE}:
             continue
-        out[key] = Retirement(
-            hit.evidence, hit.record_id, hit.source, hit.status, owner=repository, unseen=hit.unseen
-        )
+        out[key] = Retirement(hit.evidence, hit.record_id, hit.source, hit.status, owner=repository, unseen=hit.unseen)
     return out
 
 

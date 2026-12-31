@@ -1827,7 +1827,7 @@ then the existing AI assessment and facts grid unchanged.
   categories each group holds) and the default owner are made once per pass (`asset_owners.OwnerReads`).
 - **Response tab and decision routing (#5151)**: CTEM > Cases > Configuration has three tabs: Exposure policy,
   Validation & Risk (`/ctem/cases/configuration/validation-risk` since #5511: the validation sample groups first,
-  moved from CTEM > Inventory > Sources, then risk appetite and costs, whose card header holds the profile form's Edit,
+  moved from CTEM > Inventory > Configuration, then risk appetite and costs, whose card header holds the profile form's Edit,
   and reference rates; no Organization profile header) and Response (`/ctem/cases/configuration/response`): Ownership
   (the "Case owner routing" card above), Decision routing (`DecisionRoutingCard`) and Ticket behaviour (the profile
   form's `ticketing` card, moved from Risk and response; the old `?card=ticketing` link lands on Response). The
