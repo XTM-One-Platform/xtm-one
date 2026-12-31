@@ -60,9 +60,10 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Select, String, cast, func, literal, or_, select
@@ -86,7 +87,7 @@ from app.services.ctem.cases import (
 )
 from app.services.ctem.cases import case_routing as ctem_case_routing
 from app.services.ctem.core import deadline as ctem_deadline
-from app.services.ctem.core import sweep_round, system_actor
+from app.services.ctem.core import batched_reads, sweep_round, system_actor
 from app.services.ctem.risks import case_events, close_reasons
 from app.services.ctem.scoping import (
     case_history,
@@ -96,7 +97,7 @@ from app.services.ctem.scoping import (
     same_upgrade,
     stale_decisions,
 )
-from app.services.ctem.signals import case_link
+from app.services.ctem.signals import case_link, member_signal
 from app.services.inventory import asset_retention
 
 if TYPE_CHECKING:
@@ -630,24 +631,27 @@ async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evide
     return True
 
 
-async def _open_decisions(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
-    """The open ``ctem:<gate>:<case id>`` items of the case that wait for a person on their own card."""
+def _waits_on_its_card(case_id: uuid.UUID) -> tuple[Any, ...]:
+    """The open ``ctem:<gate>:<case id>`` items of the case that wait for a person on their own card (pure)."""
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 
-    rows = await db.execute(
-        select(WorkItem)
-        .where(
-            WorkItem.needs_human.is_(True),
-            or_(
-                WorkItem.blocked_reason.is_(None),
-                WorkItem.blocked_reason.not_like(f"{stale_decisions.GROUPED_REASON_LEAD}%"),
-            ),
-            WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
-            WorkItem.correlation_key.like(f"{gate_keys.GATE_KEY_PREFIX}%"),
-            WorkItem.correlation_key.like(f"%{case_id}"),
-        )
-        .with_for_update()
+    return (
+        WorkItem.needs_human.is_(True),
+        or_(
+            WorkItem.blocked_reason.is_(None),
+            WorkItem.blocked_reason.not_like(f"{stale_decisions.GROUPED_REASON_LEAD}%"),
+        ),
+        WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+        WorkItem.correlation_key.like(f"{gate_keys.GATE_KEY_PREFIX}%"),
+        WorkItem.correlation_key.like(f"%{case_id}"),
     )
+
+
+async def _open_decisions(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
+    """The decisions of :func:`_waits_on_its_card`, locked: the caller changes them."""
+    from app.models.work_item import WorkItem
+
+    rows = await db.execute(select(WorkItem).where(*_waits_on_its_card(case_id)).with_for_update())
     return list(rows.scalars())
 
 
@@ -736,24 +740,35 @@ async def offer_close_on_decisions(
     nothing and a case proposed before the fix gets it at the next sweep. A grouped decision
     is offered it when it goes back to its own card.
     """
+    from app.models.work_item import WorkItem
     from app.services.decision_ask import keep_composed_ask_readable
 
     option = close_option(evidence=evidence, reason=reason, resolution=resolution)
-    changed = 0
-    for item in await _open_decisions(db, case.id):
-        ask = with_close_option(item.ask, option, recommend=recommend)
+
+    def offering(current: Any) -> tuple[dict[str, Any], list[str]] | None:
+        ask = with_close_option(current, option, recommend=recommend)
         if ask is None:
-            continue
+            return None
         # #4350: the card is checked before it is stored, as the create path does (#3262): a text
         # holding an id is dropped, never stored on a card a person reads.
-        ask, dropped = keep_composed_ask_readable(ask, item.ask)
-        for warning in dropped:
-            logger.warning("CTEM case %s: proposed close kept readable: %s", case.id, warning)
-        if not any(
+        ask, dropped = keep_composed_ask_readable(ask, current)
+        offered = any(
             isinstance(o, dict) and str(o.get("key", "")).casefold() == PROPOSED_CLOSE_OPTION
             for o in ask.get("options") or []
-        ):
+        )
+        return (ask, dropped) if offered else None
+
+    # #7486: read before any lock, so a case whose decisions offer the close already is read with its batch.
+    asks = (await db.execute(select(WorkItem.ask).where(*_waits_on_its_card(case.id)))).scalars().all()
+    if not any(offering(ask) for ask in asks):
+        return 0
+    changed = 0
+    for item in await _open_decisions(db, case.id):
+        if (offer := offering(item.ask)) is None:
             continue
+        ask, dropped = offer
+        for warning in dropped:
+            logger.warning("CTEM case %s: proposed close kept readable: %s", case.id, warning)
         item.ask = ask
         item.payload = {
             **(item.payload or {}),
@@ -1007,8 +1022,7 @@ def _candidates(after: uuid.UUID | None) -> Select[tuple[CtemSignal]]:
         .join(
             CtemCaseIssue,
             (CtemCaseIssue.case_id == CtemSignal.case_id)
-            & (CtemCaseIssue.source == "signal")
-            & (CtemCaseIssue.external_id == cast(CtemSignal.id, String))
+            & (CtemSignal.id == member_signal.member_signal_id())
             & CtemCaseIssue.open.is_(True),
         )
         .where(
@@ -1046,8 +1060,20 @@ async def _close_batch(
             if hit:
                 retired_signal[str(signal.id)] = (hit, _signal_subject(signal))
     found_in = {s.case_id for s in signals if str(s.id) in retired_signal}
+    of_case: dict[uuid.UUID, list[CtemSignal]] = {}
+    for signal in signals:
+        if signal.case_id and signal.organization_id in read:
+            of_case.setdefault(signal.case_id, []).append(signal)
+    waiting = [case_id for case_id in of_case if case_id in found_in]
+    idle: dict[uuid.UUID, bool] = {}
+
+    def settling(case_id: uuid.UUID) -> batched_reads.Work:
+        return lambda reads: _settle_retired(
+            reads, case_id, of_case[case_id], retired_signal, events=None, now=now, read_case=_case_as_read
+        )
+
     resolved = settled = 0
-    for case_id, organization_id in dict.fromkeys((s.case_id, s.organization_id) for s in signals):
+    for case_id, organization_id in dict.fromkeys((s.case_id, s.organization_id) for s in signals if s.case_id):
         if organization_id not in read or (settled and case_id in found_in and ctem_deadline.past_deadline(deadline)):
             run.cut = True
             break
@@ -1055,97 +1081,122 @@ async def _close_batch(
         if case_id not in found_in:
             continue
         settled += 1
-        members = list(
-            (
-                await db.execute(
-                    select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id, CtemCaseIssue.open.is_(True))
-                )
-            )
-            .scalars()
-            .all()
+        if case_id not in idle:
+            ahead = await batched_reads.next_batch(db, waiting[waiting.index(case_id) :])
+            answers = await batched_reads.idle(db, [settling(i) for i in ahead], deadline=deadline)
+            idle |= dict(zip(ahead, answers, strict=True))
+        if idle[case_id]:
+            continue
+        resolved += await _settle_retired(
+            db, case_id, of_case[case_id], retired_signal, events=events, now=now, read_case=open_cases.locked_case
         )
-        retired_members = [
-            m for m in members if m.source == case_link.SIGNAL_SOURCE and m.external_id in retired_signal
-        ]
-        if not retired_members:
-            continue
-        case = await open_cases.locked_case(db, case_id)
-        if case is None or case.state not in OPEN_STATES:
-            continue
-        chosen = {str(s.id) for s in signals if s.case_id == case_id and person_choice.opened_by_person(s)}
-        if len(retired_members) < len(members):
-            # #7337: a member a person opened the case on is not closed on its asset's state.
-            retired_members = [m for m in retired_members if m.external_id not in chosen]
-            if not retired_members:
-                continue
-            # #4330: other members stay open (another repository of a multi-asset case): close the
-            # retired ones one by one; the case and its decisions stay as they are.
-            found = [retired_signal[m.external_id] for m in retired_members]
-            await _close_members(db, case, retired_members, found, now=now, events=events)
-            continue
-        if await _preconditions_owed(db, case.id):
-            # #2947: an archive chosen on an option with owner preconditions (no secrets left, ...) is
-            # not proof of resolution: the archive state alone never closes it, a person does.
-            logger.info("CTEM case %s kept open: its remediation option has preconditions", case.id)
-            continue
-        found = [retired_signal[m.external_id] for m in members]
-        evidence = REMOVED if all(r.evidence == REMOVED for r, _ in found) else close_reasons.ARCHIVED
-        subject = ", ".join(dict.fromkeys(s for _, s in found))
-        reason = _reason(found[0][0], subject) if len(found) == 1 else f"{evidence}: {subject}"[:300]
-        held = await _gate_holds(db, case)
-        silent = {str(s.id) for s in signals if s.trigger_path == "stale_asset"}
-        # #7459: a case that asks to decommission an asset nobody sees has its answer once the inventory removed it.
-        answered = all(
-            r.evidence == close_reasons.ARCHIVED or (r.unseen and m.external_id in silent)
-            for m, (r, _) in zip(members, found, strict=True)
-        )
-        # #7337: a case a person opened is never closed on its asset's state, only proposed.
-        if chosen or (held and not answered):
-            # #3802: a gate that waits for a person is never bypassed on a removal inferred from the change
-            # log: the close is proposed, the person decides. A lifecycle tag the code host or the source
-            # wrote (archived, decommissioned, retired) is the source's own fact and resolves through the
-            # held gate (#4381, the #4330 ruling).
-            if await propose_close(db, case, reason=reason, evidence=evidence, resolution=RESOLUTION, now=now):
-                logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
-            continue
-        for member, (retirement, member_subject) in zip(members, found, strict=True):
-            member.open = False
-            db.add(
-                case_events.case_event(
-                    case.id,
-                    system_actor.SYSTEM_ACTOR,
-                    "issue_closed",
-                    now,
-                    issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
-                    evidence=retirement.evidence,
-                    reason=_reason(retirement, member_subject),
-                )
-            )
-        db.add(case_history.transition(case, "resolved", now, reason=reason, evidence=evidence))
-        case.resolution_kind = RESOLUTION
-        cancelled = await _cancel_decisions(
-            db,
-            case,
-            evidence=(
-                f"{evidence}, read {now.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}, "
-                f"{UNSEEN_CLOSE if evidence == REMOVED else SOURCE_CLOSE}"
-                if held
-                else evidence
-            ),
-            subject=reason if held else subject,
-            now=now,
-        )
-        resolved += 1
-        logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", case.id, reason, cancelled)
-        if events is not None:
-            events.add(
-                case_topics.CASE_RESOLVED,
-                pending_events.case_data(case),
-                pending_events.event_id_of(case_topics.CASE_RESOLVED, case, f"retired:{now.isoformat()}"),
-            )
-            events.verticals.add(case.vertical)
-            events.frame(case, "state", now)
     return resolved
+
+
+async def _case_as_read(db: AsyncSession, case_id: uuid.UUID) -> CtemCase | None:
+    """The case, not locked: for a decision that writes nothing (#7486)."""
+    return await db.get(CtemCase, case_id)
+
+
+async def _settle_retired(
+    db: AsyncSession,
+    case_id: uuid.UUID,
+    signals: list[CtemSignal],
+    retired_signal: Mapping[str, tuple[Retirement, str]],
+    *,
+    events: Any,
+    now: datetime,
+    read_case: Callable[[AsyncSession, uuid.UUID], Awaitable[CtemCase | None]],
+) -> bool:
+    """Close, or propose to close, what *retired_signal* shows retired on a case; whether the case is resolved.
+
+    *signals* are the signals of the case. A case that waits for a person has nothing new to write at most sweeps, so
+    the cases are first decided on reads sent together (#7486), then on their own, locked, when there is something.
+    """
+    members = list(
+        (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case_id, CtemCaseIssue.open.is_(True))))
+        .scalars()
+        .all()
+    )
+    retired_members = [m for m in members if m.source == case_link.SIGNAL_SOURCE and m.external_id in retired_signal]
+    if not retired_members:
+        return False
+    case = await read_case(db, case_id)
+    if case is None or case.state not in OPEN_STATES:
+        return False
+    chosen = {str(s.id) for s in signals if s.case_id == case_id and person_choice.opened_by_person(s)}
+    if len(retired_members) < len(members):
+        # #7337: a member a person opened the case on is not closed on its asset's state.
+        retired_members = [m for m in retired_members if m.external_id not in chosen]
+        if not retired_members:
+            return False
+        # #4330: other members stay open (another repository of a multi-asset case): close the
+        # retired ones one by one; the case and its decisions stay as they are.
+        found = [retired_signal[m.external_id] for m in retired_members]
+        await _close_members(db, case, retired_members, found, now=now, events=events)
+        return False
+    if await _preconditions_owed(db, case.id):
+        # #2947: an archive chosen on an option with owner preconditions (no secrets left, ...) is
+        # not proof of resolution: the archive state alone never closes it, a person does.
+        logger.info("CTEM case %s kept open: its remediation option has preconditions", case.id)
+        return False
+    found = [retired_signal[m.external_id] for m in members]
+    evidence = REMOVED if all(r.evidence == REMOVED for r, _ in found) else close_reasons.ARCHIVED
+    subject = ", ".join(dict.fromkeys(s for _, s in found))
+    reason = _reason(found[0][0], subject) if len(found) == 1 else f"{evidence}: {subject}"[:300]
+    held = await _gate_holds(db, case)
+    silent = {str(s.id) for s in signals if s.trigger_path == "stale_asset"}
+    # #7459: a case that asks to decommission an asset nobody sees has its answer once the inventory removed it.
+    answered = all(
+        r.evidence == close_reasons.ARCHIVED or (r.unseen and m.external_id in silent)
+        for m, (r, _) in zip(members, found, strict=True)
+    )
+    # #7337: a case a person opened is never closed on its asset's state, only proposed.
+    if chosen or (held and not answered):
+        # #3802: a gate that waits for a person is never bypassed on a removal inferred from the change
+        # log: the close is proposed, the person decides. A lifecycle tag the code host or the source
+        # wrote (archived, decommissioned, retired) is the source's own fact and resolves through the
+        # held gate (#4381, the #4330 ruling).
+        if await propose_close(db, case, reason=reason, evidence=evidence, resolution=RESOLUTION, now=now):
+            logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
+        return False
+    for member, (retirement, member_subject) in zip(members, found, strict=True):
+        member.open = False
+        db.add(
+            case_events.case_event(
+                case.id,
+                system_actor.SYSTEM_ACTOR,
+                "issue_closed",
+                now,
+                issue=f"{case_link.SIGNAL_SOURCE}:{member.external_id}",
+                evidence=retirement.evidence,
+                reason=_reason(retirement, member_subject),
+            )
+        )
+    db.add(case_history.transition(case, "resolved", now, reason=reason, evidence=evidence))
+    case.resolution_kind = RESOLUTION
+    cancelled = await _cancel_decisions(
+        db,
+        case,
+        evidence=(
+            f"{evidence}, read {now.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}, "
+            f"{UNSEEN_CLOSE if evidence == REMOVED else SOURCE_CLOSE}"
+            if held
+            else evidence
+        ),
+        subject=reason if held else subject,
+        now=now,
+    )
+    logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", case.id, reason, cancelled)
+    if events is not None:
+        events.add(
+            case_topics.CASE_RESOLVED,
+            pending_events.case_data(case),
+            pending_events.event_id_of(case_topics.CASE_RESOLVED, case, f"retired:{now.isoformat()}"),
+        )
+        events.verticals.add(case.vertical)
+        events.frame(case, "state", now)
+    return True
 
 
 def _signal_id(issue: str | None) -> uuid.UUID | None:
@@ -1156,6 +1207,59 @@ def _signal_id(issue: str | None) -> uuid.UUID | None:
         return uuid.UUID(issue[len(prefix) :])
     except ValueError:
         return None
+
+
+async def _with_a_wrong_close(db: AsyncSession, ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    """The cases of *ids* :func:`_wrong_close` may find wrong, read a batch at a time (#7486).
+
+    A case rightly closed stays among them for good, so read one by one they would cost their reads at every sweep.
+    """
+
+    async def right(reads: AsyncSession, case_id: uuid.UUID) -> None:
+        if await _wrong_close(reads, case_id) is not None:
+            raise batched_reads.NotReadOnlyError
+
+    wrong: list[uuid.UUID] = []
+    for start in range(0, len(ids), batched_reads.CASES):
+        batch = ids[start : start + batched_reads.CASES]
+        answers = await batched_reads.idle(db, [partial(right, case_id=i) for i in batch])
+        wrong += [case_id for case_id, stands in zip(batch, answers, strict=True) if not stands]
+    return wrong
+
+
+async def _wrong_close(db: AsyncSession, case_id: uuid.UUID) -> tuple[CtemCaseEvent, list[CtemSignal]] | None:
+    """The last state event of a case closed ``asset archived`` and its closed signals, ``None`` when the close stands."""
+    last = (
+        await db.execute(
+            select(CtemCaseEvent)
+            .where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "state")
+            .order_by(CtemCaseEvent.at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if last is None or last.to_value != "resolved" or last.evidence != close_reasons.ARCHIVED:
+        return None
+    closed = {
+        sid
+        for (issue,) in (
+            await db.execute(
+                select(CtemCaseEvent.issue).where(
+                    CtemCaseEvent.case_id == case_id,
+                    CtemCaseEvent.kind == "issue_closed",
+                    CtemCaseEvent.evidence == close_reasons.ARCHIVED,
+                )
+            )
+        ).all()
+        if (sid := _signal_id(issue)) is not None
+    }
+    if not closed:
+        return None
+    signals = list((await db.execute(select(CtemSignal).where(CtemSignal.id.in_(closed)))).scalars().all())
+    if not signals:
+        return None
+    keys = {s.id: signal_key(s.subject_kind, s.subject_ref, s.evidence) for s in signals}
+    retired = await _retired(db, signals[0].organization_id, list(dict.fromkeys(k for k in keys.values() if k)))
+    return (last, signals) if any(keys[s.id] not in retired for s in signals) else None
 
 
 async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
@@ -1189,40 +1293,11 @@ async def reopen_misretired_cases(db: AsyncSession, *, events: Any = None, now: 
         ).all()
     ]
     reopened = 0
-    for case_id in ids:
-        last = (
-            await db.execute(
-                select(CtemCaseEvent)
-                .where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "state")
-                .order_by(CtemCaseEvent.at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if last is None or last.to_value != "resolved" or last.evidence != close_reasons.ARCHIVED:
+    for case_id in await _with_a_wrong_close(db, ids):
+        found = await _wrong_close(db, case_id)
+        if found is None:
             continue
-        closed = {
-            sid
-            for (issue,) in (
-                await db.execute(
-                    select(CtemCaseEvent.issue).where(
-                        CtemCaseEvent.case_id == case_id,
-                        CtemCaseEvent.kind == "issue_closed",
-                        CtemCaseEvent.evidence == close_reasons.ARCHIVED,
-                    )
-                )
-            ).all()
-            if (sid := _signal_id(issue)) is not None
-        }
-        if not closed:
-            continue
-        signals = list((await db.execute(select(CtemSignal).where(CtemSignal.id.in_(closed)))).scalars().all())
-        if not signals:
-            continue
-        keys = {s.id: signal_key(s.subject_kind, s.subject_ref, s.evidence) for s in signals}
-        retired = await _retired(db, signals[0].organization_id, list(dict.fromkeys(k for k in keys.values() if k)))
-        wrong = [s for s in signals if keys[s.id] not in retired]
-        if not wrong:
-            continue
+        last, signals = found
         case = await open_cases.locked_case(db, case_id)
         if case is None or case.state != "resolved":
             continue

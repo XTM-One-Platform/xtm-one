@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import String, cast, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import (
@@ -42,6 +42,7 @@ from app.services.ctem.assets import (
 )
 from app.services.ctem.assets import case_assets as ctem_case_assets
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.signals import member_signal
 
 logger = logging.getLogger(__name__)
 
@@ -277,7 +278,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
                 *(CtemSignal.evidence[key].label(f"evidence_{key}") for key in _EVIDENCE_KEYS),
                 object_references.reference_evidence(),
             )
-            .join(CtemCaseIssue, CtemCaseIssue.external_id == cast(CtemSignal.id, String))
+            .join(CtemCaseIssue, CtemSignal.id == member_signal.member_signal_id())
             .where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.source == SIGNAL_SOURCE)
         )
     ).all()

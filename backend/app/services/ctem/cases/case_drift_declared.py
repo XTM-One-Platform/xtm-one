@@ -79,7 +79,7 @@ from app.services.ctem.scoping import (
     scope_gate_store,
     surface_source,
 )
-from app.services.ctem.signals import case_link
+from app.services.ctem.signals import case_link, member_signal
 
 if TYPE_CHECKING:
     from app.services.ctem.core.sweep_round import PassRun
@@ -979,7 +979,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
     # and crowd the batch.
     member = (
         select(CtemCaseIssue.id)
-        .join(CtemSignal, cast(CtemSignal.id, String) == CtemCaseIssue.external_id)
+        .join(CtemSignal, CtemSignal.id == member_signal.member_signal_id())
         .where(
             CtemCaseIssue.case_id == CtemCase.id,
             CtemCaseIssue.source == case_link.SIGNAL_SOURCE,
