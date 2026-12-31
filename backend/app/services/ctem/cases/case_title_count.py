@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 import uuid
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, or_, select
@@ -29,7 +29,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import case_devices
 from app.services.ctem.cases import coverage_case, patch_case_title
-from app.services.ctem.core import system_actor
+from app.services.ctem.core import batched_reads, system_actor
+from app.services.ctem.core import deadline as ctem_deadline
 from app.services.ctem.scoping import claimed_devices as ctem_claimed_devices
 
 if TYPE_CHECKING:
@@ -137,7 +138,9 @@ async def recount_open_titles(
     """The sweep's pass over the open cases whose title ends with a device count; how many titles changed.
 
     At most *batch* cases, one inventory index per organization, and a case row is locked only when its title is to
-    change. With *deadline* it stops there, each change committed; the next pass goes on after the last case read.
+    change. #7486: the reads of a batch of cases go together (:mod:`app.services.ctem.core.batched_reads`), and a case
+    whose title changes is read again on its own. With *deadline* it stops there, each change committed; the next pass
+    goes on after the last case read.
     *run* (#6914) is told of a stop before the last case only: past it the pass is back at the first ones, already read,
     and a stop there would never let the sweep complete.
     """
@@ -154,13 +157,41 @@ async def recount_open_titles(
     waiting = sorted((r.id for r in (await db.execute(query)).all() if counted_devices(r.title) is not None), key=str)
     after = await _cursor(vertical) if len(waiting) > 1 else ""
     ahead = [i for i in waiting if str(i) > after]
-    waiting = ahead + [i for i in waiting if str(i) <= after]
+    waiting = (ahead + [i for i in waiting if str(i) <= after])[:batch]
     unread = len(ahead) or len(waiting)
+    idle: dict[uuid.UUID, bool] = {}
     indexes: dict[uuid.UUID, Any] = {}
     changed = 0
     last = ""
-    for position, case_id in enumerate(waiting[:batch]):
-        if deadline is not None and time.monotonic() >= deadline:
+
+    async def devices_of(db: AsyncSession, case: Any) -> CaseDevices | None:
+        """The devices of *case* when its title is to change, else ``None``."""
+        async with db.begin_nested():
+            devices = await case_devices.case_devices(db, case, index=indexes[case.organization_id])
+        count = title_devices(case, devices)
+        return None if count is None or recounted_title(case.title or "", count) is None else devices
+
+    async def kept(reads: AsyncSession, case_id: uuid.UUID) -> None:
+        """Ends when the title is kept (#7486); a title to change stops it."""
+        case = await reads.get(CtemCase, case_id)
+        if case is None or indexes[case.organization_id] is None:
+            return
+        if await devices_of(reads, case) is not None:
+            raise batched_reads.NotReadOnly
+
+    for position, case_id in enumerate(waiting):
+        if case_id not in idle and not ctem_deadline.past_deadline(deadline):
+            ahead = await batched_reads.next_batch(db, waiting[position:])
+            organizations = select(CtemCase.organization_id).where(CtemCase.id.in_(ahead)).distinct()
+            for org in (await db.execute(organizations)).scalars().all():
+                if org not in indexes:
+                    indexes[org] = await case_devices.inventory_index(db, org)
+            works = [partial(kept, case_id=i) for i in ahead]
+            idle |= dict(zip(ahead, await batched_reads.idle(db, works, deadline=deadline), strict=True))
+        if idle.get(case_id):
+            last = str(case_id)
+            continue
+        if ctem_deadline.past_deadline(deadline):
             if run is not None and position < unread:
                 run.cut = True
             break
@@ -174,13 +205,11 @@ async def recount_open_titles(
         if indexes[org] is None:
             continue
         try:
-            async with db.begin_nested():
-                devices = await case_devices.case_devices(db, case, index=indexes[org])
+            devices = await devices_of(db, case)
         except Exception:
             logger.warning("CTEM case %s: its devices could not be read", case_id, exc_info=True)
             continue
-        count = title_devices(case, devices)
-        if count is None or recounted_title(case.title or "", count) is None:
+        if devices is None:
             continue
         # Read again under the lock, never waited for: a writer holding the case is met at the next pass.
         locked = select(CtemCase).where(CtemCase.id == case_id, CtemCase.state.in_(OPEN_STATES))

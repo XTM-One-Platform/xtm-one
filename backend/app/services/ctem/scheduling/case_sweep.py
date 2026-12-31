@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_stats import DbStats, db_stats_scope
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services.ctem.cases import (
     acceptance_close,
@@ -230,7 +231,7 @@ async def sweep(
     deadline: float | None = None,
     min_steps: int = 0,
     progress: dict[str, Any] | None = None,
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """The scheduled pass: open the cases of waiting confirmed signals, close the cases of retired assets,
     escalate SLA breaches.
 
@@ -250,13 +251,14 @@ async def sweep(
 
     *progress* (#6628, when given, with a deadline) is kept current with the ``step`` under way and the
     ``steps_done``, so a sweep cancelled past its budget still says where it was. The control fold before the
-    first step is named ``control fold`` and is no step.
+    first step is named ``control fold`` and is no step. ``db`` in it, and in the counts of a sweep with a deadline,
+    gives the SQL statements and the milliseconds in the database of each step that sent any (#7486).
 
     While an administrator paused case opening (#1951, services/ctem/cases/case_opening.py) the
     waiting signals stay confirmed with no case; the SLA, announce and stall passes still run.
     """
     now = now or datetime.now(UTC)
-    counts = {
+    counts: dict[str, Any] = {
         "opened": 0,
         "joined": 0,
         "skipped": 0,
@@ -514,22 +516,32 @@ async def sweep(
             await step()
         return counts
 
+    #: #7486: what each step sent to the database: the time of a sweep far from it is the number of its statements.
+    sent: dict[str, dict[str, float | int]] = {}
+    counts["db"] = sent
+
     def _at(step: str, done: int) -> None:
         if progress is not None:
-            progress.update(step=step, steps_done=done)
+            progress.update(step=step, steps_done=done, db=sent)
+
+    def _sent(step: str, stats: DbStats) -> None:
+        if stats.statements:
+            sent[step] = {"statements": stats.statements, "ms": round(stats.seconds * 1000)}
 
     # #5584 reopen: the per-device control cases fold onto their control before the steps, on a floor of
     # their own, so a sweep that stops partial at its deadline still completes that repair (what the floor
     # leaves, the next sweep folds first again).
     _at("control fold", 0)
-    if await _writer():
-        folded = await duplicate_merge.merge_device_control_cases(
-            db, vertical=vertical, events=events, now=now, deadline=time.monotonic() + CONTROL_FOLD_SECONDS
-        )
-        if folded:
-            counts["merged"] += folded
-            await db.commit()
-            await case_publish.publish_pending(events)
+    with db_stats_scope() as stats:
+        if await _writer():
+            folded = await duplicate_merge.merge_device_control_cases(
+                db, vertical=vertical, events=events, now=now, deadline=time.monotonic() + CONTROL_FOLD_SECONDS
+            )
+            if folded:
+                counts["merged"] += folded
+                await db.commit()
+                await case_publish.publish_pending(events)
+    _sent("control fold", stats)
     order, stale, skipped = await _sweep_order(vertical)
     if skipped is not None:
         counts["skipped_step"] = skipped
@@ -553,8 +565,10 @@ async def sweep(
         _at(SWEEP_STEPS[index], position)
         # #4094: the stale step run again is marked so, so a second cancellation inside it skips it next time.
         await _write_sweep_step(index, STEP_RUNNING_AGAIN if index == stale else "running", vertical)
-        await steps[SWEEP_STEPS[index]]()
-        await db.commit()
+        with db_stats_scope() as stats:
+            await steps[SWEEP_STEPS[index]]()
+            await db.commit()
+        _sent(SWEEP_STEPS[index], stats)
         # The step is done once committed: a cancellation from here on counts it.
         _at(SWEEP_STEPS[index], position + 1)
         if (place := places.get(SWEEP_STEPS[index])) is not None:

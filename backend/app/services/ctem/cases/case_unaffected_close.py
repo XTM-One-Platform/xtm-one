@@ -55,7 +55,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,7 +93,7 @@ from app.services.ctem.cases import (
 )
 from app.services.ctem.cases import case_side_findings as side
 from app.services.ctem.core import deadline as ctem_deadline
-from app.services.ctem.core import sweep_round, system_actor
+from app.services.ctem.core import batched_reads, sweep_round, system_actor
 from app.services.ctem.risks import accepted_presence as presence
 from app.services.ctem.risks import accepted_risk_fixed, case_events, close_reasons
 from app.services.ctem.scoping import acceptance_restore, case_relevance, open_cases, pending_events, person_choice
@@ -729,6 +729,9 @@ async def close_unaffected_patch_cases(
     id order, PASS_BATCH at a time, each batch after the last id read (as #4335 does for the retired
     close), so the cases a pass leaves open never hide the ones past the first batch. *run* (#6914) says
     after which case to start and is told where the pass stopped.
+
+    #7486: the cases are first decided on reads sent together (:func:`_nothing_to_write`). The ones with nothing to
+    write cost no statement of their own; any other is decided again on its own, on what the database holds then.
     """
     now = now or datetime.now(UTC)
     run = run or sweep_round.PassRun()
@@ -736,7 +739,14 @@ async def close_unaffected_patch_cases(
     cache: dict[uuid.UUID, int] = {}
     while True:
         cases = await _case_batch(db, run.after)
+        idle: dict[uuid.UUID, bool] = {}
         for case in cases:
+            if case.id not in idle and not ctem_deadline.past_deadline(deadline):
+                ahead = [c for c in cases if c.id >= case.id]
+                idle |= await _nothing_to_write(db, ahead, now=now, cache=cache, deadline=deadline)
+            if idle.get(case.id):
+                run.after = case.id  # Read already: a deadline that passed since never has it read again.
+                continue
             if ctem_deadline.past_deadline(deadline):
                 run.cut = True
                 logger.info(
@@ -748,13 +758,36 @@ async def close_unaffected_patch_cases(
             run.after = case.id
             try:
                 async with db.begin_nested():
-                    done = await _settle_case(db, case, events=events, now=now, cache=cache)
+                    # #7486: the row as it is now, not as the batch found it.
+                    live = _open_patch_cases(None).where(CtemCase.id == case.id)
+                    fresh = (await db.execute(live.execution_options(populate_existing=True))).scalars().first()
+                    done = fresh is not None and await _settle_case(db, fresh, events=events, now=now, cache=cache)
             except Exception:  # one case never stops the pass
                 logger.warning("CTEM unaffected close of case %s failed", run.after, exc_info=True)
                 continue
             resolved += 1 if done else 0
         if len(cases) < PASS_BATCH:
             return resolved
+
+
+async def _nothing_to_write(
+    db: AsyncSession, cases: list[CtemCase], *, now: datetime, cache: dict[uuid.UUID, int], deadline: float | None
+) -> dict[uuid.UUID, bool]:
+    """Per case of the first batch of *cases*, whether :func:`_settle_case` ends with nothing to write (#7486).
+
+    The decision itself runs, on the reads of :mod:`app.services.ctem.core.batched_reads`, which never write.
+    """
+    batch = cases[: len(await batched_reads.next_batch(db, [c.id for c in cases]))]
+    for organization_id in {c.organization_id for c in batch}:
+        await _stale_days(db, organization_id, cache)
+
+    def deciding(case: CtemCase) -> batched_reads.Work:
+        return lambda reads: _settle_case(
+            reads, cast("batched_reads.Reads", reads).copy(case), events=None, now=now, cache=cache
+        )
+
+    answers = await batched_reads.idle(db, [deciding(c) for c in batch], deadline=deadline)
+    return {c.id: answer for c, answer in zip(batch, answers, strict=True)}
 
 
 async def _case_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemCase]:
