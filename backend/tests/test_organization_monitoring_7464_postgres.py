@@ -147,7 +147,13 @@ class _World:
 
 def _report(*names: str, **over: Any) -> dict[str, Any]:
     refs = [f"identity--octi-{n}" for n in names]
-    return {"type": "report", "id": f"report--{uuid.uuid4()}", "name": "Breach at a supplier", "object_refs": refs, **over}
+    return {
+        "type": "report",
+        "id": f"report--{uuid.uuid4()}",
+        "name": "Breach at a supplier",
+        "object_refs": refs,
+        **over,
+    }
 
 
 def _incident(target: str, incident: str = "inc-1") -> dict[str, Any]:
@@ -367,7 +373,9 @@ async def test_the_last_one_leaves_no_trigger_behind(world: _World, path: str) -
         assert answer.status_code == 200 and answer.json()["monitoring"] == "off", answer.text
         assert len(world.triggers()) == 1 - index
         if index == 0:
-            assert "octi-acme-vault" not in json.dumps(world.triggers()) and "octi-mail-co" in json.dumps(world.triggers())
+            assert "octi-acme-vault" not in json.dumps(world.triggers()) and "octi-mail-co" in json.dumps(
+                world.triggers()
+            )
     assert "paths" not in await world.state()
     for status in (await world.call("GET", "/monitoring")).json():
         assert (status["state"], status["reason_code"]) == ("off", None)

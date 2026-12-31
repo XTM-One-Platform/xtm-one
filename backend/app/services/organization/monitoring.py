@@ -174,9 +174,7 @@ async def live_status(db: AsyncSession, organization: Organization) -> dict[str,
             continue
         try:
             async with asyncio.timeout(READ_SECONDS):
-                reason = await trigger_error(
-                    conn[0], str(sub.get("trigger_id")), list(entry.get("identity_ids") or [])
-                )
+                reason = await trigger_error(conn[0], str(sub.get("trigger_id")), list(entry.get("identity_ids") or []))
         except TimeoutError:
             reason = _SILENT
         except Exception as exc:
