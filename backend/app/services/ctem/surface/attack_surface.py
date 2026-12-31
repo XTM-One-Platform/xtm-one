@@ -51,6 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.models.ctem_surface_pass import CtemSurfacePass
+from app.services.ctem.assets import live_devices
 from app.services.ctem.cases import (
     case_delete,
     case_publish,
@@ -400,7 +401,7 @@ def diff(
     *withheld_ports* and joins the baseline silently.
     """
     surface = getattr(profile, "attack_surface", None)
-    stale_days = int(getattr(surface, "stale_after_days", 14) or 14)
+    stale_days = int(getattr(surface, "stale_after_days", 0) or live_devices.DEFAULT_STALE_DAYS)
     domains = list(getattr(profile, "owned_domains", []) or [])
     ranges = list(getattr(profile, "address_ranges", []) or [])
     declared = observed_hosts.declared_hosts(profile)

@@ -47,7 +47,7 @@ pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 20, 22, 0, tzinfo=UTC)
 MINUTE, DAY = timedelta(minutes=1), timedelta(days=1)
 #: When the sources last saw the computers.
-SILENT = NOW - 30 * DAY
+SILENT = NOW - 40 * DAY
 SPACES, HYPHENS = "MacBook Pro de Ada", "MacBook-Pro-de-Ada"
 MAC = "f8:fe:5e:42:33:80"
 
