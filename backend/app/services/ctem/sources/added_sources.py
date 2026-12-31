@@ -30,13 +30,13 @@ from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, and_, case, cast, delete, func, or_, select, update
+from sqlalchemy import String, and_, cast, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_added_source import ADDED_SOURCE_ORIGINS, CtemAddedSource
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
-from app.services.ctem.signals import evidence_pass, refused_calls, signal_sources, signals, source_paths
+from app.services.ctem.signals import evidence_pass, signal_sources, signals, source_paths
 from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.signal_sources import OAUTH_DEFAULT_INTEGRATION
 from app.services.ctem.signals.source_paths import INVENTORY_PASS, PATH_SOURCES
@@ -281,7 +281,7 @@ async def remove_sources(db: AsyncSession, organization_id: uuid.UUID, refs: Ite
 
 
 #: The states a row of the Sources tab shows, in the order they sort.
-SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
+SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "no_organization", "unrouted")
 #: The columns :func:`list_sources` sorts on.
 SORT_KEYS = (
     "name",
@@ -304,7 +304,7 @@ def source_state(
     pass_set_up: bool = True,
     *,
     read_failed: bool = False,
-    calls_refused: bool = False,
+    nothing_to_watch: bool = False,
 ) -> str:
     """The state of an added source: paused first, then what its integration says, then its routes. Pure.
 
@@ -312,8 +312,8 @@ def source_state(
     reads its integration but feeds no trigger path is ``unrouted``, never ``reading``: its findings reach no
     case (B2 of UX round 1 on #4760). A source fed only by a scheduled pass that does not run on its integration
     is ``pass_not_set_up``, the word of its path settings row (B2 of UX round 3 on #4760). One whose findings
-    reader last ended on an error is in ``error`` until a read succeeds (#7331), and one whose signed calls are
-    refused until one is accepted (#7523).
+    reader last ended on an error is in ``error`` until a read succeeds (#7331). One whose every used path waits for
+    an organization to be monitored is ``no_organization``, the word of its path rows (UX round 1 on #7512).
     """
     if paused:
         return "paused"
@@ -323,26 +323,11 @@ def source_state(
         return "not_connected"
     if not routed:
         return "unrouted"
-    if read_failed or calls_refused:
+    if read_failed:
         return "error"
-    return "reading" if pass_set_up else "pass_not_set_up"
-
-
-def _call_target(source: CtemAddedSource) -> str:
-    """What the recorded calls to *source* name it by (``webhook_calls.target``)."""
-    kind = "ctem_source" if source.provider == WEBHOOK_PROVIDER else "integration"
-    return f"{kind}:{(source.integration_id or '').lower()}"
-
-
-async def _refused(db: AsyncSession, rows: Sequence[Any]) -> dict[str, refused_calls.RefusedCalls]:
-    """#7523: per :func:`_call_target`, the calls refused since the last accepted one of each source of *rows*."""
-    delivered = await signal_sources.last_deliveries(db, {row[0].provider for row in rows})
-    accepted: dict[str, datetime] = {}
-    for source, *_shown, own in rows:
-        stamp = delivered.get((source.provider, (source.integration_id or "").lower()))
-        if at := own or (datetime.fromisoformat(stamp) if stamp else None):
-            accepted[_call_target(source)] = at
-    return await refused_calls.refused_since(db, accepted)
+    if not pass_set_up:
+        return "pass_not_set_up"
+    return "no_organization" if nothing_to_watch else "reading"
 
 
 def _is_pass_key(source_key: str) -> bool:
@@ -394,26 +379,47 @@ async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[st
     return pass_runs_on(profile, platform, await evidence_pass.connected_integration_ids(db))
 
 
+def nothing_to_watch(
+    used: Iterable[Sequence[Any]], integration_id: str, waiting: Mapping[tuple[str, str, str], AbstractSet[str]]
+) -> bool:
+    """Whether every used route (:func:`used_routes`) waits for an organization to be monitored (*waiting*:
+    ``signal_sources.waiting_paths``), so the source reads nothing yet (#7504). Pure.
+    """
+    iid = (integration_id or "").lower()
+    held = [str(r[0]) in waiting.get((*signal_sources.pair_of_key(str(r[1])), iid), set()) for r in used]
+    return bool(held) and all(held)
+
+
 def used_paths(
     routes: Iterable[Sequence[Any]],
     integration_id: str,
     path_off: Mapping[str, AbstractSet[tuple[str, ...]]],
     integration_off: Mapping[str, AbstractSet[str]],
 ) -> set[str]:
-    """The paths of *routes* (``trigger_path, source_key, integration_id``) the recorders read as fed. Pure.
+    """The paths of :func:`used_routes`. Pure."""
+    return {str(r[0]) for r in used_routes(routes, integration_id, path_off, integration_off)}
+
+
+def used_routes(
+    routes: Iterable[Sequence[Any]],
+    integration_id: str,
+    path_off: Mapping[str, AbstractSet[tuple[str, ...]]],
+    integration_off: Mapping[str, AbstractSet[str]],
+) -> list[Sequence[Any]]:
+    """The *routes* (``trigger_path, source_key, integration_id``) the recorders read as feeding their path. Pure.
 
     A route records nothing on its path when the path map takes its source key off the path, or the integration
     map takes this source's integration off the key (the maps of ``signal_sources.routed_maps``).
     """
     iid = (integration_id or "").lower()
-    out: set[str] = set()
+    out: list[Sequence[Any]] = []
     for route in routes:
         path, key = str(route[0]), str(route[1])
         if tuple(key.split(":", 2)) in path_off.get(path, set()):
             continue
         if iid and iid in integration_off.get(key, set()):
             continue
-        out.add(path)
+        out.append(route)
     return out
 
 
@@ -526,8 +532,6 @@ async def list_sources(
             name.label("name"),
             status.label("status"),
             CtemWebhookSource.trigger_path.label("webhook_path"),
-            # Off, it accepts nothing and stamps nothing: its calls say nothing of its state.
-            case((CtemWebhookSource.enabled, CtemWebhookSource.last_delivery_at)).label("webhook_accepted_at"),
         )
         .outerjoin(
             Integration,
@@ -577,6 +581,7 @@ async def list_sources(
         runs_on: dict[str, set[str]] | None = await _pass_runs_on(db, organization_id)
     except Exception:
         runs_on = None
+    waiting = await signal_sources.waiting_paths(db)
     counts = await intake_counts(db, organization_id)
     # #5598: the signals of each source, on the Overview's definition, so the table and Top sources read the same
     # figures. A signal several providers saw counts on each of their rows (#6855), once in the signals tile.
@@ -611,11 +616,10 @@ async def list_sources(
     crypto_reads = await last_runs(db, key=crypto_sync.RUN_KEY)
     options = await modes(db)
     readers = reader_providers()
-    refused = await _refused(db, rows)
     wanted_states = {s for s in states if s}
     wanted_kinds = {k for k in kinds if k}
     out = []
-    for source, label, integration_status, webhook_path, _accepted_at in rows:
+    for source, label, integration_status, webhook_path in rows:
         if source.provider == WEBHOOK_PROVIDER:
             keys = {f"{WEBHOOK_PROVIDER}:{WEBHOOK_PROVIDER}:{source.integration_id}"}
         else:
@@ -623,7 +627,8 @@ async def list_sources(
         wanted = {ALL_INTEGRATIONS, source.integration_id}
         mine = [r for r in routes if r[1] in keys and (r[2] or ALL_INTEGRATIONS) in wanted]
         paths = sorted({r[0] for r in mine})
-        used = used_paths(mine, source.integration_id, path_off, integration_off)
+        feeding = used_routes(mine, source.integration_id, path_off, integration_off)
+        used = {str(r[0]) for r in feeding}
         excluded_paths = [p for p in paths if p not in used]
         set_up = pass_set_up([r[1] for r in mine if r[0] in used], source.provider, source.integration_id, runs_on)
         run = runs.get((source.integration_id or "").lower())
@@ -632,14 +637,13 @@ async def list_sources(
             and bool((run or {}).get("error"))
             and intake.get((source.integration_id or "").lower(), True)
         )
-        calls = refused.get(_call_target(source))
         state = source_state(
             bool(source.paused),
             str(integration_status or ""),
             bool(used),
             set_up,
             read_failed=read_failed,
-            calls_refused=calls is not None,
+            nothing_to_watch=nothing_to_watch(feeding, source.integration_id, waiting),
         )
         # What it can feed: the paths its provider declares, or the path a custom webhook was created on.
         can_feed = {*produced_items.provider_paths(source.provider), *paths, *([webhook_path] if webhook_path else [])}
@@ -679,8 +683,6 @@ async def list_sources(
                 "findings_30d": int(seen.get("findings_30d", 0)),
                 "last_seen_at": seen.get("last_seen_at"),
                 "last_run": run,
-                # #7523: its signed calls refused since when, none accepted since; None when they are not.
-                "refused_calls": calls.shown() if calls else None,
                 STATE_KEY: options.get((source.integration_id or "").lower(), MATCH_ONLY),
                 # #5219 S5: the source has a findings reader of its own, so its option applies.
                 "findings_reader": source.provider in readers,

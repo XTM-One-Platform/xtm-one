@@ -773,15 +773,6 @@ link (`read_failed_ask`), and one who cannot open it reads that it failed, never
 error's text (`read_failed_untold`). The Sources tab gives `last_run`, its error
 included, to every CTEM right, as before.
 
-So are the signed calls it refuses (#7523, `signals/refused_calls.py`): a source fed by
-signed webhooks, an integration or a custom webhook source, is in error (`reason_code`
-`calls_refused`, `calls_refused_ask` for a reader who cannot fix it) from the first call
-refused for its signature since its last accepted one, and until the next accepted one. Read from the
-recorded calls (`webhook_calls`, `webhook_call_counts`), nothing stored apart. The address of
-a webhook is public, so only the calls of a network (/24, /48) that already sent this source a
-verified call count, and only from three of them; a source that never accepted a call has no
-known sender and keeps its state. The Sources tab gives `refused_calls` (`since`, `last_at`).
-
 An opened source row is its configuration panel (#2740,
 `frontend/src/pages/xtm-one/ctem/loop/SourceConfigPanel.tsx`), one skeleton
 for every source kind: a header (what the source listens to; for a
@@ -929,15 +920,6 @@ the code). A webhook that leaves out an event makes the source read "Webhook inc
 (`SourceWebhookEvents`). An administrator adds what is missing on a click
 (`POST /github-webhooks/{hook_id}/events`): the events are read on GitHub first and all kept,
 and the URL, the secret and the state are never sent.
-
-A new webhook secret saved on the integration is sent to every managed webhook, the
-assignments' own included (#7523, `on_update` of `lifecycle.py`). GitHub and the database cannot
-change together: the secret is stored first with every webhook marked `pending`, then GitHub is
-asked (`PATCH .../hooks/{hook_id}/config` with the secret alone, which leaves the URL, the events
-and the active state), and each webhook keeps `secret_state` `sent` or `failed` with `secret_error`.
-The answer of the edit waits for GitHub, 40 s per send. `POST /github-webhooks/{hook_id}/secret`
-sends it again, nobody typing it. The same secret sent back asks GitHub nothing; a cleared one
-is no rotation and leaves GitHub as it is. A webhook made by hand is not known here: the page says so.
 
 `repository_advisory` also delivers vulnerabilities reported in private. Its listener keeps
 published advisories only, and `repository_advisory.reported` reaches no assignment that
@@ -1194,7 +1176,20 @@ source.
   the row `connected`, or 400 with the exact reason (no run-as, run-as
   deactivated, run-as without a connection to the integration, no webhook
   secret, integration not connected, organization context missing for the PIR
-  playbook) and leaves no object behind in the source platform.
+  playbook) and leaves no object behind in the source platform. An object the
+  refusal could not remove stays named in the row's state, main and per path,
+  and the next pass removes it (#7504).
+- **Only a path with objects of its own (#7504).** The OpenCTI listener whose
+  main trigger has nothing to listen to (`idle`) is on while third-party
+  events are used (`own_paths_used` in its state): `connected` through that
+  path's trigger, `error` with that trigger's reason, or `waiting` with
+  `no_organization_monitored` while no organization is monitored. A waiting
+  source holds no object, is bound on its path and is never refused, off or an
+  error; the first monitored organization makes the trigger, the last one
+  turned off removes it. Every path off is still refused. Only the paths named
+  in `own_paths_used` read `no_organization_monitored`; an added source whose
+  every used path does has the state `no_organization` on the Sources tab and
+  its page, never `reading`.
 - **Disable.** `POST /api/v1/ctem-signals/sources/{id}/disable` removes the
   provisioned objects; a removal that fails keeps their ids and the error on
   the row, and the next pass finishes it.
@@ -1204,7 +1199,7 @@ source.
   that is gone or disconnected puts the source in `error` with that reason,
   never a silent stop.
 - **Status.** `connected` only when the objects exist and the last check
-  passed (`is_connected`); `off`; `error` with its reason. The path statuses of
+  passed (`is_connected`); `waiting` (above); `off`; `error` with its reason. The path statuses of
   section 2bis follow the same rule (`signal_sources.provisioned_pairs`):
   a connected integration alone never reads Connected.
 - **Receiver.** The provisioned objects post to

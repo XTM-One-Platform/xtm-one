@@ -3,7 +3,6 @@
 /**
  * The page of one added signal source (#4686 slice 3b), `/ctem/signals/configuration/sources/<provider:integration>`,
  * opened from a row of the Sources tab or of a path page. Everything about the source in one place:
- * - first, when its signed calls are refused and none was accepted since (#7523): since when and what to do;
  * - Overview: its provider, its state, who added it and when;
  * - Produces (#7468): one tile per item, its signals with their own count then the inventory it feeds;
  * - Routing: the trigger paths it feeds, a path added (the catalog's paths it can feed) or removed there;
@@ -20,7 +19,7 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Alert, Checkbox, Icon, type IconName } from "@filigran/design-system";
+import { Checkbox, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CompactFigure } from "@/components/ui/compact-figure";
@@ -54,12 +53,10 @@ import {
 import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
-import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { FACT_TILE_CLASS } from "../fact-tile";
 import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
 import { ProducedCard, SignalCount } from "./ProducedItems";
-import { PLATFORM_SOURCE_FIX, PLATFORM_SOURCE_REASON } from "./platform-sources";
 import { PATH_ICON } from "./signal-sources";
 import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL, DESTINATION_STATE_TONE, signalPathHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
@@ -195,29 +192,6 @@ function FindingsClose({ source }: { source: CtemAddedSource }) {
           <span className="min-w-0 break-words">{t_i18n("Last check failed: {error}", { error: run.error })}</span>
         </p>
       )}
-    </div>
-  );
-}
-
-/** A source whose signed calls are refused, none accepted since (#7523): since when, what to do, and where. */
-function RefusedCallsNotice({ source, canConfigure, action }: { source: CtemAddedSource; canConfigure: boolean; action?: ReactNode }) {
-  const { t_i18n, intl } = useFormatter();
-  const refused = source.refused_calls;
-  if (!refused || source.paused) return null;
-  const at = (iso: string) => formatShortDateTimeIntl(intl, iso);
-  const fix = canConfigure ? PLATFORM_SOURCE_FIX.calls_refused : PLATFORM_SOURCE_FIX.calls_refused_ask;
-  return (
-    <div data-testid="ctem-signal-source-refused-calls">
-      <Alert
-        severity="error"
-        title={t_i18n(PLATFORM_SOURCE_REASON.calls_refused, { since: at(refused.since) })}
-        description={
-          <>
-            {t_i18n(fix)} {t_i18n("Last refused call: {date}.", { date: at(refused.last_at) })}
-          </>
-        }
-        action={canConfigure ? action : undefined}
-      />
     </div>
   );
 }
@@ -528,10 +502,10 @@ export default function SignalSourcePage() {
       // settings take it off, so the two pages never disagree on one route.
       key: "state",
       header: "State",
-      sortValue: (p) => sourcePathState(source, p.id),
-      csv: (p) => t_i18n(PATH_FEED_STATE_LABEL[sourcePathState(source, p.id)]),
+      sortValue: (p) => sourcePathState(source, p.id, p.sources),
+      csv: (p) => t_i18n(PATH_FEED_STATE_LABEL[sourcePathState(source, p.id, p.sources)]),
       cell: (p) => {
-        const pathState = sourcePathState(source, p.id);
+        const pathState = sourcePathState(source, p.id, p.sources);
         return (
           <ToneBadge tone={PATH_STATE_TONE[pathState]} data-testid="ctem-signal-source-path-state" data-state={pathState}>
             {t_i18n(PATH_FEED_STATE_LABEL[pathState])}
@@ -605,21 +579,6 @@ export default function SignalSourcePage() {
         }
       />
       <>
-          <RefusedCallsNotice
-            source={source}
-            canConfigure={isAdmin}
-            action={
-              hook ? (
-                <Button variant="secondary" size="sm" onClick={() => setHookOpen(true)}>
-                  {t_i18n("Webhook setup, secret and test")}
-                </Button>
-              ) : source.integration_id && source.provider !== "webhook" ? (
-                <Button variant="secondary" size="sm" onClick={() => navigate(`/integrations/${encodeURIComponent(source.integration_id)}`)}>
-                  {t_i18n("Open the integration")}
-                </Button>
-              ) : undefined
-            }
-          />
           <Card data-testid="ctem-signal-source-overview">
             <CardHeader>
               <CardTitle>{t_i18n("Overview")}</CardTitle>

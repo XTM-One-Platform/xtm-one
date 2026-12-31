@@ -26,14 +26,16 @@ export function isProvisioned(source: Pick<CtemSignalPathSource, "provider" | "k
 export const PLATFORM_SOURCE_STATUS_LABEL = {
   off: "Off",
   connected: "Connected",
+  waiting: "No organization monitored",
   error: "Error",
   not_configured: "Not configured",
 } as const satisfies Record<CtemPlatformSourceStatus, string>;
 
-/** Connected reads healthy, an error reads critical, off is neutral. */
+/** Connected reads healthy, an error reads critical, off and waiting are neutral. */
 export const PLATFORM_SOURCE_STATUS_TONE = {
   off: "neutral",
   connected: "low",
+  waiting: "neutral",
   error: "critical",
   not_configured: "neutral",
 } as const satisfies Record<CtemPlatformSourceStatus, "low" | "critical" | "neutral">;
@@ -53,11 +55,10 @@ export const PLATFORM_SOURCE_REASON = {
   trigger_missing: "The trigger was deleted in OpenCTI.",
   trigger_not_watching: "The trigger in OpenCTI no longer watches this organization.",
   no_answer: "OpenCTI did not answer in time.",
+  no_organization_monitored: "The source is on, but no tracked organization is monitored yet: it has nothing to watch.",
   read_failed: "Last read failed: {error}",
   read_failed_ask: "Last read failed: {error}",
   read_failed_untold: "Last read failed",
-  calls_refused: "Its calls have been refused since {since}: their signature does not match the webhook secret.",
-  calls_refused_ask: "Its calls have been refused since {since}: their signature does not match the webhook secret.",
   provider_error: "The source platform refused: {detail}",
 } as const satisfies Record<CtemPlatformSourceReasonCode, string>;
 
@@ -78,11 +79,10 @@ export const PLATFORM_SOURCE_FIX = {
   trigger_missing: "Turn monitoring off and save, then turn it on again to create it.",
   trigger_not_watching: "Turn monitoring off and save, then turn it on again to add the organization back.",
   no_answer: "Check that OpenCTI is reachable, then open this window again.",
+  no_organization_monitored: "Turn on the monitoring of a tracked organization.",
   read_failed: "Check the integration's connection and permissions. The next successful read clears this error.",
   read_failed_ask: "Ask an administrator to check the integration's connection and permissions.",
   read_failed_untold: "Ask an administrator to check the integration's connection and permissions.",
-  calls_refused: "Set the same webhook secret here and at the sender. The next accepted call clears this error.",
-  calls_refused_ask: "Ask an administrator to set the same webhook secret here and at the sender.",
   provider_error: "Check the integration's connection and the run-as user's rights in the source platform.",
 } as const satisfies Record<CtemPlatformSourceReasonCode, string>;
 
@@ -119,11 +119,10 @@ function fieldNames(paths: string, t_i18n: Translate): string {
     .join(", ");
 }
 
-/** A reason in the reader's language; `null` when there is none. `formatTime` words the date a reason carries (#7523). */
+/** A reason in the reader's language; `null` when there is none. */
 export function platformSourceReason(
   source: Pick<CtemPlatformSource, "reason_code" | "reason_params">,
   t_i18n: Translate,
-  formatTime: (iso: string) => string = (iso) => iso,
 ): string | null {
   if (!source.reason_code) return null;
   const params = source.reason_params ?? {};
@@ -132,7 +131,6 @@ export function platformSourceReason(
     detail: "",
     ...params,
     fields: fieldNames(params.fields ?? "", t_i18n),
-    since: params.since ? formatTime(params.since) : "",
   });
 }
 
@@ -145,9 +143,8 @@ export function sourceReasonLine(
   integration: string | null | undefined,
   t_i18n: Translate,
   when?: string | null,
-  formatTime?: (iso: string) => string,
 ): string {
-  const reason = sentence(platformSourceReason(entry, t_i18n, formatTime) ?? "");
+  const reason = sentence(platformSourceReason(entry, t_i18n) ?? "");
   if (!reason) return "";
   const fix = sentence(platformSourceFix(entry, t_i18n) ?? "");
   const text = [reason, fix && fix !== reason && !reason.includes(fix) ? fix : "", when ?? ""].filter(Boolean).join(" ");
@@ -176,7 +173,7 @@ export function sourceErrorLines(
   return (source.errors ?? [])
     .map((e) => {
       const when = e.last_attempt_at ? t_i18n("Last attempt {time}.", { time: formatTime(e.last_attempt_at) }) : "";
-      return sourceReasonLine(e, names.get(e.integration_id), t_i18n, when, formatTime);
+      return sourceReasonLine(e, names.get(e.integration_id), t_i18n, when);
     })
     .filter(Boolean);
 }
