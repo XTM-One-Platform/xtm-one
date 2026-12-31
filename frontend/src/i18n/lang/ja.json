@@ -25425,6 +25425,7 @@
   "Decision needed: {decision}": "必要な判断：{decision}",
   "{source} could not be read: its findings are missing from the rows": "{source} を読み込めませんでした。その検出事項は行に含まれていません",
   "Open in {source}": "{source} で開く",
+  "Open the device in {source}": "{source} でデバイスを開く",
   "Open the finding page": "検出事項のページを開く",
   "Finding on this device": "このデバイスの検出事項",
   "Open the device page": "デバイスのページを開く",

@@ -15,6 +15,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+#: What a finding of a provider opens there (#7485): the address its reader or its delivery sends with the finding
+#: (``exposure_finding_page.ADDRESS_KEYS``), the page of the device it is on (the ``portal_route`` of the source
+#: catalog), or nothing.
+SENT_PAGE, DEVICE_PAGE, NO_PAGE = "sent", "device", "none"
+
 
 @dataclass(frozen=True)
 class SignalSource:
@@ -88,6 +93,8 @@ class ProviderSignals:
     #: The module that proves the activity of the provider's endpoint sensors (#7319): its ``ACTIVITY`` is a
     #: ``services.sensor_activity.ActivityReading``. Without one, a check-in is the sensor's activity.
     sensor_activity: str = ""
+    #: What one of its findings opens (#7485): :data:`SENT_PAGE`, :data:`DEVICE_PAGE` or :data:`NO_PAGE`.
+    finding_page: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -112,6 +119,7 @@ def register_signal_sources(
     code_host: str = "",
     control_members: str = "",
     sensor_activity: str = "",
+    finding_page: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
@@ -132,6 +140,7 @@ def register_signal_sources(
         code_host,
         control_members,
         sensor_activity,
+        finding_page,
     )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 

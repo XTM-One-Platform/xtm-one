@@ -50,7 +50,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.integrations.providers.tenable import client as exports
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
@@ -66,6 +66,7 @@ register_signal_sources(
     ),
     order=40,
     scanner_read=f"{__name__}.findings",
+    finding_page=NO_PAGE,
 )
 
 _PROVIDER = "Tenable"

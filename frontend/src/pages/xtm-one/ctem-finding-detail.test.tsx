@@ -109,6 +109,31 @@ describe("CtemFindingDetail", () => {
     expect(screen.getByTestId("ctem-finding-open-in-openaev").getAttribute("target")).toBe("_blank");
   });
 
+  it("opens the record at its source with an arrow next to the source name, in a new tab (#7485)", () => {
+    const url = "https://github.com/acme/api/security/dependabot/7";
+    state.data = { ...FINDING, source_provider: "github", source_page: { url, opens: "record" } };
+    renderPage();
+    const link = within(screen.getByTestId("ctem-finding-detail-provider")).getByRole("link", { name: "Open in GitHub" });
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    link.focus();
+    expect(document.activeElement).toBe(link);
+  });
+
+  it("says the arrow opens the device when the source has no page for the finding (#7485)", () => {
+    state.data = { ...FINDING, source_page: { url: "https://security.microsoft.com/machines/v2/e330d489", opens: "device" } };
+    renderPage();
+    const fact = screen.getByTestId("ctem-finding-detail-provider");
+    expect(within(fact).getByRole("link").getAttribute("aria-label")).toMatch(/^Open the device in \S/);
+  });
+
+  it.each([null, undefined, { url: "javascript:alert(1)", opens: "record" }])("draws no arrow without a reliable address (#7485)", (source_page) => {
+    state.data = { ...FINDING, source_page };
+    renderPage();
+    expect(within(screen.getByTestId("ctem-finding-detail-provider")).queryByRole("link")).toBeNull();
+  });
+
   it("says the finding is gone when the read fails", () => {
     state.data = undefined;
     state.isError = true;

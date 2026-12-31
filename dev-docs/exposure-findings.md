@@ -337,6 +337,28 @@ provider no findings reader reads, 404 for an unknown integration, 503 without
 Redis. The agent side is `run_ctem_findings_reader(integration_id)` of the
 signals tile (a write, administrators).
 
+### The page of a finding at its source (#7485)
+
+Each finding the API reads (`GET /exposure-findings`, `/by-source`, `/{id}`, and
+`GET /ctem-cases/{id}/findings`) carries `source_page`, `{url, opens}` or null.
+`opens` is `record` (the finding itself) or `device` (only the device it is on).
+`exposure_finding_page.with_pages` reads the registered addresses once per page of
+findings: no query per row, no remote call. The address comes from
+`inventory/record_links.py`, the one resolver.
+
+- Each source declares what its findings open, `finding_page` of
+  `register_signal_sources`: `SENT_PAGE` (GitHub, GitLab, Horizon3, Wiz, OpenAEV),
+  `DEVICE_PAGE` (Defender) or `NO_PAGE` (every other source).
+- `source_link` keeps the address the source sent, read by `sent_address` under
+  `ADDRESS_KEYS`. Plain http(s) without user info only, and never the home page of
+  a platform.
+- A sighting without an address keeps the stored one when it is of the same record.
+- `finding_address_backfill` fills the findings stored before, from their signals,
+  at the worker's upgrade steps: 500 per transaction, no date and no state changed.
+  No push key holds the link, and the fill starts no push. The next ordinary run of
+  a destination, which sends every finding it selects, carries the address: OpenCRQ
+  in `externalReference`, OpenCTI in the external reference.
+
 ## Assets from findings (#5219)
 
 A findings reader keeps what it read whatever the inventory holds: no asset

@@ -29,7 +29,7 @@ from app.integrations.http import (
     TRANSIENT_RETRY_STATUSES,
     safe_request,
 )
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
@@ -54,6 +54,7 @@ register_signal_sources(
     ),
     order=50,
     crypto_read=f"{__name__}.crypto",
+    finding_page=NO_PAGE,
 )
 
 

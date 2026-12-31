@@ -24,6 +24,7 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.services.ctem.repairs import (
+    finding_address_backfill,
     finding_kind_correction,
     merged_gate_backfill,
     reopened_issue_backfill,
@@ -52,6 +53,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-silent-reopening-undo", silent_reopening_undo.run_repair),
         # #7484: the issues of the cases reopened without them over a proven exposure (an open issue is the marker).
         ("ctem-reopened-issue-backfill", reopened_issue_backfill.run_repair),
+        # #7485: the page of a finding its source had sent with its signal (a finding that has it matches no more).
+        ("ctem-finding-address-backfill", finding_address_backfill.run_repair),
         # #7468: the cloud configuration findings stored as code flaws (a corrected finding matches no more).
         ("ctem-finding-kind-correction", finding_kind_correction.run_repair),
     ]

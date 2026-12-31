@@ -25425,6 +25425,7 @@
   "Decision needed: {decision}": "Decision needed: {decision}",
   "{source} could not be read: its findings are missing from the rows": "{source} could not be read: its findings are missing from the rows",
   "Open in {source}": "Open in {source}",
+  "Open the device in {source}": "Open the device in {source}",
   "Open the finding page": "Open the finding page",
   "Finding on this device": "Finding on this device",
   "Open the device page": "Open the device page",
