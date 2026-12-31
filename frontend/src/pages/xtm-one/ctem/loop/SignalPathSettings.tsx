@@ -103,7 +103,7 @@ function emptyIntegrationLabel(row: { state: SourceState; source: CtemSignalPath
 }
 
 /** The sort order of the states: what needs a look first. */
-const STATE_RANK: Record<SourceState, number> = { error: 0, bound: 1, waiting: 2, off: 3, not_configured: 4, not_set_up: 4, excluded: 5, not_connected: 6 };
+const STATE_RANK: Record<SourceState, number> = { error: 0, bound: 1, waiting: 2, no_organization: 2, off: 3, not_configured: 4, not_set_up: 4, excluded: 5, not_connected: 6 };
 
 function stateLabel(state: SourceState): string {
   return sourceStateIcon(state)?.label ?? "Not connected";
@@ -286,9 +286,10 @@ export function SignalPathSettings({
     ...(incompleteCount
       ? [t_i18n("{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}", { count: incompleteCount })]
       : []),
+    ...(rows.some((r) => r.state === "no_organization") ? [t_i18n("No organization monitored")] : []),
     ...(notConnectedCount ? [t_i18n("{count, plural, one {# not connected} other {# not connected}}", { count: notConnectedCount })] : []),
   ];
-  const firstToFix = rows.find((r) => r.state === "waiting" || (r.state === "bound" && (noDeliveryYet(r.source) || webhookIncomplete(r.source))));
+  const firstToFix = rows.find((r) => r.state === "waiting" || r.state === "no_organization" || (r.state === "bound" && (noDeliveryYet(r.source) || webhookIncomplete(r.source))));
   const columns: DataTableColumn<SourceTableRow>[] = [
     {
       key: "name",

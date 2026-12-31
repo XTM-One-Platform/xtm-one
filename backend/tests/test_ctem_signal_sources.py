@@ -147,6 +147,7 @@ def test_the_catalog_carries_sources_status_and_activity() -> None:
         "error_count": 0,
         "errors": [],
         "not_configured": False,
+        "no_organization_monitored": False,
         "excluded": False,
         "available": False,
         "also_feeds": ["credential_leak"],

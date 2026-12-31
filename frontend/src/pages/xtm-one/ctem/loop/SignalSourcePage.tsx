@@ -79,7 +79,7 @@ import { WebhookSourceDialog } from "./WebhookSourceDialog";
 import { SourceFindingsSection } from "./SourceFindingsSection";
 
 /** The tone of a routed path's state on the source page, as the path page draws its rows. */
-const PATH_STATE_TONE: Record<PathFeedState, HotTone> = { ...SOURCE_STATE_TONE, waiting: "yellow", excluded: "neutral" };
+const PATH_STATE_TONE: Record<PathFeedState, HotTone> = { ...SOURCE_STATE_TONE, waiting: "yellow", no_organization: "yellow", excluded: "neutral" };
 
 /** The kind word of a source XTM One provisions on its integration. @i18n-keys */
 const PLATFORM_KIND_LABEL = { listener: "Live listener", pir_playbook: "PIR playbook" } as const satisfies Record<CtemPlatformSource["kind"], string>;
@@ -502,10 +502,10 @@ export default function SignalSourcePage() {
       // settings take it off, so the two pages never disagree on one route.
       key: "state",
       header: "State",
-      sortValue: (p) => sourcePathState(source, p.id),
-      csv: (p) => t_i18n(PATH_FEED_STATE_LABEL[sourcePathState(source, p.id)]),
+      sortValue: (p) => sourcePathState(source, p.id, p.sources),
+      csv: (p) => t_i18n(PATH_FEED_STATE_LABEL[sourcePathState(source, p.id, p.sources)]),
       cell: (p) => {
-        const pathState = sourcePathState(source, p.id);
+        const pathState = sourcePathState(source, p.id, p.sources);
         return (
           <ToneBadge tone={PATH_STATE_TONE[pathState]} data-testid="ctem-signal-source-path-state" data-state={pathState}>
             {t_i18n(PATH_FEED_STATE_LABEL[pathState])}

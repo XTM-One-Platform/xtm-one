@@ -69,6 +69,7 @@ const SILENT_REASON_LABEL = {
   upstream_sync_late: "An inventory sync has no recent run: its assets are not judged stale until it reads again",
   upstream_sync_once: "An inventory sync runs once: its assets are not judged stale until it repeats",
   listener_never_fired: "No source of this path has sent an event yet",
+  no_organization_monitored: "No tracked organization is monitored yet: this path has nothing to watch",
   inventory_truncated: "No checked asset is past the threshold, but the inventory is larger than one evaluation reads",
 } as const satisfies Record<CtemSilentReasonCode, string>;
 
@@ -155,7 +156,7 @@ export function connectedProviders(paths: readonly Pick<CtemSignalPath, "sources
  * up (its provider is connected, the source itself is not, e.g. the PIR playbook of a connected
  * OpenCTI), or not connected (no integration of its provider here).
  */
-export type SourceState = "error" | "bound" | "waiting" | "excluded" | "off" | "not_configured" | "not_set_up" | "not_connected";
+export type SourceState = "error" | "bound" | "waiting" | "no_organization" | "excluded" | "off" | "not_configured" | "not_set_up" | "not_connected";
 
 /** Whether a source is a live listener a verified webhook delivery records (GitHub, Aikido): XTM One provisions nothing for it (#2736). */
 export function isWebhookListener(source: Pick<CtemSignalPathSource, "provider" | "kind">): boolean {
@@ -194,6 +195,8 @@ export function webhookIncomplete(source: CtemSignalPathSource): boolean {
 export function sourceState(source: CtemSignalPathSource, connected: ReadonlySet<string>): SourceState {
   // A source XTM One provisions in error on one of its integrations reads Error, as its platform line does (#2442 UX r1 B1).
   if ((source.error_count ?? 0) > 0) return "error";
+  // On, with nothing to watch until a tracked organization is monitored: neither off nor broken (#7504).
+  if (source.no_organization_monitored) return "no_organization";
   if (source.bound) return isWebhookListener(source) ? webhookListenerState(source) : "bound";
   if (source.excluded) return "excluded";
   if (source.off) return "off";
@@ -220,6 +223,7 @@ export function sourceDisplayState(
   const own = platform.filter((s) => s.provider === source.provider && s.kind === source.kind);
   if (own.some((s) => s.status === "error")) return "error";
   if (own.some((s) => s.status === "connected")) return "bound";
+  if (own.some((s) => s.status === "waiting")) return "no_organization";
   return state;
 }
 
@@ -394,6 +398,7 @@ const SOURCE_STATE_ICON = {
   bound: { icon: "circle-check", className: "text-feedback-success-primary", label: "On" },
   // Connected with no webhook secret: no delivery is trusted yet (#2736), never On.
   waiting: { icon: "clock", className: "text-default-secondary", label: "Waiting for webhook" },
+  no_organization: { icon: "building-2", className: "text-default-secondary", label: "No organization monitored" },
   off: { icon: "circle-x", className: "text-default-secondary", label: "Off" },
   excluded: { icon: "circle-x", className: "text-default-secondary", label: "Not used here" },
   // Not set up and Not configured read the same muted circle-x as Off (UX round 1 on #2741, B3): circle-alert is the
@@ -410,7 +415,7 @@ export function sourceStateIcon(state: SourceState): (typeof SOURCE_STATE_ICON)[
 }
 
 /** The legend words of the source chips. @i18n-keys */
-const LEGEND_LABEL = { on: "On", waiting: "Waiting for webhook", quiet: "Off, not set up or not used here", error: "Error", missing: "Not connected" } as const;
+const LEGEND_LABEL = { on: "On", waiting: "Waiting for webhook", noOrganization: "No organization monitored", quiet: "Off, not set up or not used here", error: "Error", missing: "Not connected" } as const;
 
 /**
  * The legend of the source chips (UX round 1 on #2741, B3): one icon per entry, and every state a chip can show is
@@ -419,6 +424,7 @@ const LEGEND_LABEL = { on: "On", waiting: "Waiting for webhook", quiet: "Off, no
 export const SOURCE_STATE_LEGEND = [
   { states: ["bound"], label: LEGEND_LABEL.on },
   { states: ["waiting"], label: LEGEND_LABEL.waiting },
+  { states: ["no_organization"], label: LEGEND_LABEL.noOrganization },
   { states: ["off", "not_set_up", "not_configured", "excluded"], label: LEGEND_LABEL.quiet },
   { states: ["error"], label: LEGEND_LABEL.error },
   { states: ["not_connected"], label: LEGEND_LABEL.missing },

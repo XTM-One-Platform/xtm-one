@@ -8,6 +8,7 @@ import { renderWithProviders } from "@/testing/providers";
 import type { CtemPlatformSource, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { SignalPathSettings } from "./SignalPathSettings";
 import { connectedProviders, pathStatus, pathStatusLabel } from "./signal-sources";
+import { feedsOfPath, pathFeedState, sourcePathState } from "./signals-sources-model";
 import { enableRefusalText, isProvisioned, PLATFORM_SOURCE_REASON, platformSourceReason } from "./platform-sources";
 
 const state = vi.hoisted(() => ({
@@ -70,6 +71,62 @@ function source(over: Partial<CtemPlatformSource> = {}): CtemPlatformSource {
     ...over,
   };
 }
+
+describe("the OpenCTI listener on with no organization monitored (#7504)", () => {
+  const listener = { provider: "opencti", kind: "listener" as const, event: "A report or incident names one of your tracked organizations", bound: true, no_organization_monitored: true };
+  const path: CtemSignalPath = {
+    id: "third_party_event",
+    label: "Third-party event",
+    default_lens: "outside",
+    listener: true,
+    counts: {},
+    total: 0,
+    configured: true,
+    status: "enabled",
+    sources: [listener],
+  };
+  const show = () => {
+    state.sources = [
+      source({ id: "s-1", provider: "opencti", integration_id: "i-octi", integration_name: "OpenCTI", enabled: true, run_as_user_id: "u-1", status: "waiting", reason_code: "no_organization_monitored", fix_route: "/ctem/inventory/business" }),
+    ];
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalPathSettings path={path} paths={[path]} connected={connectedProviders([path])} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByTestId("ctem-path-source-row"));
+  };
+
+  it("says what is missing and leads to it, never Off, an error or Set up", () => {
+    state.admin = true;
+    show();
+    expect(pathStatus(path)).toBe("enabled");
+    expect(screen.getByTestId("ctem-path-source-state").textContent).toBe("No organization monitored");
+    expect(screen.getByTestId("ctem-platform-source-status").textContent).toBe("No organization monitored");
+    expect(screen.getByTestId("ctem-platform-source-reason").textContent).toBe(
+      "The source is on, but no tracked organization is monitored yet: it has nothing to watch. Turn on the monitoring of a tracked organization.",
+    );
+    expect(screen.getByTestId("ctem-platform-source-organizations").getAttribute("href")).toBe("/ctem/inventory/business");
+    expect(screen.queryByTestId("ctem-path-source-set-up")).toBeNull();
+  });
+
+  it("gives a reader the reason with no link to an action they cannot take", () => {
+    state.admin = false;
+    show();
+    expect(screen.getByTestId("ctem-platform-source-reason")).toBeInTheDocument();
+    expect(screen.queryByTestId("ctem-platform-source-organizations")).toBeNull();
+    state.admin = true;
+  });
+
+  it("reads the same word on the path page and the source page, until an organization is monitored", () => {
+    const integrations = [{ id: "i-octi", name: "OpenCTI", status: "connected", webhook_secret_set: true, last_delivery_at: null, used: true }];
+    const waiting = [{ ...listener, integrations }];
+    expect(feedsOfPath({ id: path.id, sources: waiting }, []).map(pathFeedState)).toEqual(["no_organization"]);
+    const added = { provider: "opencti", paused: false, status: "connected", paths: [path.id] };
+    expect(sourcePathState(added, path.id, waiting)).toBe("no_organization");
+    expect(sourcePathState(added, path.id, [{ ...listener, no_organization_monitored: false }])).toBe("reading");
+  });
+});
 
 const PROVEN: CtemSignalPath = {
   id: "proven_exploitable",

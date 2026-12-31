@@ -2700,6 +2700,7 @@ SILENT_REASONS: dict[str, str] = {
     "upstream_sync_late": "An inventory sync has no recent run: the assets it owns are not judged stale until it reads again",
     "inventory_truncated": "No evaluated asset is past the threshold, but the inventory is larger than one evaluation reads",
     "listener_never_fired": "No source of this path has sent an event yet",
+    "no_organization_monitored": "No tracked organization is monitored yet: this path has nothing to watch",
 }
 
 
@@ -2737,6 +2738,9 @@ def silent_reason(row: dict[str, Any], evaluation: dict[str, Any] | None = None)
             )
             out["evaluation"] = {k: evaluation[k] for k in keys if k in evaluation}
         return out
+    on = [s for s in row.get("sources") or [] if s.get("bound")]
+    if on and all(s.get("no_organization_monitored") for s in on):
+        return {"code": "no_organization_monitored", "detail": SILENT_REASONS["no_organization_monitored"]}
     if not any(s.get("last_signal_at") for s in row.get("sources") or []) and not row.get("last_signal_at"):
         return {"code": "listener_never_fired", "detail": SILENT_REASONS["listener_never_fired"]}
     return None

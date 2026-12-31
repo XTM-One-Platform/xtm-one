@@ -6,8 +6,11 @@ from __future__ import annotations
 
 from typing import Any
 
-#: The state of an enabled source whose paths are all off: no object held, rechecked at every pass.
+#: The state of an enabled source whose main objects have nothing to listen to: rechecked at every pass. A path
+#: with objects of its own may still be used; the state names those under ``own_paths_used`` (#7504).
 IDLE = "idle"
+#: Why such a path holds nothing yet: it watches the monitored organizations, and there is none (#7504).
+NO_ORGANIZATION_MONITORED = "no tracked organization is monitored yet"
 
 
 #: What a trigger read again in its source platform answers (#7464), each with its own code below.
@@ -28,18 +31,24 @@ def is_connected(state: Any) -> bool:
 
 
 def status_of(row: Any) -> tuple[str, str | None]:
-    """``(status, reason)`` of a row: ``connected``, ``off``, ``not_configured`` or ``error`` with its reason.
+    """``(status, reason)`` of a row: ``connected``, ``waiting``, ``off``, ``not_configured`` or ``error``.
+
+    ``waiting`` is on, with nothing to watch until an organization is monitored: neither off nor broken (#7504).
 
     A source switched off after a refused enable for a missing setting (``CONFIGURATION_CODES``) reads
     ``not_configured``, never ``error``: nothing failed, a setting is missing (#2637).
     """
     state = row.state if isinstance(getattr(row, "state", None), dict) else {}
     if row.enabled and state.get("status") == IDLE:
-        # Switched on, every path it feeds off: it holds nothing and is never an error (#2583 point 7).
-        # A path with objects of its own still delivers (#2583 point 5): connected through it.
+        # A path with objects of its own still delivers (#2583 point 5): the source is read through it.
         subs = [s for s in (state.get("paths") or {}).values() if isinstance(s, dict)]
         if any(is_connected(s) for s in subs):
             return "connected", None
+        if (failed := next((s for s in subs if s.get("status") == "error"), None)) is not None:
+            return "error", failed.get("error") or "not provisioned yet"
+        if state.get("own_paths_used"):
+            return "waiting", NO_ORGANIZATION_MONITORED
+        # Every path it feeds off: it holds nothing and is never an error (#2583 point 7).
         return "off", state.get("error")
     if not row.enabled:
         if state.get("status") != "error":
@@ -68,6 +77,7 @@ _REASON_CODES: tuple[tuple[str, str], ...] = (
     (rf"^{TRIGGER_MISSING}$", "trigger_missing"),
     (rf"^{TRIGGER_NOT_WATCHING}$", "trigger_not_watching"),
     (rf"^{NO_ANSWER}$", "no_answer"),
+    (rf"^{NO_ORGANIZATION_MONITORED}$", "no_organization_monitored"),
 )
 
 
@@ -126,6 +136,10 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
     "no_answer": {
         "action": "Check that the source platform is reachable, then try again.",
         "route": "/integrations",
+    },
+    "no_organization_monitored": {
+        "action": "Turn on the monitoring of a tracked organization.",
+        "route": "/ctem/inventory/business",
     },
     #: #7331: the findings reader's last read ended on an error.
     "read_failed": {

@@ -26,14 +26,16 @@ export function isProvisioned(source: Pick<CtemSignalPathSource, "provider" | "k
 export const PLATFORM_SOURCE_STATUS_LABEL = {
   off: "Off",
   connected: "Connected",
+  waiting: "No organization monitored",
   error: "Error",
   not_configured: "Not configured",
 } as const satisfies Record<CtemPlatformSourceStatus, string>;
 
-/** Connected reads healthy, an error reads critical, off is neutral. */
+/** Connected reads healthy, an error reads critical, off and waiting are neutral. */
 export const PLATFORM_SOURCE_STATUS_TONE = {
   off: "neutral",
   connected: "low",
+  waiting: "neutral",
   error: "critical",
   not_configured: "neutral",
 } as const satisfies Record<CtemPlatformSourceStatus, "low" | "critical" | "neutral">;
@@ -53,6 +55,7 @@ export const PLATFORM_SOURCE_REASON = {
   trigger_missing: "The trigger was deleted in OpenCTI.",
   trigger_not_watching: "The trigger in OpenCTI no longer watches this organization.",
   no_answer: "OpenCTI did not answer in time.",
+  no_organization_monitored: "The source is on, but no tracked organization is monitored yet: it has nothing to watch.",
   read_failed: "Last read failed: {error}",
   read_failed_ask: "Last read failed: {error}",
   read_failed_untold: "Last read failed",
@@ -76,6 +79,7 @@ export const PLATFORM_SOURCE_FIX = {
   trigger_missing: "Turn monitoring off and save, then turn it on again to create it.",
   trigger_not_watching: "Turn monitoring off and save, then turn it on again to add the organization back.",
   no_answer: "Check that OpenCTI is reachable, then open this window again.",
+  no_organization_monitored: "Turn on the monitoring of a tracked organization.",
   read_failed: "Check the integration's connection and permissions. The next successful read clears this error.",
   read_failed_ask: "Ask an administrator to check the integration's connection and permissions.",
   read_failed_untold: "Ask an administrator to check the integration's connection and permissions.",
