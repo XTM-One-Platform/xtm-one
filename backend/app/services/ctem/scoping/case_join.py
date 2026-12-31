@@ -208,6 +208,8 @@ async def join_held_signal(
     # A CVE case keeps its own keys (#5760): a device's patch key would title nothing on it.
     if not cve_join and fix.key not in (case.keys or []) and not await ctem_open_cases.add_keys(db, case, fix.key):
         return None  # merged away or closed meanwhile: the signal stays held, the next pass joins it
+    if not await ctem_open_cases.still_open(db, case):
+        return None  # #7456: closed since it was found, the same
     held_key = (case.keys or [fix.key])[0]
     extra: dict[str, Any] = {}
     if cve_join and (scores := await case_relevance.case_scores(db, case)):
@@ -259,7 +261,7 @@ async def join_threat_hits(
         return None
     await ctem_open_cases.hold_key_lock(db, signal.organization_id, vertical, fix.key)
     case = await ctem_open_cases.open_case_for_key(db, signal.organization_id, vertical, fix.key, fix.aliases)
-    if case is None:
+    if case is None or not await ctem_open_cases.still_open(db, case):  # #7456: closed since it was found
         return None
     held_key = fix.key if fix.key in (case.keys or []) else (case.keys or [fix.key])[0]
     signal.decision = {

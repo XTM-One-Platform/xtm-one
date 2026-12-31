@@ -39,8 +39,18 @@ OPENCRQ_ASSET_PREFIX = "asset:"
 #: the identity properties its matcher resolves on, and the connector records it joins first (``sameAs``, #5186:
 #: without them the findings push creates the asset the inventory push would have joined). ``properties`` carries the
 #: OS name and version too (#6497): OpenCRQ writes the block whole, so leaving them out would erase the inventory
-#: push's. Owner, criticality, exposure, tags and groups stay the inventory push's (#5082).
-MINIMAL_ASSET_FIELDS: tuple[str, ...] = ("sourceAssetId", "name", "categoryId", "subcategoryId", "properties", "sameAs")
+#: push's. The first and last seen dates too (#7460): OpenCRQ clears the ones a push leaves out.
+#: Owner, criticality, exposure, tags and groups stay the inventory push's (#5082).
+MINIMAL_ASSET_FIELDS: tuple[str, ...] = (
+    "sourceAssetId",
+    "name",
+    "categoryId",
+    "subcategoryId",
+    "properties",
+    "sameAs",
+    "firstSeenAt",
+    "lastSeenAt",
+)
 #: How much of an OpenCRQ refusal the run keeps: a validation answer lists the accepted values before the
 #: field it names, so a 500-character cut hid the field (#5082 retest).
 ERROR_CAP = 4000
@@ -52,7 +62,7 @@ def minimal_asset_body(
     inputs: Collection[str] = (),
     precedence: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, Any] | None:
-    """The OpenCRQ upsert of the asset a finding sits on: its name, type, identity keys and declared OS inputs.
+    """The OpenCRQ upsert of the asset a finding sits on: its name, type, identity keys and declared inputs.
 
     The same ``sourceAssetId`` (the XTM One asset id) as the inventory push, so OpenCRQ's matcher resolves
     both to one supporting asset; ``None`` when OpenCRQ is the asset's only source.
@@ -314,7 +324,7 @@ async def _run_opencrq(
     if isinstance(connection, str):
         return OutboundPlan(error=f"OpenCRQ: {connection}"), ids
     base_url, headers = connection
-    serves_assets, serves_evidence, evidence_inputs, os_inputs = await ocrq_out.served_features(base_url, headers)
+    serves_assets, serves_evidence, evidence_inputs, asset_inputs = await ocrq_out.served_features(base_url, headers)
     plan = OutboundPlan(platform="opencrq")
     if not serves_evidence or not serves_assets:
         plan.evidence = crq.EvidencePlan(error=crq.NEEDS_OPENCRQ_EVIDENCE).summary()
@@ -344,7 +354,9 @@ async def _run_opencrq(
     async def prepare(page: Sequence[Mapping[str, Any]]) -> str | None:
         needed = sorted({a for f in page if (a := crq.match_asset(f, index)[0]) and a not in pushed})
         order = ocrq_out.precedence_of(assets)
-        bodies = [b for a in needed if (b := minimal_asset_body(a, assets.get(a) or [], os_inputs, order)) is not None]
+        bodies = [
+            b for a in needed if (b := minimal_asset_body(a, assets.get(a) or [], asset_inputs, order)) is not None
+        ]
         failure: str | None = None
         if apply and bodies:
             for begin in range(0, len(bodies), ocrq_out.PUSH_BATCH):

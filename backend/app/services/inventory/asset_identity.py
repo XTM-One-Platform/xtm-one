@@ -1587,6 +1587,29 @@ def _row_last_seen(value: Any) -> datetime | None:
     return seen.replace(tzinfo=UTC) if seen.tzinfo is None else seen
 
 
+def _instant(value: Any) -> datetime | None:
+    """A stored date (a column's or a row's text) in UTC, ``None`` when empty, unreadable or out of range."""
+    seen = value.isoformat() if isinstance(value, datetime) else value
+    parsed = _row_last_seen(seen)
+    try:
+        return parsed.astimezone(UTC) if parsed else None
+    except OverflowError:
+        return None
+
+
+def seen_span(dates: Iterable[tuple[Any, Any]]) -> tuple[datetime | None, datetime | None]:
+    """When one thing was first and last seen, from the ``(first seen, last seen)`` of each of its records (#7460).
+
+    The earliest first seen and the latest last seen any source gives, in UTC. A side no source gives is ``None``:
+    a last seen date never stands in for a first one, nor does the day the record was imported.
+    """
+    pairs = [(_instant(first), _instant(last)) for first, last in dates]
+    return (
+        min((first for first, _ in pairs if first), default=None),
+        max((last for _, last in pairs if last), default=None),
+    )
+
+
 def splits_on_rematch(
     records: Sequence[SourceRecord],
     *,
