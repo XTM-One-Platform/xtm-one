@@ -123,7 +123,7 @@ async def test_the_choice_keeps_the_card_and_switches_the_owner_reads_off(monkey
         assert after.run_as_user_id == status.run_as_user_id == it.reader.id
         assert after.run_as_chosen_by_user_id == it.admin.id
         assert after.partner_owner_reads is False
-        assert status.can_choose_run_as is True
+        assert (status.can_choose_run_as, status.run_as_chosen) == (True, True)
         # The next task acts as the chosen user, resolved from the same card.
         resolved = await get_exposure_by_token(it.session, token)
         assert resolved is not None and resolved.run_as_user_id == it.reader.id

@@ -26322,5 +26322,7 @@
   "External work runs as the chosen user": "External work runs as the chosen user",
   "Change user": "Change user",
   "Partners read fleets and runs as this user": "Partners read fleets and runs as this user",
-  "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.": "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task."
+  "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.": "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.",
+  "A partner's task reads the fleets, fleet health and runs that user can read, and the running build. Never a write; each read is audited with the partner task.": "A partner's task reads the fleets, fleet health and runs that user can read, and the running build. Never a write; each read is audited with the partner task.",
+  "External work runs as a user an administrator chose: partners see exactly what that user sees.": "External work runs as a user an administrator chose: partners see exactly what that user sees."
 }

@@ -69,6 +69,16 @@ describe("A2ARunAs", () => {
     expect(screen.getByText(/External work runs as Seed Admin/)).toBeInTheDocument();
   });
 
+  it("never calls a chosen user the owner to a reader who cannot see their name", () => {
+    renderWithProviders(
+      <A2ARunAs agentId={AGENT} exposure={{ exposed: true, run_as_user_id: "reader", run_as_chosen: true }} />,
+    );
+    expect(
+      screen.getByText("External work runs as a user an administrator chose: partners see exactly what that user sees."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/this agent's owner/)).toBeNull();
+  });
+
   it("offers no change to a reader who may not choose", () => {
     show({ ...EXPOSURE, can_choose_run_as: false });
     expect(screen.queryByTestId("a2a-run-as-change")).toBeNull();

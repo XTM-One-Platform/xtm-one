@@ -89,6 +89,9 @@ class ExposureStatus(BaseModel):
     # fleet health and runs with the owner's read scope, and the running
     # build; writes stay refused, each read is audited. Off by default.
     partner_owner_reads: bool = False
+    # Whether an administrator chose ``run_as_user_id`` (#7507). False: it is
+    # the agent's owner. Told to every reader, who may not see user names.
+    run_as_chosen: bool = False
     # Whether the caller may choose ``run_as_user_id`` (#7507): an
     # administrator, on a company-managed agent. A personal agent acts as its
     # owner.
@@ -126,6 +129,7 @@ async def _status_of(
         token_url=token_url(external_base(request)),
         partner_fleet_reads=bool(getattr(exposure, "partner_fleet_reads", False)),
         partner_owner_reads=bool(getattr(exposure, "partner_owner_reads", False)),
+        run_as_chosen=getattr(exposure, "run_as_chosen_at", None) is not None,
         can_choose_run_as=can_choose,
         run_as_reset_from_user_id=await reset_from(db, exposure) if can_choose else None,
     )

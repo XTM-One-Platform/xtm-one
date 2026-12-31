@@ -86,7 +86,7 @@ export function A2APartnerFleetReads({
 }: {
   agentId: string;
   exposure: A2AExposureStatus;
-  /** The user external work runs as, when the reader may see their name; else they are the agent's owner. */
+  /** The user external work runs as, when the reader may see their name. */
   runner?: string | null;
 }) {
   const { t_i18n } = useFormatter();
@@ -113,9 +113,13 @@ export function A2APartnerFleetReads({
                 "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.",
                 { user: runner },
               )
-            : t_i18n(
-                "A partner's task reads the fleets, fleet health and runs the owner can read, and the running build. Never a write; each read is audited with the partner task.",
-              )
+            : exposure.run_as_chosen
+              ? t_i18n(
+                  "A partner's task reads the fleets, fleet health and runs that user can read, and the running build. Never a write; each read is audited with the partner task.",
+                )
+              : t_i18n(
+                  "A partner's task reads the fleets, fleet health and runs the owner can read, and the running build. Never a write; each read is audited with the partner task.",
+                )
         }
         errorTitle={t_i18n("Could not change the partner owner reads")}
       />

@@ -131,6 +131,8 @@ export interface A2AExposureStatus {
   /** The user external work executes as: the agent's owner when the binding
    * exposed it, or the user an administrator chose since (#7507). */
   run_as_user_id?: string | null;
+  /** Whether an administrator chose that user; else they are the agent's owner. */
+  run_as_chosen?: boolean;
   /** Whether the reader may choose that user: an administrator, on a
    * company-managed agent. */
   can_choose_run_as?: boolean;

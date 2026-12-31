@@ -64,7 +64,9 @@ export function A2ARunAs({
         <p className="min-w-0 flex-1 break-words">
           {runner
             ? t_i18n("External work runs as {user}: partners see exactly what that user sees.", { user: runner })
-            : t_i18n("External work runs as this agent's owner: partners see exactly what that user sees.")}
+            : exposure.run_as_chosen
+              ? t_i18n("External work runs as a user an administrator chose: partners see exactly what that user sees.")
+              : t_i18n("External work runs as this agent's owner: partners see exactly what that user sees.")}
         </p>
         {exposure.can_choose_run_as && (
           <AiDisabledTip>
