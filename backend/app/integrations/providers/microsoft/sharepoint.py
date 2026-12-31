@@ -203,10 +203,9 @@ class SiteZone:
     zone: tzinfo | None = None
     offset: timedelta | None = None
 
-    def local_date(self, moment: datetime) -> date:
-        if self.zone is not None:
-            return moment.astimezone(self.zone).date()
-        return (moment.astimezone(UTC) + (self.offset or timedelta())).date()
+    def local_date(self, moment: datetime) -> date | None:
+        """The site's date at *moment*; None under a fixed offset, which does not know daylight saving."""
+        return moment.astimezone(self.zone).date() if self.zone is not None else None
 
     def holds_date(self, day: date, moment: datetime) -> bool:
         """Whether *moment* is the instant SharePoint stores for the date-only value *day*."""
@@ -292,7 +291,8 @@ def _read_back_lines(
     stored: dict[str, object], values: dict[str, object], zone: SiteZone | None, indent: str
 ) -> list[str]:
     """The ``name: value`` lines of the written columns; a date-only value read back
-    in UTC carries the site's local date beside it."""
+    in UTC carries the site's local date beside it: the written day when the instant
+    holds it, else the date of the site's zone when that zone tells it."""
     lines = []
     for column, written in values.items():
         key = _column_key(stored, column)
@@ -306,11 +306,19 @@ def _read_back_lines(
             if isinstance(value, str) and _DATE_TIME_RE.match(value.strip())
             else None
         )
-        if _bare_date(written) is not None and moment is not None:
-            if zone is not None:
-                line += f" (UTC; the date {zone.local_date(moment).isoformat()} in the site's zone {zone.label})"
-            else:
+        day = _bare_date(written)
+        if day is not None and moment is not None:
+            if zone is None:
                 line += " (UTC; the site's time zone was not read, so the local date is not shown)"
+            else:
+                shown = day if zone.holds_date(day, moment) else zone.local_date(moment)
+                if shown is not None:
+                    line += f" (UTC; the date {shown.isoformat()} in the site's zone {zone.label})"
+                else:
+                    line += (
+                        f" (UTC; the site's zone {zone.label} is read as a fixed offset, without "
+                        "daylight saving, so the local date is not shown)"
+                    )
         lines.append(line)
     return lines
 
