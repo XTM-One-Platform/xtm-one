@@ -205,13 +205,15 @@ def test_the_hint_names_the_read_keys_only_when_the_gate_left_the_signal_unresol
     unresolved = {"reason_code": "subject_unresolved"}
     hint = tools.evidence_hint({"stack_fit": "Metabase on metabase.data.example.com"}, unresolved)
     assert hint and "hostnames" in hint and "products" in hint
-    assert tools.evidence_hint({"hostnames": ["metabase.data.example.com"]}, unresolved) is None
+    # #7535: names given and none matched are named, never asked for again.
+    named = tools.evidence_hint({"hostnames": ["metabase.data.example.com"]}, unresolved)
+    assert named and "metabase.data.example.com" in named and "evidence.assets" not in named
     assert tools.evidence_hint({"stack_fit": "free text"}, {"reason_code": "in_scope"}) is None
     assert tools.evidence_hint(None, None) is None
 
 
 def test_the_evidence_description_names_every_key_the_gate_reads():
-    for key in (*gate.ASSET_EVIDENCE_KEYS, *gate.SOFTWARE_EVIDENCE_KEYS, "cve"):
+    for key in (*gate.ASSET_EVIDENCE_KEYS, *gate.SOFTWARE_EVIDENCE_KEYS, "cve", "primary_assets"):
         if key == "asset":
             continue
         assert key in tools.EVIDENCE_DESCRIPTION

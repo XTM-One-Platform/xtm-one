@@ -1342,6 +1342,8 @@ A `blind_spot` side finding the premise check refuses (a device every source sto
 
 The agent rule `CTEM_SIDE_FINDING_COVERAGE_RULE` and the two orchestrator personas say side findings go in `side_findings`, never only in a note.
 
+The subject of a side finding is one exact name (#7535): the scope gate never reads a name out of a sentence or a list. Several devices go in `evidence.assets`, what was found in `evidence.title`. A finding held `subject_unresolved` answers `next` (`unresolved_subject.next_step`, the text `record_ctem_signal` answers as `hint`): the exact names to add on the same signal, or the names given that the inventory lacks.
+
 A threat reach with no verified version: on a `relevant_threat` signal the typed products come from the threat's own software list, so `scope_gate.threat_unverified_reach` reads the reach on the hops alone (`name_only_reach` with `typed_products` False); a threat whose hops are none `version_verified` stays a candidate (`to_validate`, kind `unverified_threat_reach`), after the PIR desk hunt rule.
 
 ## 5. Visibility

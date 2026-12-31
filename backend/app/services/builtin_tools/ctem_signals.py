@@ -52,11 +52,11 @@ LIST_TIMED_OUT = (
 )
 #: #2171: what the gate reads of ``evidence``; any other key is stored but never reconciled.
 EVIDENCE_DESCRIPTION = (
-    "Facts, a link. Matched keys (str or list): assets, hostnames/hosts, urls, ips; "
+    "Facts, a link. Matched keys (str or list): assets, hostnames/hosts, urls, ips, primary_assets; "
     "software, products, cpe (CPE 2.3); cve, cves. Version facts: fixed_version, running_version, "
     "affected_package, fixes [{product, fixed_version, running_versions}]; version_basis: inferred if "
-    "not read. A new_vulnerability row naming hosts without running_version or version_basis is a "
-    "candidate to validate, not a case. pir-desk triage: threat_seen (bool). Others: text."
+    "not read. new_vulnerability hosts without running_version or version_basis: "
+    "candidate to validate, no case. pir-desk triage: threat_seen (bool). Others: text."
 )
 #: #2883: the version facts the case loop reads from ``evidence``; versions in any other key stay text.
 VERSION_FACT_KEYS: tuple[str, ...] = (
@@ -93,13 +93,15 @@ def facts_read(evidence: Any) -> list[str]:
 _PIR_DESK_PREFIX = "pir-desk:"
 
 
-def evidence_hint(evidence: Any, decision: Any, dedupe_key: object = "") -> str | None:
-    """#2171: the line answered when the gate left the signal unresolved and *evidence* holds no key
-    it reads, else ``None``. #5525: a ``pir-desk:`` key the gate does not recognise is named first."""
-    from app.services.ctem.scoping.scope_gate import evidence_read_keys
+def evidence_hint(
+    evidence: Any, decision: Any, dedupe_key: object = "", *, subject: object = "", subject_kind: object = ""
+) -> str | None:
+    """#2171: the line answered when the gate left the signal unresolved, else ``None``. #5525: a ``pir-desk:``
+    key the gate does not recognise is named first. #7535: the side findings of a case answer the same text."""
+    from app.services.ctem.scoping import unresolved_subject
 
     code = decision.get("reason_code") if isinstance(decision, dict) else None
-    if code != "subject_unresolved":
+    if code != unresolved_subject.CODE:
         return None
     if str(dedupe_key or "").strip().startswith(_PIR_DESK_PREFIX):
         return (
@@ -107,12 +109,15 @@ def evidence_hint(evidence: Any, decision: Any, dedupe_key: object = "") -> str 
             "the threat's id, pir-desk:hits: followed by the rule's id, and that key with :triage for the "
             "hits triage. Record it again with one of them."
         )
-    if evidence_read_keys(evidence if isinstance(evidence, dict) else {}):
-        return None
-    return (
-        "Recorded, but evidence holds no key the gate matches (assets, hostnames, urls, ips, software, "
-        "products, cpe, cve): hosts or products named only in free text are not reconciled. Record it "
-        "again with the same dedupe_key and those keys."
+    return unresolved_subject.next_step(
+        decision, subject=subject, subject_kind=subject_kind, evidence=evidence, again="with the same dedupe_key"
+    )
+
+
+def signal_hint(row: Any) -> str | None:
+    """:func:`evidence_hint` of a recorded signal, on the evidence the gate decided on."""
+    return evidence_hint(
+        row.evidence, row.decision, row.dedupe_key, subject=row.subject_ref, subject_kind=row.subject_kind
     )
 
 
@@ -520,7 +525,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                         **joined,
                     }
                     result["facts_read"] = facts_read(raw.get("evidence"))
-                    hint = evidence_hint(raw.get("evidence"), row.decision, row.dedupe_key)
+                    hint = signal_hint(row)
                     if hint:
                         result["hint"] = hint
                     results.append(result)
@@ -611,7 +616,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "facts_read": facts_read(evidence),
                     **joined,
                 }
-                hint = evidence_hint(evidence, row.decision, row.dedupe_key)
+                hint = signal_hint(row)
                 if hint:
                     answer["hint"] = hint
                 return _dump(answer)
@@ -823,8 +828,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             name="record_ctem_signal",
             effects=Effects.ASKS,
             description=(
-                "Record an exposure change that may start the CTEM loop (a CVE or an actor is optional). "
-                "A repeated dedupe_key only moves last_seen_at."
+                "Record an exposure change (CVE, actor optional). A repeated dedupe_key updates the same signal."
             ),
             input_schema={
                 "type": "object",
@@ -834,7 +838,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "subject_kind": {
                         "type": "string",
                         "enum": list(SUBJECT_KINDS),
-                        "description": "relevant_threat takes threat only; a CVE on a running product is new_vulnerability.",
+                        "description": "relevant_threat: threat only; a CVE on a running product: new_vulnerability.",
                     },
                     "subject_ref": {"type": "string", "description": "Stable key: host, IP, URL, CPE, CVE, account."},
                     "lens": lens_enum,
@@ -852,8 +856,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
             name="record_ctem_signals",
             effects=Effects.ASKS,
             description=(
-                f"Record up to {MAX_BULK_SIGNALS} signals in one call (a sweep): each row takes "
-                "record_ctem_signal's fields; one result per row, a bad row refused alone."
+                f"Record up to {MAX_BULK_SIGNALS} signals: rows of record_ctem_signal's fields, a bad row refused alone."
             ),
             input_schema={
                 "type": "object",
