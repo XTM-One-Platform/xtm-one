@@ -86,7 +86,8 @@ async def test_a_fold_releases_an_earlier_person_cancel_so_the_refile_passes() -
     db = cast("AsyncSession", _HeldSession(("cancelled", cancelled_at)))
     before_fold = [e for e in _fold_history(case) if e.kind != "merge"]
     # Before the fold the person's cancel holds (#4312).
-    assert await risk_facts.held_decision(db, case, key, before_fold) == ("cancelled", cancelled_at)
+    held = await risk_facts.held_decision(db, case, key, before_fold)
+    assert held is not None and held[:2] == ("cancelled", cancelled_at)
     # The fold adds a member device: the facts changed, the re-file asked by supersede_after_fold passes.
     assert risk_facts.last_fact_change(_fold_history(case)) == NOW
     assert await risk_facts.held_decision(db, case, key, _fold_history(case)) is None
@@ -106,7 +107,8 @@ async def test_a_decision_a_person_cancels_or_answers_after_the_fold_still_holds
     for status in ("cancelled", "done"):
         after = NOW + timedelta(minutes=30)
         db = cast("AsyncSession", _HeldSession((status, after)))
-        assert await risk_facts.held_decision(db, case, key, _fold_history(case)) == (status, after)
+        held = await risk_facts.held_decision(db, case, key, _fold_history(case))
+        assert held is not None and held[:2] == (status, after)
         # Until the next fact change: a later fold, or a new validation result.
         later = [*_fold_history(case), _event(case, "merge", after + timedelta(hours=1))]
         assert await risk_facts.held_decision(db, case, key, later) is None

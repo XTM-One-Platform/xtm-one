@@ -26,7 +26,7 @@ import re
 import uuid
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import lru_cache, partial
 from typing import Any, NamedTuple
@@ -42,10 +42,11 @@ from app.services.ctem.assets import (
     object_references,
     opaque_ids,
     product_keys,
+    product_rows,
 )
 from app.services.ctem.assets import fixed_version as ctem_fixed_version
 from app.services.ctem.assets import version_verdict as versions_of
-from app.services.ctem.assets.product_identity import DISTRIBUTION_PREFIXES
+from app.services.ctem.assets.product_identity import DISTRIBUTION_PREFIXES, Software, platform_of, software_named
 from app.services.ctem.core import cpu_lanes
 from app.services.inventory import systems
 
@@ -941,6 +942,7 @@ def product_matches(product: str, ref: str, *, family_exact: bool = True, ref_ex
     return contains_word(p, r)
 
 
+@lru_cache(maxsize=4096)
 def device_platform(os_family: str) -> str | None:
     """The platform a device's reported *os_family* names, else ``None`` (#2680).
 
@@ -951,7 +953,9 @@ def device_platform(os_family: str) -> str | None:
     return systems.reported(os_family)
 
 
+@lru_cache(maxsize=65536)
 def _platform_of_ref(ref: str) -> str | None:
+    """The platform software *ref* is built for, kept (#7318): each device asked it again for each version."""
     text = str(ref or "")
     cpe = text if text.strip().lower().startswith("cpe:") else ""
     return ctem_fixed_version.platform_of_software("" if cpe else text, None, cpe or None)
@@ -1203,6 +1207,75 @@ def _label_names_reference(ref: str, label: str) -> bool:
     return ref_words[:size] == candidate or ref_words[1 : 1 + size] == candidate
 
 
+class _SameName(NamedTuple):
+    """#7318: the values of one name, versions left out, by position."""
+
+    #: Package names and long titles (:func:`_named_whole`).
+    whole: list[int]
+    short: list[int]
+    #: CPEs and host names: never named by their name words alone.
+    other: list[int]
+
+
+class _ValueNames:
+    """#7318: the values of a :class:`ProductIndex` by what a match reads of them, so versions cost no comparison."""
+
+    def __init__(self, values: list[str]) -> None:
+        #: The values with no ``[a-z0-9]`` word, and the generic CPEs whose product part reads as nothing or a host.
+        self.unworded: list[int] = []
+        self.by_name: dict[tuple[str, ...], _SameName] = {}
+        #: Every word of the CPEs alone: the index's own words are those of their product part.
+        self.cpe_tokens: dict[str, list[int]] = {}
+        #: (vendor, product) of a generic CPE -> the values naming both (:meth:`ProductIndex._holding_generic`).
+        self.generic_holders: dict[tuple[str, str], frozenset[int]] = {}
+        self._runs: dict[tuple[str, ...], list[int]] = {}
+        #: First word -> the lengths of the values it opens.
+        self._lengths: dict[str, set[int]] = {}
+        #: Generic product word -> vendor -> the CPEs of that product.
+        self._generic: dict[str, dict[str, list[int]]] = {}
+        for i, value in enumerate(values):
+            needle = _needle(value)
+            words = tuple(_TOKEN.findall(needle))
+            if not words:
+                self.unworded.append(i)
+                continue
+            self._runs.setdefault(words, []).append(i)
+            self._lengths.setdefault(words[0], set()).add(len(words))
+            cpe = needle.startswith("cpe:")
+            if cpe:
+                for word in set(words):
+                    self.cpe_tokens.setdefault(word, []).append(i)
+            generic = _generic_cpe(value)
+            if generic is not None:
+                part = _haystack(value)
+                if part and not is_url_like(part):
+                    self._generic.setdefault(generic[1], {}).setdefault(generic[0], []).append(i)
+                else:
+                    self.unworded.append(i)
+            name = _name_words(value)[0]
+            if name:
+                same = self.by_name.setdefault(name, _SameName([], [], []))
+                if cpe or is_url_like(needle):
+                    same.other.append(i)
+                else:
+                    (same.whole if _named_whole(value) else same.short).append(i)
+
+    def in_run(self, words: list[str]) -> Iterator[int]:
+        """The values whose words are consecutive *words*."""
+        for start, word in enumerate(words):
+            for size in self._lengths.get(word, ()):
+                if start + size <= len(words):
+                    yield from self._runs.get(tuple(words[start : start + size]), ())
+
+    def generic_named(self, needle: str, words: list[str]) -> Iterator[int]:
+        """The generic CPEs whose vendor and product are both words of *needle*."""
+        for product in self._generic.keys() & set(words):
+            if contains_word(product, needle):
+                for vendor, held in self._generic[product].items():
+                    if contains_word(vendor, needle):
+                        yield from held
+
+
 class ProductIndex:
     """Software names matched against references in either direction, by token (#2032).
 
@@ -1217,7 +1290,6 @@ class ProductIndex:
         inventory products, so a family value (``Windows``) may name a product of it (#2628)."""
         self.values: list[str] = list(dict.fromkeys(str(v) for v in values if str(v or "").strip()))
         self._values_are_refs = values_are_refs
-        self._by_first: dict[str, list[int]] = {}
         self._by_token: dict[str, list[int]] = {}
         #: #7318: the words of the package names and long titles alone (:func:`_named_whole`), for :meth:`sharing`.
         self._by_title_token: dict[str, list[int]] = {}
@@ -1225,15 +1297,12 @@ class ProductIndex:
         self._titles: dict[frozenset[str], list[int]] = {}
         self._untokened: list[int] = []
         self._by_text: dict[str, list[int]] = {}
+        #: #7318: what :meth:`matching` reads, built at its first call (:meth:`sharing` alone needs none of it).
+        self._names: _ValueNames | None = None
         for i, value in enumerate(self.values):
             self._by_text.setdefault(_key(value), []).append(i)
-            first = _TOKEN.search(_needle(value))
-            if _generic_cpe(value) is not None:
-                # #2685: a generic CPE matches a label by its vendor, whatever word the label starts with.
-                self._untokened.append(i)
-            elif first:
-                self._by_first.setdefault(first.group(), []).append(i)
-            else:
+            # #2685: a generic CPE matches a label by its vendor, whatever word the label starts with.
+            if _generic_cpe(value) is not None or not _TOKEN.search(_needle(value)):
                 self._untokened.append(i)
             tokens = set(_TOKEN.findall(_haystack(value)))
             for token in tokens:
@@ -1287,31 +1356,75 @@ class ProductIndex:
         text = str(ref or "")
         if not text.strip():
             return []
-        candidates = set(self._untokened)
-        for token in set(_TOKEN.findall(_haystack(text))):
-            candidates.update(self._by_first.get(token, ()))
-        first = _TOKEN.search(_needle(text))
-        if first and _generic_cpe(text) is None:
-            candidates.update(self._by_token.get(first.group(), ()))
-        else:
-            candidates = set(range(len(self.values)))
-        return [
-            self.values[i]
-            for i in sorted(candidates)
-            # #2628: an inventory label that is a bare family (a device's ``Windows``) names only
-            # itself; a family reference (a CVE naming only ``Windows``) may name a product of it.
-            if self._match(self.values[i], text)
-        ]
+        sure, possible = self._candidates(text)
+        return [self.values[i] for i in sorted(sure | possible) if i in sure or self._match(self.values[i], text)]
+
+    def _candidates(self, text: str) -> tuple[set[int], set[int]]:
+        """#7318: ``(sure, possible)``: the values *text* matches whatever its version, and those left to compare.
+
+        Every other value is ruled out by its words, so the thousands of versions of one product are not each
+        compared with every value sharing its first word (``Microsoft``). A value matches *text* only when:
+
+        - its words are a run of the words of *text*, or it holds every word of *text*, version included;
+        - or both have the same name words, versions left out, and one is a package name or a long title
+          (:func:`_named_whole`): sure, unless one is a CPE or a host name;
+        - or one is a CPE of a generic product (``trueconf:client``) and the other holds its vendor and product: sure.
+        """
+        needle = _needle(text)
+        words = _TOKEN.findall(needle)
+        if not words:
+            return set(), set(range(len(self.values)))
+        if self._names is None:
+            self._names = _ValueNames(self.values)
+        names = self._names
+        haystack = _haystack(text)
+        possible = self._holding_all(self._by_token, frozenset(words))
+        possible.update(names.unworded, names.in_run(_TOKEN.findall(haystack)))
+        sure: set[int] = set()
+        host = is_url_like(needle)
+        if not host:
+            sure.update(names.generic_named(needle, words))
+        generic = _generic_cpe(text)
+        if generic is not None and haystack and not is_url_like(haystack):
+            sure.update(self._holding_generic(names, generic))
+        same = names.by_name.get(_name_words(text)[0])
+        if same is not None:
+            named = same.whole + same.short if _named_whole(text) else same.whole
+            (possible if host or needle.startswith("cpe:") else sure).update(named)
+            possible.update(same.other)
+        return sure, possible - sure
+
+    def _holding_generic(self, names: _ValueNames, generic: tuple[str, str]) -> frozenset[int]:
+        """#7318: the values naming the vendor and the product of a *generic* CPE, kept: its versions ask for the same."""
+        held = names.generic_holders.get(generic)
+        if held is None:
+            vendor, product = generic
+            words = frozenset(_TOKEN.findall(f"{vendor} {product}"))
+            found = self._holding_all(self._by_token, words) | self._holding_all(names.cpe_tokens, words)
+            held = names.generic_holders[generic] = frozenset(
+                i
+                for i in found
+                if contains_word(vendor, needle := _needle(self.values[i]))
+                and contains_word(product, needle)
+                and not is_url_like(needle)
+            )
+        return held
 
     def _match(self, value: str, text: str) -> bool:
         # #2711: the reference is always the haystack the compound rule reads, never the label.
+        # #2628: an inventory label that is a bare family (a device's ``Windows``) names only itself; a family
+        # reference (a CVE naming only ``Windows``) may name a product of it.
         if self._values_are_refs:
             return product_matches(value, text, family_exact=False, ref_exact=False) or product_matches(text, value)
         return product_matches(value, text) or product_matches(text, value, family_exact=False, ref_exact=False)
 
     def any_match(self, ref: Any) -> bool:
         """Whether one value matches *ref* in either direction."""
-        return bool(self.matching(ref))
+        text = str(ref or "")
+        if not text.strip():
+            return False
+        sure, possible = self._candidates(text)
+        return bool(sure) or any(self._match(self.values[i], text) for i in possible)
 
 
 @dataclass(frozen=True)
@@ -1586,6 +1699,11 @@ class PrimaryAssetIndex:
             return hit
         return frozenset(label for label in hit if not one_word_in_title(label, ref))
 
+    def identity_keys(self, refs: Iterable[str]) -> dict[str, tuple[str, ...]]:
+        """Per reference of *refs*, the :func:`identity_keys` of the inventory labels it names (#7466)."""
+        found = {ref: identity_keys(ref, self._labels_of(ref)) for ref in refs}
+        return {ref: keys for ref, keys in found.items() if keys}
+
     def _label(self, reacher: Reacher, ref: str, *, titles_by_word: bool = True) -> str:
         """The label *reacher* runs that *ref* names (#2711: the hop says what the asset runs), else ``""``."""
         if not ref:
@@ -1651,6 +1769,9 @@ class PrimaryAssetIndex:
         # every reference whether it ran each candidate, a CVE's thousand references times thousands of
         # candidates (40 million lookups for 20 signals, 18 s of a 46 s profile on 5,000 assets).
         runs: dict[int, list[int]] = {}
+        # #7318: OS family -> whether each reference runs on it, read once: a device of another OS passes over
+        # every version of a product built for one platform.
+        compatible: dict[str, list[bool]] = {}
         for n, (ref, _is_family) in enumerate(refs):
             running = self._running(ref, titles_by_word=titles_by_word)
             if not keys_only:
@@ -1662,6 +1783,10 @@ class PrimaryAssetIndex:
             if keys_only and i not in by_name:
                 continue
             named = family = ""
+            fits = compatible.get(reacher.os_family)
+            if fits is None:
+                fits = [platform_compatible(ref, reacher.os_family) for ref, _is_family in refs]
+                compatible[reacher.os_family] = fits
             for n in runs.get(i, ()):
                 ref, is_family = refs[n]
                 if family if is_family else named:
@@ -1671,7 +1796,7 @@ class PrimaryAssetIndex:
                         ref, reacher.os_family, repository=reacher.repository, labels=reacher.products.values()
                     ):
                         family = ref
-                elif platform_compatible(ref, reacher.os_family) and not (
+                elif fits[n] and not (
                     reacher.repository
                     and (
                         is_generic_word(ref)
@@ -1738,6 +1863,7 @@ class PrimaryAssetIndex:
         #7110: a one-word reference (``Workspace``) that ends a longer product of the same flaw (``OnlyOffice
         Workspace``) gives no version verdict, neither way, on another product's label (:func:`longer_names`).
         #7389: *on_hop* is given each asset with its own hop, before the assets of a chain are folded into one.
+        #7466: nor does an installed row *fixed_version* holds as another product's (:attr:`FlawVersions.other_rows`).
         """
         if not self.reachers:
             return []
@@ -1746,7 +1872,7 @@ class PrimaryAssetIndex:
         generic = generic_refs(software)
         # #7110: a one-word reference that ends a longer product of the flaw is compared on that product's labels only.
         flaw = flaw_versions(fixed_version)
-        longer = longer_names(software, flaw)
+        longer, whole = longer_names(software, flaw), longer_names(software, flaw, packages=True)
         others = _other_products(software, flaw, longer)
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
@@ -1756,7 +1882,7 @@ class PrimaryAssetIndex:
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family = bool(matched) and is_family_word(matched)
             own_os = bool(matched) and (family or _own_system(matched, reacher.os_builds))
-            fixes = fixed_version
+            fixes = flaw
             named = id(reacher) in named_assets
             # #4282, #6609: the device reports its OS at or above the CVE's fix of its line: a hop not affected.
             fixed_os = os_at_fix(reacher, matched, fixed_version=fixes)
@@ -1766,7 +1892,7 @@ class PrimaryAssetIndex:
             # The #5700 endpoint-finding basis on the same CVE and asset still may verify the hop.
             # #6609: a system named beside its CPE is one reference: the OS version decides both.
             versionable = own_os or matched not in generic
-            full = longer.get(matched, ())
+            full = (whole if reacher.repository else longer).get(matched, ())
             basis, proven = (
                 proven_rows(reacher, matched, fixed_version=fixes, longer=full)
                 if versionable and matched not in others
@@ -2001,7 +2127,19 @@ def _full_name_words(name: str) -> tuple[str, ...]:
     return tuple(w for w in words if not w.isdigit())
 
 
-def longer_names(software: Iterable[str], flaw: FlawVersions) -> dict[str, tuple[frozenset[str], ...]]:
+#: #7466: the words a product name ends with that say what kind of thing it is, never which (``Forms extension``).
+_TYPE_WORDS: frozenset[str] = frozenset({"extension", "plugin", "addon", "module", "component", "theme"})
+
+
+def _without_vendor(name: str, vendors: Iterable[str]) -> str:
+    """*name* without the vendor a source writes before it (``websockets ws``, ``debug-js debug``)."""
+    text = name.strip().lower()
+    return next((text[len(v) + 1 :] for v in vendors if text.startswith(f"{v} ")), text)
+
+
+def longer_names(
+    software: Iterable[str], flaw: FlawVersions, *, packages: bool = False
+) -> dict[str, tuple[frozenset[str], ...]]:
     """Per one-word reference of *software*, the longer products of the same flaw that end with its word (#7110).
 
     ``Workspace`` is the end of ``OnlyOffice Workspace``, ``CLI`` of ``@react-native-community/cli``: the word a
@@ -2009,6 +2147,8 @@ def longer_names(software: Iterable[str], flaw: FlawVersions) -> dict[str, tuple
     one the signal lists, or the product a fix or an affected range is stated for. :func:`generic_refs` reads the list
     alone, and never sees a package name or a long title there (:func:`reference_names`). A CPE, an operating system
     and a generic word keep their own rules.
+    #7466: a type word may follow (``Balbooa Forms extension``). *packages*: the names a language package is compared
+    with, whose own name is whole (:func:`_same_name`), so the vendor written before a product's name is left out.
     """
     refs = [str(r) for r in software if str(r or "").strip()]
     word_of: dict[str, str] = {}
@@ -2023,10 +2163,14 @@ def longer_names(software: Iterable[str], flaw: FlawVersions) -> dict[str, tuple
     wanted = set(word_of.values())
     stated = [name for name, _version in (*flaw.named, *flaw.ranges)]
     longer: dict[str, dict[frozenset[str], None]] = {}
+    vendors = sorted({p.vendor.lower() for p in flaw.products if p.vendor}, key=len, reverse=True) if packages else []
     # What the signal itself names: a product of the organization's profile is no name of the flaw.
     for name in dict.fromkeys([*(flaw.software or refs), *stated]):
-        words = _full_name_words(str(name))
-        if words and words[-1] in wanted and len(set(words)) > 1:
+        words = _full_name_words(_without_vendor(str(name), vendors) if packages else str(name))
+        while len(words) > 1 and words[-1] in _TYPE_WORDS and words[-1] not in wanted:
+            words = words[:-1]
+        # A package's own project before its name (``debug-js debug``) makes no longer name of it.
+        if words and words[-1] in wanted and len(set(words)) > 1 and not (packages and words[-1] in words[:-1]):
             longer.setdefault(words[-1], {})[frozenset(words)] = None
     return {ref: tuple(longer[word]) for ref, word in word_of.items() if word in longer}
 
@@ -2044,17 +2188,20 @@ def _label_name(label: str) -> tuple[frozenset[str], frozenset[str], bool]:
     return frozenset(_TOKEN.findall(text)), words, _name_words(text)[1]
 
 
-def _same_name(label: str, longer: Sequence[frozenset[str]]) -> bool:
+def _same_name(label: str, longer: Sequence[frozenset[str]], *, package: bool = False) -> bool:
     """Whether *label*, named by a one-word reference, may be one of the products *longer* names (#7110).
 
     With no longer name known, any label may. Else it carries one of them whole (``Mozilla Firefox ESR``), or adds no
     word to it (``Firefox`` for ``Mozilla Firefox``): ``Zoom Workspace`` is not ``OnlyOffice Workspace``. A joined
     package name is reached by one word only when it packages that very product (:func:`label_names`).
+    #7466: the name of a language *package* is whole: ``validator`` is not ``Nu.Validator``.
     """
     if not longer:
         return True
-    every, words, package = _label_name(label)
-    return package or any(full <= every or words <= full for full in longer)
+    every, words, joined = _label_name(label)
+    if package:
+        return any(full <= every for full in longer)
+    return joined or any(full <= every or words <= full for full in longer)
 
 
 def _other_products(
@@ -2227,19 +2374,22 @@ def proven_rows(
     The rows are in inventory order; none for a bare OS family reference, verified by the device's OS build.
     #6609: nor for the device's own system, named by a CPE or not: the device's OS version decides.
     #7110: *longer* are the longer names of a one-word *ref* (:func:`longer_names`).
+    #7466: a version *fixed_version* holds as another product's (:meth:`FlawVersions.own_versions`) proves nothing.
     """
     if ref and (_own_system(ref, reacher.os_builds) or is_family_word(ref)):
         basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
         return (basis if basis != BUILD_FIXED else ""), []
     if not ref or is_generic_word(ref):
         return "", []
+    flaw = flaw_versions(fixed_version)
     # #5309: a version is compared only on a label that carries the reference's product name.
     bases = {
         label: basis
         for label in reacher.versioned
         if product_matches(label, ref) or product_matches(ref, label, ref_exact=False)
-        if names_product(ref, label) and _same_name(label, longer)
-        if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
+        if names_product(ref, label) and _same_name(label, longer, package=reacher.repository)
+        if (own := flaw.own_versions(ref, label, reacher)) is None or own
+        if (basis := version_basis(label, own, ref, fixed_version=flaw))
     }
     if not bases:
         return "", []
@@ -2289,6 +2439,8 @@ def running_version_not_affected(
     that does not compare, a bare family or generic reference, or no fix and no range: ``False``
     (unknown, never not affected). #6609: a reference to the device's own system is read on its OS version.
     #7110: *longer* as :func:`proven_rows`; a label of another product proves nothing.
+    #7466: a label whose every version is known to be another product's is not the product: the others decide, and
+    with none left the product was never found.
     """
     if _own_system(ref, reacher.os_builds):
         return os_at_fix(reacher, ref, fixed_version=fixed_version)
@@ -2299,13 +2451,16 @@ def running_version_not_affected(
         for label in reacher.products.values()
         if product_matches(str(label), ref) or product_matches(ref, str(label), ref_exact=False)
     ]
+    flaw = flaw_versions(fixed_version)
+    own = {label: flaw.own_versions(ref, label, reacher) for label in labels}
+    labels = [label for label in labels if own[label] is None or own[label]]
     if not labels:
         return False
     for label in labels:
-        if not names_product(ref, label) or not _same_name(label, longer):
+        if not names_product(ref, label) or not _same_name(label, longer, package=reacher.repository):
             # #5309: a label named by one shared word proves nothing about the product's version.
             return False
-        installed = reacher.versions.get(label)
+        installed = own[label]
         if label not in reacher.versioned or not installed:
             return False
         if version_basis(label, installed, ref, fixed_version=fixed_version):
@@ -2478,13 +2633,51 @@ class FlawVersions:
     *fixes* are every fix known, *named* the ``(product, fix)`` pairs of those a source names the product of, *ranges*
     the ``(name, version)`` of the affected Software (:func:`ctem_version_verdict.stated_ranges`). *software* are the
     references of the signal: they say which other products the flaw is in.
+    #7466: *products* are what OpenCTI identifies the affected Software by, *other_rows* the ``(reference, product key,
+    version)`` whose installed rows are another product that shares the name (:mod:`product_rows`).
     """
 
     fixes: tuple[str, ...] = ()
     named: tuple[tuple[str, str], ...] = ()
     ranges: tuple[tuple[str, str], ...] = ()
     software: tuple[str, ...] = ()
+    products: tuple[Software, ...] = ()
+    other_rows: frozenset[tuple[str, str, str]] = frozenset()
     _read: dict[str, Stated] = field(default_factory=dict, compare=False, repr=False)
+    _named: dict[str, tuple[Software, ...]] = field(default_factory=dict, compare=False, repr=False)
+
+    def named_software(self, ref: str) -> tuple[Software, ...]:
+        """The identified Software *ref* stands for; read once per reference (#7466).
+
+        A product of the organization's profile stands for the Software of the signal's references that name it.
+        """
+        held = self._named.get(ref)
+        if held is None:
+            refs = [ref]
+            if self.software and ref not in self.software:
+                refs = list(ProductIndex(self.software).matching(ref))
+            cpes = [r for r in self.software if r.lower().startswith("cpe:")]
+            found = (s for r in refs for s in software_named(r, self.products, cpes))
+            held = self._named[ref] = tuple(dict.fromkeys(found))
+        return held
+
+    def own_versions(self, ref: str, label: str, reacher: Reacher) -> set[str] | None:
+        """The versions *reacher* reports of *label* that may be *ref*'s product; ``None``: no version was read.
+
+        Empty when each is known to be another product's: by its row, or because every Software of *ref* runs on an
+        operating system the device does not have.
+        """
+        versions = reacher.versions.get(label)
+        if not versions:
+            return versions
+        if (system := device_platform(reacher.os_family)) and (named := self.named_software(ref)):
+            platforms = {platform_of(s.cpe) for s in named}
+            if None not in platforms and system not in platforms:
+                return set()
+        if not self.other_rows:
+            return versions
+        key = _key(label)
+        return {v for v in versions if (ref, key, v) not in self.other_rows}
 
     def of(self, ref: str) -> Stated:
         """``(fixes, ranges per product, partial)`` that speak of *ref*; read once per reference.
@@ -3078,6 +3271,17 @@ def inventory_labels(indexes: NameIndexes, refs: Iterable[str]) -> device_versio
     )
 
 
+def identity_keys(ref: str, labels: Iterable[str]) -> tuple[str, ...]:
+    """The product keys of the inventory *labels* whose identity decides whether *ref* names them (#7466, pure).
+
+    None for an operating system or a generic word, which have their own rules, nor for a label that names both the
+    vendor and the product of a CPE.
+    """
+    if not ref or is_family_word(ref) or is_generic_word(ref) or systems.named(ref) is not None:
+        return ()
+    return tuple(sorted({_key(label)[:200] for label in labels if match_kind(ref, label) != "cpe"}))
+
+
 def _group_reacher(number: int, group: device_versions.DeviceGroup) -> Reacher:
     """*group* as one device of the index, so the rule of a linked device judges it."""
     out = Reacher(name=str(number), repository=group.repository)
@@ -3113,7 +3317,7 @@ def judge_groups(
     below = {n for n, hop in first.items() if hop["version_verified"]}
     if len(by_ref) > 1:
         read, os_only = flaw_versions(flaw), os_only_refs(refs)
-        longer = longer_names(refs, read)
+        longer, whole = longer_names(refs, read), longer_names(refs, read, packages=True)
         silent = generic_refs(refs) | _other_products(refs, read, longer)
         # One reference per set of inventory names: the others name the same installed rows.
         for ref in {labels: ref for ref, labels in reversed(list(by_ref.items())) if ref not in silent}.values():
@@ -3121,7 +3325,8 @@ def judge_groups(
                 n = int(reacher.name)
                 if n in below or (os_only and reacher.repository):
                     continue
-                if proven_rows(reacher, ref, fixed_version=read, longer=longer.get(ref, ()))[0]:
+                full = (whole if reacher.repository else longer).get(ref, ())
+                if proven_rows(reacher, ref, fixed_version=read, longer=full)[0]:
                     below.add(n)
     fixed = {n for n, hop in first.items() if n not in below and hop["version_not_affected"]}
     return (
@@ -3153,6 +3358,12 @@ async def compare_devices(
     groups = await device_versions.read_groups(
         db, organization_id, held, labels, tuple(only) if only is not None else None
     )
+    if isinstance(flaw, FlawVersions):
+        # #7466: the devices linked to no primary asset run products the link index does not hold.
+        keys_of = {ref: identity_keys(ref, names) for ref, names in labels.by_ref.items()}
+        named = {ref: flaw.named_software(ref) for ref, keys in keys_of.items() if keys}
+        others = await product_rows.other_products(db, organization_id, keys_of, named)
+        flaw = replace(flaw, other_rows=flaw.other_rows | frozenset(others))
     most = device_versions.MAX_GROUPS
     below, unproven, fixed = await cpu_lanes.run_in_cpu_lane(
         partial(judge_groups, groups[:most], refs, flaw, labels.by_ref), lane="bulk"
