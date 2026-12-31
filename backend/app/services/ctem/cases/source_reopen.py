@@ -28,6 +28,15 @@ from app.services.ctem.cases import member_reopen
 from app.services.ctem.risks import close_reasons
 from app.services.ctem.scoping import advisory_members
 
+#: How the reason of a member reopened on its device's silence reads, and the SQL pattern that finds it (#7453).
+_UNPROVEN = "reopened: {provider} no longer lists {key} but its device sent no newer data, so no fix is proven"
+UNPROVEN_LIKE = "reopened: % no longer lists %"
+
+
+def reopened_unproven(reason: str | None) -> bool:
+    """Whether *reason* is that of a reopening on silence (pure); a long key may have cut its end."""
+    return str(reason or "").startswith("reopened: ") and " no longer lists " in str(reason)
+
 
 async def reopen_listed(
     db: AsyncSession,
@@ -87,7 +96,7 @@ async def reopen_listed(
     for key in sorted(keys):
         note = f"{member_reopen.REOPENED_AT_SOURCE}: {provider} lists {key} again"
         if key not in listed:
-            note = f"reopened: {provider} no longer lists {key} but its device sent no newer data, so no fix is proven"
+            note = _UNPROVEN.format(provider=provider, key=key)
         reopened += await member_reopen.reopen_signal_members(
             db,
             organization_id=organization_id,

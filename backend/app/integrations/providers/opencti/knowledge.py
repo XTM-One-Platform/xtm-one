@@ -101,8 +101,12 @@ from .collected_writes import (
 from .draft_scope import draft_writes, not_found_message
 from .markings import (
     CITING_RELATIONSHIPS,
+    DRAFT_DELETE_OPERATIONS,
     ORDERED_MARKING_TYPES,
+    DraftMismatch,
     draft_marking_downgrades,
+    draft_marking_mismatches,
+    draft_marking_raises,
     marking_floor,
     marking_label,
     marking_matches,
@@ -1324,16 +1328,16 @@ _DRAFT_PAGE_INFO = "pageInfo { hasNextPage endCursor globalCount }"
 _DRAFT_MARKINGS_ENTITIES_QUERY = (
     "query DraftMarkingsEntities($id: String!, $first: Int, $after: ID) {"
     " draftWorkspaceEntities(draftId: $id, first: $first, after: $after) { " + _DRAFT_PAGE_INFO + " edges { node {"
-    " id objectMarking { " + _OBJECT_MARKING_FIELDS + " }"
+    " id entity_type draftVersion { draft_operation } ... on StixObject { representative { main } }"
+    " objectMarking { " + _OBJECT_MARKING_FIELDS + " }"
     " ... on Container { objects(first: $first) { " + _DRAFT_PAGE_INFO + ""
     " edges { node { ... on BasicObject { id } } } } } } } } }"
 )
 _DRAFT_MARKINGS_RELATIONSHIPS_QUERY = (
     "query DraftMarkingsRelationships($id: String!, $first: Int, $after: ID) {"
     " draftWorkspaceRelationships(draftId: $id, first: $first, after: $after) { " + _DRAFT_PAGE_INFO + " edges { node {"
-    " id ... on StixCoreRelationship { relationship_type fromId toId objectMarking { "
-    + _OBJECT_MARKING_FIELDS
-    + " } } } } } }"
+    " id ... on StixCoreRelationship { relationship_type fromId toId draftVersion { draft_operation }"
+    " objectMarking { " + _OBJECT_MARKING_FIELDS + " } } } } } }"
 )
 _DRAFT_MARKINGS_MEMBERS_QUERY = (
     "query DraftMarkingsMembers($id: String!, $first: Int, $after: ID) {"
@@ -7283,12 +7287,88 @@ def register_knowledge(
 
     executor.register("list_opencti_drafts", list_opencti_drafts)
 
+    async def _before_the_draft(
+        marked: dict[str, list[dict[str, Any]]],
+        operations: dict[str, str],
+        relation_ids: set[str],
+        dh: Any,
+        deadline: float,
+    ) -> tuple[set[str], dict[str, list[dict[str, Any]]], dict[str, str]]:
+        """The ids a draft creates, the markings of its other objects without it, and those not read (#7450).
+
+        ``draft_operation`` says ``create`` for a new object, and
+        ``update_linked`` for a live one the draft only links to, whose own
+        fields it never changed. An ``update``, and an object whose operation
+        OpenCTI did not give, are read in the live graph: absent there, the
+        second is new, and the first is unread, never guessed. The draft keeps a
+        copy of the live object, so a marking that differs may have moved in the
+        live graph since: the draft's own patch says whether it changed it.
+        """
+        created = {oid for oid, op in operations.items() if op == "create"}
+        before = {
+            oid: marked[oid] for oid, op in operations.items() if op == "update_linked" or op in DRAFT_DELETE_OPERATIONS
+        }
+        to_read = [oid for oid in operations if oid not in created and oid not in before]
+        live_headers = with_draft(headers, "")
+        ids_fields = "id standard_id x_opencti_stix_ids"
+
+        async def read(
+            name: str, selection: str, ids: list[str], hdrs: Any
+        ) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+            """The nodes of *ids*, and why each one of a failed batch was not read."""
+            nodes: dict[str, dict[str, Any]] = {}
+            why: dict[str, str] = {}
+            for root, part in (
+                ("stixCoreObjects", [i for i in ids if i not in relation_ids]),
+                ("stixCoreRelationships", [i for i in ids if i in relation_ids]),
+            ):
+                for start in range(0, len(part), _IDS_PER_QUERY):
+                    batch = part[start : start + _IDS_PER_QUERY]
+                    if time.monotonic() > deadline:
+                        why.update(dict.fromkeys(batch, f"deadline of {int(_DRAFT_CHECK_DEADLINE_S)} s reached"))
+                        continue
+                    got, err = await _read_by_ids(name, root, f"{ids_fields} {selection}", batch, hdrs)
+                    if err:
+                        got, err = await _read_by_ids(name, root, f"{ids_fields} {selection}", batch, hdrs)
+                    if err:
+                        why.update(dict.fromkeys(batch, f"error: {(err.strip().splitlines() or [''])[0][:200]}"))
+                    nodes.update(got)
+            return nodes, why
+
+        live, unread = await read("LiveObjects", f"objectMarking {{ {_OBJECT_MARKING_FIELDS} }}", to_read, live_headers)
+        for oid in to_read:
+            if oid in live:
+                before[oid] = [m for m in live[oid].get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
+            elif oid not in unread:
+                if operations[oid]:
+                    unread[oid] = "not found in the live data"
+                else:
+                    created.add(oid)
+        moved = [
+            oid
+            for oid in to_read
+            if oid in before and (stricter_than(marked[oid], before[oid]) or stricter_than(before[oid], marked[oid]))
+        ]
+        patches, _why = await read("DraftPatches", "draftVersion { draft_updates_patch }", moved, dh)
+        for oid in moved:
+            # A patch not read leaves the difference as the draft's own: said, never hidden.
+            patch = ((patches.get(oid) or {}).get("draftVersion") or {}).get("draft_updates_patch")
+            try:
+                changes = json.loads(patch) if patch else None
+            except ValueError:
+                changes = None
+            if isinstance(changes, dict) and "objectMarking" not in changes:
+                before[oid] = marked[oid]
+        return created, before, unread
+
     async def check_opencti_draft_markings(draft_id: str) -> str:
-        """List every object of a draft marked lower than an object it references (#3883).
+        """List the marking downgrades a draft introduces (#3883, #7450).
 
         Read-only: the draft's entities (container members) and relationships
         (their ends; a derived-from, related-to, based-on or indicates source
-        against its target) are read in the draft, then their markings.
+        against its target) are read in the draft, then their markings. A
+        mismatch that was already live before the draft is informative only: a
+        third party's report is never raised because of what it already held.
         """
         did = (draft_id or "").strip()
         if not did:
@@ -7298,6 +7378,11 @@ def register_knowledge(
         deadline = time.monotonic() + _DRAFT_CHECK_DEADLINE_S
         marked: dict[str, list[dict[str, Any]]] = {}
         references: list[tuple[str, str, str]] = []
+        #: Per object of the draft, its ``draft_operation``; empty when OpenCTI gave none.
+        operations: dict[str, str] = {}
+        labels: dict[str, str] = {}
+        relation_ids: set[str] = set()
+        citing_links: dict[tuple[str, str, str], set[str]] = {}
         # #4066: what the read could not reach, each part named with its reason.
         cut_parts: list[str] = []
         cut_reasons: dict[str, str] = {}
@@ -7309,6 +7394,12 @@ def register_knowledge(
             if not oid:
                 return "", {}
             marked[oid] = [m for m in node.get("objectMarking") or [] if isinstance(m, dict) and m.get("id")]
+            operations[oid] = str((node.get("draftVersion") or {}).get("draft_operation") or "")
+            if main := " ".join(str((node.get("representative") or {}).get("main") or "").split()):
+                labels[oid] = f"[{node.get('entity_type') or 'object'}] {main[:120]}"
+            if operations[oid] in DRAFT_DELETE_OPERATIONS:
+                # Gone once the draft is applied: nothing it references is to be raised for.
+                return oid, {}
             members = node.get("objects") or {}
             for member in members.get("edges") or []:
                 if mid := str(((member or {}).get("node") or {}).get("id") or ""):
@@ -7318,7 +7409,9 @@ def register_knowledge(
                 if end:
                     references.append((oid, end, "end"))
             if src and dst and node.get("relationship_type") in CITING_RELATIONSHIPS:
-                references.append((src, dst, str(node["relationship_type"])))
+                pair = (src, dst, str(node["relationship_type"]))
+                references.append(pair)
+                citing_links.setdefault(pair, set()).add(oid)
             return oid, members
 
         async def _pages(
@@ -7330,13 +7423,18 @@ def register_knowledge(
             after: str | None,
             read_start: int = 0,
             total_start: int | None = None,
+            read_headers: Any = None,
+            until: set[str] | None = None,
         ) -> list[dict[str, Any]]:
             """Every node of one connection from *after*, page by page; a cut is recorded.
 
             *read_start* is the number of nodes of the connection already read
             before *after*, *total_start* its count when known (#4069): a cut label
-            names the real offset and count left.
+            names the real offset and count left. *read_headers* replaces the
+            draft's headers (a live read); the read stops once every id of *until*
+            is found.
             """
+            hdrs = dh if read_headers is None else read_headers
             nonlocal first_error, read_any
             nodes: list[dict[str, Any]] = []
             read = read_start
@@ -7349,10 +7447,10 @@ def register_knowledge(
                 else:
                     reason = ""
                     page_vars = {**variables, "first": _DRAFT_CHECK_PAGE, "after": after}
-                    data, err = await _graphql(client, base_url, dh, query, page_vars)
+                    data, err = await _graphql(client, base_url, hdrs, query, page_vars)
                     if err:
                         # One retry of the same cursor: a transient error costs no page.
-                        data, err = await _graphql(client, base_url, dh, query, page_vars)
+                        data, err = await _graphql(client, base_url, hdrs, query, page_vars)
                     if err:
                         first_error = first_error or err
                         reason = f"page not read: {err}"
@@ -7369,6 +7467,8 @@ def register_knowledge(
                 edges = conn.get("edges") or []
                 nodes.extend((edge or {}).get("node") or {} for edge in edges)
                 read += len(edges)
+                if until and until <= {str(n.get("id") or "") for n in nodes}:
+                    return nodes
                 info = conn.get("pageInfo") or {}
                 if isinstance(info.get("globalCount"), int):
                     total = info["globalCount"]
@@ -7392,6 +7492,7 @@ def register_knowledge(
                 {"id": did},
                 None,
             )
+            relation_ids.update(str(node["id"]) for node in relationships if node.get("id"))
             for node in [*entities, *relationships]:
                 oid, members = _take(node)
                 info = members.get("pageInfo") or {}
@@ -7412,48 +7513,151 @@ def register_knowledge(
                             references.append((oid, mid, "member"))
         if not read_any and first_error:
             return f"Error: could not read draft `{did}`: {first_error}"
-        cut = bool(cut_parts)
-        if not marked and not cut:
+        if not marked and not cut_parts:
             return f"Draft `{did}` holds no object to check. Markings checked: no downgrade."
+        # A reference to an object the draft deletes goes with it.
+        references = [p for p in references if operations.get(p[1]) not in DRAFT_DELETE_OPERATIONS]
         known: dict[str, list[dict[str, Any]] | None] = dict(marked)
         reasons: dict[str, str] = {}
         await _object_markings([ref for pair in references for ref in pair[:2]], known, dh, reasons=reasons)
         unread = sorted({r for pair in references for r in pair[:2] if known.get(r) is None})
         readable = {k: v for k, v in known.items() if v is not None}
-        found = draft_marking_downgrades(readable, references)
         statements = statements_not_carried(readable, references)
+
+        # #7450: what the draft introduces is told from what was already live.
+        created, before, live_unread = await _before_the_draft(marked, operations, relation_ids, dh, deadline)
+        # An object outside the draft's own lists is live and untouched by it.
+        before.update({k: v for k, v in readable.items() if k not in operations})
+        mismatched = [pair for pair in dict.fromkeys(references) if draft_marking_downgrades(readable, [pair])]
+        added: dict[tuple[str, str, str], bool | None] = {}
+        to_compare: dict[str, set[str]] = {}
+        for pair in mismatched:
+            obj, ref, how = pair
+            if ref in created:
+                added[pair] = True
+            elif how == "member":
+                added[pair] = None
+                if obj in before:
+                    to_compare.setdefault(obj, set()).add(ref)
+            elif how == "end":
+                # The ends of a relationship never change after its creation.
+                added[pair] = False
+            else:
+                links = citing_links[pair]
+                added[pair] = True if links & created else None if links & live_unread.keys() else False
+        if to_compare:
+            # Live reads only for the live containers that hold a stricter member.
+            live_headers = with_draft(headers, "")
+            async with _client(live_headers, timeout=60) as client:
+                for obj, wanted in to_compare.items():
+                    cuts = len(cut_parts)
+                    live_members = await _pages(
+                        client,
+                        _DRAFT_MARKINGS_MEMBERS_QUERY,
+                        "container",
+                        f"live members of {obj}",
+                        {"id": obj},
+                        None,
+                        read_headers=live_headers,
+                        until=wanted,
+                    )
+                    live_ids = {str(m.get("id") or "") for m in live_members}
+                    for ref in wanted:
+                        if ref in live_ids:
+                            added[(obj, ref, "member")] = False
+                        elif len(cut_parts) == cuts:
+                            added[(obj, ref, "member")] = True
+        found = draft_marking_mismatches(readable, mismatched, created, before, added)
+        own = [m for m in found if m.cause == "created"]
+        on_live = [m for m in found if m.cause in ("added", "lowered", "raised")]
+        already = [m for m in found if m.cause == "live"]
+        unjudged = [m for m in found if m.cause == "unknown"]
+        raised = draft_marking_raises(marked, before, [oid for oid in marked if oid not in created])
+
+        def _name(oid: str) -> str:
+            return f"{labels[oid]} ({oid})" if labels.get(oid) else oid
+
+        def _lower(m: DraftMismatch) -> str:
+            held = marking_label(m.held) if m.held else f"with no {marking_type(m.node)} marking"
+            return f"- {_name(m.obj)} is marked {held}, lower than {_name(m.ref)} ({marking_label(m.node)})"
+
         lines = [f"Draft `{did}`: {len(marked)} object(s) checked against {len(references)} reference(s)."]
-        partial = bool(unread) or cut
-        if found:
+        cut = bool(cut_parts)
+        partial = bool(unread or live_unread or unjudged) or cut
+        if own:
             lines.append(
-                f"{len(found)} downgrade(s): raise each object with add_opencti_marking, or drop the reference:"
+                f"{len(own)} downgrade(s) on objects this draft creates: raise each object with "
+                "add_opencti_marking, or drop the reference:"
             )
-            for obj, held, ref, node in found:
-                lines.append(
-                    f"- {obj} is marked {marking_label(held) if held else 'with no ' + marking_type(node) + ' marking'}, "
-                    f"lower than {ref} ({marking_label(node)}); raise it to {marking_label(node)} (id {node['id']})"
-                )
-        elif not partial:
+            lines.extend(f"{_lower(m)}; raise it to {marking_label(m.node)} (id {m.node['id']})" for m in own)
+        if on_live:
+            lines.append(
+                f"{len(on_live)} downgrade(s) this draft introduces on live objects: take out what the draft "
+                "changed. Raise a live object only when it is a standing case or package your own work "
+                "maintains, never source content written by others (a report):"
+            )
+            for m in on_live:
+                own_raise = f"for your own case or package, raise it to {marking_label(m.node)} (id {m.node['id']})"
+                was = marking_label(m.before) if m.before else f"no {marking_type(m.node)} marking"
+                if m.cause == "added":
+                    why = f"the draft adds this reference: remove it, or {own_raise}"
+                elif m.cause == "lowered":
+                    why = f"the draft lowers it from {was}: put that marking back"
+                else:
+                    why = f"the draft raises {m.ref} from {was}: undo that raise, or {own_raise}"
+                lines.append(f"{_lower(m)}; {why}")
+        if not own and not on_live and not partial:
             lines.append("Markings checked: no downgrade.")
+        if raised:
+            lines.append(
+                f"This draft raises the marking of {len({oid for oid, _was, _node in raised})} live object(s), applied "
+                "with it. Keep a raise only on a standing case or package your own work maintains; on source "
+                "content written by others (a report), undo it before the draft is applied "
+                "(remove_opencti_marking, then add_opencti_marking with the live marking), or name it to the "
+                "person who validates the draft:"
+            )
+            for oid, held, node in raised:
+                was = f"{marking_label(held)} (id {held['id']})" if held else f"no {marking_type(node)} marking"
+                lines.append(f"- {_name(oid)}: {was} to {marking_label(node)} (id {node['id']})")
+        if already:
+            objects = list(dict.fromkeys(m.obj for m in already))
+            more = f"; {len(objects) - _UNREAD_IDS_SHOWN} more" if len(objects) > _UNREAD_IDS_SHOWN else ""
+            lines.append(
+                f"Informative, already in the live data, not changed by this draft, nothing to raise: "
+                f"{len(objects)} live object(s) hold or cite a stricter object: "
+                f"{'; '.join(_name(o) for o in objects[:_UNREAD_IDS_SHOWN])}{more}."
+            )
         if statements:
             # #3913: a statement is not a classification level; informative only.
-            labels = sorted({marking_label(node) for _obj, _ref, node in statements})
-            objects = sorted({obj for obj, _ref, _node in statements})
+            names = sorted({marking_label(node) for _obj, _ref, node in statements})
+            holders = {obj for obj, _ref, _node in statements}
             lines.append(
-                f"Informative, not a downgrade: {len(objects)} object(s) do not carry a statement marking "
-                f"of an object they reference ({'; '.join(labels[:3])}); statements are never copied."
+                f"Informative, not a downgrade: {len(holders)} object(s) do not carry a statement marking "
+                f"of an object they reference ({'; '.join(names[:3])}); statements are never copied."
             )
         if unread:
             lines.append(
                 f"Markings of {len(unread)} referenced object(s) not read, by reason: "
                 f"{_unread_by_reason(unread, reasons)}"
             )
+        if live_unread:
+            lines.append(
+                f"Live markings of {len(live_unread)} object(s) of the draft not read, by reason: "
+                f"{_unread_by_reason(sorted(live_unread), live_unread)}"
+            )
+        if unjudged:
+            lines.append(
+                f"{len(unjudged)} mismatch(es) not told from the live data, which was not read: raise nothing on them:"
+            )
+            lines.extend(_lower(m) for m in unjudged)
         if cut:
             # #4066: each part of the draft not read is named with its reason.
             lines.append(f"Parts of the draft not read, by reason: {_unread_by_reason(cut_parts, cut_reasons)}")
         if partial:
             # #3914: a check that did not compare every reference is never a pass.
             gaps = [f"{len(unread)} reference(s) not read"] if unread else []
+            if live_unread:
+                gaps.append(f"{len(live_unread)} live object(s) not read")
             if cut:
                 gaps.append(f"{len(cut_parts)} part(s) of the draft not read")
             not_read = ", ".join(gaps)
@@ -8147,10 +8351,11 @@ def register_knowledge(
             effects=Effects.READ,
             priority=0,
             description=(
-                "Read-only: list every object of a draft marked lower than an object it "
-                "references (relationship ends, container members, derived-from or related-to "
-                "targets), with the stricter marking to raise it to. Run it before asking anyone "
-                "to validate a draft."
+                "Read-only: list the marking downgrades a draft introduces: an object marked lower "
+                "than an object it references (relationship ends, container members, derived-from or "
+                "related-to targets), and what to correct. Mismatches that predate the draft are named "
+                "apart, nothing to raise; so is each existing object whose marking the draft raises. "
+                "Run it before asking anyone to validate a draft."
             ),
             input_schema={
                 "type": "object",

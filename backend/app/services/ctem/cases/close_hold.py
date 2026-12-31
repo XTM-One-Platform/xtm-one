@@ -28,7 +28,9 @@ CLOSE_HELD_BELOW_FIXED = "close held: the running versions still read {count} as
 CLOSE_HELD_UNREAD = "close held: the open decisions or the running versions could not be read"
 
 
-async def source_close_hold(db: AsyncSession, case: CtemCase, *, strict: bool = False) -> str | None:
+async def source_close_hold(
+    db: AsyncSession, case: CtemCase, *, strict: bool = False, decisions: bool = True
+) -> str | None:
     """Why a source close must not resolve *case* (#4493), ``None`` when it may.
 
     * an open ``ctem.remediation.decision`` item of the case (``ctem:remediation:<id>``): the
@@ -37,13 +39,14 @@ async def source_close_hold(db: AsyncSession, case: CtemCase, *, strict: bool = 
       an asset below the fixed version: the code says the fix is not in (:data:`CLOSE_HELD_BELOW_FIXED`).
 
     A read that fails holds nothing: the close keeps its earlier behaviour. *strict* (an accepted risk, #6841): it
-    holds the close.
+    holds the close. *decisions* false: the open decisions were asked by the very reopening the close undoes (#7453),
+    so they hold nothing.
     """
     case_id = str(case.id)
     try:
         # A savepoint, so a failed read never aborts the close's transaction.
         async with db.begin_nested():
-            keys = await open_gates.open_gate_item_keys(db, case_id)
+            keys = await open_gates.open_gate_item_keys(db, case_id) if decisions else set()
     except Exception:  # the gate read never breaks a close
         logger.info("CTEM source close: open gates of case %s not read", case_id, exc_info=True)
         if strict:

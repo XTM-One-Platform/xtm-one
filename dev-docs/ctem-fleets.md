@@ -2292,6 +2292,20 @@ migration. Both prefixes sit under
 with `apply_opencti_draft` when the run offers it, else say it must be
 validated in OpenCTI; discard; rebuild or leave a lost case).
 
+Marking check of a draft (#3883, #7450, `check_opencti_draft_markings`): it lists
+the marking downgrades the draft introduces, never what was already live. The
+cause of a mismatch is read, not guessed (`markings.draft_marking_mismatches`):
+the draft creates the object, adds the stricter reference to a live object
+(the draft's members compared with the live container's), lowers the object's
+marking or raises the referenced one. Anything else is one informative line. A
+live object whose marking the draft raises is named too, so a raise staged
+earlier is seen before the draft is applied. The live reads are bounded: the
+markings of the objects the draft updates, and the members of the live
+containers that show a mismatch; one that fails makes the check partial, never a
+pass. Every desk prompt that runs the check carries `_MARKING_RAISE_RULE`: the
+desk raises what the draft creates and its own standing cases and packages,
+never source content written by others (a report).
+
 Cards filed before the case join (`ctem-pir-desk-case-fold`, `pir_desk_case_fold`):
 once per version at boot, every waiting `approval:draft:`, `followup:hits:` and
 `followup:` card is resolved to its CTEM case through the desk's OpenCTI

@@ -19,7 +19,7 @@ No model call and no human gate on this path. The native OpenAEV capability
 | `attack_surface.integrations` | More provider integrations read in the same pass (up to 10), merged per host. |
 | `attack_surface.cadence_hours` | Hours between two passes (24 by default). |
 | `attack_surface.stale_after_days` | A host unseen for this many days is a stale asset (14 by default). |
-| `attack_surface.drift_exposure_max_age_days` | A passive sighting older than this many days no longer keeps a declared host's drift case open nor reopens it (14 by default). Its exposure is judged on the latest observation: a validation of the case newer than the drift, then the host's baseline row newer than the drift, then the drift evidence. Newer evidence that no longer shows the port resolves the case `fixed` with that evidence named. |
+| `attack_surface.drift_exposure_max_age_days` | A passive sighting older than this many days no longer keeps a declared host's drift case open nor reopens it (14 by default). Its exposure is judged on the latest observation: the newest conclusive validation of the case newer than the drift (an inconclusive one hides nothing), then the host's baseline row newer than the drift, then the drift evidence. A drift that recorded no port, service or CVE is judged on the validations alone, whatever the date of its last sighting: a failed one keeps the case until a newer conclusive pass (#7451). Newer evidence that no longer shows the port resolves the case `fixed` with that evidence named. |
 | `attack_surface.resolved_sighting_window_days` | Days after a resolved case's closing proof (its newest conclusive passing validation, else its close) during which a passive sighting of its key with no port, service or CVE its members did not record opens no case (90 by default, #5618). The signal goes to the watchlist with reason code `resolved_no_new_fact` and the resolved case records the sighting as a `signal` event, no state change, no gate. A passive sighting whose provider date predates the proof is never a new fact; with no provider date, the recording time counts. An active read, a new port, or a sighting past the window opens a case as before. Holding resolutions: `not_exposed`, `fixed`, `closed_by_decision`. |
 
 These are exposure fields: read by the pass, never dumped into the always-on
@@ -103,6 +103,22 @@ result decides. An OpenAEV drift is never declared by its own record, nor by a
 merged asset whose other records were first written at the drift's sighting or
 later (the same sighting). The upgrade repair `ctem-drift-validation-reopen`
 reopens, once, the cases closed that way before the fix.
+
+Nor is it closed while a check proves the host exposed (#7451): the newest
+conclusive validation of the case failed, whether or not the drift recorded a
+port. The case keeps its own title, and one history note names the check. A case
+the sweep closed over such a proof is reopened once by the sweep
+(`reopen_exposed_declared_cases`), never when a person accepted the close or a
+conclusive pass is newer; the reopening raises `ctem_case.reopened`, on which the
+loop files its decision again.
+
+With no such proof, a decision of the gate catalog that waits for a person holds
+the close whatever the autonomy level of the fleet (`case_asset_retire._gate_holds`):
+a pinned gate, a loss above the threshold or unknown, a change past the case or
+an irreversible option files a card at a level that does not wait. The close is
+proposed on that card. An evidence request, or a grouped decision whose group
+ended, holds a close at a level that waits only. The retired-asset, unaffected,
+rescope and policy passes read the same rule.
 
 ## 2bis. Providers
 

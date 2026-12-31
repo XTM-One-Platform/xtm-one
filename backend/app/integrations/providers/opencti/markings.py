@@ -16,8 +16,8 @@ client, draft scope and test stub.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Iterable
-from typing import Any
+from collections.abc import Awaitable, Callable, Container, Iterable
+from typing import Any, NamedTuple
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
@@ -215,6 +215,87 @@ def draft_marking_downgrades(
             if known is None or marking_order(node) > marking_order(known[3]):
                 worst[(obj, kind)] = (obj, held, source, node)
     return list(worst.values())
+
+
+#: The draft operations that take an object out of the live data: its references go with it.
+DRAFT_DELETE_OPERATIONS = frozenset({"delete", "delete_linked"})
+
+
+class DraftMismatch(NamedTuple):
+    """An object of a draft marked lower than an object it references, and who caused it (#7450).
+
+    ``cause`` is ``created`` (the draft creates the object), ``added`` (the
+    draft adds the reference to a live object), ``lowered`` (the draft lowers
+    the live object's own marking), ``raised`` (the draft raises the referenced
+    live object), ``live`` (the mismatch is already in the live data) or
+    ``unknown`` (the live side was not read). ``before`` is the live marking a
+    ``lowered`` object or a ``raised`` reference had, None when it had none.
+    """
+
+    obj: str
+    held: dict[str, Any] | None
+    ref: str
+    node: dict[str, Any]
+    cause: str
+    before: dict[str, Any] | None = None
+
+
+def _level(node: dict[str, Any] | None) -> int:
+    """The order of a marking, below every marking when there is none."""
+    return -1 if node is None else marking_order(node)
+
+
+def draft_marking_mismatches(
+    marked: dict[str, list[dict[str, Any]]],
+    references: Iterable[tuple[str, str, str]],
+    created: Container[str],
+    before: dict[str, list[dict[str, Any]]],
+    added: dict[tuple[str, str, str], bool | None],
+) -> list[DraftMismatch]:
+    """The mismatches of :func:`draft_marking_downgrades`, each with its cause (#7450).
+
+    *created* holds the ids the draft creates; *before* maps an object to its
+    markings without the draft (absent: not read); *added* says, per
+    reference, whether the draft adds it (None: not read). The strictest is
+    kept per object, marking type and group: what the draft introduces, what
+    was already live, and what could not be told are never merged, so an
+    object is never asked to rise to a marking the draft did not bring.
+    """
+    worst: dict[tuple[str, str, str], DraftMismatch] = {}
+    for pair in references:
+        for obj, held, ref, node in draft_marking_downgrades(marked, [pair]):
+            kind = marking_type(node)
+            obj_before = strictest_by_type(before.get(obj, [])).get(kind)
+            ref_before = strictest_by_type(before.get(ref, [])).get(kind)
+            was: dict[str, Any] | None = None
+            if obj in created:
+                cause = "created"
+            elif added.get(pair):
+                cause = "added"
+            elif obj in before and _level(held) < _level(obj_before):
+                cause, was = "lowered", obj_before
+            elif ref in before and _level(node) > _level(ref_before):
+                cause, was = "raised", ref_before
+            elif added.get(pair) is None or obj not in before or ref not in before:
+                cause = "unknown"
+            else:
+                cause = "live"
+            group = cause if cause in ("live", "unknown") else "draft"
+            known = worst.get((obj, kind, group))
+            if known is None or marking_order(node) > marking_order(known.node):
+                worst[(obj, kind, group)] = DraftMismatch(obj, held, ref, node, cause, was)
+    return list(worst.values())
+
+
+def draft_marking_raises(
+    marked: dict[str, list[dict[str, Any]]], before: dict[str, list[dict[str, Any]]], ids: Iterable[str]
+) -> list[tuple[str, dict[str, Any] | None, dict[str, Any]]]:
+    """The live objects among *ids* the draft marks more strictly: ``(id, live marking or None, draft marking)`` (#7450)."""
+    raised: list[tuple[str, dict[str, Any] | None, dict[str, Any]]] = []
+    for oid in ids:
+        if oid in marked and oid in before:
+            raised.extend((oid, was, node) for node, was in stricter_than(marked[oid], before[oid]))
+    return raised
 
 
 async def fetch_markings(
