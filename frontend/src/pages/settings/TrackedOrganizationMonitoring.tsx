@@ -114,9 +114,11 @@ export function MonitoringCard({
         <p data-testid="settings.organizations.monitoring-blocked">
           {requirementText(blocked, t_i18n)}{" "}
           {blocked === "not_linked" ? (
-            <button type="button" className="text-accent hover:underline" onClick={onPickOrganization}>
-              {t_i18n("Choose its OpenCTI organization")}
-            </button>
+            <Link asChild size="compact" className={IN_APP_LINK_CLASS}>
+              <button type="button" className="cursor-pointer" onClick={onPickOrganization}>
+                {t_i18n("Choose its OpenCTI organization")}
+              </button>
+            </Link>
           ) : (
             fixLabel &&
             detail.blocked_fix_route && (
