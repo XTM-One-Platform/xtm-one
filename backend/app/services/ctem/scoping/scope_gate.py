@@ -1052,6 +1052,19 @@ def closes_not_affected(facts: SignalFacts, resolution: Resolution) -> bool:
     )
 
 
+def rests_on_installed_version(facts: SignalFacts, resolution: Resolution) -> bool:
+    """Whether an installed version alone proves the signal: without it nobody verified the version (#7466, pure)."""
+    if not any(hop.get("version_verified") for hop in resolution.primary_assets):
+        return False
+    unproven = {"version_verified": False, "version_not_affected": False}
+    without = replace(
+        resolution,
+        primary_assets=[{**hop, **unproven} for hop in resolution.primary_assets],
+        asset_hops=[(reacher, {**hop, **unproven}) for reacher, hop in resolution.asset_hops],
+    )
+    return bool(version_not_verified(facts, without))
+
+
 def device_names(facts: SignalFacts) -> tuple[list[str], list[str]]:
     """The hosts a signal names and the identifiers it gives of a device, each once, as written (#7269, pure).
 

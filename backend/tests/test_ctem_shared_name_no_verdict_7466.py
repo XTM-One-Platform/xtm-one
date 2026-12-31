@@ -62,9 +62,17 @@ def _npm(name: str, version: str) -> identity.InstalledRow:
 
 
 @pytest.mark.parametrize("version", ["13.15.35", "27.0.0"])
-def test_the_name_of_a_package_is_whole(version: str) -> None:
-    """``validator`` is not ``Nu.Validator``, with no identity known on either side."""
-    hop = _hop(NU, _asset("validator", version, repository=True))
+@pytest.mark.parametrize(
+    "known",
+    [
+        (),
+        (_software("Nu.Validator", "validator"), _software("validator", "validator"), _software("validator", "nu.validator")),
+    ],
+    ids=["names", "vendors"],
+)  # fmt: skip
+def test_the_name_of_a_package_is_whole(known: Any, version: str) -> None:
+    """``validator`` is not ``Nu.Validator``, whether or not OpenCTI says who makes it."""
+    hop = _hop(NU, _asset("validator", version, repository=True), _npm("validator", version), products=known)
     assert hop["match"] == "name"
     assert _verdict(hop) == NO_VERDICT
 

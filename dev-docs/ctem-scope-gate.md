@@ -348,8 +348,31 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   distribution packages apart). Another label (`Zoom Workspace`) stays a name match, neither
   `version_verified` nor `version_not_affected`, and so does a profile product only that word
   names. With no longer name anywhere, the word alone still verifies (`Firefox`). An endpoint
-  finding on the same CVE and asset (#5700) still verifies the hop. The vendor of the
-  inventory row is not read.
+  finding on the same CVE and asset (#5700) still verifies the hop. #7466 adds who
+  makes the product.
+- Another product of the same name (#7466, version rule 7466): a version is compared only on
+  an installed row that may be the CVE's product. `product_identity.conflict(verdict=True)`
+  compares what both sides say: the publisher, CPE and purl of the row with the vendor, CPE
+  and purl of the Software related to the CVE by `has` (read with the ranges) or the signal's
+  own CPE. A field one side lacks removes nothing. One Software that agrees keeps the
+  verdict. The hop stays, `match: "name"`, neither `version_verified` nor
+  `version_not_affected`, and the signal goes to `to_validate`.
+  - Vendors are read as two sources write them (`Mozilla Corporation` and `mozilla`).
+  - The name of a language package is whole: `validator` is not `Nu.Validator`,
+    `relay-runtime` is not `Relay` of a known vendor, `node-forge` is `forge`.
+  - A type word may end a longer name (`Balbooa Forms extension`).
+  - Reads: `product_rows.identified_rows`, by product key
+    (`ix_organization_asset_software_org_product`), only when an installed version gave a
+    verdict. The covering index of the primary asset index is unchanged (#6303). OpenCTI is
+    then asked, unless the fix read already did; an answer that never came closes nothing. A
+    pass with no remote read keeps the decision taken with it. With no OpenCTI connected the
+    signal's own CPE and the names decide.
+  - Not caught: a package whose whole name is the product's (`cookie` on npm for a Perl
+    `Cookie`) when OpenCTI gives a vendor and neither purl nor CPE. A registry names no vendor.
+  - Upgrade: `recheck_lookup_failed` decides the `version_not_affected` discards of an older
+    rule again, known exploited first, 25 per commit. One that loses its verdict goes to
+    `to_validate`, never to a case by that loss. A signal already in a case is not moved: a
+    case opened on such a match stays open until a person or its own checks close it.
 - Named device and bare OS family (#6610): a device the evidence names is not
   `family_only` when the CVE's product is only `mac_os`, `Windows` or `Linux`:
   the source names the device, so its primary asset sets the scope criticality

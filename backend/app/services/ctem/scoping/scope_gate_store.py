@@ -1920,7 +1920,7 @@ async def _with_products(
             hit = (), gate.LOOKUP_NOT_READ if connected else gate.LOOKUP_NOT_CONNECTED
         found, how = hit
     products = found[4] if isinstance(found, tuple) and len(found) > 4 else ()
-    unread = how == ctem_cve_software.LOOKUP_FAILED
+    unread = how in {ctem_cve_software.LOOKUP_FAILED, ctem_cve_software.LOOKUP_NOT_READ}
     return replace(facts, cve_products=tuple(products), product_lookup=gate.LOOKUP_NOT_READ if unread else how)
 
 
@@ -3714,7 +3714,9 @@ async def evaluate(
     _step("resolve")
     devices: device_versions.DeviceCheck | None = None
     if isinstance(facts, gate.SignalFacts) and resolution is not None:
-        resolution, devices = await with_every_device(db, row, facts, resolution, profile, primary_assets)
+        resolution, devices = await with_every_device(
+            db, row, facts, resolution, profile, primary_assets, remote=remote_reads
+        )
     _step("devices")
     reading = await accepted_reading(db, row, facts, resolution, now=at)
     accepted = await accepted_reason(db, reading)
@@ -3741,6 +3743,18 @@ async def evaluate(
         )
     )
     _step("decide")
+    if (
+        not remote_reads
+        and isinstance(facts, gate.SignalFacts)
+        and resolution is not None
+        and (
+            (facts.product_lookup == gate.LOOKUP_NOT_READ and gate.rests_on_installed_version(facts, resolution))
+            or (devices is not None and devices.unread == PRODUCTS_UNREAD)
+        )
+    ):
+        # #7466: this pass could not ask whether the installed product is the CVE's: no case opens on it, and a
+        # verdict taken with that read is kept. The pass that reads decides, within minutes.
+        decision.record["incomplete"] = True
     if hold_unanswered and scenarios.unanswered and decision.record.get("scope") is not None:
         # #6628: OpenCRQ is connected and did not answer: the decision stands only when no scenario could change it.
         most = await cpu_lanes.run_in_cpu_lane(
@@ -3907,6 +3921,10 @@ async def _named_devices(
     return found, missing or ([] if found else identifiers)
 
 
+#: #7466: a device is below the fix and no cache says who makes the CVE's product (:func:`with_every_device`).
+PRODUCTS_UNREAD = "who makes the CVE's product was not read"
+
+
 async def with_every_device(
     db: AsyncSession,
     row: CtemSignal,
@@ -3914,6 +3932,8 @@ async def with_every_device(
     resolution: gate.Resolution,
     profile: Any,
     primary_assets: Any,
+    *,
+    remote: bool = False,
 ) -> tuple[gate.Resolution, device_versions.DeviceCheck | None]:
     """#7269: *resolution* and the check of every inventory device, for a signal about to be closed not affected.
 
@@ -3921,6 +3941,8 @@ async def with_every_device(
     the ones running the CVE's products are read in the whole inventory, once per pass and set of products. A device
     below the fix is decided as one the signal names: *resolution* is then the one of those devices, and the gate's
     own rules (its primary asset, criticality and exclusions) give the outcome. A read that fails discards nothing.
+    #7466: before a device counts as below the fix, OpenCTI is asked who makes the CVE's product when nothing asked it
+    yet (*remote*); what no cache holds is :data:`PRODUCTS_UNREAD` otherwise.
     """
     if not gate.closes_not_affected(facts, resolution):
         return resolution, None
@@ -3932,14 +3954,19 @@ async def with_every_device(
             named, missing = await _named_devices(db, org, facts, resolution)
             if missing:
                 return resolution, device_versions.DeviceCheck(missing=tuple(missing))
+            held = await _inventory_devices(db, org)
             check, entries = await ctem_primary_assets.compare_devices(
-                db,
-                org,
-                await _inventory_devices(db, org),
-                refs,
-                gate.flaw_versions(facts, resolution.software_refs),
-                only=named or None,
+                db, org, held, refs, gate.flaw_versions(facts, resolution.software_refs), only=named or None
             )
+            if check.exposed_total and not facts.fix_lookup:
+                asked = bool(facts.product_lookup)
+                facts = await _with_products(db, row, facts, remote=remote, release=False, reuse_failure=True)
+                if not remote and facts.product_lookup == gate.LOOKUP_NOT_READ:
+                    return resolution, device_versions.DeviceCheck(unread=PRODUCTS_UNREAD)
+                if facts.cve_products and not asked:
+                    check, entries = await ctem_primary_assets.compare_devices(
+                        db, org, held, refs, gate.flaw_versions(facts, resolution.software_refs), only=named or None
+                    )
     except Exception as exc:
         _raise_if_session_unusable(exc)
         logger.warning("CTEM gate: the devices running the products of %s were not read", row.id, exc_info=True)
