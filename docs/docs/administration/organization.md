@@ -192,6 +192,41 @@ After the change, the signals on the watchlist for these assets are checked agai
 
 The AI your organization runs or exposes is an asset of category `AI target`, as in OpenAEV, with its subcategory (`LLM model`, `AI agent`, `MCP server` or `RAG pipeline`), provider, endpoint, model and modality. It is listed, filtered and synced in CTEM > Inventory > Assets like any other asset, and AI security work reads it from there: an agent reads them with the `assets_exposure` category and the query `category:ai_target`. The profile has no separate AI list: entries saved in it before were turned into AI target assets, linked to their OpenAEV record when they had one.
 
+## Tracked organizations
+
+A tracked organization is a provider, customer, partner or subsidiary your organization depends on or serves. The list under your own profile holds them; administrators add, edit and archive them.
+
+### Monitor a tracked organization
+
+Monitoring watches in OpenCTI the reports that contain the organization and the incidents that target it. Each one becomes an exposure event in [Signals](../ctem/signals.md).
+
+1. Open the organization and choose its **OpenCTI organization**.
+2. Read the volume under **Monitoring**: how many reports and incidents named it in the last 30 days.
+3. Turn on **Monitor this organization** and save.
+
+To change several at once, tick them in the list and select **Turn on monitoring** or **Turn off monitoring**. Each organization shows its own result.
+
+| State | Meaning |
+| --- | --- |
+| **Monitoring off** | Nothing is watched |
+| **Connected** | The trigger exists in OpenCTI and watches this organization. Opening the organization reads it again |
+| **Not watched** | Monitoring is on, but a requirement is missing. The state names it |
+| **Error** | OpenCTI refused or did not answer. The state gives the reason, and XTM One tries again on its next check |
+
+Monitoring needs OpenCTI connected, the OpenCTI live listener turned on in the signal sources, and the organization linked to an OpenCTI organization. The window names what is missing and links to the page that fixes it.
+
+Turning monitoring off, archiving the organization or removing its OpenCTI link stops the watch. The trigger is shared by every monitored organization and is removed from OpenCTI with the last one. Events already recorded are kept.
+
+### Primary assets that depend on it
+
+**Primary assets that depend on it** decides whether an event about the organization opens a case. For example, link your password manager's vendor to your secrets vault.
+
+- With a primary asset linked, an event can open a case, which takes that asset's criticality. Your exposure policy still applies.
+- With none, the event stays on the watchlist.
+- Linking a primary asset decides the events already on the watchlist again, a few at a time, under the same limit as any other change of your profile.
+
+The link follows a primary asset you rename or merge, and goes away with one you delete.
+
 ## Saving and the audit log
 
 The profile is one record per organization, edited in place. Each save writes one entry to the audit log (**Settings > Audit log**) naming who saved, the source (the form, a script or an agent) and the fields that changed. When two administrators save at the same moment, the second save is refused: reload the page and save again.
