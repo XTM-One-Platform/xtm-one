@@ -58,6 +58,7 @@ from app.services.ctem.cases import (
     decision_route,
     exposure_read_record,
     not_relevant_hold,
+    proven_devices,
     relevance_record,
     scoping_verdicts,
     side_finding_record,
@@ -922,7 +923,8 @@ async def update_case(
     refusal. Never set from what an agent wrote.
 
     *accepted* (#6744) says who accepted the risk and how, for the ledger; without it a person's own write is
-    theirs on the case page, and any other is not known.
+    theirs on the case page, and any other is not known. When a check proved more devices exposed than the answered
+    card covers, what it covers is accepted and the case keeps its open state (#7465).
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``cases_view.owner_sees``). Raises
@@ -960,6 +962,9 @@ async def update_case(
         new_owner, new_team = case.owner_user_id, previous_team
     owned = new_owner if new_owner is not None else new_team
     dismissal: CtemCaseEvent | None = None
+    # #7465: the devices a check proved exposed, and those this acceptance leaves with no decision.
+    proven: list[acceptance_cover.Proven] = []
+    left: list[acceptance_cover.Proven] = []
     if resolution_kind is not None and state is None:
         raise rules.CaseRuleError("resolution_kind goes with a state change")
     if state is None:
@@ -1011,7 +1016,15 @@ async def update_case(
             not_relevant_held=not_relevant_held,
             close_held=close_held,
         )
-        if case.state in OPEN_STATES and state in CLOSED_STATES:
+        if state == "accepted_risk":
+            accepted = _acceptance(accepted, actor=actor, actor_kind=actor_kind, now=now)
+            if case.state in OPEN_STATES:
+                read = await proven_devices.of_case(db, case)
+                if read is None:
+                    raise rules.CaseRuleError(proven_devices.UNREAD)
+                proven = read
+                left = await acceptance_cover.left_open(db, case, accepted=accepted, proven=proven)
+        if case.state in OPEN_STATES and state in CLOSED_STATES and not left:
             # #4994: the side findings of the case become signals before any close; one that cannot
             # be recorded holds the close, with the reason. #6375: through the closer's own intake (an
             # agent's tool, a person's API), each outcome in *side_report* for the close's response.
@@ -1104,7 +1117,20 @@ async def update_case(
             raise rules.CaseRuleError(REASON_ALONE_AGENT)
         if edit_accepted_reason(db, case, reason or "", person=actor, now=now):
             await follow_accepted_reason(db, case, person=actor, now=now)
-    if state is not None:
+    if left and accepted is not None:
+        await _accept_part(
+            db,
+            case,
+            accepted,
+            proven=proven,
+            left=left,
+            actor=actor,
+            reason=(reason or "").strip(),
+            until=accepted_until,
+            evidence=(evidence or "").strip(),
+            now=now,
+        )
+    elif state is not None:
         closing = case.state in OPEN_STATES and state in CLOSED_STATES
         reopening = case.state in CLOSED_STATES and state in OPEN_STATES
         was_accepted = case.state == "accepted_risk"
@@ -1155,7 +1181,7 @@ async def update_case(
         else:
             case.accepted_reason = None
             case.accepted_until = None
-        await _write_accepted_risk(db, case, was_accepted, accepted, actor=actor, actor_kind=actor_kind, now=now)
+        await _write_accepted_risk(db, case, was_accepted, accepted, actor=actor, proven=proven, now=now)
         if closing:
             await close_cancel.cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
             if state == "resolved" and case.resolution_kind in (same_upgrade.NOT_RELEVANT, rules.DISMISSED):
@@ -1233,6 +1259,54 @@ async def set_priority(
     return True
 
 
+def _acceptance(accepted: Acceptance | None, *, actor: str, actor_kind: str, now: datetime) -> Acceptance:
+    """*accepted*, else what a write that does not say it is: a person's own on the case page, or not known (pure)."""
+    if accepted is not None:
+        return accepted
+    person = ledger.person_id(actor) if actor_kind == "user" else None
+    return ledger.Acceptance(person, now, *(("case", None, "person") if person else ()))
+
+
+#: The devices one history note names.
+NOTED_DEVICES = 20
+
+
+async def _accept_part(
+    db: AsyncSession,
+    case: CtemCase,
+    accepted: Acceptance,
+    *,
+    proven: list[acceptance_cover.Proven],
+    left: list[acceptance_cover.Proven],
+    actor: str,
+    reason: str,
+    until: datetime | None,
+    evidence: str,
+    now: datetime,
+) -> None:
+    """Accept what the answered card covers on an open *case*, which stays open on the devices *left* (#7465).
+
+    The entry is in force at once; the history names the devices with no decision. The next card covers them
+    (``acceptance_cover.offer_of``).
+    """
+    await acceptance_cover.accept_case(
+        db, case, actor=actor, at=now, accepted=accepted, proven=proven, part=(reason, until)
+    )
+    names = [one.name for one in left]
+    more = f" and {len(names) - NOTED_DEVICES} more" if len(names) > NOTED_DEVICES else ""
+    it = "it" if len(names) == 1 else "them"
+    said = (
+        f"Risk accepted in part, {f'until {until:%Y-%m-%d}' if until else 'with no end date'}. Not accepted, though a "
+        f"check proved {it} exposed: {', '.join(names[:NOTED_DEVICES])}{more}. The case stays open on {it}: the next "
+        f"decision can accept {it} too. Reason given: {reason}"
+    )
+    db.add(
+        case_event_rows.stamped_event(
+            case.id, actor, "note", reason=said[:2000], evidence=evidence[:2000] or None, at=now
+        )
+    )
+
+
 async def _write_accepted_risk(
     db: AsyncSession,
     case: CtemCase,
@@ -1240,7 +1314,7 @@ async def _write_accepted_risk(
     accepted: Acceptance | None,
     *,
     actor: str,
-    actor_kind: str,
+    proven: list[acceptance_cover.Proven],
     now: datetime,
 ) -> None:
     """Keep the accepted-risk ledger (#6744) with the state *case* was just given: written, corrected or ended."""
@@ -1249,11 +1323,10 @@ async def _write_accepted_risk(
             await ledger.end_for_case(db, case, actor=actor, at=now, reason=f"the case moved to {case.state}")
         return
     if accepted is None:
-        person = ledger.person_id(actor) if actor_kind == "user" else None
-        accepted = ledger.Acceptance(person, now, *(("case", None, "person") if person else ()))
+        return  # update_case always says who accepted (:func:`_acceptance`).
     if was_accepted and await ledger.follow_case(db, case, actor=actor, at=now, accepted=accepted):
         return
-    left = await acceptance_cover.accept_case(db, case, actor=actor, at=now, accepted=accepted)
+    left = await acceptance_cover.accept_case(db, case, actor=actor, at=now, accepted=accepted, proven=proven)
     if left:
         # #7282: what the decision card did not list is not accepted: the gate decides it on its own.
         notes = {one.signal.id: case_merge.not_listed_note(one.signal, one.devices) for one in left}

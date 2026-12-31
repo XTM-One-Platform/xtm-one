@@ -35,5 +35,5 @@ def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"external_id": external_id, "ref": ref, "label": ref, "evidence": evidence}
 
 
-#: The GitLab dependency findings of a GitLab asset sync.
-GITLAB = FindingSpec("gitlab", "code_flaw", "inside", "code", signal_fields)
+#: The GitLab dependency findings, routed as the ``gitlab:sync`` source (#7468).
+GITLAB = FindingSpec("gitlab", "code_flaw", "inside", "code", signal_fields, source_kind="sync")

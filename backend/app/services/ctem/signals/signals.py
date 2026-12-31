@@ -21,21 +21,25 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import logging
 import re
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from sqlalchemy import String, and_, case, cast, exists, false, func, or_, select, true
+from sqlalchemy import String, and_, case, cast, exists, false, func, or_, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
+from app.core.utils import format_exception_message
 from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER_PATHS, CtemSignal
 from app.services.ctem.assets import cve_software, stated_versions
 from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core import evidence_scores
 from app.services.ctem.signals import case_link, listed_assets, signal_listeners, signal_sources, source_paths
+
+logger = logging.getLogger(__name__)
 
 #: Largest page one list answers.
 MAX_PAGE = 200
@@ -2051,10 +2055,15 @@ async def path_activity(
     return PathActivity(counts, by_path, by_source)
 
 
-async def activity_by_integration(
+#: The longest the read of the signals per source may take (#7468): past it the page says they could not be read.
+ACTIVITY_TIMEOUT_MS = 10_000
+
+
+async def activity_by_path(
     db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
-) -> dict[tuple[str, str], dict[str, Any]]:
-    """Per ``(provider, integration id)``: the signals recorded since *since* and the newest sighting (#5598).
+) -> dict[str, dict[tuple[str, str], dict[str, Any]]]:
+    """Per trigger path then ``(provider, integration id)``: the signals recorded since *since* and the newest
+    sighting (#5598, per path since #7468). One grouped read, whatever the number of sources.
 
     The same definition as the signals tile and the Top sources panel of the signals configuration Overview (created
     at or after *since*, by ``source_provider``), split by the integration that delivered each signal
@@ -2073,22 +2082,42 @@ async def activity_by_integration(
         select(
             provider,
             integration,
+            CtemSignal.trigger_path,
             func.count().filter(CtemSignal.created_at >= since),
             func.max(CtemSignal.last_seen_at),
         ).where(CtemSignal.last_seen_at >= since),
         organization_id=organization_id,
         recorded_by=recorded_by,
-    ).group_by(provider, integration)
-    out: dict[tuple[str, str], dict[str, Any]] = {}
-    for name, iid, number, last in (await db.execute(statement)).all():
+    ).group_by(provider, integration, CtemSignal.trigger_path)
+    out: dict[str, dict[tuple[str, str], dict[str, Any]]] = {}
+    for name, iid, path, number, last in (await db.execute(statement)).all():
         if not name:
             continue
         key = (str(name), _integration_ids(str(iid or "")))
-        out[key] = {"signals_30d": int(number or 0), "last_signal_at": _iso(last)}
+        out.setdefault(str(path), {})[key] = {"signals_30d": int(number or 0), "last_signal_at": _iso(last)}
     return out
 
 
-#: What joins the integration ids of one signal in a key of :func:`activity_by_integration` (#6855).
+async def bounded_activity(
+    db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, since: datetime
+) -> dict[str, dict[tuple[str, str], dict[str, Any]]] | None:
+    """:func:`activity_by_path` within :data:`ACTIVITY_TIMEOUT_MS`; ``None`` when it could not be read (#7468).
+
+    A failed read rolls back to its savepoint, so the session goes on, its own statement timeout restored.
+    """
+    limit = text("SELECT current_setting('statement_timeout'), set_config('statement_timeout', :ms, true)")
+    try:
+        async with db.begin_nested():
+            before = (await db.execute(limit, {"ms": str(ACTIVITY_TIMEOUT_MS)})).one()[0]
+            found = await activity_by_path(db, organization_id=organization_id, recorded_by=recorded_by, since=since)
+            await db.execute(limit, {"ms": before})
+            return found
+    except Exception as exc:
+        logger.warning("The signals of the sources are not read: %s", format_exception_message(exc))
+        return None
+
+
+#: What joins the integration ids of one signal in a key of :func:`activity_by_path` (#6855).
 INTEGRATION_SEPARATOR = ","
 
 
@@ -2106,7 +2135,7 @@ def _integration_ids(value: str) -> str:
 def attribute_signals(
     sources: list[tuple[str, str]], activity: dict[tuple[str, str], dict[str, Any]]
 ) -> dict[tuple[str, str], dict[str, Any]]:
-    """The signals of each added source ``(provider, integration id)``, from :func:`activity_by_integration`. Pure.
+    """The signals of each added source ``(provider, integration id)`` on one path of :func:`activity_by_path`. Pure.
 
     A signal naming an integration counts under that source; a signal naming none (or an integration no longer added)
     counts under its provider's source without an integration, else under the provider's only source. A signal several

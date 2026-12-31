@@ -266,6 +266,8 @@ def finding_filter(filters: Mapping[str, Any] | None) -> Any:
         min_epss=_number(f, "finding_min_epss"),
         # #5136: a dependency alert named by a CVE is a vulnerability for every destination.
         cve_code_flaws_as_vulnerabilities=True,
+        # #7468: a destination that takes code flaws keeps the cloud configuration findings it took as such.
+        configuration_as_code_flaws=True,
     )
 
 

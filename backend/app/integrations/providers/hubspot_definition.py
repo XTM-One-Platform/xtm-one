@@ -12,6 +12,7 @@ import copy
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from difflib import SequenceMatcher
 from typing import Any
 
 import httpx
@@ -26,6 +27,12 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.hubapi.com"
 _DEFINITION_MAX_BYTES = 5 * 1024 * 1024
+#: The longest value a difference shows whole.
+_SHOWN_MAX = 300
+#: Of a long text that changed: the unchanged lines around a change, and the most lines shown.
+_CONTEXT_LINES = 2
+_CHANGED_LINES_MAX = 120
+_LINE_MAX = 600
 
 #: The rate-limited request of ``hubspot.build_tools`` (``safe_request``'s contract).
 Request = Callable[..., Awaitable[tuple[httpx.Response | None, str | None]]]
@@ -93,6 +100,24 @@ def unset_path(root: Any, path: Any) -> None:
         raise DefinitionChangeError(f"'{path}': there is no '{last}'")
 
 
+def text_at(root: Any, path: Any) -> tuple[Any, Any, str]:
+    """The text at *path*, after what holds it and its key there."""
+    *parents, last = segments(path)
+    holder = _descend(root, parents, path, create=False)
+    value = _descend(holder, [last], path, create=False)
+    if not isinstance(value, str):
+        raise DefinitionChangeError(f"'{path}' is not a text")
+    return holder, int(last) if isinstance(holder, list) else last, value
+
+
+def exact_texts(op: Mapping[str, Any]) -> tuple[str, str]:
+    """The ``find`` and ``replace`` of an operation that replaces an exact text."""
+    find, new = op.get("find"), op.get("replace")
+    if not isinstance(find, str) or not find or not isinstance(new, str):
+        raise DefinitionChangeError("pass find, the exact text to replace, and replace")
+    return find, new
+
+
 def apply_changes(root: dict[str, Any], op: Mapping[str, Any], protected: Mapping[str, str]) -> None:
     """Apply the ``set`` and ``unset`` of *op*; *protected* says why a first key is not set this way."""
     to_set, to_unset = op.get("set") or {}, op.get("unset") or []
@@ -135,11 +160,54 @@ def run_operations(
 def shown_value(value: Any) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
     text = f"'{text}'" if isinstance(value, str) else text
-    return text if len(text) <= 300 else f"{text[:300]}... ({len(text)} characters)"
+    return clipped(text, _SHOWN_MAX)
 
 
-def diff(before: Any, after: Any, path: str, out: list[str]) -> None:
-    """Append to *out* one line per place where *before* and *after* differ."""
+def clipped(text: str, size: int) -> str:
+    return text if len(text) <= size else f"{text[:size]}... ({len(text)} characters)"
+
+
+def around(old: str, new: str) -> tuple[str, str]:
+    """The part of two texts that differs, with a few words around it."""
+    if max(len(old), len(new)) <= 200:
+        return old, new
+    start = 0
+    while start < min(len(old), len(new)) and old[start] == new[start]:
+        start += 1
+    end = 0
+    while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
+        end += 1
+    left, right = max(0, start - 40), max(0, end - 40)
+    cut = [f"{'...' if left else ''}{t[left : len(t) - right]}{'...' if right else ''}" for t in (old, new)]
+    return cut[0], cut[1]
+
+
+def changed_lines(old: str, new: str) -> str:
+    """What differs between two long texts: the lines that changed, with a little context."""
+    before, after = old.split("\n"), new.split("\n")
+    lines: list[str] = []
+    for group in SequenceMatcher(None, before, after).get_grouped_opcodes(_CONTEXT_LINES):
+        lines.append(f"  line {group[0][1] + 1}:")
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                lines += [f"      {clipped(line, _SHOWN_MAX)}" for line in before[i1:i2]]
+                continue
+            was, now = before[i1:i2], after[j1:j2]
+            if len(was) == len(now):
+                pairs = [around(a, b) for a, b in zip(was, now, strict=True)]
+                was, now = [a for a, _ in pairs], [b for _, b in pairs]
+            lines += [f"    - {clipped(line, _LINE_MAX)}" for line in was]
+            lines += [f"    + {clipped(line, _LINE_MAX)}" for line in now]
+    if len(lines) > _CHANGED_LINES_MAX:
+        lines[_CHANGED_LINES_MAX:] = [f"  ... ({len(lines) - _CHANGED_LINES_MAX} more lines)"]
+    return "\n".join([f"text changed ({len(old)} -> {len(new)} characters)", *lines])
+
+
+def diff(before: Any, after: Any, path: str, out: list[str], unordered: frozenset[str] = frozenset()) -> None:
+    """Append to *out* one entry per place where *before* and *after* differ.
+
+    The order of a list held by one of the *unordered* keys means nothing.
+    """
     if before == after:
         return
     if isinstance(before, dict) and isinstance(after, dict):
@@ -150,12 +218,25 @@ def diff(before: Any, after: Any, path: str, out: list[str]) -> None:
             elif key not in before:
                 out.append(f"- {here}: {shown_value(after[key])} added")
             else:
-                diff(before[key], after[key], here, out)
+                diff(before[key], after[key], here, out, unordered)
+    elif isinstance(before, list) and isinstance(after, list) and path.rpartition("/")[2] in unordered:
+        for word, items in (
+            ("removed", [i for i in before if i not in after]),
+            ("added", [i for i in after if i not in before]),
+        ):
+            if items:
+                out.append(f"- {path}: {shown_value(items)} {word}")
     elif isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
         for n, (old, new) in enumerate(zip(before, after, strict=True)):
-            diff(old, new, f"{path}/{n}", out)
+            diff(old, new, f"{path}/{n}", out, unordered)
+    elif isinstance(before, str) and isinstance(after, str) and before and after and _long(before, after):
+        out.append(f"- {path}: {changed_lines(before, after)}")
     else:
         out.append(f"- {path}: {shown_value(before)} -> {shown_value(after)}")
+
+
+def _long(*texts: str) -> bool:
+    return any(len(text) > _SHOWN_MAX for text in texts)
 
 
 # ── Answers and arguments ───────────────────────────────────────────────────

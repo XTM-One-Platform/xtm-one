@@ -392,7 +392,11 @@ async def explain_zero(db: Any, organization_id: Any, filters: Mapping[str, Any]
     full = finding_filter(filters)
     steps = {
         "provider": {"providers": full.providers},
-        "kind": {"kinds": full.kinds, "cve_code_flaws_as_vulnerabilities": full.cve_code_flaws_as_vulnerabilities},
+        "kind": {
+            "kinds": full.kinds,
+            "cve_code_flaws_as_vulnerabilities": full.cve_code_flaws_as_vulnerabilities,
+            "configuration_as_code_flaws": full.configuration_as_code_flaws,
+        },
         "severity": {"severities": full.severities},
         "kev": {"kev": full.kev},
         "cvss": {"min_cvss": full.min_cvss},

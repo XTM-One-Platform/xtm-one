@@ -108,6 +108,24 @@ def redact_secrets(text: str) -> str:
     return text
 
 
+def secret_spans(text: str) -> list[tuple[int, int]]:
+    """The parts of *text* :func:`redact_secrets` hides, as ``(start, end)``, in order and merged.
+
+    For a tool that edits a text it shows redacted: an edit stays outside them.
+    """
+    known = _known_secrets.get()
+    found = known.spans(text) if known is not None else []
+    for pattern, _ in REDACT_PATTERNS:
+        found += [match.span() for match in pattern.finditer(text)]
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(found):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 # ---------------------------------------------------------------------------
 # Known secret values: the secret variables a run or a turn resolved
 # ---------------------------------------------------------------------------
@@ -243,6 +261,12 @@ class KnownSecrets:
             return self.marker(self._by_form[match.group("secret")])
 
         return self._compiled().sub(_replace, text)
+
+    def spans(self, text: str) -> list[tuple[int, int]]:
+        """Where :meth:`redact_text` finds a known value in *text*."""
+        if not self._by_form:
+            return []
+        return [m.span("secret") for m in self._compiled().finditer(text) if m.group("secret") is not None]
 
     def _restorable(self, match: re.Match[str]) -> str | None:
         variable_id, tag = match.group(1), match.group(2)
