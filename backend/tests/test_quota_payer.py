@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The owner of an agent pays its agentic quota (#4093), company-managed agents and accountless calls included (#6650)."""
+"""Who starts a run pays its agentic quota, the agent's owner when nobody does (#7490)."""
 
 from __future__ import annotations
 
@@ -18,10 +18,23 @@ from app.services.quota import (
     quota_payer,
     quota_refusal_text,
 )
+from app.services.run_origin import (
+    NOBODY,
+    QUOTA_ORIGIN_KEY,
+    RunOrigin,
+    bind_payer,
+    current_origin,
+    cut_origin_record,
+    origin_record,
+    origin_scoped,
+    queued_origin,
+    started_by_nobody,
+    with_origin,
+    with_origin_record,
+)
 
 OWNER = uuid.uuid4()
 USER = uuid.uuid4()
-CARRIER = uuid.uuid4()
 DB: Any = SimpleNamespace()
 APP = Path(__file__).resolve().parents[1] / "app"
 
@@ -30,38 +43,21 @@ def _agent(owner: Any = OWNER, company: bool = False, builtin: bool = False) -> 
     return SimpleNamespace(user_id=owner, is_company_managed=company, is_builtin=builtin)
 
 
-async def test_shared_agent_is_charged_to_its_owner() -> None:
-    assert await quota_payer(DB, _agent(), USER) == OWNER
-
-
-async def test_owner_type_follows_the_acting_id() -> None:
-    assert await quota_payer(DB, _agent(), str(USER)) == str(OWNER)
-    assert isinstance(await quota_payer(DB, _agent(), USER), uuid.UUID)
-
-
-@pytest.mark.parametrize("builtin", [False, True], ids=["owned", "built-in"])
-async def test_a_carrier_pays_before_the_owner_and_the_user(monkeypatch: pytest.MonkeyPatch, builtin: bool) -> None:
-    from app.services import agent_carriers
-
-    async def carried(_db: Any, usage: Any) -> dict[Any, uuid.UUID]:
-        return dict.fromkeys(usage, CARRIER)
-
-    monkeypatch.setattr(agent_carriers, "carriers", carried)
-    agent = _agent(builtin=builtin)
-    agent.id = OWNER
-    assert await quota_payer(DB, agent, USER) == CARRIER
-    assert await quota_payer(DB, agent, "anonymous") == str(CARRIER)
-    # A call with no agent has no carrier.
-    assert await quota_payer(DB, None, USER) == USER
+@pytest.mark.parametrize("company", [False, True], ids=["shared", "company-managed"])
+async def test_a_run_a_person_starts_is_charged_to_them_and_one_nobody_starts_to_the_owner(company: bool) -> None:
+    agent = _agent(company=company)
+    assert await quota_payer(DB, agent, USER) == USER
+    # A scheduled run acts as somebody too: how it was started decides.
+    with started_by_nobody():
+        assert await quota_payer(DB, agent, USER) == OWNER
+        assert await quota_payer(DB, agent, str(USER)) == str(OWNER)
+    assert await quota_payer(DB, agent, USER) == USER
 
 
 async def test_own_agent_charges_its_owner_unchanged() -> None:
     assert await quota_payer(DB, _agent(), OWNER) is OWNER
-    assert await quota_payer(DB, _agent(), str(OWNER)) == str(OWNER)
-
-
-async def test_company_managed_agent_is_charged_to_its_owner() -> None:
-    assert await quota_payer(DB, _agent(company=True), USER) == OWNER
+    with started_by_nobody():
+        assert await quota_payer(DB, _agent(), OWNER) is OWNER
 
 
 async def test_a_call_with_no_account_is_charged_to_the_owner() -> None:
@@ -73,11 +69,104 @@ async def test_a_call_with_no_account_is_charged_to_the_owner() -> None:
 @pytest.mark.parametrize("acting", [USER, str(USER), None, "anonymous"], ids=["uuid", "text", "none", "anonymous"])
 async def test_a_built_in_agent_never_charges_the_seed_administrator(acting: Any) -> None:
     assert await quota_payer(DB, _agent(builtin=True, company=True), acting) == acting
+    with started_by_nobody():
+        assert await quota_payer(DB, _agent(builtin=True, company=True), acting) == acting
 
 
 async def test_agent_without_owner_or_missing_agent() -> None:
-    assert await quota_payer(DB, _agent(owner=None), USER) == USER
-    assert await quota_payer(DB, None, USER) == USER
+    with started_by_nobody():
+        assert await quota_payer(DB, _agent(owner=None), USER) == USER
+        assert await quota_payer(DB, None, USER) == USER
+
+
+async def test_what_a_request_reaches_has_the_payer_of_the_request() -> None:
+    """A consult, a transfer or a delegated task of another person's agent follows the request."""
+    other = _agent(owner=uuid.uuid4())
+
+    @origin_scoped
+    async def turn(acting: Any, agent: Any) -> tuple[Any, dict[str, str]]:
+        bind_payer(await quota_payer(DB, agent, acting))
+        return await quota_payer(DB, other, acting), origin_record(acting)
+
+    assert await turn(USER, _agent()) == (USER, {QUOTA_ORIGIN_KEY: str(USER)})
+    with started_by_nobody():
+        assert await turn(USER, _agent()) == (OWNER, {QUOTA_ORIGIN_KEY: str(OWNER)})
+    # The payer a turn settled never reaches the next one.
+    assert current_origin() is None
+    assert await turn(USER, _agent()) == (USER, {QUOTA_ORIGIN_KEY: str(USER)})
+
+
+def test_queued_work_carries_who_started_it() -> None:
+    assert with_origin_record({"type": "manual"}, USER) == {"type": "manual", QUOTA_ORIGIN_KEY: str(USER)}
+    assert with_origin_record(None, None) is None
+    # Nobody started it: a record the context already held is not believed.
+    assert with_origin_record({"type": "webhook", QUOTA_ORIGIN_KEY: str(USER)}, None) == {"type": "webhook"}
+    with started_by_nobody():
+        assert with_origin_record({}, USER) == {}
+    with with_origin(RunOrigin(str(OWNER))):
+        assert with_origin_record({}, USER) == {QUOTA_ORIGIN_KEY: str(OWNER)}
+    assert queued_origin({QUOTA_ORIGIN_KEY: str(USER)}) == RunOrigin(str(USER))
+    # Queued by the previous release, or by nobody: the owner pays.
+    for record in (None, {}, {"type": "manual"}, {QUOTA_ORIGIN_KEY: "anonymous"}, {QUOTA_ORIGIN_KEY: 7}):
+        assert queued_origin(record) == NOBODY
+
+
+def test_a_cut_turn_resumes_with_the_payer_it_had() -> None:
+    import json
+
+    from app.services.cut_turn_resume import CutTurn
+
+    def resumed(origin: RunOrigin | None) -> Any:
+        with with_origin(origin):
+            cut = CutTurn("c", str(USER), None, None, "deploy", 0, "", quota_origin=cut_origin_record())
+        read = CutTurn.from_raw(cut.to_json())
+        assert read is not None
+        return None if read.quota_origin is None else queued_origin(read.quota_origin)
+
+    for origin in (None, NOBODY, RunOrigin(str(OWNER))):
+        assert resumed(origin) == origin
+    earlier = CutTurn.from_raw(json.dumps({"conversation_id": "c", "user_id": str(USER)}))
+    assert earlier is not None and earlier.quota_origin is None
+
+
+async def test_an_event_listener_is_started_by_nobody() -> None:
+    from app.services.event_bus import _listener_context
+
+    assert _listener_context().run(current_origin) == NOBODY
+
+
+@pytest.mark.parametrize(
+    ("channel", "verified", "identified"),
+    [("slack", True, True), ("google_chat", False, False), ("whatsapp", False, False), ("web", False, True)],
+)
+async def test_a_sender_the_channel_did_not_verify_never_spends_the_account_they_name(
+    channel: str, verified: bool, identified: bool
+) -> None:
+    from app.channels.base import ChannelType, InboundMessage
+    from app.channels.router import _origin_of_sender
+
+    @_origin_of_sender
+    async def handle(_inbound: InboundMessage) -> Any:
+        return await quota_payer(DB, _agent(), USER)
+
+    inbound = InboundMessage(channel=ChannelType(channel), text="hello", sender_verified=verified)
+    assert await handle(inbound) == (USER if identified else OWNER)
+
+
+def test_a_queued_channel_message_keeps_whether_its_sender_was_verified() -> None:
+    import json
+
+    from app.channels.base import ChannelType, InboundMessage
+    from app.services.channel_continuation import _inbound_from_queue, _queue_item
+
+    def item(verified: bool) -> dict[str, Any]:
+        queued: dict[str, Any] = json.loads(
+            _queue_item(InboundMessage(channel=ChannelType.TEAMS, text="a", sender_verified=verified))
+        )
+        return queued
+
+    assert _inbound_from_queue([item(True), item(True)]).sender_verified is True
+    assert _inbound_from_queue([item(True), item(False)]).sender_verified is False
 
 
 def test_the_refusal_says_whose_quota_it_is_without_its_figures() -> None:

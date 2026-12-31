@@ -171,6 +171,14 @@ from app.services.orchestration_engine import (
     notify_orchestration_wake,
     queued_deadline,
 )
+from app.services.run_origin import (
+    bind_payer,
+    origin_scoped,
+    queued_origin,
+    started_by_nobody,
+    with_origin,
+    with_origin_record,
+)
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
 from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor, storing_files_as
 from app.tools.effects import Effects
@@ -5123,6 +5131,7 @@ async def _add_run_trace_tools(
 
 @company_managed_run_scoped
 @known_secrets_scoped("run_id")
+@origin_scoped
 async def execute_assignment_run(
     run_id: str,
     *,
@@ -5561,12 +5570,16 @@ async def execute_assignment_run(
         # from before an assignment always carried its owner) is metered too,
         # against the platform-wide tiers alone.
         effective_user_id = _acting_identity(run.user_id, agent)
-        # The agentic charge of the run goes to the agent's carrier, else its
-        # owner (#6669, #6650, ``quota.quota_payer``); every charge, record and credit below
-        # names that payer, the run itself still acts as ``effective_user_id``.
+        # The agentic charge of the run goes to the person who started it, else
+        # to the agent's owner (#7490, ``quota.quota_payer``); every charge, record and
+        # credit below, and the work the run delegates, names that payer, the
+        # run itself still acts as ``effective_user_id``.
         from app.services.quota import quota_payer
 
-        quota_user_id = await quota_payer(db, agent, effective_user_id)
+        run_origin = queued_origin(run.trigger_context)
+        with with_origin(run_origin):
+            quota_user_id = await quota_payer(db, agent, effective_user_id)
+        bind_payer(quota_user_id)
         # Every AI call of the run is for that person, those with no user of
         # their own included (memory, compaction, embeddings): their LLM
         # provider exclusions hold. The adapter scopes the binding.
@@ -5686,7 +5699,10 @@ async def execute_assignment_run(
                     run.error,
                     is_company=run.is_company_managed,
                 )
-                await _notify_quota_exhausted(db, assignment, agent, qe, where="dequeue")
+                # A run somebody started spent their quota, not the agent's: it is
+                # their refusal, and the agent did not stop.
+                if run_origin.payer_id is None:
+                    await _notify_quota_exhausted(assignment, agent, qe, where="dequeue")
                 logger.info("Assignment run %s skipped: %s", run_id, run.error)
                 return
             except Exception as exc:
@@ -11049,7 +11065,10 @@ async def trigger_assignment(
     # on): the run is served by the models it names, reopened by its worker.
     from app.llm.provider_access import with_models_pin
 
-    trigger_context = webhook_deliveries.with_call(with_models_pin(trigger_context))
+    # Whose quota it counts on (#7490): a fan-out names each person it runs for,
+    # and none of them started it.
+    starter = None if (trigger_context or {}).get("type") == "schedule_fanout" else triggered_by_user_id
+    trigger_context = with_origin_record(webhook_deliveries.with_call(with_models_pin(trigger_context)), starter)
     webhook_deliveries.note_assignment(assignment, trigger_context, webhook_deliveries.RUNS_OFF)
 
     # Defense-in-depth: reject disabled assignments/agents early
@@ -11733,21 +11752,17 @@ _QUOTA_DROP_LOG_KEY_PREFIX = "assignment:quota_drop_logged:"
 _QUOTA_DROP_LOG_SECONDS = 3600
 
 
-async def _notify_quota_exhausted(
-    db: AsyncSession, assignment: Any, agent: Any, refusal: QuotaExceededError, *, where: str
-) -> None:
+async def _notify_quota_exhausted(assignment: Any, agent: Any, refusal: QuotaExceededError, *, where: str) -> None:
     """The once-a-day notice of an agent that stopped; never raises.
 
-    To the administrators and the agent's owner, except the person whose quota
-    was spent (its carrier, else its owner): ``quota.py`` tells them, once per
-    window.
+    To the administrators, and to the agent's owner when the quota spent is not
+    their own: ``quota.py`` tells them about theirs, once per window.
     """
     try:
-        from app.services.agent_carriers import current_carrier
         from app.services.agent_ownership import accountable_owner
         from app.services.quota_exhausted_notice import notify_quota_exhausted_once
 
-        payer = None if refusal.platform_wide else await current_carrier(db, agent) or accountable_owner(agent)
+        payer = None if refusal.platform_wide else accountable_owner(agent)
         await notify_quota_exhausted_once(assignment, agent, refusal, where=where, payer_told=payer)
     except Exception as exc:
         logger.debug("Quota exhausted notice skipped for assignment %s: %r", getattr(assignment, "id", None), exc)
@@ -11812,7 +11827,9 @@ async def _drop_delivery_over_quota(
     from app.services.quota import quota_payer
 
     try:
-        await check_agentic_quota(db, await quota_payer(db, agent, user_id))
+        with started_by_nobody():
+            payer = await quota_payer(db, agent, user_id)
+        await check_agentic_quota(db, payer)
         return False
     except QuotaExceededError as qe:
         refusal = qe
@@ -11823,7 +11840,7 @@ async def _drop_delivery_over_quota(
     await record_filtered_events(assignment.id, 1)
     await record_filter_reasons(assignment.id, {QUOTA_DROP_REASON: 1})
     await _log_quota_drop_once(assignment, str(refusal))
-    await _notify_quota_exhausted(db, assignment, agent, refusal, where="delivery")
+    await _notify_quota_exhausted(assignment, agent, refusal, where="delivery")
     return True
 
 

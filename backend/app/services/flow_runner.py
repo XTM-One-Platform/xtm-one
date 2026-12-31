@@ -4836,6 +4836,8 @@ class FlowWalker:
                 parent_run_id=self.run.id,
                 parent_node_id=node["id"],
                 depth=self.run.depth + 1,
+                # This run's own payer, if somebody started it.
+                started_by=self.user.id,
             )
         except FlowOwnerDeactivatedError:
             # Deactivated since the check above.
@@ -6428,11 +6430,16 @@ async def create_flow_run(
     parent_node_id: str | None = None,
     depth: int = 0,
     run_at: datetime | None = None,
+    started_by: uuid.UUID | None = None,
 ) -> FlowRun:
     """Create a run (frozen graph) + its orchestration execution, unflushed.
 
     The caller owns the transaction and must ``commit`` then call
     :func:`app.services.orchestration_engine.notify_orchestration_wake`.
+
+    ``started_by`` is the person who started the run, whose quota its agents
+    count on (``services/run_origin.py``); ``None`` for a schedule, a webhook,
+    an event or a work item, whatever ``user_id`` the run acts as.
 
     Raises ``FlowOwnerDeactivatedError`` (409 ``owner_deactivated``) for a
     flow (not company-managed) whose owner's account is deactivated, before anything
@@ -6450,6 +6457,7 @@ async def create_flow_run(
     from app.llm.provider_access import with_models_pin
     from app.services import orchestration_engine as engine
     from app.services.assignment_pause import refuse_flow_if_owner_deactivated
+    from app.services.run_origin import with_origin_record
 
     await refuse_flow_if_owner_deactivated(db, flow)
 
@@ -6461,7 +6469,7 @@ async def create_flow_run(
         status=FLOW_RUN_STATUS_PENDING,
         trigger_type=trigger_type,
         trigger_payload=trigger_payload,
-        trigger_context=with_models_pin(trigger_context),
+        trigger_context=with_origin_record(with_models_pin(trigger_context), started_by),
         depth=depth,
         parent_run_id=parent_run_id,
         parent_node_id=parent_node_id,

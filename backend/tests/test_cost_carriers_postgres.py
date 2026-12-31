@@ -11,11 +11,11 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""The carrier of an agent or a fleet pays its quota and its cost (#6669), against PostgreSQL.
+"""The carrier of an agent or a fleet carries its cost (#6669), never its quota (#7490), against PostgreSQL.
 
 Synthetic tenant of ``test_analytics_cost_department_postgres``: an owner of
 the Office department, a built-in ``finance`` agent in a fleet, a built-in
-``legal`` one with a cost department, a ``plain`` one. The quota
+``legal`` one with a cost department, a ``plain`` one. The payer of the quota
 (``quota.quota_payer``) and the department of the trace are asserted together
 on each path.
 """
@@ -38,6 +38,7 @@ from app.models.llm_trace import LLMTrace
 from app.models.user import User
 from app.services import agent_carriers
 from app.services.quota import quota_payer
+from app.services.run_origin import queued_origin, with_origin, with_origin_record
 from app.services.tracing.attribution import BASIS_AGENT, BASIS_CARRIER, BASIS_OWNER, BASIS_PERSON
 from tests.test_agent_owner_accountability_postgres import People, _agent, _people, _placed
 from tests.test_analytics_cost_department_postgres import (
@@ -78,18 +79,25 @@ async def _fleet_of(tenant: Tenant, agent_id: uuid.UUID) -> uuid.UUID:
         return fleet_id
 
 
-async def _payer(tenant: Tenant, agent_id: uuid.UUID, acting: Any) -> str:
+async def _payer(tenant: Tenant, agent_id: uuid.UUID, acting: Any, *, started_by: uuid.UUID | None = None) -> str:
     async with tenant.sessions() as session:
-        return str(await quota_payer(session, await session.get(Agent, agent_id), acting))
+        agent = await session.get(Agent, agent_id)
+        with with_origin(queued_origin(with_origin_record({}, started_by))):
+            return str(await quota_payer(session, agent, acting))
 
 
-async def _user_of(tenant: Tenant, person: User) -> dict[uuid.UUID, str]:
+async def _carrier(tenant: Tenant, agent_id: uuid.UUID) -> uuid.UUID | None:
+    async with tenant.sessions() as session:
+        return (await agent_carriers.carriers(session, {agent_id: (agent_id, None)})).get(agent_id)
+
+
+async def _paid_by(tenant: Tenant, person: User) -> dict[uuid.UUID, str]:
     async with tenant.sessions() as session:
         return await agent_carriers.paid_agents(session, person.id)
 
 
 @pytest.mark.parametrize("builtin", [False, True], ids=["owned agent", "built-in agent"])
-async def test_every_path_charges_the_carrier_s_quota_and_department(builtin: bool) -> None:
+async def test_every_path_counts_the_cost_for_the_carrier_and_the_quota_for_who_started_it(builtin: bool) -> None:
     async with _tenant() as tenant:
         people = await _people(tenant)
         agent = await _agent(tenant, tenant.owner, is_builtin=builtin)
@@ -131,7 +139,11 @@ async def test_every_path_charges_the_carrier_s_quota_and_department(builtin: bo
         for name, (acting, refs) in paths.items():
             trace = _trace(now, **{"source": "agent-chat", "agent_id": agent.id, **refs})
             row = (await _flush(tenant, trace))[trace.id]
-            assert await _payer(tenant, agent.id, acting) == str(people.finance.id), name
+            # The carrier's counters never move: the colleague pays what they started, the owner the
+            # rest (a built-in agent has no owner: whom it acts as, or nobody).
+            started_by = people.legal.id if acting == people.legal.id else None
+            otherwise = acting if builtin else tenant.owner.id
+            assert await _payer(tenant, agent.id, acting, started_by=started_by) == str(started_by or otherwise), name
             assert _placed(row) == (tenant.departments["Finance"], BASIS_CARRIER), name
             placed[trace.id] = name
         # A sub-call that names no agent is part of the cost of the agent it serves.
@@ -148,29 +160,27 @@ async def test_every_path_charges_the_carrier_s_quota_and_department(builtin: bo
             assert (await session.get(Agent, agent.id)).user_id == tenant.owner.id
 
 
-async def test_the_agent_s_carrier_wins_over_its_fleet_s_then_the_owner() -> None:
+async def test_the_agent_s_carrier_wins_over_its_fleet_s_then_the_owner_and_no_quota_follows() -> None:
     async with _tenant() as tenant:
         people = await _people(tenant)
         agent_id = tenant.agents["finance"]
         fleet_id = await _fleet_of(tenant, agent_id)
-        assert await _payer(tenant, agent_id, people.nowhere.id) == str(people.nowhere.id)
+        assert await _carrier(tenant, agent_id) is None
         await _charge(tenant, "fleet", fleet_id, people.legal)
-        assert await _payer(tenant, agent_id, people.nowhere.id) == str(people.legal.id)
-        assert agent_id in await _user_of(tenant, people.legal)
+        assert await _carrier(tenant, agent_id) == people.legal.id
         await _charge(tenant, "agent", agent_id, people.finance)
-        assert await _payer(tenant, agent_id, people.nowhere.id) == str(people.finance.id)
-        assert await _user_of(tenant, people.legal) == {}
-        assert set(await _user_of(tenant, people.finance)) == {agent_id}
+        assert await _carrier(tenant, agent_id) == people.finance.id
         # Cleared on the agent: its fleet's again; cleared there too: as before any carrier.
         await _charge(tenant, "agent", agent_id, None)
-        assert await _payer(tenant, agent_id, people.nowhere.id) == str(people.legal.id)
+        assert await _carrier(tenant, agent_id) == people.legal.id
         await _charge(tenant, "fleet", fleet_id, None)
-        assert await _payer(tenant, agent_id, people.nowhere.id) == str(people.nowhere.id)
-        # An owned agent carried by someone else is no longer its owner's to pay.
+        assert await _carrier(tenant, agent_id) is None
+        # An agent carried by someone else still counts on its owner's quota, and on their notices.
         plain = tenant.agents["plain"]
-        assert plain in await _user_of(tenant, tenant.owner)
         await _charge(tenant, "agent", plain, people.legal)
-        assert plain not in await _user_of(tenant, tenant.owner)
+        assert await _payer(tenant, plain, people.nowhere.id) == str(tenant.owner.id)
+        assert plain in await _paid_by(tenant, tenant.owner)
+        assert await _paid_by(tenant, people.legal) == {}
 
 
 async def test_a_carrier_wins_over_the_cost_department_of_a_built_in_agent() -> None:

@@ -133,6 +133,8 @@ async def test_the_owner_is_told_once_at_80_percent_and_once_when_it_is_spent(wo
     assert warning.user_id == str(world.owner)
     assert warning.title == "Quota 80% spent: 8 of 10 this month"
     assert warning.summary.startswith("Most used by Triage (6), Digest (2). ") and "2026-12-01" in warning.summary
+    # Only what lands on their quota (#7490): what others start is said to count on theirs.
+    assert "What other people start on your agents counts on their own quota." in warning.summary
     assert warning.extra == {"notification_source": "agentic_quota_warning", "path": "/profile/quotas"}
 
     await _charge(world, 1, agent=triage)
@@ -242,6 +244,5 @@ async def test_the_stopped_agent_notice_leaves_the_owner_to_their_own(
     monkeypatch.setattr(notice, "notify_quota_exhausted_once", _once)
     agent = SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4(), is_builtin=builtin)
     refusal = quota.QuotaExceededError("agentic", 1, 1, "daily", platform_wide=platform_wide)
-    db: Any = SimpleNamespace()
-    await engine._notify_quota_exhausted(db, SimpleNamespace(id=uuid.uuid4()), agent, refusal, where="delivery")
+    await engine._notify_quota_exhausted(SimpleNamespace(id=uuid.uuid4()), agent, refusal, where="delivery")
     assert told == [agent.user_id if told_themselves else None]

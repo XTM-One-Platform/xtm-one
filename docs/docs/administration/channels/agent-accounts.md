@@ -34,7 +34,7 @@ In that account's replies, the agent works as the service account:
 - **It talks to the person who wrote.** The agent is told who wrote as the platform reports it, marked unverified, not that it talks to you. Your personal memory (what the assistant remembers about you) and your default knowledge bases and MCP servers are left out of these replies.
 - **Your other agent accounts stay out of it.** Two agent accounts never answer each other: a message posted by any agent account is left alone by the others, so your delegate and the Executive Assistant cannot reply to each other in a loop.
 
-Every reply still counts against your agentic quota, and its tools run with your permissions.
+What you write to the agent counts against your agentic quota, and a reply to anyone else against the quota of the agent's owner. Its tools run with your permissions.
 
 ## Create an account
 
@@ -255,4 +255,4 @@ The account keeps hearing every conversation that is not listed: a card with pro
 - Group membership is read on every message: someone removed from a group stops reaching what that group could at their next message. A sender is matched to an XTM One user by the addresses the platform reports from its directory (for Microsoft, the mail address and the sign-in name), which the sender cannot type; a sender with no XTM One account belongs to no group. The decisions show only the groups the rules name, never a sender's other memberships.
 - Access limits are enforced by the platform, guardrails by the model. Put what must not leak behind an access limit (a knowledge base switched off, memory off), and use guardrails for tone and for what the agent should decline to discuss.
 - With AI switched off on the platform, no message is answered (each is recorded as `AI unavailable`); the accounts stay yours to create, edit, synchronize or delete, and their waiting replies to send or drop. Generating instructions with AI waits for AI to be back.
-- Every created, changed, deleted, approved and rejected account or reply is recorded in the audit log, and every agent turn counts against the owner's agentic quota.
+- Every created, changed, deleted, approved and rejected account or reply is recorded in the audit log, and every agent turn counts against an agentic quota: the account owner's for what they write, the agent owner's for everyone else's messages.
