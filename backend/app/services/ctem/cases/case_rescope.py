@@ -1785,6 +1785,14 @@ def key_freed(key: str) -> bool:
     return ":rescoped:" in key
 
 
+def free_key(signal: CtemSignal, at: datetime) -> None:
+    """Free the key of a *signal* its closed case keeps, so the next finding on its record is a new signal (#7440)."""
+    old = str(signal.dedupe_key)
+    signal.dedupe_key = _rekeyed(old, at)
+    signal.evidence = {**(signal.evidence if isinstance(signal.evidence, dict) else {}), "key": old}
+    signal.updated_at = at
+
+
 def withdraw(signal: CtemSignal, *, reason: str, code: str, params: dict[str, Any], at: datetime) -> str:
     """Discard a *signal* that no longer holds, before any case took it; answers the key it held.
 

@@ -574,6 +574,33 @@ class _Groups:
         return ra
 
 
+def told_apart(
+    mine: Mapping[str, set[str]],
+    theirs: Mapping[str, set[str]],
+    kind: str,
+    key_order: Sequence[str] = DEFAULT_KEY_ORDER,
+) -> bool:
+    """Whether two things sharing a *kind* value are two all the same, by their more reliable keys (pure).
+
+    *mine* and *theirs* are their normalised keys per kind. One source listing both, and what an administrator
+    decided, are told elsewhere.
+    """
+    for higher in key_order[: key_order.index(kind)]:
+        if higher in MERGE_ONLY_KINDS:
+            continue  # a partial list: merges on a shared value, never vetoes (#4229)
+        held, other = mine.get(higher), theirs.get(higher)
+        if held and other and not (held & other):
+            return True
+    if kind in MERGE_ONLY_KINDS:
+        # #5617: a shared MAC never joins two groups that each hold a device id of their own (two
+        # machines behind one dock or adapter): a device id is one machine, whatever its rank.
+        for higher in DEVICE_ID_KINDS:
+            held, other = mine.get(higher), theirs.get(higher)
+            if held and other and not (held & other):
+                return True
+    return False
+
+
 def _chains(records: Sequence[SourceRecord], ordered: Sequence[int]) -> list[tuple[str, list[int], dict[int, str]]]:
     """Per device id an EDR recorded in turn (#6627): the id, every record holding it, the OpenAEV assets linked to it.
 
@@ -681,21 +708,10 @@ def match_records(
         ra, rb = groups.find(a), groups.find(b)
         if same_source(ra, rb):
             return "source"  # one source, two different ids: two things
-        for kind in key_order[:rank]:
-            if kind in MERGE_ONLY_KINDS:
-                continue  # a partial list: merges on a shared value, never vetoes (#4229)
-            mine, theirs = groups.keys[ra][kind], groups.keys[rb][kind]
-            if mine and theirs and not (mine & theirs):
-                return "key"  # a more reliable key says they differ
+        if told_apart(groups.keys[ra], groups.keys[rb], key_order[rank], key_order):
+            return "key"  # a more reliable key says they differ
         if key_order[rank] == SHORT_NAME and site_and_device(ra, rb):
             return "key"
-        if key_order[rank] in MERGE_ONLY_KINDS:
-            # #5617: a shared MAC never joins two groups that each hold a device id of their own (two
-            # machines behind one dock or adapter): a device id is one machine, whatever its rank.
-            for kind in DEVICE_ID_KINDS:
-                held, other = groups.keys[ra].get(kind), groups.keys[rb].get(kind)
-                if held and other and not (held & other):
-                    return "key"
         return "split" if split(a, b) else ""
 
     #: Per strong kind, the matches a more reliable key refused (#4229): answered as possible matches.

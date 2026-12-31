@@ -19,6 +19,7 @@ from app.services.ctem.cases import (
     decision_titles,
     patch_case_title,
     silent_sensor_cases,
+    stale_computers,
     text_cut,
 )
 from app.services.ctem.cases import device_patch_folds as ctem_device_patch_folds
@@ -88,7 +89,9 @@ async def merge_open_duplicates(
     merged = 0
     for organization_id, cases in by_org.items():
         gone: set[uuid.UUID] = set()
-        for group in case_fold.duplicate_groups(cases):
+        # #7440: two computers of one name are two cases, one computer under two names is one.
+        groups = await stale_computers.sweep_groups(db, organization_id, cases, case_fold.duplicate_groups(cases))
+        for group, one_computer in groups:
             if past_deadline(deadline):
                 # #4094: the groups left wait for the next sweep.
                 text_cut.mark_cut(run)
@@ -100,9 +103,8 @@ async def merge_open_duplicates(
             # #6408: read before the fold removes them: a merged case waiting for a decision has its card
             # cancelled by the merge, so the survivor's loop is asked to decide again for the moved members.
             waiting = [c for c in others if getattr(c, "state", None) == "waiting_decision"]
-            if not await case_fold.fold_cases(
-                db, organization_id, vertical, survivor, others, DUPLICATE_MERGE_REASON, now
-            ):
+            reason = stale_computers.MERGE_REASON if one_computer else DUPLICATE_MERGE_REASON
+            if not await case_fold.fold_cases(db, organization_id, vertical, survivor, others, reason, now):
                 continue
             gone.update(c.id for c in others)
             merged += len(others)
@@ -111,6 +113,8 @@ async def merge_open_duplicates(
                 await silent_sensor_cases.adopt(db, survivor, now=now)
                 if await silent_sensor_cases.open_devices(db, survivor) <= before:
                     waiting = []  # the fold adds no device: nothing to decide again
+            if one_computer:
+                waiting = []  # #7440: the same computer: the survivor's own decision stands
             if waiting:
                 await case_fold.supersede_after_fold(
                     db, survivor, len(others), events, now, fold_counts, note=case_fold.duplicate_refile_note(waiting)

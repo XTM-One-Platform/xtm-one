@@ -25596,6 +25596,8 @@
   "Becomes a case when the accepted risk ends on {until}, or before if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Becomes a case when the accepted risk ends on {until}, or before if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
   "Becomes a case when the accepted risk ends on {until}, or before if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "Becomes a case when the accepted risk ends on {until}, or before if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
   "Seen again on the same devices with nothing new since a person closed its case by decision": "Seen again on the same devices with nothing new since a person closed its case by decision",
+  "Not seen active since its case was closed": "Not seen active since its case was closed",
+  "Becomes a case if it is seen active again, then goes silent": "Becomes a case if it is seen active again, then goes silent",
   "Covers": "Covers",
   "No end date": "No end date",
   "Open the accepted risks": "Open the accepted risks",
