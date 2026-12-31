@@ -6,8 +6,8 @@
  * section above) depends on or serves. An administrator adds, edits and
  * archives them here; the first-login setup only sets up the primary
  * (dev-docs/ctem-fleets.md section 9.8). Every tracked organization starts
- * with monitoring off: nothing is provisioned in OpenCTI and no run is
- * metered until a later slice lets an administrator enable it (section 9.7).
+ * with monitoring off; an administrator turns it on in its window or for
+ * several at once (#7464, section 9.7; TrackedOrganizationMonitoring.tsx).
  *
  * Add and edit open the centred dialog (#9375 slice 3, the "Forms" standard of
  * dev-docs/reference/frontend-design-system.md): full-size fields with a help
@@ -38,14 +38,20 @@ import {
   type OrganizationRelationship,
   useArchiveOrganization,
   useCreateOrganization,
+  useLinkPrimaryAssets,
+  useMonitoringStatuses,
   useOpenCtiIdentities,
   useOpenCtiIdentity,
+  useOrganizationMonitoring,
   useOrganizations,
   useUpdateOrganization,
 } from "@/hooks/api/useOrganizationsApi";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useFormatter } from "@/i18n";
 import { CRITICALITY_LABELS } from "@/lib/organization-profile";
+
+import { BulkMonitoringDialog, MonitoringCard, MonitoringChip, PrimaryAssetsField } from "./TrackedOrganizationMonitoring";
+import { MONITORING_STATE_LABEL, monitoringReason } from "./tracked-organization-monitoring";
 
 import { Spinner } from "@filigran/design-system";
 
@@ -76,7 +82,17 @@ const NAME_MAX = 200;
 const CRITICALITY_RANK: Record<OrganizationCriticality, number> = { low: 0, medium: 1, high: 2, critical: 3 };
 
 /** The form state of the organization being added (id "new") or edited (its id), with what it opened with. */
-type Editing = { id: string; initial: OrganizationInput; value: OrganizationInput };
+type Editing = {
+  id: string;
+  initial: OrganizationInput;
+  value: OrganizationInput;
+  /** The switch once touched; until then the saved monitoring shows. */
+  monitoring?: "on" | "off";
+  /** The linked primary assets once touched, with the revision they were read at. */
+  links?: { names: string[]; revision: number | null };
+};
+
+const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((name) => b.includes(name));
 
 function toInput(o: Organization): OrganizationInput {
   return {
@@ -109,7 +125,14 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
   const create = useCreateOrganization();
   const updateOrg = useUpdateOrganization();
   const archive = useArchiveOrganization();
+  const linkAssets = useLinkPrimaryAssets();
   const [editing, setEditing] = useState<Editing | null>(null);
+  const monitored = useMonitoringStatuses();
+  const statuses = new Map((monitored.data ?? []).map((status) => [status.organization_id, status]));
+  const detail = useOrganizationMonitoring(editing && editing.id !== "new" ? editing.id : null);
+  /** The rows ticked for a bulk change, and the change being confirmed on them. */
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulk, setBulk] = useState<{ ids: string[]; monitoring: "on" | "off" } | null>(null);
   /** Set by a Save refused for an empty name, cleared by the next change of the name. */
   const [nameError, setNameError] = useState(false);
   /** What is typed in the OpenCTI picker; the server searches it once typing pauses. */
@@ -125,7 +148,12 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
   const [focusAfterArchive, setFocusAfterArchive] = useState<{ archivedId: string; nextId: string | null } | null>(null);
 
   const tracked = (data ?? []).filter((o) => o.role === "tracked" && !o.archived_at);
-  const pending = create.isPending || updateOrg.isPending;
+  const pending = create.isPending || updateOrg.isPending || linkAssets.isPending;
+  const current = tracked.find((o) => o.id === editing?.id);
+  const savedMonitoring = current?.monitoring === "on" ? "on" : "off";
+  const savedLinks = detail.data?.primary_assets ?? [];
+  const linksChanged = !!editing?.links && !sameNames(editing.links.names, savedLinks);
+  const monitoringChanged = !!editing?.monitoring && editing.monitoring !== savedMonitoring;
   const editButtonId = (id: string) => `${fieldId}-edit-${id}`;
   const addButtonId = `${fieldId}-add`;
   const nameId = `${fieldId}-name`;
@@ -149,6 +177,34 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
   };
   const set = (patch: Partial<OrganizationInput>) => setEditing((prev) => (prev ? { ...prev, value: { ...prev.value, ...patch } } : prev));
 
+  /**
+   * Saves an existing organization: its linked primary assets, then its fields and its switch. Monitoring turned on
+   * but not connected keeps the window open on OpenCTI's own reason: what was saved is said, never a success.
+   */
+  const saveExisting = async (current: Editing, value: OrganizationInput) => {
+    try {
+      if (linksChanged && current.links) await linkAssets.mutateAsync({ id: current.id, primary_assets: current.links.names, revision: current.links.revision });
+      await updateOrg.mutateAsync({ id: current.id, ...value, ...(monitoringChanged ? { monitoring: current.monitoring } : {}) });
+    } catch (err) {
+      toast({ title: t_i18n("The organization was not saved"), description: (err as Error).message, variant: "error" });
+      return;
+    }
+    if (monitoringChanged && current.monitoring === "on") {
+      const { data: status } = await detail.refetch();
+      if (status?.state !== "connected") {
+        setEditing({ id: current.id, initial: value, value });
+        toast({
+          title: t_i18n("Saved, but the organization is not watched yet"),
+          description: status ? monitoringReason(status, t_i18n) || undefined : undefined,
+          variant: "warning",
+        });
+        return;
+      }
+    }
+    setEditing(null);
+    toast({ title: t_i18n("Organization saved"), variant: "success" });
+  };
+
   const submit = () => {
     if (!editing) return;
     const value = { ...editing.value, name: editing.value.name.trim(), opencti_organization_id: editing.value.opencti_organization_id?.trim() || null };
@@ -163,7 +219,7 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
       toast({ title: t_i18n("Organization saved"), variant: "success" });
     };
     if (editing.id === "new") create.mutate(value, { onSuccess, onError });
-    else updateOrg.mutate({ id: editing.id, ...value }, { onSuccess, onError });
+    else void saveExisting(editing, value);
   };
 
   const onArchive = async (o: Organization) => {
@@ -238,6 +294,12 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
         { value: "unlinked", label: t_i18n("Not linked to OpenCTI") },
       ],
     },
+    {
+      key: "monitoring",
+      label: "Monitoring",
+      values: (o) => [statuses.get(o.id)?.state ?? "off"],
+      options: Object.entries(MONITORING_STATE_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })),
+    },
   ];
   const openctiError = identities.isError ? t_i18n("OpenCTI did not answer. Check the OpenCTI integration, then search again.") : undefined;
 
@@ -274,16 +336,21 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
       header: "OpenCTI",
       hideable: true,
       sortValue: (o) => !!o.opencti_organization_id,
-      hideBelow: "3xl",
+      hideBelow: "4xl",
       cell: (o) => <span className="text-default-secondary">{o.opencti_organization_id ? t_i18n("Linked to OpenCTI") : t_i18n("Not linked to OpenCTI")}</span>,
     },
     {
       key: "monitoring",
       header: "Monitoring",
       hideable: true,
-      sortValue: (o) => o.monitoring,
-      hideBelow: "4xl",
-      cell: (o) => <span className="text-default-secondary">{o.monitoring === "off" ? t_i18n("Monitoring off") : t_i18n("Monitoring on")}</span>,
+      sortValue: (o) => statuses.get(o.id)?.state ?? o.monitoring,
+      hideBelow: "3xl",
+      cell: (o) => {
+        const status = statuses.get(o.id);
+        // The state was not read: only the switch is known, and it is never called connected.
+        if (!status) return <span className="text-default-secondary">{o.monitoring === "off" ? t_i18n("Monitoring off") : t_i18n("Monitoring on")}</span>;
+        return <MonitoringChip status={status} />;
+      },
     },
     {
       key: "actions",
@@ -313,7 +380,7 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
   const columns = readOnly ? allColumns.filter((column) => column.key !== "actions") : allColumns;
 
   const isNew = editing?.id === "new";
-  const dirty = !!editing && !sameInput(editing.initial, editing.value);
+  const dirty = !!editing && (!sameInput(editing.initial, editing.value) || linksChanged || monitoringChanged);
   const formId = `${fieldId}-form`;
   const onFormSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -390,6 +457,16 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
                   onValueChange={(v) => set({ criticality: v as OrganizationCriticality })}
                 />
               </SettingsField>
+              {!isNew && (
+                <PrimaryAssetsField
+                  detail={detail.data}
+                  failed={detail.isError}
+                  value={editing.links?.names ?? savedLinks}
+                  onChange={(names) =>
+                    setEditing((prev) => (prev ? { ...prev, links: { names, revision: prev.links ? prev.links.revision : (detail.data?.revision ?? null) } } : prev))
+                  }
+                />
+              )}
             </SettingsFieldGrid>
           </SettingsCard>
 
@@ -422,18 +499,22 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
                 onValueChange={(v) => {
                   setPickedIdentity(identityOptions.find((option) => option.value === v) ?? null);
                   set({ opencti_organization_id: v || null });
+                  // Nothing can be watched without a link: the switch follows, as the save does.
+                  if (!v) setEditing((prev) => (prev ? { ...prev, monitoring: prev.id === "new" ? undefined : "off" } : prev));
                 }}
               />
             </SettingsField>
           </SettingsCard>
 
-          <SettingsCard title={t_i18n("Monitoring")}>
-            <p className="content-compact text-default-secondary">
-              {(tracked.find((o) => o.id === editing.id)?.monitoring ?? "off") === "off"
-                ? t_i18n("Off. Nothing is watched in OpenCTI and no run is counted until an administrator enables it.")
-                : t_i18n("Monitoring on")}
-            </p>
-          </SettingsCard>
+          <MonitoringCard
+            organization={isNew ? undefined : current}
+            detail={detail.data}
+            failed={detail.isError}
+            linkedId={linkedId}
+            checked={(editing.monitoring ?? savedMonitoring) === "on"}
+            onChange={(on) => setEditing((prev) => (prev ? { ...prev, monitoring: on ? "on" : "off" } : prev))}
+            onPickOrganization={() => document.getElementById(openctiId)?.focus()}
+          />
         </>
       )}
           </form>
@@ -459,7 +540,7 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
       icon={Network}
       title={t_i18n("Tracked organizations")}
       description={t_i18n(
-        "The providers, customers, partners and subsidiaries your organization depends on or serves. Monitoring starts off: nothing is watched in OpenCTI and no run is counted until you enable it.",
+        "The providers, customers, partners and subsidiaries your organization depends on or serves. Turn on the monitoring of one to watch in OpenCTI the reports and incidents that name it.",
       )}
       action={
         readOnly ? undefined : (
@@ -471,6 +552,17 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
     >
       {ConfirmEl}
       {formDialog}
+      {bulk && (
+        <BulkMonitoringDialog
+          organizations={tracked.filter((o) => bulk.ids.includes(o.id))}
+          statuses={statuses}
+          monitoring={bulk.monitoring}
+          onClose={() => {
+            setBulk(null);
+            setSelected([]);
+          }}
+        />
+      )}
       {!isLoading && tracked.length === 0 ? (
         <EmptyState
           variant="inset"
@@ -492,6 +584,24 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
           isLoading={isLoading}
           emptyLabel={t_i18n("No results")}
           noResultsLabel={t_i18n("No organization matches these filters")}
+          selection={
+            readOnly
+              ? undefined
+              : {
+                  selected,
+                  onChange: setSelected,
+                  actions: (
+                    <>
+                      <Button variant="secondary" onClick={() => setBulk({ ids: selected, monitoring: "on" })}>
+                        {t_i18n("Turn on monitoring")}
+                      </Button>
+                      <Button variant="secondary" onClick={() => setBulk({ ids: selected, monitoring: "off" })}>
+                        {t_i18n("Turn off monitoring")}
+                      </Button>
+                    </>
+                  ),
+                }
+          }
           toolbar={
             <span className="content-compact text-default-secondary" data-testid="settings.organizations.count">
               {t_i18n("{count, plural, =0 {No organization} one {# organization} other {# organizations}}", { count: tracked.length })}

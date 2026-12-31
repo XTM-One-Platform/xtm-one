@@ -13,6 +13,7 @@ this deployment records what it delivers.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Iterable
@@ -32,6 +33,9 @@ logger = logging.getLogger(__name__)
 PROVIDER, KIND, PATH = "opencti", "listener", "third_party_event"
 #: The window of the volume shown before monitoring is turned on.
 PREVIEW_DAYS = 30
+#: How long a person waits for OpenCTI before the window says it did not answer.
+READ_SECONDS, COUNT_SECONDS = 10, 25
+_SILENT = "OpenCTI did not answer in time"
 
 #: What keeps an organization from being watched, and the page that fixes it (``""``: the organization's own window).
 REQUIREMENTS: dict[str, str] = {
@@ -169,7 +173,12 @@ async def live_status(db: AsyncSession, organization: Organization) -> dict[str,
             reasons.append(conn)
             continue
         try:
-            reason = await trigger_error(conn[0], str(sub.get("trigger_id")), list(entry.get("identity_ids") or []))
+            async with asyncio.timeout(READ_SECONDS):
+                reason = await trigger_error(
+                    conn[0], str(sub.get("trigger_id")), list(entry.get("identity_ids") or [])
+                )
+        except TimeoutError:
+            reason = _SILENT
         except Exception as exc:
             reason = str(exc) or type(exc).__name__
         if reason is None:
@@ -235,7 +244,11 @@ async def preview(db: AsyncSession, organization: Organization) -> dict[str, Any
         conn = await platform_sources._connection(db, row)
         if isinstance(conn, str):
             raise RuntimeError(conn)
-        counted = await count_third_party(conn[0], str(organization.opencti_organization_id), since)
+        try:
+            async with asyncio.timeout(COUNT_SECONDS):
+                counted = await count_third_party(conn[0], str(organization.opencti_organization_id), since)
+        except TimeoutError:
+            raise RuntimeError(_SILENT) from None
         total["reports"] += counted["reports"]
         total["incidents"] += counted["incidents"]
         total["capped"] = total["capped"] or counted["capped"]
