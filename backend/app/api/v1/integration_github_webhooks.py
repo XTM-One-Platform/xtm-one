@@ -27,6 +27,7 @@ Endpoints
   POST /integrations/{id}/github-webhooks/{hook_id}/ping – ask GitHub for a test delivery
   POST /integrations/{id}/github-webhooks/{hook_id}/events – add the events the CTEM sources read and it lacks (#6860)
   POST /integrations/{id}/github-webhooks/secret – generate the webhook secret, answered once
+  POST /integrations/{id}/github-webhooks/{hook_id}/secret – send GitHub the integration's webhook secret again (#7523)
 
 A webhook is created on a repository, or on an organization (``org``); ``ensure_secret`` generates
 the integration's ``webhook_secret`` first when it has none, so the deliveries are signed (#2822).
@@ -37,13 +38,21 @@ then refused with 409 ``webhook_secret_breaks_unsigned`` unless ``confirm_unsign
 One integration holds any number of webhooks, one per organization or repository, all on its one payload URL and
 signed with its one secret (#2962): the CTEM source drawer lists them with their last delivery (``with_status``),
 adds one at any time with the secret already set, and removes one without touching the others.
+
+A new secret saved on the integration is sent to every managed webhook (#7523). The two sides cannot change together:
+the secret is stored first, every webhook marked ``pending`` in the same commit (:func:`_follow_secret`), then GitHub is
+asked (:func:`send_webhook_secret`) and each webhook keeps its own result, so what stopped half way still shows and is
+sent again. A webhook made by hand on GitHub is not known here and is never touched.
 """
 
 import asyncio
 import json
 import logging
 import secrets
+import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -53,14 +62,17 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
-from app.api.v1.helpers import get_user_group_ids, get_user_integration
+from app.api.v1.helpers import can_manage, get_user_group_ids, get_user_integration
+from app.core import database
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.egress import egress_client
 from app.core.json_sql import when_json_parseable
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
+from app.integrations.lifecycle import IntegrationUpdate, register_lifecycle
 from app.integrations.providers.github import GITHUB_API
 from app.models.assignment import Assignment
+from app.models.integration import Integration
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.ctem.signals.signal_listeners import webhook_events
@@ -105,6 +117,13 @@ class ManagedWebhook(BaseModel):
     webhook_url: str
     created_at: str
     org: bool = False
+    #: Whether GitHub was sent the integration's current secret (#7523): ``pending``, ``sent`` or ``failed``; ``None``
+    #: for a webhook whose secret never changed.
+    secret_state: str | None = None
+    #: Why it was not (:data:`SECRET_ERRORS`), GitHub's own words, and when it was tried.
+    secret_error: str | None = None
+    secret_detail: str | None = None
+    secret_at: str | None = None
 
 
 class ManagedWebhookStatus(ManagedWebhook):
@@ -435,6 +454,8 @@ async def create_github_webhook(
             )
         secret = secrets.token_hex(32)
         cfg["webhook_secret"] = secret
+        # The webhooks made before it sign nothing: their rows say so and offer to send it (#7523).
+        _mark_secret_pending(cfg)
 
     # Create webhook via GitHub API
     gh_url = f"{GITHUB_API}/orgs/{body.repo}/hooks" if body.org else f"{GITHUB_API}/repos/{body.repo}/hooks"
@@ -580,9 +601,9 @@ async def generate_github_webhook_secret(
 ):
     """Generate the integration's webhook secret and answer it once, for a webhook created by hand on GitHub (#2822).
 
-    Refused when a secret is already set: answering it again would reveal it, and replacing it would break the
-    webhooks already signing with it (rotation stays on the integration page). The secret is kept in the
-    integration's encrypted config only, never logged.
+    Refused when a secret is already set: answering it again would reveal it, and the webhooks made by hand would
+    keep signing with the old one (a new secret is saved on the integration page, which sends it to the managed
+    ones, #7523). The secret is kept in the integration's encrypted config only, never logged.
     """
     user_group_ids = await get_user_group_ids(db, user.id)
     integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
@@ -596,6 +617,7 @@ async def generate_github_webhook_secret(
     cfg = _get_extra_config(integration)
     secret = secrets.token_hex(32)
     cfg["webhook_secret"] = secret
+    _mark_secret_pending(cfg)
     _save_extra_config(integration, cfg)
     await db.flush()
     await log_audit(
@@ -744,6 +766,234 @@ def _raise_for_update(resp: httpx.Response, repo: str, token: str) -> None:
         status_code=422,
         detail=f"GitHub did not update the webhook ({resp.status_code}): {_github_message(resp) or resp.text[:300]}",
     )
+
+
+# ---------------------------------------------------------------------------
+# Send GitHub the integration's webhook secret (#7523)
+# ---------------------------------------------------------------------------
+
+#: Why GitHub was not given the secret, for the page to say in the reader's language.
+SECRET_ERRORS = ("missing", "forbidden", "credential", "rate_limited", "no_answer", "unreadable", "refused")
+#: The webhooks updated at once, the seconds one answer and all of them may take: the edit waits for them.
+_SECRET_PARALLEL = 5
+_SECRET_TIMEOUT = 15
+_SECRET_BUDGET_SECONDS = 40.0
+#: The times a secret replaced while it was being sent is sent again.
+_SECRET_ROUNDS = 3
+_MAX_DETAIL_CHARS = 300
+
+_Outcome = tuple[str, str]
+_SECRET_FIELDS = ("secret_state", "secret_error", "secret_detail", "secret_at")
+
+
+def _managed(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    return [h for h in cfg.get(_MANAGED_KEY) or [] if isinstance(h, dict)]
+
+
+def _mark_secret_pending(cfg: dict[str, Any]) -> bool:
+    """Say on every managed webhook of *cfg* that GitHub does not have its secret yet; whether there is one."""
+    hooks = _managed(cfg)
+    for hook in hooks:
+        for name in _SECRET_FIELDS:
+            hook.pop(name, None)
+        hook["secret_state"] = "pending"  # noqa: S105 - a state, not a secret
+    return bool(hooks)
+
+
+async def _follow_secret(db: AsyncSession, integration: Integration, update: IntegrationUpdate) -> None:
+    """``on_update``: a new webhook secret is sent to the managed webhooks once the edit is committed.
+
+    Read as stored: the mask sent back or the same reference changes nothing and asks GitHub nothing. A cleared secret
+    is no rotation: GitHub is left as it is, and nothing is pending any more.
+    """
+    if update.previous_extra_config is None:
+        return
+    cfg = _get_extra_config(integration)
+    secret = str(cfg.get("webhook_secret") or "")
+    if secret == str(update.previous_extra_config.get("webhook_secret") or ""):
+        return
+    if not secret:
+        for hook in _managed(cfg):
+            for name in _SECRET_FIELDS:
+                hook.pop(name, None)
+    elif _mark_secret_pending(cfg):
+        update.after_commit.add(send_webhook_secret, integration.id, update.actor.id, update.request)
+    _save_extra_config(integration, cfg)
+    await db.flush()
+
+
+register_lifecycle("github", on_update=_follow_secret)
+
+
+async def send_webhook_secret(
+    integration_id: uuid.UUID, actor_id: uuid.UUID, request: Request | None = None, hook_id: int | None = None
+) -> None:
+    """Send GitHub the secret of the integration for its managed webhooks, *hook_id* alone when given.
+
+    One failure never stops the others: each webhook keeps its own result. No session is held while GitHub answers. A
+    secret replaced meanwhile is sent again, to them all, so the last one saved is the one GitHub keeps.
+    """
+    for _round in range(_SECRET_ROUNDS):
+        async with database.async_session() as db:
+            integration = await db.get(Integration, integration_id)
+            actor = await db.get(User, actor_id)
+            if integration is None or actor is None:
+                return
+            cfg = _get_extra_config(integration)
+            stored = str(cfg.get("webhook_secret") or "")
+            hooks = [h for h in _managed(cfg) if hook_id is None or h.get("hook_id") == hook_id]
+            if not stored or not hooks:
+                return
+            secret, token, refused = await _secret_and_token(integration, actor)
+            route = await integration_egress_route(db, integration)
+        if refused:
+            outcomes = {h["hook_id"]: (refused, "") for h in hooks}
+        else:
+            async with egress_client(timeout=_SECRET_TIMEOUT, route=route) as client:
+                outcomes = await _send_all(client, token, secret, hooks)
+        if await _keep_outcomes(integration_id, actor_id, request, stored, outcomes):
+            return
+        hook_id = None
+    logger.warning("GitHub webhook secret of integration=%s replaced again while it was sent", integration_id)
+
+
+async def _secret_and_token(integration: Integration, actor: User) -> tuple[str, str, str]:
+    """``(secret, token, why neither can be used)``: a vault reference resolved, the token the *actor* may use."""
+    try:
+        secret = await _webhook_secret(integration)
+    except Exception as exc:
+        logger.warning("GitHub webhook secret of integration=%s not read: %s", integration.id, type(exc).__name__)
+        secret = ""
+    if not secret:
+        return "", "", "unreadable"
+    try:
+        return secret, await _resolve_token(integration, actor), ""
+    except Exception as exc:
+        logger.warning("GitHub credential of integration=%s not usable: %s", integration.id, type(exc).__name__)
+        return "", "", "credential"
+
+
+async def _send_all(
+    client: httpx.AsyncClient, token: str, secret: str, hooks: Collection[dict[str, Any]]
+) -> dict[int, _Outcome]:
+    """What GitHub answered per webhook, ``(error, its words)``; the ones past the budget read ``no_answer``."""
+    gate = asyncio.Semaphore(_SECRET_PARALLEL)
+
+    async def send(hook: dict[str, Any]) -> _Outcome:
+        async with gate:
+            return await _send_one(client, token, secret, hook)
+
+    tasks = {hook["hook_id"]: asyncio.create_task(send(hook)) for hook in hooks}
+    _done, late = await asyncio.wait(tasks.values(), timeout=_SECRET_BUDGET_SECONDS)
+    for task in late:
+        task.cancel()
+    await asyncio.gather(*late, return_exceptions=True)
+    return {found: ("no_answer", "") if task in late else task.result() for found, task in tasks.items()}
+
+
+async def _send_one(client: httpx.AsyncClient, token: str, secret: str, hook: dict[str, Any]) -> _Outcome:
+    """Change the secret of one webhook alone; never raises.
+
+    GitHub's webhook configuration endpoint changes the properties it is given. The webhook's own endpoint would
+    replace the whole ``config``, its URL included.
+    """
+    owner_path = "orgs" if hook.get("org") else "repos"
+    try:
+        resp = await client.patch(
+            f"{GITHUB_API}/{owner_path}/{hook.get('repo', '')}/hooks/{hook['hook_id']}/config",
+            json={"secret": secret},
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("GitHub webhook secret not sent to hook=%s: %s", hook["hook_id"], type(exc).__name__)
+        return "no_answer", ""
+    if resp.status_code < 400:
+        return "", ""
+    said = _github_message(resp).replace(secret, "***")[:_MAX_DETAIL_CHARS]
+    logger.warning("GitHub webhook secret refused for hook=%s: %s", hook["hook_id"], resp.status_code)
+    if resp.status_code == 429 or resp.headers.get("x-ratelimit-remaining") == "0" or "rate limit" in said.lower():
+        return "rate_limited", said
+    return {401: "credential", 403: "forbidden", 404: "missing"}.get(resp.status_code, "refused"), said
+
+
+async def _keep_outcomes(
+    integration_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    request: Request | None,
+    sent: str,
+    outcomes: dict[int, _Outcome],
+) -> bool:
+    """Store each webhook's result and audit them; ``False``, nothing stored, when the secret changed meanwhile."""
+    async with database.async_session() as db:
+        integration = (
+            await db.execute(select(Integration).where(Integration.id == integration_id).with_for_update())
+        ).scalar_one_or_none()
+        actor = await db.get(User, actor_id)
+        if integration is None or actor is None:
+            return True
+        cfg = _get_extra_config(integration)
+        current = str(cfg.get("webhook_secret") or "")
+        if current != sent:
+            return not current
+        updated: list[str] = []
+        failed: list[dict[str, str]] = []
+        for hook in _managed(cfg):
+            if (outcome := outcomes.get(hook.get("hook_id", 0))) is None:
+                continue
+            error, said = outcome
+            repo = str(hook.get("repo") or "")
+            hook["secret_state"] = "failed" if error else "sent"
+            hook["secret_error"], hook["secret_detail"] = error or None, said or None
+            hook["secret_at"] = datetime.now(UTC).isoformat()
+            if error:
+                failed.append({"repo": repo, "reason": error})
+            else:
+                updated.append(repo)
+        _save_extra_config(integration, cfg)
+        await log_audit(
+            db,
+            user=actor,
+            action="update",
+            entity_type="integration",
+            entity_id=integration.id,
+            entity_name=integration.name,
+            summary=f"Sent the webhook secret to GitHub: {len(updated)} webhook(s) updated, {len(failed)} not updated",
+            request=request,
+            details={"updated": updated, "failed": failed},
+        )
+        await db.commit()
+    return True
+
+
+@github_webhook_router.post("/{integration_id}/github-webhooks/{hook_id}/secret", response_model=ManagedWebhook)
+async def send_github_webhook_secret(
+    integration_id: str,
+    hook_id: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ManagedWebhook:
+    """Send GitHub the integration's webhook secret for one managed webhook, nobody typing it again (#7523).
+
+    Its other settings stay as they are. The answer is the webhook with its result, a refusal of GitHub included.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
+    if integration.provider != "github":
+        raise HTTPException(status_code=400, detail="Not a GitHub integration")
+    if not can_manage(user, integration, user_group_ids):
+        raise HTTPException(status_code=403, detail="You don't have permission to edit this integration.")
+    cfg = _get_extra_config(integration)
+    if not any(h.get("hook_id") == hook_id for h in _managed(cfg)):
+        raise HTTPException(status_code=404, detail="Webhook not found in managed list")
+    if not cfg.get("webhook_secret"):
+        raise HTTPException(status_code=409, detail="This integration has no webhook secret: set one first.")
+    await send_webhook_secret(integration.id, user.id, request, hook_id)
+    await db.refresh(integration)
+    hook = next((h for h in _managed(_get_extra_config(integration)) if h.get("hook_id") == hook_id), None)
+    if hook is None:
+        raise HTTPException(status_code=404, detail="Webhook not found in managed list")
+    return ManagedWebhook(**hook)
 
 
 # ---------------------------------------------------------------------------

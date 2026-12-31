@@ -15,8 +15,9 @@ replaced API key into the platform LLM provider it feeds. Unlike the other
 two it is NOT best-effort: it keeps state in step with the integration, so a
 hook that fails fails the edit (409, nothing committed) rather than leave the
 two apart with no trace. It is handed an :class:`IntegrationUpdate`: who made
-the edit (for the audit of what the hook changes) and the route's
-``AfterCommit`` for what must follow the commit (a cache drop).
+the edit (for the audit of what the hook changes), the extra config the edit
+replaced, and the route's ``AfterCommit`` for what must follow the commit (a
+cache drop, a call to the provider: GitHub is sent a new webhook secret).
 
 Hooks are best-effort: a failing ``on_connect`` is logged, not raised, so a
 transient side-effect problem (an unreachable repo) never turns a successful
@@ -29,7 +30,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -49,6 +50,8 @@ class IntegrationUpdate:
     actor: User
     request: Request | None
     after_commit: AfterCommit
+    #: The extra config as stored before the edit (a vault reference kept); ``None`` when the edit gave none.
+    previous_extra_config: dict[str, Any] | None = None
 
 
 LifecycleHook = Callable[["AsyncSession", "Integration"], Awaitable[None]]

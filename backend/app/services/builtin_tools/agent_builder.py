@@ -13385,6 +13385,28 @@ def build_agent_builder_tool(
             ):
                 await _db.flush()
                 await prune_unreachable_user_credentials(_db, integ)
+            # The REST update's lifecycle step for a changed extra config (a new
+            # webhook secret reaches the webhooks the provider was given).
+            from fastapi import HTTPException as _HookRefused
+
+            from app.api.deps import AfterCommit
+            from app.integrations.lifecycle import IntegrationUpdate, dispatch_on_update
+
+            after_commit = AfterCommit()
+            if new_extra is not None and new_extra != stored_extra and _caller is not None:
+                previous = stored_extra if isinstance(stored_extra, dict) else {}
+                await _db.flush()
+                try:
+                    await dispatch_on_update(
+                        _db,
+                        integ,
+                        IntegrationUpdate(
+                            actor=_caller, request=None, after_commit=after_commit, previous_extra_config=previous
+                        ),
+                    )
+                except _HookRefused as exc:
+                    await _db.rollback()
+                    return f"Integration not updated - {exc.detail}"
             if share_choice is not None and (
                 mode_before == getattr(integ, "credential_mode", None)
                 and acknowledged_before == getattr(integ, "oauth_share_acknowledged", None)
@@ -13400,6 +13422,7 @@ def build_agent_builder_tool(
                 )
                 await _db.rollback()
                 return f"Error: failed to update integration `{integration_id}`. Please try again."
+            await after_commit.run()
             # The agent accounts acting with it are checked again now, as
             # the REST update does, not at their next hourly resync (#9903).
             from app.services.agent_accounts.listening import sync_integration_accounts

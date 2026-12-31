@@ -142,6 +142,15 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
         "action": "Ask an administrator to check the integration's connection and permissions.",
         "route": "/ctem/signals",
     },
+    #: #7523: its calls are refused, none accepted since. For who manages the integration, then for any other reader.
+    "calls_refused": {
+        "action": "Set the same webhook secret here and at the sender. The next accepted call clears this error.",
+        "route": "/integrations",
+    },
+    "calls_refused_ask": {
+        "action": "Ask an administrator to set the same webhook secret here and at the sender.",
+        "route": "/ctem/signals",
+    },
     "provider_error": {
         "action": "Check the integration's connection and the run-as user's rights in the source platform.",
         "route": "/integrations",
@@ -177,6 +186,24 @@ def read_error_detail(integration_id: str, run: dict[str, Any], *, told: bool, m
         "last_attempt_at": run.get("finished_at"),
         "fix": FIX_ACTIONS[code]["action"],
         "fix_route": FIX_ACTIONS[code]["route"],
+    }
+
+
+def refused_calls_detail(integration_id: str, refused: dict[str, str], *, route: str | None) -> dict[str, Any]:
+    """#7523: a source whose signed calls are refused, as :func:`error_detail` answers.
+
+    *refused*: since when, and the last one. *route*: the page of the fix, ``None`` for a reader who cannot do it.
+    """
+    code = "calls_refused" if route else "calls_refused_ask"
+    return {
+        "integration_id": integration_id,
+        "enabled": True,
+        "reason": f"calls refused since {refused['since']}: their signature does not match the webhook secret",
+        "reason_code": code,
+        "reason_params": {"since": refused["since"]},
+        "last_attempt_at": refused["last_at"],
+        "fix": FIX_ACTIONS[code]["action"],
+        "fix_route": route or FIX_ACTIONS[code]["route"],
     }
 
 

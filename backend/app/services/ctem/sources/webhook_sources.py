@@ -25,6 +25,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -36,6 +37,7 @@ from app.core.security import decrypt_value, encrypt_value, timing_safe_str_eq
 from app.models.ctem_signal import SUBJECT_KINDS, TRIGGER_PATHS
 from app.models.ctem_webhook_source import CtemWebhookSource
 from app.services.ctem.cases import signal_record
+from app.services.ctem.signals import refused_calls, source_status
 from app.services.ctem.signals import signals as ctem_signals
 
 #: The source provider and kind a webhook source records under.
@@ -217,10 +219,24 @@ def to_dict(row: CtemWebhookSource) -> dict[str, Any]:
     }
 
 
-def path_sources_of(rows: list[CtemWebhookSource]) -> dict[str, list[dict[str, Any]]]:
-    """Per trigger path, its webhook sources in the shape of ``signal_sources.path_sources``."""
+async def refused(db: AsyncSession, rows: list[CtemWebhookSource]) -> dict[str, dict[str, str]]:
+    """#7523: per id, the sources of *rows* that are on and whose signed calls are refused, none accepted since."""
+    accepted = {f"ctem_source:{row.id}": row.last_delivery_at for row in rows if row.enabled and row.last_delivery_at}
+    found = await refused_calls.refused_since(db, accepted)
+    return {target.partition(":")[2]: calls.shown() for target, calls in found.items()}
+
+
+def path_sources_of(
+    rows: list[CtemWebhookSource], refused: Mapping[str, dict[str, str]] | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    """Per trigger path, its webhook sources in the shape of ``signal_sources.path_sources``.
+
+    *refused*: the ones whose calls are refused (:func:`refused`), in error.
+    """
     out: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
+        calls = (refused or {}).get(str(row.id))
+        errors = [source_status.refused_calls_detail(str(row.id), calls, route="/ctem/signals")] if calls else []
         out.setdefault(row.trigger_path, []).append(
             {
                 "provider": PROVIDER,
@@ -232,7 +248,8 @@ def path_sources_of(rows: list[CtemWebhookSource]) -> dict[str, list[dict[str, A
                 "bound": bool(row.enabled),
                 "off": not row.enabled,
                 "not_set_up": False,
-                "error_count": 0,
+                "error_count": len(errors),
+                "errors": errors,
                 "excluded": False,
                 # Never "Use on this path": a webhook source belongs to one path, its own switch turns it off.
                 "available": False,

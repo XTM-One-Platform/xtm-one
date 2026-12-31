@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # These register their lifecycle hooks on import; nothing reads the names, and
 # removing one unregisters its hooks without an error. The integration providers
 # of the same kind declare it (``ConnectionAdapter.register``): see below.
+import app.api.v1.integration_github_webhooks
 import app.services.abliteration_llm_provider
 import app.services.lmstudio_llm_provider
 import app.services.meragpt_llm_provider
@@ -2518,6 +2519,15 @@ def _merge_registration_extra_config(integration: Integration, submitted: dict[s
     return merged
 
 
+def stored_extra_config(integration: Integration) -> dict[str, Any]:
+    """The extra config as stored, a vault reference kept; empty when it cannot be read."""
+    try:
+        stored = decrypt_json(integration.extra_config_enc)
+    except Exception:
+        return {}
+    return stored if isinstance(stored, dict) else {}
+
+
 def required_extra_refusal(integration: Integration, new_extra: dict[str, Any]) -> str | None:
     """Why storing *new_extra* on *integration* is refused, else None (#9898).
 
@@ -2526,10 +2536,7 @@ def required_extra_refusal(integration: Integration, new_extra: dict[str, Any]) 
     already missing before is not held against the edit. The one check the REST
     update and the agent builder's ``update_integration`` apply before writing.
     """
-    try:
-        stored = decrypt_json(integration.extra_config_enc) or {}
-    except Exception:
-        stored = {}
+    stored = stored_extra_config(integration)
     missing = newly_missing_required_extra_fields(integration.provider, stored, new_extra)
     return missing_required_extra_fields_message(integration.provider, missing) if missing else None
 
@@ -2837,7 +2844,9 @@ async def update_integration(
     # A new credential makes the last test's result stale.
     if typed_credential_untested(integration.auth_type, api_key=body.api_key, client_secret=body.client_secret):
         integration.connection_test_status = CONNECTION_TEST_UNTESTED
+    previous_extra: dict[str, Any] | None = None
     if body.extra_config is not None:
+        previous_extra = stored_extra_config(integration)
         new_extra = await merged_extra_config(
             db, integration, normalize_typed_extra_fields(integration.provider, body.extra_config)
         )
@@ -3073,7 +3082,7 @@ async def update_integration(
     await dispatch_on_update(
         db,
         integration,
-        IntegrationUpdate(actor=user, request=request, after_commit=after_commit),
+        IntegrationUpdate(actor=user, request=request, after_commit=after_commit, previous_extra_config=previous_extra),
     )
     # The agent accounts acting with it are checked again once the edit is
     # committed, not at their next hourly resync (#9903).
