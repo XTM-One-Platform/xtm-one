@@ -75,9 +75,9 @@ export function sourceLabel(t: Translate, source: string): string {
   if (PRODUCT_SOURCE_NAMES[source]) return PRODUCT_SOURCE_NAMES[source];
   const label = SOURCE_LABELS[source];
   if (label) return t(label);
-  // Every other import or sync source (github, gitlab, aws...) reads with its product name, so "Open in GitHub"
-  // never reads "Open in github" (UX round 1 on #4314, B1).
-  return IMPORT_SOURCE_NAMES[source] ?? source;
+  // Every other source reads with its product name, one that only sends findings (horizon3, picus...) included, so
+  // "Open in GitHub" never reads "Open in github" (UX round 1 on #4314, B1, and on #7489, B1).
+  return IMPORT_SOURCE_NAMES[source] ?? INTEGRATION_PROVIDER_NAMES[source] ?? source;
 }
 
 /**
