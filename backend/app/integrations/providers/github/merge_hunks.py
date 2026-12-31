@@ -38,7 +38,9 @@ import asyncio
 import re
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from app.services.sandbox_workspace import structured
@@ -90,6 +92,9 @@ class PathMerge:
     #: The keys of a JSON object file the merge base and the ref hold that the branch removed: a merge removes them
     #: without a conflict, so the answer names them for a check (a stale copy of a catalog loses keys that way, #1095).
     removed_keys: tuple[str, ...] = ()
+    #: A plain ``git merge`` refuses the path too (:func:`.queue_check.git_verdict`), never true of a reason of
+    #: this platform alone: a budget, a merged text that would not parse.
+    refused_by_git: bool = False
 
     @property
     def clean(self) -> bool:
@@ -268,11 +273,16 @@ async def line_merge(
     branch: str,
     head: str,
     paths: list[str],
+    *,
+    merge_one: Callable[[str, bytes | None, bytes | None, bytes | None], PathMerge] | None = None,
+    seconds: float | None = None,
 ) -> LineMerge | str:
     """Read the three versions of *paths* and merge each line by line; the reason when it cannot run.
 
     *head* is merged into *branch*: a JSON object file merged by key keeps *head*'s key order (#1116).
+    *merge_one* judges one path in place of :func:`merge_path`, within *seconds* in all (``LINE_MERGE_SECONDS``).
     """
+    merge_one = merge_one or partial(merge_path, ref_first=True)
     if len(paths) > MAX_MERGED_PATHS:
         return f"{len(paths)} paths changed on both sides, over the {MAX_MERGED_PATHS} the line merge reads"
     sides: list[_Side] = []
@@ -283,7 +293,7 @@ async def line_merge(
         sides.append(side)
     merges: dict[str, PathMerge] = {}
     total = 0
-    deadline = time.monotonic() + LINE_MERGE_SECONDS
+    deadline = time.monotonic() + (LINE_MERGE_SECONDS if seconds is None else seconds)
     for path in paths:
         if time.monotonic() >= deadline:
             merges[path] = PathMerge(path, reason=_OVER_TIME_BUDGET)
@@ -326,7 +336,7 @@ async def line_merge(
         try:
             # Off the event loop; a thread past the budget finishes on its own and its result is dropped.
             merges[path] = await asyncio.wait_for(
-                asyncio.to_thread(merge_path, path, base, ours, theirs, ref_first=True),
+                asyncio.to_thread(merge_one, path, base, ours, theirs),
                 timeout=max(remaining, 0.001),
             )
         except TimeoutError:

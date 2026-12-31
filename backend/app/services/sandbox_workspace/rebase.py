@@ -46,9 +46,11 @@ from __future__ import annotations
 import dataclasses
 import difflib
 import hashlib
-from collections.abc import Callable, Mapping
+import io
+from collections.abc import Callable, Hashable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import NamedTuple
 
 from app.services.sandbox_workspace import structured
 from app.services.sandbox_workspace.checkout import CheckoutRecord, RecordedFile
@@ -79,10 +81,79 @@ class TextMerge:
     regions: tuple[ConflictRegion, ...] = ()
 
 
-def _hunks(base: list[str], side: list[str]) -> list[tuple[int, int, int, int]]:
+def _hunks[Line: Hashable](base: list[Line], side: list[Line]) -> list[tuple[int, int, int, int]]:
     """The changed regions of *side* against *base*: ``(base_start, base_end, side_start, side_end)``."""
     matcher = difflib.SequenceMatcher(None, base, side, autojunk=False)
     return [(i1, i2, j1, j2) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal"]
+
+
+class _ChangeGroup(NamedTuple):
+    """Changes whose base ranges overlap or touch, as one base range."""
+
+    base_start: int
+    base_end: int
+    #: The lines of each side that stand for that base range, None for a side that did not change it.
+    ours: tuple[int, int] | None
+    theirs: tuple[int, int] | None
+    #: The hunks of each side in it (:func:`_hunks`).
+    hunks: tuple[list[tuple[int, int, int, int]], list[tuple[int, int, int, int]]]
+
+
+def _change_groups[Line: Hashable](base: list[Line], ours: list[Line], theirs: list[Line]) -> Iterator[_ChangeGroup]:
+    """The changes of both sides grouped where their base ranges overlap or touch, in order."""
+    changes = sorted(
+        [(hunk, 0) for hunk in _hunks(base, ours)] + [(hunk, 1) for hunk in _hunks(base, theirs)],
+        key=lambda item: (item[0][0], item[0][1], item[1]),
+    )
+    i = 0
+    while i < len(changes):
+        group = [changes[i]]
+        lo, hi = changes[i][0][0], changes[i][0][1]
+        i += 1
+        while i < len(changes) and changes[i][0][0] <= hi:
+            hi = max(hi, changes[i][0][1])
+            group.append(changes[i])
+            i += 1
+        hunks = ([hunk for hunk, side in group if side == 0], [hunk for hunk, side in group if side == 1])
+        spans = [(h[0][2] - (h[0][0] - lo), h[-1][3] + (hi - h[-1][1])) if h else None for h in hunks]
+        yield _ChangeGroup(lo, hi, spans[0], spans[1], hunks)
+
+
+def _slides(base: list[bytes], side: list[bytes], hunk: tuple[int, int, int, int]) -> bool:
+    """Whether a pure insertion or removal reads the same one line up or down, so that a diff may place it there."""
+    i1, i2, j1, j2 = hunk
+    if i1 == i2:
+        return (i1 < len(base) and base[i1] == side[j1]) or (i1 > 0 and base[i1 - 1] == side[j2 - 1])
+    if j1 == j2:
+        return (i2 < len(base) and base[i1] == base[i2]) or (i1 > 0 and base[i1 - 1] == base[i2 - 1])
+    return False
+
+
+def git_conflict_regions(base: bytes, ours: bytes, theirs: bytes) -> tuple[tuple[ConflictRegion, ...], bool]:
+    """The hunks a plain ``git merge`` leaves in conflict, and whether git may place another one apart.
+
+    :func:`merge_text` settles more than git does: a hunk one side carries whole, two line-ending styles.
+    This is the verdict of a merge nobody helps (a code host's merge queue): two different changes of the
+    same lines, or of lines that touch, are a conflict. Lines end at a line feed alone, as git reads them.
+    Changes that only touch are not certain when one of them slides (:func:`_slides`): git's diff may place it
+    away from the other, and merges both. They are left out of the hunks and make the second value true.
+    """
+    if ours == theirs or base in (ours, theirs):
+        return (), False
+    old, mine, yours = (io.BytesIO(data).readlines() for data in (base, ours, theirs))
+    certain: list[ConflictRegion] = []
+    unsure = False
+    for group in _change_groups(old, mine, yours):
+        if group.ours is None or group.theirs is None or mine[slice(*group.ours)] == yours[slice(*group.theirs)]:
+            continue
+        left, right = group.hunks
+        if any(max(a[0], b[0]) < min(a[1], b[1]) for a in left for b in right) or not (
+            any(_slides(old, mine, hunk) for hunk in left) or any(_slides(old, yours, hunk) for hunk in right)
+        ):
+            certain.append(ConflictRegion(*group.ours, *group.theirs))
+        else:
+            unsure = True
+    return tuple(certain), unsure
 
 
 def _added(base: list[str], side: list[str]) -> list[str]:
@@ -219,40 +290,17 @@ def merge_text(
         return TextMerge(theirs)
     b = base.splitlines(keepends=True)
     sides = (ours.splitlines(keepends=True), theirs.splitlines(keepends=True))
-    changes = sorted(
-        [(hunk, 0) for hunk in _hunks(b, sides[0])] + [(hunk, 1) for hunk in _hunks(b, sides[1])],
-        key=lambda item: (item[0][0], item[0][1], item[1]),
-    )
     out: list[str] = []
     conflicts = 0
     spans: list[ConflictRegion] = []
     pos = 0
-    i = 0
-    while i < len(changes):
-        group = [changes[i]]
-        lo, hi = changes[i][0][0], changes[i][0][1]
-        i += 1
-        while i < len(changes) and changes[i][0][0] <= hi:
-            hi = max(hi, changes[i][0][1])
-            group.append(changes[i])
-            i += 1
+    for lo, hi, ours_span, theirs_span, _hunks_of_both in _change_groups(b, *sides):
         out.extend(b[pos:lo])
-        regions: list[list[str] | None] = []
-        bounds: list[tuple[int, int]] = []
-        for index, lines in enumerate(sides):
-            mine = [hunk for hunk, side in group if side == index]
-            if not mine:
-                regions.append(None)
-                bounds.append((0, 0))
-                continue
-            first, last = mine[0], mine[-1]
-            start, end = first[2] - (first[0] - lo), last[3] + (hi - last[1])
-            regions.append(lines[start:end])
-            bounds.append((start, end))
-        ours_region, theirs_region = regions
-        if ours_region is None:
-            out.extend(theirs_region or [])
-        elif theirs_region is None or ours_region == theirs_region:
+        ours_region = sides[0][slice(*ours_span)] if ours_span else []
+        theirs_region = sides[1][slice(*theirs_span)] if theirs_span else []
+        if ours_span is None:
+            out.extend(theirs_region)
+        elif theirs_span is None or ours_region == theirs_region:
             out.extend(ours_region)
         elif _subsumes(b[lo:hi], ours_region, theirs_region):
             # The workspace's hunk is the ref's plus more lines (its own pushed lines kept, more added).
@@ -261,7 +309,7 @@ def merge_text(
             out.extend(theirs_region)
         else:
             conflicts += 1
-            spans.append(ConflictRegion(bounds[0][0], bounds[0][1], bounds[1][0], bounds[1][1]))
+            spans.append(ConflictRegion(*ours_span, *theirs_span))
             out = _with_newline(out) if out and pos < lo else out
             if prefer in ("ours", "theirs"):
                 kept = ours_region if prefer == "ours" else theirs_region

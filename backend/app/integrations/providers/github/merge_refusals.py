@@ -30,6 +30,9 @@ head, merge state, review decision, merge queue). Both paths share the rules:
   locking the branch for the fix meanwhile (#2010). A head removed only
   because a check was cancelled has nothing to fix and is queued again, a
   bounded number of times (:mod:`.merge_ejections`);
+- refuses to enqueue a head that conflicts with a pull request already in the
+  queue, which GitHub's merge state, read against the base alone, does not say
+  (:mod:`.queue_check`, #7500);
 - says a queue entry will NOT merge only when GitHub reads it UNMERGEABLE,
   with the cause; a missing review alone is never read as a refusal: the
   review decision says a rule is not met, not that the queue refuses the
@@ -48,13 +51,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from . import _common, merge_ejections
+from . import _common, merge_ejections, queue_check
 from ._common import _BASE_URL, _PROVIDER, _enc
 
 _FACTS_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $base: String!) {"
     " repository(owner: $owner, name: $name) {"
-    " mergeQueue(branch: $base) { id }"
+    " mergeQueue(branch: $base) { id " + queue_check.ENTRIES_FIELDS + " }"
     " pullRequest(number: $number) {"
     " id isDraft headRefOid mergeStateStatus reviewDecision isInMergeQueue viewerCanMergeAsAdmin"
     " mergeQueueEntry { position state }"
@@ -89,6 +92,8 @@ class MergeFacts:
     #: GitHub's ``viewerCanMergeAsAdmin``: whether this account may bypass the
     #: base's requirements (a missing review included); None when not returned.
     viewer_can_bypass: bool | None = None
+    #: The pull requests in the base's merge queue, first to merge first.
+    queue: tuple[queue_check.QueueEntry, ...] = ()
 
 
 async def read_facts(
@@ -128,6 +133,7 @@ async def read_facts(
         queue_state=str(entry.get("state") or ""),
         ejection=merge_ejections.unchanged_ejection(pr),
         viewer_can_bypass=bypass if isinstance(bypass, bool) else None,
+        queue=queue_check.queue_entries(repo.get("mergeQueue")),
     )
 
 
@@ -330,6 +336,14 @@ async def _facts_answer(
             f"again on the new head.{said}"
         )
     if facts.base_has_queue:
+        ahead = await queue_check.check_against_queue(
+            client, headers, repo, number, base, expected_head or facts.head, facts.queue
+        )
+        if ahead.conflict:
+            return (
+                f"Error: PR #{number} in {repo} is NOT merged and was NOT added to the merge queue: "
+                f"{ahead.conflict}{said}"
+            )
         variables: dict[str, Any] = {"id": facts.pr_id}
         if expected_head:
             variables["head"] = expected_head
@@ -360,14 +374,14 @@ async def _facts_answer(
             where = (
                 f"It was added to the merge queue of {base} "
                 f"({_position(position if isinstance(position, int) else None)}{', ' + state if state else ''}) "
-                f"pinned to head {expected_head[:12] or facts.head[:12]}."
+                f"pinned to head {expected_head[:12] or facts.head[:12]}.{ahead.note}"
             )
             return _queued_line(where, number, repo, stuck, said)
         return (
             f"PR #{number} in {repo} queued: {base} is protected by a merge queue, so the PR was added to it "
             f"({_position(position if isinstance(position, int) else None)}{', ' + state if state else ''}) "
             f"pinned to head {expected_head[:12] or facts.head[:12]}. The queue merges it with the method its "
-            f"settings name. No branch update is needed; read it back later with `get_github_pr`.{again_note}"
+            f"settings name. No branch update is needed; read it back later with `get_github_pr`.{again_note}{ahead.note}"
         )
     return _cause_line(repo, number, facts, said)
 

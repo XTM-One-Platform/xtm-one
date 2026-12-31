@@ -25,6 +25,7 @@ The default branch is refused: a change reaches it through a pull request.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from app.core.egress import egress_client
@@ -107,6 +108,93 @@ def _changed_paths(compared: dict[str, Any]) -> dict[str, str]:
         if isinstance(previous, str) and previous:
             paths.setdefault(previous, "")
     return paths
+
+
+def _renamed_paths(compared: dict[str, Any]) -> set[str]:
+    """The old and new names of the files a compare lists as renamed."""
+    names: set[str] = set()
+    for item in compared.get("files") or []:
+        if isinstance(item, dict) and item.get("status") == "renamed":
+            names |= {name for name in (item.get("filename"), item.get("previous_filename")) if isinstance(name, str)}
+    return names
+
+
+@dataclass(frozen=True)
+class BothSides:
+    """What two refs changed since their merge base, read and never written."""
+
+    #: The branch already holds the ref: nothing below is read.
+    up_to_date: bool = False
+    #: The branch's own commit, as the compare names it ('' when it does not).
+    tip: str = ""
+    merge_base: str = ""
+    #: Changed on both sides, differently: what a merge has to settle.
+    both: tuple[str, ...] = ()
+    #: Changed on both sides to the same blob, or removed by both: git merges them as they are.
+    same: tuple[str, ...] = ()
+    #: The old and new names of the renames of both sides, None when they are not known (read from the trees).
+    moved: frozenset[str] | None = frozenset()
+    #: Why paths may be missing, '' when none is.
+    incomplete: str = ""
+
+
+async def changed_on_both_sides(
+    client: Any, headers: dict[str, str], repo: str, repo_url: str, branch: str, head: str
+) -> BothSides | str:
+    """The paths a merge of *head* into *branch* has to settle, or why they could not be read. Writes nothing."""
+    resp, err = await _common.safe_request(
+        client,
+        "get",
+        f"{repo_url}/compare/{_enc(branch)}...{_enc(head)}",
+        _PROVIDER,
+        f"compare {branch}...{head} in {repo}",
+        headers=headers,
+    )
+    if err:
+        return f"The merge base could not be read: {err}"
+    theirs_compare = _json_object(resp)
+    if theirs_compare.get("status") in ("behind", "identical"):
+        tip = theirs_compare.get("base_commit")
+        return BothSides(up_to_date=True, tip=_coerce_str(tip.get("sha")) if isinstance(tip, dict) else "")
+    base_commit = theirs_compare.get("merge_base_commit")
+    merge_base = _coerce_str(base_commit.get("sha")) if isinstance(base_commit, dict) else ""
+    if not merge_base:
+        return "GitHub did not return the merge base of the two refs."
+    resp, err = await _common.safe_request(
+        client,
+        "get",
+        f"{repo_url}/compare/{merge_base}...{_enc(branch)}",
+        _PROVIDER,
+        f"compare {merge_base[:8]}...{branch} in {repo}",
+        headers=headers,
+    )
+    if err:
+        return f"The branch's side could not be read: {err}"
+    ours_compare = _json_object(resp)
+    theirs = _changed_paths(theirs_compare)
+    ours = _changed_paths(ours_compare)
+    moved: frozenset[str] | None = frozenset(_renamed_paths(theirs_compare) | _renamed_paths(ours_compare))
+    incomplete = ""
+    if any(len(c.get("files") or []) >= _COMPARE_FILE_CAP for c in (theirs_compare, ours_compare)):
+        # A compare stops at 300 files: the paths it did not list are read from the trees, so none is hidden.
+        moved = None
+        from_trees = await _changes_from_trees(client, headers, repo, repo_url, merge_base, branch, head)
+        if isinstance(from_trees, str):
+            incomplete = (
+                f"A compare listed {_COMPARE_FILE_CAP} files, its cap, and the trees could not be read: {from_trees}"
+            )
+        else:
+            theirs, ours = from_trees
+    changed = sorted(set(theirs) & set(ours))
+    # Both sides holding the same blob (or both removing the path) merge as they are: not a conflict.
+    same = tuple(path for path in changed if theirs[path] and theirs[path] == ours[path])
+    return BothSides(
+        merge_base=merge_base,
+        both=tuple(path for path in changed if path not in same),
+        same=same,
+        moved=moved,
+        incomplete=incomplete,
+    )
 
 
 def _listed_paths(paths: list[str], limit: int | None = _MAX_LISTED_PATHS) -> list[str]:
@@ -231,63 +319,22 @@ async def conflict_answer(
     text: a second call resolves those paths only.
     """
     lead = f"Error: merging '{head}' into '{branch}' of {repo} conflicts, so nothing was merged."
-    resp, err = await _common.safe_request(
-        client,
-        "get",
-        f"{repo_url}/compare/{_enc(branch)}...{_enc(head)}",
-        _PROVIDER,
-        f"compare {branch}...{head} in {repo}",
-        headers=headers,
-    )
-    if err:
-        return f"{lead} The merge base could not be read: {err}"
-    theirs_compare = _json_object(resp)
-    if theirs_compare.get("status") in ("behind", "identical"):
+    sides = await changed_on_both_sides(client, headers, repo, repo_url, branch, head)
+    if isinstance(sides, str):
+        return f"{lead} {sides}"
+    if sides.up_to_date:
         # The branch already holds the ref (GitHub's conflict answer is stale, or a retried call follows one that
         # landed): any write here would only put the ref's versions over the branch's own files.
         if resolved:
             checked = await finish_stopped_resolution(client, headers, repo, repo_url, branch, head, resolved)
             if checked is not None:
                 return checked
-        tip = theirs_compare.get("base_commit")
-        now = _coerce_str(tip.get("sha")) if isinstance(tip, dict) else ""
         return (
             f"No change: '{branch}' of {repo} already contains '{head}'"
-            + (f"; its head is {now}." if now else ".")
+            + (f"; its head is {sides.tip}." if sides.tip else ".")
             + " Nothing was written."
         )
-    base_commit = theirs_compare.get("merge_base_commit")
-    merge_base = _coerce_str(base_commit.get("sha")) if isinstance(base_commit, dict) else ""
-    if not merge_base:
-        return f"{lead} GitHub did not return the merge base of the two refs."
-    resp, err = await _common.safe_request(
-        client,
-        "get",
-        f"{repo_url}/compare/{merge_base}...{_enc(branch)}",
-        _PROVIDER,
-        f"compare {merge_base[:8]}...{branch} in {repo}",
-        headers=headers,
-    )
-    if err:
-        return f"{lead} The branch's side could not be read: {err}"
-    ours_compare = _json_object(resp)
-    theirs = _changed_paths(theirs_compare)
-    ours = _changed_paths(ours_compare)
-    capped = any(len(c.get("files") or []) >= _COMPARE_FILE_CAP for c in (theirs_compare, ours_compare))
-    tree_note = ""
-    if capped:
-        # A compare stops at 300 files: the paths it did not list are read from the trees, so none is hidden.
-        from_trees = await _changes_from_trees(client, headers, repo, repo_url, merge_base, branch, head)
-        if isinstance(from_trees, str):
-            tree_note = (
-                f"A compare listed {_COMPARE_FILE_CAP} files, its cap, and the trees could not be read: {from_trees}"
-            )
-        else:
-            theirs, ours = from_trees
-    changed = sorted(set(theirs) & set(ours))
-    # Both sides holding the same blob (or both removing the path) merge as they are: not a conflict.
-    same = [path for path in changed if theirs[path] and theirs[path] == ours[path]]
-    both = [path for path in changed if path not in same]
+    merge_base, both, same = sides.merge_base, list(sides.both), list(sides.same)
     merged: LineMerge | None = None
     why_not = ""
     # A keep resolution is settled per hunk too: the line merge runs for every path a keep names.
@@ -317,8 +364,8 @@ async def conflict_answer(
             landed = f"{body}{how}{sep}{last}" if sep else landed + how
         return landed
     lines = [lead, f"Merge base {merge_base[:8]}."]
-    if tree_note:
-        lines.append(tree_note)
+    if sides.incomplete:
+        lines.append(sides.incomplete)
     if both and not _GIT_OBJECT_ID_RE.fullmatch(head):
         pinned = await _branch_tip(client, headers, repo, repo_url, head)
         if pinned:
