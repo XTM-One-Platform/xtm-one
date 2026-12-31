@@ -382,6 +382,8 @@ export interface CtemSignalPathSource {
   errors?: CtemSourceErrorDetail[];
   /** Switched off after a refused enable for a missing setting: Not configured, never Error (#2637). */
   not_configured?: boolean;
+  /** On, with nothing to watch until a tracked organization is monitored (#7504). */
+  no_organization_monitored?: boolean;
   /** Taken off this path by an administrator (#1445): never bound here, it still feeds its other paths. */
   excluded?: boolean;
   /** Bound before the exclusion: the source is connected and would feed the path if not excluded (#1445). */
@@ -463,7 +465,7 @@ export interface CtemSignalPath {
 }
 
 /** The codes `silent_reason` answers on `GET /ctem-signals/paths` (#2642). */
-export type CtemSilentReasonCode = "never_evaluated" | "no_asset_past_threshold" | "upstream_sync_failed" | "upstream_sync_off" | "upstream_sync_late" | "upstream_sync_once" | "listener_never_fired" | "inventory_truncated";
+export type CtemSilentReasonCode = "never_evaluated" | "no_asset_past_threshold" | "upstream_sync_failed" | "upstream_sync_off" | "upstream_sync_late" | "upstream_sync_once" | "listener_never_fired" | "no_organization_monitored" | "inventory_truncated";
 
 /** Why a path that is on records nothing, with the last inventory evaluation of path 6 when there is one (#2642). */
 export interface CtemSignalPathSilentReason {
@@ -584,10 +586,10 @@ interface CtemSourceErrorDetail {
 }
 
 /**
- * A source XTM One provisions in its platform: off, connected, in error with its reason (#2434), or not
- * configured: switched off for a missing setting, never an error (#2637).
+ * A source XTM One provisions in its platform: off, connected, waiting (on, with no organization monitored yet,
+ * #7504), in error with its reason (#2434), or not configured: switched off for a missing setting, never an error (#2637).
  */
-export type CtemPlatformSourceStatus = "off" | "connected" | "error" | "not_configured";
+export type CtemPlatformSourceStatus = "off" | "connected" | "waiting" | "error" | "not_configured";
 
 /** Why a platform source cannot run, as data: the UI renders the code, never the English `reason` (#2434). */
 export type CtemPlatformSourceReasonCode =
@@ -603,6 +605,7 @@ export type CtemPlatformSourceReasonCode =
   | "trigger_missing"
   | "trigger_not_watching"
   | "no_answer"
+  | "no_organization_monitored"
   | "read_failed"
   | "read_failed_ask"
   | "read_failed_untold"
@@ -1150,9 +1153,10 @@ export interface CtemAddedSource {
   paused: boolean;
   /**
    * The state the Sources tab shows and filters on, computed by the API (`unrouted`: it feeds no trigger path;
-   * `pass_not_set_up`: fed only by a scheduled pass that does not run on its integration).
+   * `pass_not_set_up`: fed only by a scheduled pass that does not run on its integration; `no_organization`: every
+   * path it feeds waits for an organization to be monitored).
    */
-  state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
+  state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "no_organization" | "unrouted";
   /** The keys of `produces` then `inventory`: what the Produces filter matches. */
   kinds: string[];
   /** #7468: the signal items it produces, each on or off with its own count. */

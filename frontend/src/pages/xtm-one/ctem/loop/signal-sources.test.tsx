@@ -84,7 +84,7 @@ beforeEach(() => {
 
 describe("source state legend (UX round 1 on #2741, B3)", () => {
   it("names every state a chip can show exactly once, each entry with one icon that is its states' own", () => {
-    const ALL: SourceState[] = ["error", "bound", "waiting", "excluded", "off", "not_configured", "not_set_up", "not_connected"];
+    const ALL: SourceState[] = ["error", "bound", "waiting", "no_organization", "excluded", "off", "not_configured", "not_set_up", "not_connected"];
     const named = SOURCE_STATE_LEGEND.flatMap((entry) => [...entry.states]);
     expect([...named].sort()).toEqual([...ALL].sort());
     for (const entry of SOURCE_STATE_LEGEND) {
@@ -208,6 +208,9 @@ describe("source states and their integrations (kept from the former Paths panel
     const fmt = (iso: string) => iso;
     expect(silentReasonText({ code: "never_evaluated", detail: "x" }, t, fmt)).toBe("The inventory has not been evaluated yet: it is evaluated daily");
     expect(silentReasonText({ code: "listener_never_fired", detail: "x" }, t, fmt)).toBe("No source of this path has sent an event yet");
+    expect(silentReasonText({ code: "no_organization_monitored", detail: "x" }, t, fmt)).toBe(
+      "No tracked organization is monitored yet: this path has nothing to watch",
+    );
     expect(silentReasonText({ code: "no_asset_past_threshold", detail: "x" }, t, fmt)).toBe(
       "No asset is past the threshold and every synced asset still has its sync",
     );

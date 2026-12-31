@@ -1344,6 +1344,7 @@ async def reconcile(
     name = object_name(spec)
     notifier_name = object_name(spec, "notifier")
     notifier_text = object_description(spec, "notifier")
+    notifier_id: str | None = None
     try:
         label_ids, missing = await _resolve_label_ids(gql, spec["labels"])
         if missing:
@@ -1436,7 +1437,9 @@ async def reconcile(
             object_description(spec, "trigger"),
         )
     except Exception as exc:  # one assignment never breaks the pass
-        return {**state, "status": "error", "error": str(exc)[:500], "checked_at": stamp}
+        # A notifier created before the failure stays named, so a removal deletes it, never an orphan (#7504).
+        partial = {"notifier_id": notifier_id} if notifier_id else {}
+        return {**state, **partial, "status": "error", "error": str(exc)[:500], "checked_at": stamp}
     provisioned = {
         "status": "provisioned",
         "error": None,

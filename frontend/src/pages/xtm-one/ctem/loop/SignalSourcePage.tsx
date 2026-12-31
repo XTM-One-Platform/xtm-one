@@ -502,10 +502,10 @@ export default function SignalSourcePage() {
       // settings take it off, so the two pages never disagree on one route.
       key: "state",
       header: "State",
-      sortValue: (p) => sourcePathState(source, p.id),
-      csv: (p) => t_i18n(PATH_FEED_STATE_LABEL[sourcePathState(source, p.id)]),
+      sortValue: (p) => sourcePathState(source, p.id, p.sources),
+      csv: (p) => t_i18n(PATH_FEED_STATE_LABEL[sourcePathState(source, p.id, p.sources)]),
       cell: (p) => {
-        const pathState = sourcePathState(source, p.id);
+        const pathState = sourcePathState(source, p.id, p.sources);
         return (
           <ToneBadge tone={PATH_STATE_TONE[pathState]} data-testid="ctem-signal-source-path-state" data-state={pathState}>
             {t_i18n(PATH_FEED_STATE_LABEL[pathState])}

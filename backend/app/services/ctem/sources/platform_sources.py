@@ -32,6 +32,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from app.services.ctem.signals import signal_listeners, signal_sources, signals, source_paths, source_status
@@ -447,7 +448,7 @@ async def _reconcile(db: Any, row: Any, now: datetime) -> dict[str, Any]:
     try:
         spec = await _spec(db, row.provider, row.kind)
     except NothingToListenError as exc:
-        # Every path is off: the objects go, so the source platform stops delivering (#2583 point 7).
+        # No path uses the main objects: they go, so the source platform stops delivering (#2583 point 7).
         leftover = await module.remove(client, top) if _held(top) else None
         if leftover:
             return {
@@ -457,8 +458,15 @@ async def _reconcile(db: Any, row: Any, now: datetime) -> dict[str, Any]:
                 "error": f"{exc}; objects not removed: {leftover}",
                 "checked_at": stamp,
             }
-        out = {"status": source_status.IDLE, "error": str(exc), "checked_at": stamp, "integration_id": integration_id}
-        return {**out, "paths": paths} if paths else out
+        idle: dict[str, Any] = {
+            "status": source_status.IDLE,
+            "error": str(exc),
+            "checked_at": stamp,
+            "integration_id": integration_id,
+        }
+        if used := await _own_paths_used(db, row):
+            idle["own_paths_used"] = used
+        return {**idle, "paths": paths} if paths else idle
     except SourceRefusedError as exc:
         return {**state, "status": "error", "error": str(exc), "checked_at": stamp}
     spec = {**spec, "origin": {"source_id": str(row.id)}}
@@ -476,6 +484,13 @@ async def _tracked_organizations(db: Any, provider: str, spec: dict[str, Any]) -
 
         return await opencti_tracked(db, spec)
     return spec
+
+
+async def _own_paths_used(db: Any, row: Any) -> list[str]:
+    """The paths *row* feeds through objects of their own that are used, whether or not they hold any yet (#7504)."""
+    excluded = await signal_sources.excluded_sources(db, None)
+    own = PROVISIONED[(row.provider, row.kind)].path_objects
+    return [path for path, _build in own if _listened(excluded, path, row.provider, "")]
 
 
 async def _reconcile_path_objects(
@@ -714,7 +729,18 @@ async def get_or_create(db: Any, provider: str, kind: str, integration_id: uuid.
     return row
 
 
-_LEFTOVER_KEYS = ("notifier_id", "trigger_ids", "playbook_id")
+#: The keys that name an object held in the source platform, on a source's state and on each of its ``paths``.
+_OBJECT_KEYS = ("notifier_id", "trigger_ids", "trigger_id", "playbook_id")
+
+
+def _objects_missing(state: Any, after: Any) -> dict[str, Any]:
+    """The objects *state* names that *after* does not, its paths included (pure)."""
+    state, after = (s if isinstance(s, dict) else {} for s in (state, after))
+    out: dict[str, Any] = {k: state[k] for k in _OBJECT_KEYS if state.get(k) and state.get(k) != after.get(k)}
+    kept = after.get("paths") or {}
+    paths = {p: _objects_missing(sub, kept.get(p)) for p, sub in (state.get("paths") or {}).items()}
+    paths = {p: gone for p, gone in paths.items() if gone}
+    return {**out, "paths": paths} if paths else out
 
 
 async def enable(
@@ -728,7 +754,9 @@ async def enable(
 ) -> Any:
     """Enable one source as *run_as_user_id* and provision it at once; raises :class:`SourceRefusedError` with the reason.
 
-    A refused enable stays off and leaves no object behind in the source platform.
+    A refused enable stays off and leaves no object behind in the source platform; one that could not be removed
+    stays named in the state, so the next pass removes it (#7504). A source whose only path in use has nothing to
+    watch yet is on and waiting, never refused.
     Enabling a source that runs as another user is the "Change" of its Runs as
     (#2650): its objects are first removed as the user who made them, then made
     again as *run_as_user_id*. When the old identity cannot remove them (deactivated,
@@ -754,21 +782,27 @@ async def enable(
         # A failed removal keeps the held ids: the new identity reconciles from them.
     row.run_as_user_id = run_as_user_id
     state = await _reconcile(db, row, now)
-    replaced = {k: held_before[k] for k in _LEFTOVER_KEYS if held_before.get(k) and held_before.get(k) != state.get(k)}
-    if not source_status.is_connected(state):
-        reason = state.get("error") or "not provisioned"
+    replaced = _objects_missing(held_before, state)
+    status, why = source_status.status_of(SimpleNamespace(enabled=True, state=state))
+    if status not in ("connected", "waiting"):
+        reason = why or "not provisioned"
         row.state = state
         leftover = await _remove(db, row)
         row.enabled = False
-        row.state = {"status": "error", "error": reason, "checked_at": now.isoformat()}
+        row.state = _refused_state(reason, now)
         if leftover:
-            row.state["leftover"] = {k: state.get(k) for k in _LEFTOVER_KEYS if state.get(k)}
+            row.state = {**_objects_missing(state, None), **row.state, "refused": reason}
         raise SourceRefusedError(reason)
     row.enabled = True
     if replaced:
         state["leftover"] = replaced
     row.state = state
     return row
+
+
+def _refused_state(reason: str, now: datetime) -> dict[str, Any]:
+    """The state of a refused enable that holds nothing: off, with why it was refused."""
+    return {"status": "error", "error": reason, "checked_at": now.isoformat()}
 
 
 async def disable(db: Any, row: Any, *, now: datetime | None = None) -> Any:
@@ -826,6 +860,10 @@ async def maintain(db: Any, *, now: datetime | None = None) -> int:
                 row.state = await _reconcile(db, row, now)
             elif _held(before):
                 await disable(db, row, now=now)
+                if before.get("refused") and not _held(row.state):
+                    # The clean-up of a refused enable is done: the source keeps why it was refused (#7504).
+                    adopted = {k: before[k] for k in ("adopted_from",) if k in before}
+                    row.state = {**_refused_state(str(before["refused"]), now), **adopted}
             else:
                 continue
         except Exception as exc:  # one source never breaks the pass

@@ -120,6 +120,7 @@ async def test_every_opencti_path_off_removes_the_trigger_and_reads_off(monkeypa
             "new_vulnerability": ["opencti:listener"],
             "relevant_threat": ["opencti:listener"],
             "credential_leak": ["opencti:listener"],
+            "third_party_event": ["opencti:listener"],
         }
     )
     row.state = await sources._reconcile(db, row, NOW + timedelta(hours=1))

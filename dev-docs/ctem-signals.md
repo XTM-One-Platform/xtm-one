@@ -1176,7 +1176,20 @@ source.
   the row `connected`, or 400 with the exact reason (no run-as, run-as
   deactivated, run-as without a connection to the integration, no webhook
   secret, integration not connected, organization context missing for the PIR
-  playbook) and leaves no object behind in the source platform.
+  playbook) and leaves no object behind in the source platform. An object the
+  refusal could not remove stays named in the row's state, main and per path,
+  and the next pass removes it (#7504).
+- **Only a path with objects of its own (#7504).** The OpenCTI listener whose
+  main trigger has nothing to listen to (`idle`) is on while third-party
+  events are used (`own_paths_used` in its state): `connected` through that
+  path's trigger, `error` with that trigger's reason, or `waiting` with
+  `no_organization_monitored` while no organization is monitored. A waiting
+  source holds no object, is bound on its path and is never refused, off or an
+  error; the first monitored organization makes the trigger, the last one
+  turned off removes it. Every path off is still refused. Only the paths named
+  in `own_paths_used` read `no_organization_monitored`; an added source whose
+  every used path does has the state `no_organization` on the Sources tab and
+  its page, never `reading`.
 - **Disable.** `POST /api/v1/ctem-signals/sources/{id}/disable` removes the
   provisioned objects; a removal that fails keeps their ids and the error on
   the row, and the next pass finishes it.
@@ -1186,7 +1199,7 @@ source.
   that is gone or disconnected puts the source in `error` with that reason,
   never a silent stop.
 - **Status.** `connected` only when the objects exist and the last check
-  passed (`is_connected`); `off`; `error` with its reason. The path statuses of
+  passed (`is_connected`); `waiting` (above); `off`; `error` with its reason. The path statuses of
   section 2bis follow the same rule (`signal_sources.provisioned_pairs`):
   a connected integration alone never reads Connected.
 - **Receiver.** The provisioned objects post to
