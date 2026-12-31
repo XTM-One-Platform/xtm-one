@@ -96,14 +96,15 @@ export function ManagedWebhookSecretNotice({ integrationId, hooks }: { integrati
                   </Button>
                 </span>
               ))}
+              {/* Its own last row: beside the list, it would take the width of every reason. */}
+              {waiting.length > 1 && (
+                <span role="listitem" className="flex justify-end">
+                  <Button variant="secondary" size="sm" disabled={sending} onClick={() => void sendTo(waiting)} data-testid="managed-webhook-secret-send-all">
+                    {t_i18n("Send to all")}
+                  </Button>
+                </span>
+              )}
             </span>
-          }
-          action={
-            waiting.length > 1 ? (
-              <Button variant="secondary" size="sm" disabled={sending} onClick={() => void sendTo(waiting)} data-testid="managed-webhook-secret-send-all">
-                {t_i18n("Send to all")}
-              </Button>
-            ) : undefined
           }
         />
       )}
