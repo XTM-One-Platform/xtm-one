@@ -333,13 +333,20 @@ async def decisions_on(db: AsyncSession, signal: Any, *, vertical: str, now: dat
 
 
 async def accepted_names(
-    db: AsyncSession, case: Any, names: Iterable[str], *, now: datetime, assets: Mapping[str, str] | None = None
+    db: AsyncSession,
+    case: Any,
+    names: Iterable[str],
+    *,
+    now: datetime,
+    assets: Mapping[str, str] | None = None,
+    own: bool = False,
 ) -> list[str]:
     """The *names* an open case lists that are devices already accepted for every flaw of it (#5935, #6703).
 
     An entry that did not weigh a fact the signals of *case* bring covers none of them. The inventory folds the names;
     when it cannot be read they are compared as written. *assets* are the names the case already settled on one asset: the
-    name it gives a device of a shared name, or a renamed one, is not the inventory's (#6688).
+    name it gives a device of a shared name, or a renamed one, is not the inventory's (#6688). *own*: the entry of the
+    case itself is read whole, for a case accepted whose devices its checks named too (#7484).
     """
     from app.models.ctem_signal import CtemSignal
 
@@ -347,7 +354,7 @@ async def accepted_names(
     entries = [e for e in await entries_in_force(db, case.organization_id, case.vertical, now=now) if e.items]
     # On its own case an acceptance says which devices are accepted only when it names each of them, or when it is the
     # accepted part of a case still open on the rest (#7465).
-    part = [e for e in entries if e.case_id == case.id and e.origin == ORIGIN_DIRECT]
+    part = [e for e in entries if e.case_id == case.id and (own or e.origin == ORIGIN_DIRECT)]
     entries = (
         [
             e
