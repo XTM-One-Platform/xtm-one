@@ -342,7 +342,7 @@ person may read); the runs, findings and hours saved of the page follow it.
   | Gap | Page |
   |---|---|
   | Sector, regions | Settings > Organization |
-  | Software | CTEM > Inventory > Sources while no running inbound sync fills it (`inventory_fed`), else the Software tab |
+  | Software | CTEM > Inventory > Configuration while no running inbound sync fills it (`inventory_fed`), else the Software tab |
   | Primary assets | CTEM > Inventory > Business |
   | PIRs | CTEM > Cases > Configuration, Exposure policy |
 

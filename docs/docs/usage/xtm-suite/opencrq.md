@@ -22,7 +22,7 @@ The tools follow the OpenCRQ instance you connect: a tool the instance cannot se
 
 ## Primary assets and OpenCRQ
 
-The [organization profile](../../administration/organization.md) lists your primary assets, the business assets that matter most. OpenCRQ rates the same primary assets and links them to their supporting assets. XTM One keeps them in sync on a schedule: `CTEM` > `Inventory` > `Sources` lists OpenCRQ as the source of the primary assets, daily by default, with its last run, its counts and `Run now`.
+The [organization profile](../../administration/organization.md) lists your primary assets, the business assets that matter most. OpenCRQ rates the same primary assets and links them to their supporting assets. XTM One keeps them in sync on a schedule: `CTEM` > `Inventory` > `Configuration` lists OpenCRQ as the source of the primary assets, daily by default, with its last run, its counts and `Run now`.
 
 - An OpenCRQ primary asset is added or updated on each run, and its supporting assets are linked to it unless the link option is off.
 - A primary asset, or a link, added or edited by hand is never overwritten by the sync.

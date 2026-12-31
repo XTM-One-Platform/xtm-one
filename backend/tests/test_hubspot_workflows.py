@@ -23,7 +23,7 @@ from app.integrations.providers.hubspot_workflow_model import (
     new_flow,
 )
 from app.integrations.providers.hubspot_workflow_text import Names, describe_flow, references, uses
-from app.integrations.providers.hubspot_workflows import flow_id_of
+from app.integrations.providers.hubspot_workflows import changes_text, flow_id_of
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 from app.tools.effects import Effects
 from tests.integration_file_fakes import RecordingPersist, call, fake_api, file_context_with
@@ -535,6 +535,143 @@ async def test_a_revision_that_moves_during_the_edit_is_refused() -> None:
         result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=operations)
     assert result.is_error and "at revision 6, not 5" in result.content
     assert portal.flows["77"]["name"] == "Demo requests"
+
+
+def _event(type_id: str, form: str, *more: dict[str, Any]) -> dict[str, Any]:
+    [event] = _flow()["enrollmentCriteria"]["eventFilterBranches"]
+    return {**event, "eventTypeId": type_id, "filters": [_property_filter("hs_form_id", form), *more]}
+
+
+def _events_flow(*events: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    sources = [{"name": name, "type": "ASSOCIATION"} for name in ("ds_1", "ds_2", "ds_3")]
+    criteria = {**_flow()["enrollmentCriteria"], "eventFilterBranches": list(events)}
+    return _flow(**{"dataSources": sources, "enrollmentCriteria": criteria} | changes)
+
+
+_EVENTS = (_event("4-3", "c"), _event("4-1", "a"), _event("4-1", "b"), _event("4-2", "d"))
+_TRIGGERS = "enrollmentCriteria/eventFilterBranches"
+
+
+class _ShufflingPortal(_Portal):
+    """HubSpot as observed: at one revision, each read gives the triggers and the data sources in another order."""
+
+    reads = 0
+
+    def _one(self, method: str, flow_id: str, body: Any) -> httpx.Response:
+        answer = super()._one(method, flow_id, body)
+        if method != "GET":
+            return answer
+        self.reads += 1
+        flow = answer.json()
+        for holder, key in ((flow, "dataSources"), (flow["enrollmentCriteria"], "eventFilterBranches")):
+            turn = self.reads % (len(holder[key]) or 1)
+            holder[key] = holder[key][turn:] + holder[key][:turn]
+        return httpx.Response(200, json=flow)
+
+    def forms(self) -> list[str]:
+        events = self.flows["77"]["enrollmentCriteria"]["eventFilterBranches"]
+        return sorted(e["filters"][0]["operation"]["values"][0] for e in events)
+
+
+def _setting(**change: Any) -> list[dict[str, Any]]:
+    return [{"op": "change_settings", **change}]
+
+
+async def test_an_order_hubspot_changes_by_itself_is_no_change() -> None:
+    portal = _ShufflingPortal(_events_flow(*_EVENTS))
+    operations = [{"op": "change_action", "action_id": "1", "set": {"fields/delta": "5"}}]
+    result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=operations)
+    assert not result.is_error, result.content
+    assert "/fields/delta: '3' -> '5'" in result.content
+    for word in ("eventFilterBranches", "dataSources", "stored this differently"):
+        assert word not in result.content
+
+
+async def test_a_position_names_the_same_trigger_at_every_read_of_a_revision() -> None:
+    for position in range(len(_EVENTS)):
+        portal = _ShufflingPortal(_events_flow(*_EVENTS))
+        read = await _run(portal, "get_hubspot_workflow", workflow_ids="77", definition=True)
+        chosen = json.JSONDecoder().raw_decode(read.content)[0]["enrollmentCriteria"]["eventFilterBranches"][position]
+        form = chosen["filters"][0]["operation"]["values"][0]
+        arguments = {"workflow_id": "77", "operations": _setting(unset=[f"{_TRIGGERS}/{position}"]), "revision_id": "5"}
+        preview = await _run(portal, "update_hubspot_workflow", **arguments, preview=True)
+        done = await _run(portal, "update_hubspot_workflow", **arguments)
+        assert portal.reads == 4 and not done.is_error, done.content
+        for answer in (preview.content, done.content):
+            [line] = [row for row in answer.split("\n") if _TRIGGERS in row]
+            assert line.startswith(f"- {_TRIGGERS}/{position} (eventTypeId {chosen['eventTypeId']}): ")
+            assert f'"values": ["{form}"]' in line and line.endswith(" removed")
+        assert portal.forms() == sorted({"a", "b", "c", "d"} - {form})
+
+
+async def test_a_trigger_is_changed_by_position_at_a_known_revision_only() -> None:
+    portal = _ShufflingPortal(_events_flow(*_EVENTS))
+    for change in ({"unset": [f"{_TRIGGERS}/1"]}, {"set": {f"{_TRIGGERS}/1/operator": "HAS_NOT_COMPLETED"}}):
+        arguments = {"workflow_id": "77", "operations": _setting(**change)}
+        refused = await _run(portal, "update_hubspot_workflow", **arguments)
+        assert refused.is_error and "pass revision_id" in refused.content and not portal.writes
+        assert not (await _run(portal, "update_hubspot_workflow", **arguments, preview=True)).is_error
+    added = _setting(set={f"{_TRIGGERS}/-": _event("4-9", "e")})
+    done = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=added)
+    assert not done.is_error and portal.forms() == ["a", "b", "c", "d", "e"]
+    [line] = [row for row in done.content.split("\n") if _TRIGGERS in row]
+    assert "(eventTypeId 4-9): " in line and line.endswith(" added")
+
+
+def test_a_real_change_of_the_triggers_stays_visible() -> None:
+    one, two, _, four = _EVENTS
+    before = _events_flow(*_EVENTS)
+    replaced = changes_text(before, _events_flow(four, _event("4-7", "z"), two, one))
+    assert [line.partition(": ")[0] for line in replaced] == [
+        f"- {_TRIGGERS}/2 (eventTypeId 4-1)",
+        f"- {_TRIGGERS}/1 (eventTypeId 4-7)",
+    ]
+    assert replaced[0].endswith(" removed") and replaced[1].endswith(" added")
+    [twice] = changes_text(_events_flow(one, two, two), _events_flow(two, one))
+    assert "(eventTypeId 4-1): " in twice and twice.endswith(" removed")
+    edited = _event("4-1", "b2")
+    assert changes_text(before, _events_flow(edited, four, one, two)) == [
+        f"- {_TRIGGERS}/2 (eventTypeId 4-1)/filters/0/operation/values/0: 'b' -> 'b2'"
+    ]
+
+
+def test_a_trigger_added_where_another_changed_hides_neither() -> None:
+    before = _events_flow(_event("4-1", "a"), _event("4-1", "b"))
+    changed = {**_event("4-1", "b"), "operator": "HAS_NOT_COMPLETED"}
+    added = {**_event("4-1", "z"), "operator": "HAS_STARTED", "filterBranchOperator": "OR"}
+    lines = changes_text(before, _events_flow(_event("4-1", "a"), added, changed))
+    assert lines[0] == f"- {_TRIGGERS}/1 (eventTypeId 4-1)/operator: 'HAS_COMPLETED' -> 'HAS_NOT_COMPLETED'"
+    assert len(lines) == 2 and lines[1].startswith(f"- {_TRIGGERS}/1 (eventTypeId 4-1), new: ")
+    assert '"values": ["z"]' in lines[1] and lines[1].endswith(" added")
+
+
+def test_a_filter_added_to_a_long_trigger_is_shown_and_not_the_whole_list() -> None:
+    long = [_property_filter(f"property_{n}", "x" * 80) for n in range(5)]
+    before = _events_flow(_EVENTS[0], _event("4-1", "a", *long))
+    after = _events_flow(_event("4-1", "a", *long, _property_filter("country", "fr")), _EVENTS[0])
+    [line] = changes_text(before, after)
+    assert line.startswith(f"- {_TRIGGERS}/1 (eventTypeId 4-1)/filters/6 (property country): ")
+    assert '"values": ["fr"]' in line and line.endswith(" added") and "property_0" not in line
+
+
+def test_a_hidden_value_that_changed_in_a_moved_trigger_is_named_without_it() -> None:
+    def calling(token: str) -> dict[str, Any]:
+        operation = {"operator": "IS_EQUAL_TO", "value": f"https://hooks.example.com/in?token={token}"}
+        return _event("4-1", "a", {"filterType": "PROPERTY", "property": "page", "operation": operation})
+
+    old, new = "s3cr3tvalue12345", "n3wsecret9912345"
+    lines = changes_text(_events_flow(*_EVENTS, calling(old)), _events_flow(calling(new), *_EVENTS[1:]))
+    assert lines[-1] == (f"- {_TRIGGERS}/4 (eventTypeId 4-1)/filters/1/operation/value: a hidden value changed")
+    assert len(lines) == 2 and lines[0].endswith(" removed")
+    assert old not in str(lines) and new not in str(lines)
+
+
+def test_the_order_of_branches_is_a_change() -> None:
+    def branching(*names: str) -> dict[str, Any]:
+        action = {"actionId": "1", "type": "LIST_BRANCH", "listBranches": [{"branchName": n} for n in names]}
+        return _flow(startActionId="1", actions=[action])
+
+    assert len(changes_text(branching("A", "B"), branching("B", "A"))) == 2
 
 
 async def test_nothing_is_written_when_the_previous_definition_cannot_be_kept() -> None:

@@ -140,7 +140,7 @@ Assignments and their delays are driven by the worker's orchestration reconciler
 
 - Confirm the `worker` container is running and not crash-looping.
 - Confirm Redis is reachable — the task queue and scheduling rely on it.
-- **Check the run's quota.** A run whose owner is over the agentic quota is marked `failed` with a `Quota exceeded` error rather than executing — verify usage in [Settings → Quotas](../administration/settings.md#quotas).
+- **Check the run's quota.** A run whose payer (the person who started it, or the agent's owner when nobody did) is over the agentic quota is marked `failed` with a `Quota exceeded` error rather than executing — verify usage in [Settings → Quotas](../administration/settings.md#quotas).
 - A run stuck for a long time is swept and marked failed automatically; re-trigger it after fixing the underlying cause.
 
 ## Real-time Slack, Microsoft Graph or LinkedIn events do not arrive

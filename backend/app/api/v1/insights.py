@@ -9,7 +9,7 @@
   imported from an HR export; and "apply the mapping to history", which
   resolves the department of every stored usage again
   (``tracing/attribution_backfill.restart_walk``).
-* ``/carriers`` (admin): the person who carries the quota and the cost of an
+* ``/carriers`` (admin): the person who carries the cost of an
   agent or a fleet instead of its owner (``services/agent_carriers.py``, #6669);
 * ``/analytics/export`` (any user, scoped like ``query_platform_analytics``:
   an administrator reads the platform, a group manager their teams, anyone
@@ -112,7 +112,7 @@ class MainDepartmentChange(BaseModel):
 class CarrierChange(BaseModel):
     kind: Literal["agent", "fleet"]
     id: uuid.UUID
-    #: An account's id or email; None charges the agent or fleet to nobody (its owner pays again).
+    #: An account's id or email; None charges the agent or fleet to nobody (its owner carries the cost again).
     person: str | None = None
     #: From this past day on, its stored usage included; None = from now.
     since: date | None = None
@@ -335,7 +335,7 @@ async def get_carriers(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Who carries the quota and cost of each agent and fleet charged to someone, or of the one asked for (admin-only)."""
+    """Who carries the cost of each agent and fleet charged to someone, or of the one asked for (admin-only)."""
     if entity_id is not None and kind is None:
         raise HTTPException(status_code=422, detail="id goes with kind.")
     return {"carriers": await agent_carriers.describe_carriers(db, kind=kind, entity_id=entity_id)}
@@ -348,7 +348,7 @@ async def put_carrier(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Charge the quota and cost of an agent or a fleet to a person, from now or a past day on (admin-only).
+    """Charge the cost of an agent or a fleet to a person, from now or a past day on (admin-only).
 
     Ownership, access and the identity its runs act as do not change.
     """

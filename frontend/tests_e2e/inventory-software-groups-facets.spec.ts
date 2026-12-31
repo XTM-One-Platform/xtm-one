@@ -156,7 +156,7 @@ test.describe('Inventory: Software and Asset groups facet panels, Add a software
 
   test('Sources and syncs lists no "Entered by hand" row', async ({ page }) => {
     await serveInventory(page);
-    await page.goto('/ctem/inventory/sources');
+    await page.goto('/ctem/inventory/configuration');
 
     await expect(page.getByTestId('organization-sources')).toBeVisible();
     await expect(page.getByText('Entered by hand', { exact: true })).toHaveCount(0);

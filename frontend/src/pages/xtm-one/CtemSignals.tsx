@@ -8,7 +8,7 @@
  * counters, the signal sources button, the activity feed), a case's
  * "Opened by" and the Discovery stage.
  *
- * No tabs (#1519, the Inventory Sources pattern of #1476 and Platform Health's
+ * No tabs (#1519, the Inventory Configuration pattern of #1476 and Platform Health's
  * settings button): the header carries a secondary "Configuration" button top
  * right with a status dot (#4640), which opens the signals configuration as a
  * page of its own, `/ctem/signals/configuration/<tab>` (SignalsConfiguration:
@@ -107,7 +107,7 @@ const CONFIGURATION_STATUS_TIP = {
 
 /**
  * The signals list (#1519: no tabs): the standard list header with Sources as its secondary action top
- * right (like Platform Health's settings and the Inventory Sources button), the summary strip, the list.
+ * right (like Platform Health's settings and the Inventory Configuration button), the summary strip, the list.
  */
 function SignalsListPage() {
   const { t_i18n } = useFormatter();

@@ -66,7 +66,7 @@ export function zeroText(
   list: (items: string[]) => string,
 ): string {
   if (!zero || typeof zero.layer_open !== "number") return t_i18n("Nothing found: no open finding matches the filters on the pushed assets.");
-  if (zero.layer_open === 0) return t_i18n("Nothing found: no source has written an open finding yet. Check the source syncs in Inventory sources.");
+  if (zero.layer_open === 0) return t_i18n("Nothing found: no source has written an open finding yet. Check the source syncs in CTEM > Inventory > Configuration.");
   const step = zero.biggest && zero.biggest in ZERO_STEP_LABEL ? (zero.biggest as keyof typeof ZERO_STEP_LABEL) : null;
   if (!step) return t_i18n("Nothing found: no open finding matches the filters on the pushed assets.");
   // #5173: the Sources filter names the providers it left out with their open findings, so the one to add is in reach.

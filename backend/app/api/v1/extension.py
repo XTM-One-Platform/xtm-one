@@ -103,7 +103,7 @@ async def execute_extension_task(
         )
 
     # ── Quota check + increment (after resolution to avoid charging for 404s)
-    # The task is charged to the carrier or the owner of the agent (#6650, #6669).
+    # The task is charged to the person who started it, whoever owns the agent (#7490).
     payer = await quota_payer(db, agent, user.id)
     try:
         await check_agentic_quota(db, payer)

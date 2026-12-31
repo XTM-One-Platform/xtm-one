@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { BackButton } from "@/components/ui/back-button";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -42,6 +43,7 @@ import { useMediaQuery } from "@/hooks/useCompactToolbar";
 import { AssetGroupsTab, BULK_ACTION, type AddRequest } from "./ctem/InventoryProfileTabs";
 import { deletableRows, recordRefs, type RowRef } from "./ctem/inventory-entries";
 import { InventoryEntryDialog, type EntryDialogMode } from "./ctem/InventoryEntryDialog";
+import { AssetRetentionCard } from "./ctem/AssetRetentionCard";
 import { AssetMatchingCard, InventorySourcesCard } from "./ctem/InventorySourcesCard";
 import { UnresolvedOwnersCard } from "./ctem/UnresolvedOwnersCard";
 import { SoftwareTab } from "./ctem/SoftwareTab";
@@ -59,7 +61,7 @@ const ASSET_SORTS: readonly AssetSortKey[] = ["name", "first_seen", "last_seen"]
 
 /**
  * The query parameter of the former Asset matching view (UX round 2 on #1254, B7). Asset matching now sits under the syncs
- * table (Sam, 23 Nov 2026): an old link lands on the Sources page and scrolls to the card, the parameter dropped.
+ * table (Sam, 23 Nov 2026): an old link lands on the Configuration page and scrolls to the card, the parameter dropped.
  */
 const MATCHING_PARAM = "matching";
 
@@ -143,7 +145,12 @@ function AssetsTab({ add }: { add: AddRequest }) {
     {
       key: "name",
       header: "Asset",
-      cell: (a) => <TruncatedText text={a.name} className="max-w-[16rem] font-medium" />,
+      cell: (a) => (
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <TruncatedText text={a.name} className="max-w-[16rem] font-medium" />
+          {a.stale && <Badge variant="outline" className="shrink-0 whitespace-nowrap">{t_i18n("Stale asset")}</Badge>}
+        </span>
+      ),
       csv: (a) => a.name,
       sortValue: (a) => a.name.toLowerCase(),
     },
@@ -406,7 +413,7 @@ export default function CtemInventory() {
   const [adding, setAdding] = useState(false);
   const add: AddRequest = { open: adding, onClose: () => setAdding(false) };
   // Asset matching is read by everyone, edited by administrators inside its own card, under the syncs table.
-  const matchingLink = tab === "sources" && searchParams.get(MATCHING_PARAM) === "1";
+  const matchingLink = tab === "configuration" && searchParams.get(MATCHING_PARAM) === "1";
   useEffect(() => {
     if (!matchingLink || !isAdmin) return;
     document.querySelector('[data-testid="ctem-inventory.matching"]')?.scrollIntoView({ block: "start" });
@@ -419,28 +426,30 @@ export default function CtemInventory() {
       { replace: true },
     );
   }, [matchingLink, isAdmin, setSearchParams]);
-  // Sources is a page of its own, not a tab (#1367, point 4): the standard back link to the inventory, its title, the
-  // syncs table, then Asset matching below it with no click (Sam, 23 Nov 2026: no header button).
+  // Configuration is a page of its own, not a tab (#1367, point 4): the standard back link to the inventory, its title,
+  // the syncs table, then Asset matching and the stale and removed assets below it with no click (Sam, 23 Nov 2026: no
+  // header button).
   // #5131 (Sam, 12 Dec 2026): every reader of the inventory follows its sources and syncs, read-only; the writes stay
   // administrators only.
-  if (RETIRED_TABS[tab]) return <Navigate to={`${INVENTORY_PATH}/${RETIRED_TABS[tab]}`} replace />;
+  const query = searchParams.toString();
+  if (RETIRED_TABS[tab]) return <Navigate to={`${INVENTORY_PATH}/${RETIRED_TABS[tab]}${query ? `?${query}` : ""}`} replace />;
   // The Exposure policy tab moved to CTEM > Cases > Configuration (#5131): an old link lands there, its ?card= kept.
   if (tab === "exposure") {
-    const query = searchParams.toString();
     return <Navigate to={`${CASES_CONFIGURATION_PATH}${query ? `?${query}` : ""}`} replace />;
   }
-  if (tab === "sources") {
+  if (tab === "configuration") {
     if (authLoading) return null;
     return (
-      <div className="space-y-4" data-testid="ctem-inventory-sources-page">
+      <div className="space-y-4" data-testid="ctem-inventory-configuration-page">
         <BackButton to={INVENTORY_PATH} label="Back to Inventory" />
         <ListPageHeader
-          title={t_i18n("Inventory sources")}
-          info={t_i18n("The platforms each sync reads once or on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are filtered on each tab. Asset matching merges the records of several sources into one asset.")}
-          infoLabel={t_i18n("About the inventory sources")}
+          title={t_i18n("Configuration")}
+          info={t_i18n("The platforms each sync reads once or on a schedule, the agents and partners writing through the API and CSV imports. Rows entered by hand are filtered on each tab. Asset matching merges the records of several sources into one asset. An asset no source sees any more is marked stale, then removed.")}
+          infoLabel={t_i18n("About the inventory configuration")}
         />
         <InventorySourcesCard />
         <AssetMatchingCard />
+        <AssetRetentionCard />
         {/* Administrators only, drawn when a source suggested owners nobody matched (#5152). */}
         <UnresolvedOwnersCard />
       </div>
@@ -459,7 +468,7 @@ export default function CtemInventory() {
                   read-only for non-administrators). Named and drawn as the Signals page's Configuration (Sam, 11 Dec 2026):
                   the page holds the inventory's sources and its destinations. Secondary before the filled action, which
                   stays at the right end (design-system Page-title actions). */}
-              <PageConfigurationButton to={`${INVENTORY_PATH}/sources`} testId="ctem-inventory-sources" />
+              <PageConfigurationButton to={`${INVENTORY_PATH}/configuration`} testId="ctem-inventory-configuration" />
               {isAdmin && (tab === "assets" || tab === "asset-groups" || tab === "software") && (
                 // The tab's add action, outside the table toolbar (UX round 1 on #1375, B1), the page's primary action
                 // (Sam, 23 Nov 2026: Add filled, Sources outlined).

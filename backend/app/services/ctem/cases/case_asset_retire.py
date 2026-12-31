@@ -60,7 +60,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -97,6 +97,7 @@ from app.services.ctem.scoping import (
     stale_decisions,
 )
 from app.services.ctem.signals import case_link
+from app.services.inventory import asset_retention
 
 if TYPE_CHECKING:
     from app.services.ctem.core.sweep_round import PassRun
@@ -138,6 +139,8 @@ PROPOSED_CLOSE_RESULT = "Closed: CTEM case {case_id} resolved {resolution}, {evi
 CLOSE_ACCEPTED_LEAD = "close accepted by "
 #: What the cancelled decision of a case resolved through a held gate on its source's lifecycle fact says (#4381).
 SOURCE_CLOSE = "closed on its source's evidence through the held gate (#4381)"
+#: What the cancelled decision of a decommission case says once the inventory removed its unseen asset (#7459).
+UNSEEN_CLOSE = "removed from the inventory: no source had seen it (#7459)"
 #: The reason of a heal reopen (#3802).
 HEAL_REASON = "reopened: closed as asset archived on an activity status, no lifecycle fact in the inventory (#3802)"
 
@@ -170,6 +173,8 @@ class Retirement:
     status: str
     #: The repository whose end retires this subject (an asset it owns, #4330), empty for the subject's own.
     owner: str = ""
+    #: Whether the inventory removed it because no source had seen it for too long (#7459).
+    unseen: bool = False
 
     def detail(self) -> str:
         text = f"record {self.record_id or 'unknown'}, source {self.source or 'unknown'}, status {self.status or 'not stated'}"
@@ -222,7 +227,7 @@ def owned_retired_of(
         hit = owners.get(repository) if repository else None
         if hit is None or categories.get(key, set()) - {SOURCE_CODE}:
             continue
-        out[key] = Retirement(hit.evidence, hit.record_id, hit.source, hit.status, owner=repository)
+        out[key] = Retirement(hit.evidence, hit.record_id, hit.source, hit.status, owner=repository, unseen=hit.unseen)
     return out
 
 
@@ -251,6 +256,7 @@ def retired_of(
     keys: Iterable[str],
     records: Iterable[RecordRead],
     deleted: Iterable[tuple[str, str, str]],
+    unseen: Collection[str] = (),
 ) -> dict[str, Retirement]:
     """``{key: retirement}`` of the keys the inventory retired. Pure.
 
@@ -259,6 +265,7 @@ def retired_of(
     deleted records. A key with a live record is retired only when every record
     of its assets states a lifecycle end; an activity status alone never retires
     it. A key with none is retired only when a record of that name was deleted.
+    *unseen* names the deleted records the inventory removed by itself (#7459).
     """
     rows = list(records)
     by_key: dict[str, list[RecordRead]] = {}
@@ -283,7 +290,7 @@ def retired_of(
                 out[key] = Retirement(close_reasons.ARCHIVED, first.record_id, first.source, first.status)
         elif key in gone:
             record_id, source = gone[key]
-            out[key] = Retirement(REMOVED, record_id, source, "deleted")
+            out[key] = Retirement(REMOVED, record_id, source, "deleted", unseen=record_id in unseen)
     return out
 
 
@@ -368,14 +375,15 @@ async def _retired_own(db: AsyncSession, organization_id: uuid.UUID, keys: list[
     held = {k for r in records for k in (r.name_key, r.external_key)}
     missing = [k for k in keys if k not in held]
     deleted: list[tuple[str, str, str]] = []
+    unseen: set[str] = set()
     if missing:
         change = OrganizationAssetChange
         name = func.lower(change.before["name"].astext)
-        deleted = [
-            (str(row[0]), str(row[1]), str(row[2] or ""))
+        gone = [
+            row
             for row in (
                 await db.execute(
-                    select(name, change.entity_id, change.before["source"].astext)
+                    select(name, change.entity_id, change.before["source"].astext, change.origin)
                     .where(
                         change.organization_id == organization_id,
                         change.entity == "record",
@@ -387,7 +395,9 @@ async def _retired_own(db: AsyncSession, organization_id: uuid.UUID, keys: list[
             ).all()
             if row[0]
         ]
-    return retired_of(keys, records, deleted)
+        deleted = [(str(row[0]), str(row[1]), str(row[2] or "")) for row in gone]
+        unseen = {str(row[1]) for row in gone if row[3] == asset_retention.ORIGIN}
+    return retired_of(keys, records, deleted, unseen)
 
 
 async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, subject: str, now: datetime) -> int:
@@ -1083,8 +1093,14 @@ async def _close_batch(
         subject = ", ".join(dict.fromkeys(s for _, s in found))
         reason = _reason(found[0][0], subject) if len(found) == 1 else f"{evidence}: {subject}"[:300]
         held = await _gate_holds(db, case)
+        silent = {str(s.id) for s in signals if s.trigger_path == "stale_asset"}
+        # #7459: a case that asks to decommission an asset nobody sees has its answer once the inventory removed it.
+        answered = all(
+            r.evidence == close_reasons.ARCHIVED or (r.unseen and m.external_id in silent)
+            for m, (r, _) in zip(members, found, strict=True)
+        )
         # #7337: a case a person opened is never closed on its asset's state, only proposed.
-        if chosen or (held and not all(r.evidence == close_reasons.ARCHIVED for r, _ in found)):
+        if chosen or (held and not answered):
             # #3802: a gate that waits for a person is never bypassed on a removal inferred from the change
             # log: the close is proposed, the person decides. A lifecycle tag the code host or the source
             # wrote (archived, decommissioned, retired) is the source's own fact and resolves through the
@@ -1110,7 +1126,12 @@ async def _close_batch(
         cancelled = await _cancel_decisions(
             db,
             case,
-            evidence=f"{evidence}, read {now.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}, {SOURCE_CLOSE}" if held else evidence,
+            evidence=(
+                f"{evidence}, read {now.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}, "
+                f"{UNSEEN_CLOSE if evidence == REMOVED else SOURCE_CLOSE}"
+                if held
+                else evidence
+            ),
             subject=reason if held else subject,
             now=now,
         )

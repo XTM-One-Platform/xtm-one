@@ -148,7 +148,7 @@ describe("StatsCoverageCard", () => {
   it("says when the figures are module-wide, with the link that fills the gap for an administrator", () => {
     card({ generic: true, context: CONTEXT });
     expect(screen.getByText("These figures are module-wide")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Connect an inventory source" }).getAttribute("href")).toBe("/ctem/inventory/sources");
+    expect(screen.getByRole("link", { name: "Connect an inventory source" }).getAttribute("href")).toBe("/ctem/inventory/configuration");
   });
 
   it("words the notice for a reader who cannot set the context", () => {

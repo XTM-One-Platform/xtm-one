@@ -81,6 +81,7 @@ from app.services.mention_dispatch import (
     run_on_own_session,
 )
 from app.services.run_ledger import STOPPED_UNFINISHED_OUTCOME
+from app.services.run_origin import queued_origin, with_origin
 from app.services.sub_agent_files import (
     attach_rows_to_message,
     format_result_files_section,
@@ -846,6 +847,8 @@ async def resume_cut_turn(cut, *, on_start: Callable[[], None] | None = None) ->
                 on_start()
             with (
                 before_cancel(_hand_over_before_cancel),
+                # The same work, so the same payer (#7490); a record of an earlier release has none.
+                with_origin(None if cut.quota_origin is None else queued_origin(cut.quota_origin)),
                 next_root_trace(resumed_from_trace_meta(cut, cut_trace_id=cut_trace)) as trace_link,
             ):
                 refused = await _run_parent_wake_turn(

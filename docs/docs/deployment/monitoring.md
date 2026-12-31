@@ -232,18 +232,18 @@ The simplest setup, three steps: create the departments (or create them from the
 
 The department is recorded with each trace and each daily aggregate when the usage happens, so a person who changes team never moves their past usage, and the figures survive the trace purge. When the first department is created, the usage stored until then is resolved from that mapping once, in the background (the card says how far it got). A later change of the mapping applies to new usage only; `Apply the mapping to history` resolves every stored usage again from the current mapping, and is recorded in the audit log.
 
-**An agent's cost counts for its owner's department**, whoever uses the agent and however it is started, company-managed agents included: the department that owns an agent carries its whole cost, as its owner carries its quota (see [Who pays for an agent](../administration/users-and-groups.md)).
+**An agent's cost counts for its owner's department**, whoever uses the agent and however it is started, company-managed agents included: the department that owns an agent carries its whole cost. The quota follows another rule: it counts for the person who starts a run (see [Whose quota a run counts on](../administration/users-and-groups.md)).
 
 - A consulted agent or a sub-agent counts for its own owner.
 - An owner with no department makes the usage `Unassigned`, never the user's department.
 - The General Assistant and the built-in agents have no owner to charge: their usage counts for the department of the person who uses them, or, when no person acts (a scheduled run, a webhook), for the cost department an administrator set on the built-in agent or its fleet. A cost department set on any other agent or fleet is kept but not applied, and its field says why.
 - A transfer never moves past cost. `Apply the mapping to history` counts past usage for the owner at the time of the usage, read from the audit log (which keeps the owner transfers of agents past its retention) and from the account deactivations. An agent with no transfer on record counts for its owner of today; so does usage older than a transfer whose entry an earlier version already purged, or that was deleted with the account of the administrator who made it. The daily aggregates of a day whose traces are purged count a transfer of that day for the former owner.
 
-**An administrator can charge an agent or a fleet to someone else.** That person, the carrier, carries both the quota and the whole cost, which counts for their department, however the agent is used: in the app, in Teams, Outlook or WhatsApp, by an assignment, a webhook or another agent. The owner, the access and the integrations do not change.
+**An administrator can charge an agent or a fleet to someone else.** That person, the carrier, carries the whole cost, which counts for their department, however the agent is used: in the app, in Teams, Outlook or WhatsApp, by an assignment, a webhook or another agent. The owner, the access and the integrations do not change, and neither does the quota: a run counts for the person who starts it, or for the owner when nobody does.
 
 - The agent's carrier comes first, then its home fleet's, then the owner. A built-in agent can have a carrier too, which wins over its cost department.
-- A carrier applies from the moment it is set. Naming a past day also counts the stored cost from that day on for the carrier, in the background; earlier usage does not change, and quota already spent stays with whom it was charged to.
-- A carrier whose account is deactivated carries nothing: the owner pays until the account is active again or another carrier is set.
+- A carrier applies from the moment it is set. Naming a past day also counts the stored cost from that day on for the carrier, in the background; earlier usage does not change.
+- A carrier whose account is deactivated carries nothing: the cost counts for the owner until the account is active again or another carrier is set.
 
 Administrators set it in **Quota and cost charged to**, in the agent's or the fleet's settings, from now or from a past day. The API is `GET` and `PUT /api/v1/insights/carriers` (administrators): `{"kind": "agent" | "fleet", "id", "person", "since"}`, `person` an email or a user id, or null to clear it. An administrator's agent has the same as `get_cost_carriers` and `set_cost_carrier`.
 

@@ -122,6 +122,7 @@ from app.services.run_ledger import (
     record_helper_ledger,
     tool_ledger_call,
 )
+from app.services.run_origin import bind_payer, origin_scoped
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
 from app.tools.agent_loop import (
     CONTINUATION_COMPOSING_REASONS,
@@ -1140,9 +1141,9 @@ async def enforce_agentic_quota_ex(
     refused in words for a reader who has no quota of their own.
 
     ``reader_id`` is the person (or ``None`` / ``"anonymous"``) the refusal is
-    shown to when that is not the payer *user_id*: the user of an agent whose
-    owner pays (``quota.quota_payer``) reads whose quota is spent, a visitor
-    that the service is at capacity.
+    shown to when that is not the payer *user_id*: the reader of a run nobody
+    started, which the agent's owner pays (``quota.quota_payer``), reads whose
+    quota is spent, a visitor that the service is at capacity.
     """
 
     def _report(actions_consumed: int, reason: str) -> None:
@@ -1963,6 +1964,7 @@ def hands_down_no_one(agent: Any, user_id: str, *, for_no_one: bool) -> bool:
 
 
 @known_secrets_scoped("conversation_id")
+@origin_scoped
 @health_turn_scoped
 @intercepted_agent_turn
 async def run_agent_chat(
@@ -2461,12 +2463,13 @@ async def run_agent_chat(
     # for observability.  A refunded run returns from the skip_llm branch
     # before any trace is opened, so the two can never disagree.
     _quota_out: dict = quota_out if quota_out is not None else {}
-    # The carrier or the owner of the agent pays for its turns, not the person who uses it
-    # (``quota.quota_payer``); every charge and credit of this turn below names
-    # the same payer.
+    # The person who started the turn pays, else the agent's owner
+    # (``quota.quota_payer``); every charge and credit of this turn below, and
+    # the work it delegates, names the same payer.
     from app.services.quota import quota_payer
 
     _quota_user_id = await quota_payer(db, agent, user_id)
+    bind_payer(_quota_user_id)
     _quota_refusal, _quota_metered = await enforce_agentic_quota_ex(
         db,
         _quota_user_id,

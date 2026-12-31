@@ -207,4 +207,4 @@ async def test_an_owner_told_of_their_own_quota_is_left_out(world: dict[str, Any
         assignment, agent, SPENT, where="delivery", payer_told=uuid.UUID(str(owner)), now=NOW
     )
     assert [item["user_id"] for item in world["sent"]] == [admin]
-    assert world["sent"][0]["title"].startswith("The person agent 'Triage' is charged to has spent")
+    assert world["sent"][0]["title"].startswith("The owner of agent 'Triage' has spent")

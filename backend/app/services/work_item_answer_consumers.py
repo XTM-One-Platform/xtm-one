@@ -558,6 +558,7 @@ def answer_run_prompt(work_item_id: str, answer: Mapping[str, Any]) -> str:
 async def _start_fallback_run(item_id: uuid.UUID, owner: uuid.UUID, user_id: str, answer: Mapping[str, Any]) -> bool:
     """Start one run of *owner* as *user_id* to apply the answer of *item_id*; whether it started."""
     from app.a2a.partner_scope import reopened_partner_scope
+    from app.services.run_origin import started_by_nobody
     from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
     from app.services.work_item import stored_partner_scope, withdraw_revoked_partner_item
 
@@ -567,7 +568,7 @@ async def _start_fallback_run(item_id: uuid.UUID, owner: uuid.UUID, user_id: str
         if await withdraw_revoked_partner_item(str(item_id)):
             return False
         # The answer of a partner's item is applied in that task's scope.
-        with reopened_partner_scope(await stored_partner_scope(str(item_id))):
+        with reopened_partner_scope(await stored_partner_scope(str(item_id))), started_by_nobody():
             task = await create_sub_agent_task(
                 no_session,
                 user_id=user_id,
