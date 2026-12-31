@@ -2912,6 +2912,11 @@ Orchestrator and the five stage analysts hold it scoped by
 `builtin_allowed_tools` (the analysts read their previous assessment for the
 trend). `tests/test_ctem_stage_assessment_tool_2936.py` pins that every seeded
 agent whose persona names stage assessments holds it.
+A stage analyst asked for one fact (Posture Orchestrator, points 3b and 3c) sets
+`is_stage_assessment` to `false` in its result: neither the route nor the tool
+serves that run, in the latest read or in `history`, and a person with only such
+runs reads `pending` (#7534). A result without the field is an assessment.
+`tests/test_ctem_stage_fact_answer_7534.py` pins it.
 Tests: `tests/test_ctem_group_tools.py`, `tests/test_ctem_read_tools.py`,
 `tests/test_ctem_repair_tools.py`.
 

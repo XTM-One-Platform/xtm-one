@@ -1740,6 +1740,14 @@ def _run_degraded_unassessed(run: Any, parsed: dict[str, Any]) -> bool:
     return str(parsed.get("score_read") or "").strip().lower() == "unknown"
 
 
+def _answers_one_question(parsed: dict[str, Any]) -> bool:
+    """Whether the analyst said its result answers one question and does not assess the stage (#7534).
+
+    A result without the field is an assessment, as every run stored before it.
+    """
+    return parsed.get("is_stage_assessment") is False
+
+
 def _unread_product(entry: Any) -> str:
     """The product a ``coverage.unread`` entry names: an object's ``product``, or the lead of a line ("openaev: error")."""
     if isinstance(entry, dict):
@@ -1865,6 +1873,9 @@ async def _recent_vertical_artifacts(
     the stage is passed over while an earlier valid one exists, and used only
     when nothing else is there (#5518); *skipped*, when given, receives the
     runs passed over that are newer than the first artifact returned.
+
+    A run whose analyst said it answers one question is never an artifact, not
+    even when nothing else is there (#7534).
     """
     rows = (
         (
@@ -1895,7 +1906,7 @@ async def _recent_vertical_artifacts(
         if _run_unreadable(r):
             continue
         parsed = _parse_briefing(r.result_summary)
-        if not parsed:
+        if not parsed or _answers_one_question(parsed):
             continue
         parsed = _apply_coverage(r, parsed)
         rv = parsed.get("vertical")
