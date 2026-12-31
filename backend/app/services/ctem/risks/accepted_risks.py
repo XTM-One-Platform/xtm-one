@@ -483,19 +483,23 @@ async def part_of_case(db: AsyncSession, case_id: uuid.UUID, *, now: datetime) -
     return row if row is not None and row.origin == ORIGIN_DIRECT and status_of(row, now) == "active" else None
 
 
-def accepted_part(case_id: uuid.UUID, item_id: Any) -> Any:
-    """SQL: the answer to the decision *item_id* accepted a part of the case, which stayed open on the rest (#7465)."""
+def _parts_of(case_id: Any, item_id: Any) -> Any:
+    """SQL: the entries of the parts of a case, open on the rest, that the answer to *item_id* accepted (#7465)."""
     risk = CtemAcceptedRisk
-    return (
-        select(risk.id)
-        .where(risk.case_id == case_id, risk.origin == ORIGIN_DIRECT, risk.decision_item_id == item_id)
-        .exists()
+    return select(risk.id).where(
+        risk.case_id == case_id, risk.origin == ORIGIN_DIRECT, risk.decision_item_id == item_id
     )
+
+
+def accepted_part(case_id: Any, item_id: Any) -> Any:
+    """SQL: the answer to the decision *item_id* accepted a part of the case, which stayed open on the rest (#7465)."""
+    # The case and the decision may come from a query further out than the one around this.
+    return _parts_of(case_id, item_id).correlate_except(CtemAcceptedRisk).exists()
 
 
 async def part_accepted_by(db: AsyncSession, case_id: uuid.UUID, item_id: uuid.UUID) -> bool:
     """Whether :func:`accepted_part` holds for the decision *item_id*."""
-    return bool((await db.execute(select(accepted_part(case_id, item_id)))).scalar())
+    return bool((await db.execute(_parts_of(case_id, item_id))).scalars().all())
 
 
 def group_items(members: Iterable[tuple[Member, str]]) -> list[Item]:

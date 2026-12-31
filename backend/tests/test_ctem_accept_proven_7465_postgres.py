@@ -13,14 +13,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAsset
 from app.models.work_item import WorkItem
-from app.services.ctem.cases import case_asset_table, case_open, proven_devices, risk_facts
+from app.services.ctem.cases import case_asset_table, case_open, case_stall, proven_devices, risk_facts
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cases_store as store
 from app.services.ctem.core import folded_text
@@ -189,6 +189,10 @@ async def test_a_partly_accepted_decision_is_applied_once_and_never_holds_the_ne
         row.status, row.completed_at = "done", datetime.now(UTC)
         await session.commit()
         assert await risk_facts.held_decision(session, case, key, []) is None
+        row.status = "cancelled"
+        await session.commit()
+        waits = select(case_stall._waits_on_someone(cast(CtemCase.id, String))).where(CtemCase.id == case_id)
+        assert (await session.scalar(waits)) is False, "the sweep sees that the case waits on nobody"
     second = await _file(world, case_id, covers.REMEDIATION_ASK, "remediation")
     await _answer(world, second["id"], "B")
     async with world.sessions() as session:

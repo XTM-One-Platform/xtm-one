@@ -74,7 +74,7 @@ from app.services.ctem.cases import agent_decisions, decision_notes, decision_re
 from app.services.ctem.cases import gate_keys as ctem_gate_keys
 from app.services.ctem.cases.case_due import SLA_KIND
 from app.services.ctem.core import case_header_text
-from app.services.ctem.risks import case_events
+from app.services.ctem.risks import accepted_risks, case_events
 from app.services.ctem.scoping import pending_events, stale_decisions
 
 if TYPE_CHECKING:
@@ -721,6 +721,8 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
             WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
             # Nor the cancel of a decision the re-scope asked to refile (#4391, #4435).
             WorkItem.payload[agent_decisions.FLAG_KEY].as_string().is_(None),
+            # Nor the end of a card whose accept left a part of the case open (#7465): that part waits on nobody.
+            ~accepted_risks.accepted_part(CtemCase.id, WorkItem.id),
             ~fact_since,
         )
         .correlate(CtemCase)

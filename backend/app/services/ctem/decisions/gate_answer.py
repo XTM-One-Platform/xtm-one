@@ -852,13 +852,13 @@ async def answered_acceptance(
     )
     if once and any(marker in str(getattr(e, "evidence", None) or "") for e in applied):
         raise refused(f"decision {item_id} is already applied on the case")
+    ask, card_option = _card_option(await _decision_asks(db, [str(item.correlation_key)]), option, label)
     if once and await ledger.part_accepted_by(db, case.id, item_id):
         # #7465: what the card covered is accepted already; what it left out needs a decision of its own.
         raise refused(
             f"decision {item_id} is already applied: it accepted a part of the case, which stays open on the devices "
             "its history names. File the decision again: the new card covers them"
         )
-    ask, card_option = _card_option(await _decision_asks(db, [str(item.correlation_key)]), option, label)
     # An answer by option keeps the option rule: an option that is not an accept refuses.
     if option.strip() and not option_accepts(gate, option, label, ask=ask if card_option else None):
         raise refused(f"decision {item_id} was not answered with an accept")
