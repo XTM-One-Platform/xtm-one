@@ -179,6 +179,8 @@ export function FindingFacts({
                 href={f.source_page?.url}
                 label={f.source_page?.opens === "device" ? t_i18n("Open the device in {source}", { source }) : t_i18n("Open in {source}", { source })}
                 iconOnly
+                // The 24 px target keeps the line of its neighbours.
+                className="-my-1"
                 testId="ctem-finding-open-at-source"
               />
             </span>

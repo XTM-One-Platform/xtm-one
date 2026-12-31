@@ -355,7 +355,9 @@ findings: no query per row, no remote call. The address comes from
 - A sighting without an address keeps the stored one when it is of the same record.
 - `finding_address_backfill` fills the findings stored before, from their signals,
   at the worker's upgrade steps: 500 per transaction, no date and no state changed.
-  No push key holds the link, and the fill starts no push.
+  No push key holds the link, and the fill starts no push. The next ordinary run of
+  a destination, which sends every finding it selects, carries the address: OpenCRQ
+  in `externalReference`, OpenCTI in the external reference.
 
 ## Assets from findings (#5219)
 
