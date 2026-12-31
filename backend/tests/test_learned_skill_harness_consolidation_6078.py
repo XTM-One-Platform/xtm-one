@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The harness makes room in a full learned skill and closes its own cap friction (#6078).
 
-A: a skill at 11,857 and an append of 565 with no consolidation call: written, under 9,600.
+A: a skill at 11,857 and an append of 565 with no consolidation call: written, under the cap.
 B: cap refusal, then a revise and the same lesson: the cap friction is disposed.
 C: cap refusal and no later write: the friction stays open.
 D: an administrator-frozen skill is never consolidated.
@@ -28,7 +28,7 @@ def _multi_line_body(target: int) -> str:
     i = 0
     while True:
         title = f"Topic {i % 12}"
-        line = (f"2026-12-{10 + i % 9:02d} run note {i}: " if i % 4 == 0 else f"lesson {i}: ") + "z" * 120
+        line = (f"2026-12-{10 + i % 9:02d} run note {i}: " if i % 4 == 0 else f"lesson {i}: ") + "z" * 119 + "."
         nxt = learned.apply_lesson(body, title, line)
         if len(nxt) > target - 200:
             break
@@ -114,13 +114,13 @@ def _tool(agent):
     return executor._handlers["record_learned_lesson"]
 
 
-def test_consolidate_body_drops_diary_and_oldest_lines_and_keeps_the_protected_section() -> None:
+def test_consolidate_body_removes_diary_lines_only_and_keeps_every_lesson() -> None:
     body = _multi_line_body(11857)
-    out = learned.consolidate_body(body, target=9000, protect="Tail")
-    assert len(out) < 9000
-    assert "## Tail\n" + "t" * 10 in out
-    assert [t for t, _ in learned.section_sizes(out)] and all(f"## Topic {i}" in out for i in range(12))
-    assert out.count("run note") < body.count("run note")
+    out, removed = learned.consolidate_body(body, target=9000, protect="Tail")
+    assert "## Tail\n" + "t" * 10 in out and all(f"## Topic {i}" in out for i in range(12))
+    gone = [line for entry in removed for line in entry["text"].split("\n")]
+    assert gone and all("run note" in line for line in gone)
+    assert [line for line in body.split("\n") if line not in gone] == out.split("\n")
 
 
 async def test_a_append_at_the_cap_is_written_after_a_harness_consolidation(monkeypatch) -> None:
@@ -130,20 +130,22 @@ async def test_a_append_at_the_cap_is_written_after_a_harness_consolidation(monk
     out = json.loads(await _tool(agent)(title="Wrong asset id", text=lesson))
     assert out["changed"] is True
     assert "## Wrong asset id\n" + lesson in skill.content
-    assert len(skill.content) < 9600
+    assert len(skill.content) <= learned.LEARNED_SKILL_MAX_CHARS
     assert out["consolidated"]["from_size"] == 11857
     assert versions[0].startswith("consolidated by the harness for 'Wrong asset id'")
     assert versions[1].startswith("append 'Wrong asset id'")
     assert recorded == []
 
 
-async def test_a_write_that_leaves_the_skill_near_the_cap_is_consolidated(monkeypatch) -> None:
-    skill = SimpleNamespace(id=uuid.uuid4(), name="Detection learned", content=_multi_line_body(10700), tags=[])
+async def test_a_write_that_fits_near_the_cap_changes_nothing_else(monkeypatch) -> None:
+    # It was consolidated down to 80 % of the cap before #7530, cutting other lessons.
+    before = _multi_line_body(10700)
+    skill = SimpleNamespace(id=uuid.uuid4(), name="Detection learned", content=before, tags=[])
     agent, versions, _, _ = _patch(monkeypatch, skill)
     out = json.loads(await _tool(agent)(title="New", text="n" * 300))
-    assert out["near_cap"] is False and len(skill.content) < learned.consolidation_target()
-    assert "## New\n" + "n" * 300 in skill.content
-    assert versions[-1].startswith("consolidated by the harness after 'New'")
+    assert out["near_cap"] is True and "consolidated" not in out
+    assert skill.content == before + "\n## New\n" + "n" * 300 + "\n"
+    assert len(versions) == 1 and versions[0].startswith("append 'New'")
 
 
 async def test_b_refusal_then_revise_then_same_lesson_disposes_the_friction(monkeypatch) -> None:

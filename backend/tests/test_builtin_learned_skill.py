@@ -141,11 +141,14 @@ async def test_tool_answers_size_on_success_and_records_a_friction_on_the_cap(mo
     skill.tags = [learned.FROZEN_TAG]
     assert (await record(title="New topic", text="n" * 300)).startswith("Refused: an administrator froze")
     skill.tags = []
-    # Unfrozen, the harness makes room first (#6078), so the lesson is written and nothing is noted.
+    # Unfrozen, the harness removes a run diary first (#6078), so the lesson is written and nothing is noted.
+    diary = "2026-12-10 the run read " + "r" * 376 + ".\n"
+    skill.content = skill.content.replace("y" * 900, diary + "y" * (900 - len(diary)), 1)
     written = json.loads(await record(title="New topic", text="n" * 300))
     assert written["changed"] is True and written["max_chars"] == 12000
-    assert written["size"] == len(skill.content) and written["near_cap"] is False
+    assert written["size"] == len(skill.content) and written["near_cap"] is True
     assert written["consolidated"]["from_size"] == 11900
+    assert written["consolidated"]["removed"] == [{"section": "Topic 0", "text": diary.strip()}]
     assert noted == []
 
     # A body nothing can shrink (one short line per section): the refusal and its friction stay.
