@@ -45,7 +45,16 @@ from ._common import (
     parse_repo,
     window_args_error,
 )
-from .checks import _CI_MAX_PAGES, _CI_PAGE_SIZE, ci_verdict, classify_ci, is_conflict, running_note, running_workflows
+from .checks import (
+    _CI_MAX_PAGES,
+    _CI_PAGE_SIZE,
+    ci_verdict,
+    classify_ci,
+    is_conflict,
+    read_commit_statuses,
+    running_note,
+    running_workflows,
+)
 from .contents import _json_object
 from .landed import pull_key, pull_probe
 from .merge import conflict_answer, merge_commit_line, outcome_line, post_merge
@@ -532,26 +541,17 @@ def register(
             async def all_statuses() -> tuple[list[dict[str, Any]], bool] | None:
                 # The combined status pages too: a failing
                 # context past the first 100 must not read as green.
-                statuses: list[dict[str, Any]] = []
-                for page in range(1, _CI_MAX_PAGES + 1):
-                    resp, err = await _common.safe_request(
-                        client,
-                        "get",
-                        f"{_BASE_URL}/repos/{owner}/{name}/commits/{head_sha}/status",
-                        _PROVIDER,
-                        f"get commit status for PR #{number}",
-                        headers=headers,
-                        params={"per_page": _CI_PAGE_SIZE, "page": page},
-                    )
-                    if err or resp is None:
-                        return None
-                    data = resp.json() or {}
-                    batch = data.get("statuses") or []
-                    statuses.extend(batch)
-                    count = _coerce_int(data.get("total_count")) or 0
-                    if len(batch) < _CI_PAGE_SIZE or len(statuses) >= count:
-                        return statuses, False
-                return statuses, True
+                _state, statuses, statuses_truncated, err = await read_commit_statuses(
+                    client,
+                    headers,
+                    owner,
+                    name,
+                    head_sha,
+                    action=f"get commit status for PR #{number}",
+                )
+                if err:
+                    return None
+                return statuses, statuses_truncated
 
             got, got_statuses = await asyncio.gather(all_runs(), all_statuses())
             if got is None or got_statuses is None:
@@ -567,7 +567,12 @@ def register(
             failed, pending = buckets["failed"], buckets["pending"]
             # Every reported check passed: a queued workflow run may not have reported yet.
             running = None if failed or pending else await running_workflows(client, headers, owner, name, head_sha)
-            verdict = ci_verdict({k: len(v) for k, v in buckets.items()}, conflict=conflict, running=running)
+            verdict = ci_verdict(
+                {k: len(v) for k, v in buckets.items()},
+                conflict=conflict,
+                running=running,
+                truncated=truncated or statuses_truncated,
+            )
             line = (
                 f"Checks on head: {verdict}, {len(buckets['passed'])} passed, {len(failed)} failed, "
                 f"{len(pending)} pending, {len(buckets['skipped'])} skipped"

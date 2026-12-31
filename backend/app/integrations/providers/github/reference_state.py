@@ -593,25 +593,23 @@ async def _required_checks(owner: str, name: str, branch: str, token: str) -> fr
         return frozenset()
 
 
-async def _commit_statuses(owner: str, name: str, sha: str, token: str) -> list[dict[str, Any]]:
-    """The commit statuses of *sha* as check runs (:func:`status_runs`); empty when they cannot be read."""
+async def _commit_statuses(owner: str, name: str, sha: str, token: str) -> tuple[list[dict[str, Any]], bool]:
+    """The commit statuses of *sha* as check runs (:func:`status_runs`) and whether the read was truncated."""
+    from .checks import read_commit_statuses
+
     async with egress_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-        resp, err = await _common.safe_request(
+        _state, statuses, truncated, err = await read_commit_statuses(
             client,
-            "get",
-            f"{_BASE_URL}/repos/{owner}/{name}/commits/{sha}/status",
-            "GitHub",
-            f"read the commit statuses of {sha[:12]} in {owner}/{name}",
-            headers=_headers(token),
-            params={"per_page": "100"},
+            _headers(token),
+            owner,
+            name,
+            sha,
+            action=f"read the commit statuses of {sha[:12]} in {owner}/{name}",
             max_total_seconds=MAX_TOTAL_SECONDS,
         )
-    if err or resp is None:
-        return []
-    try:
-        return status_runs(resp.json())
-    except ValueError:
-        return []
+    if err:
+        return [], False
+    return status_runs({"statuses": statuses}), truncated
 
 
 async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | None:
@@ -673,6 +671,7 @@ async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | Non
     required: frozenset[str] = frozenset()
     base = pull.get("base") if isinstance(pull.get("base"), dict) else {}
     base_ref = _text(base.get("ref"))
+    statuses_truncated = False
     if (
         base_ref
         and _BRANCH_RE.match(base_ref)
@@ -680,12 +679,14 @@ async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | Non
     ):
         required = await _required_checks(owner, name, base_ref, token)
         if required and isinstance(checks, dict) and isinstance(checks.get("check_runs"), list):
-            statuses = await _commit_statuses(owner, name, sha, token)
+            statuses, statuses_truncated = await _commit_statuses(owner, name, sha, token)
             known = {r.get("name") for r in checks["check_runs"] if isinstance(r, dict)}
             extra = [r for r in statuses if r["name"] not in known]
             if extra:
                 checks = {**checks, "check_runs": [*checks["check_runs"], *extra]}
     conclusion, url, decider = head_ci_decision(checks, required)
+    if statuses_truncated and conclusion == "success":
+        conclusion, url, decider = None, None, None
     if conclusion == "success":
         # Every check reported so far passed, but they may all be advisory: the
         # pull request's own workflows not started yet. Not decided until one of

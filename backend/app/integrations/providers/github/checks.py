@@ -50,14 +50,20 @@ def is_conflict(mergeable: Any, merge_state: Any) -> bool:
 
 
 def ci_verdict(
-    counts: dict[str, int], *, conflict: bool = False, running: list[str] | None = None, stale: int = 0
+    counts: dict[str, int],
+    *,
+    conflict: bool = False,
+    running: list[str] | None = None,
+    stale: int = 0,
+    truncated: bool = False,
 ) -> str:
     """The one CI verdict of ``get_github_ci_status``, ``list_github_pr_states`` and ``get_github_pr``.
 
     *counts* are the latest-run-per-name buckets. A failing check wins; then a
     pull request conflicting with its base (no CI runs on its merge ref) is
     ``conflict``; then a workflow run of the head not finished (*running*, its
-    jobs not reported yet) is ``pending``; then, when every pending check is one
+    jobs not reported yet) is ``pending``; then a truncated read (*truncated*)
+    is ``incomplete`` (never ``success``); then, when every pending check is one
     of the *stale* ones (:func:`stale_optional`: every required check passed),
     :data:`GREEN_STALE_OPTIONAL`; then any other pending check is ``pending``;
     else ``success`` (skipped or neutral only included), or ``none reported``.
@@ -68,6 +74,8 @@ def ci_verdict(
         return "conflict"
     if running:
         return "pending"
+    if truncated:
+        return "incomplete"
     pending = counts.get("pending") or 0
     if pending and stale >= pending:
         return GREEN_STALE_OPTIONAL
@@ -285,15 +293,80 @@ def classify_ci(check_runs: list[dict[str, Any]], statuses: list[dict[str, Any]]
     return buckets
 
 
+async def read_commit_statuses(
+    client: Any,
+    headers: dict[str, str],
+    owner: str,
+    name: str,
+    ref: str,
+    *,
+    action: str | None = None,
+    max_total_seconds: float | None = None,
+) -> tuple[str, list[dict[str, Any]], bool, str | None]:
+    """Every commit status of *ref*, paged by 100 up to ``_CI_MAX_PAGES``.
+
+    Returns ``(state, statuses, truncated, error)`` where *state* is the
+    combined status state from page 1, *truncated* says the page bound was hit
+    before ``total_count``, and *error* is the tool-ready message on failure.
+    """
+    statuses: list[dict[str, Any]] = []
+    seen_contexts: set[str] = set()
+    seen_raw = 0
+    state = "unknown"
+    req_action = action or f"get commit status for {ref} in {owner}/{name}"
+    extra: dict[str, Any] = {}
+    if max_total_seconds is not None:
+        extra["max_total_seconds"] = max_total_seconds
+    for page in range(1, _CI_MAX_PAGES + 1):
+        resp, err = await _common.safe_request(
+            client,
+            "get",
+            f"{_BASE_URL}/repos/{owner}/{name}/commits/{_enc(ref)}/status",
+            _PROVIDER,
+            req_action,
+            headers=headers,
+            params={"per_page": _CI_PAGE_SIZE, "page": page},
+            **extra,
+        )
+        if err or resp is None:
+            return "unknown", [], False, err or "Error: empty response from GitHub."
+        try:
+            data = resp.json() or {}
+        except ValueError:
+            return "unknown", [], False, "Error: GitHub returned invalid JSON for commit status."
+        if not isinstance(data, dict):
+            return "unknown", [], False, "Error: GitHub answered something that is not a list of commit statuses."
+        if page == 1:
+            state = str(data.get("state") or "unknown")
+        batch = data.get("statuses") or []
+        if not isinstance(batch, list):
+            return "unknown", [], False, "Error: GitHub answered something that is not a list of commit statuses."
+        seen_raw += len(batch)
+        # Keep one status per context, the first seen (GitHub lists the newest first).
+        for status in batch:
+            if isinstance(status, dict) and isinstance(status.get("context"), str):
+                ctx = status["context"]
+                if ctx in seen_contexts:
+                    continue
+                seen_contexts.add(ctx)
+            statuses.append(status)
+        total = _coerce_int(data.get("total_count")) or 0
+        if len(batch) < _CI_PAGE_SIZE or seen_raw >= total:
+            return state, statuses, False, None
+    return state, statuses, True, None
+
+
 async def read_ci(
     client: Any, headers: dict[str, str], owner: str, name: str, ref: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool, str | None]:
-    """Every check run (paged) and every commit status of *ref*: ``(check_runs, statuses, truncated, error)``.
+    """Every check run and commit status of *ref*, each paged up to ``_CI_MAX_PAGES * _CI_PAGE_SIZE``:
+    ``(check_runs, statuses, truncated, error)``.
 
     The one read behind ``get_github_ci_status`` and the re-read of
     ``list_github_pr_states``; ``classify_ci`` turns it into the verdict both
-    tools answer. *truncated* says the page bound was hit; on an error the
-    lists are empty and *error* is the tool-ready message.
+    tools answer. *truncated* says the page bound was hit for check runs or
+    commit statuses; on an error the lists are empty and *error* is the
+    tool-ready message.
     """
     repo = f"{owner}/{name}"
     check_runs: list[dict[str, Any]] = []
@@ -318,19 +391,10 @@ async def read_ci(
             break
     else:
         truncated = True
-    resp, err = await _common.safe_request(
-        client,
-        "get",
-        f"{_BASE_URL}/repos/{owner}/{name}/commits/{_enc(ref)}/status",
-        _PROVIDER,
-        f"get commit status for {ref} in {repo}",
-        headers=headers,
-        params={"per_page": _CI_PAGE_SIZE},
-    )
+    _state, statuses, statuses_truncated, err = await read_commit_statuses(client, headers, owner, name, ref)
     if err:
         return [], [], False, err
-    statuses = resp.json().get("statuses") or []
-    return check_runs, statuses, truncated, None
+    return check_runs, statuses, truncated or statuses_truncated, None
 
 
 def required_contexts(rules: Any, protection: Any) -> frozenset[str]:
@@ -439,6 +503,7 @@ _OVERALL = {
     "failure": "✗ FAILURE",
     "conflict": "⚠ CONFLICT",
     "pending": "⟳ PENDING",
+    "incomplete": "⚠ INCOMPLETE (truncated)",
     GREEN_STALE_OPTIONAL: "✓ GREEN - every required check passed, only stale optional check(s) pending",
     "success": "✓ SUCCESS - all passed",
     "none reported": "none reported",
@@ -475,7 +540,11 @@ def format_ci_status(
         f"{len(buckets['skipped'])} skipped ({total} checks)"
     )
     verdict = ci_verdict(
-        {k: len(v) for k, v in buckets.items()}, conflict=bool(conflict), running=running, stale=len(stale or [])
+        {k: len(v) for k, v in buckets.items()},
+        conflict=bool(conflict),
+        running=running,
+        stale=len(stale or []),
+        truncated=truncated,
     )
     conflict_line = (
         f"Conflict: the PR conflicts with its base (merge state {conflict}); no CI runs on its merge ref "
@@ -499,7 +568,9 @@ def format_ci_status(
     if required:
         lines.append(format_required(base or "the base branch", summarize_required(buckets, required)))
     if truncated:
-        lines.append(f"Note: only the first {_CI_MAX_PAGES * _CI_PAGE_SIZE} check runs were read.")
+        lines.append(
+            f"Note: read truncated at {_CI_MAX_PAGES * _CI_PAGE_SIZE} check runs or commit statuses; verdict is incomplete."
+        )
     if failed:
         lines.append(f"\nFailed ({len(failed)}):")
         for entry in sorted(failed, key=lambda e: e["name"]):
@@ -577,21 +648,15 @@ def register(
         if rerr:
             return rerr
         async with egress_client(timeout=30) as client:
-            resp, err = await _common.safe_request(
-                client,
-                "get",
-                f"{_BASE_URL}/repos/{owner}/{name}/commits/{_enc(ref)}/status",
-                _PROVIDER,
-                f"get commit status for {ref} in {repo}",
-                headers=headers,
-            )
+            state, statuses, truncated, err = await read_commit_statuses(client, headers, owner, name, ref)
             if err:
                 return err
-            data = resp.json()
-            state = data.get("state", "unknown")
-            statuses = data.get("statuses", [])
             icon = _CONCLUSION_ICONS.get(state, "?")
-            lines = [f"Combined status for {ref}: {icon} {state.upper()}"]
+            header_state = "INCOMPLETE (truncated)" if truncated and state == "success" else state.upper()
+            header_icon = "⚠" if truncated and state == "success" else icon
+            lines = [f"Combined status for {ref}: {header_icon} {header_state}"]
+            if truncated:
+                lines.append(f"Note: read truncated; only the first {len(statuses)} commit statuses were read.")
             if statuses:
                 lines.append(f"\nIndividual statuses ({len(statuses)}):")
                 for s in statuses:

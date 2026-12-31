@@ -838,11 +838,23 @@ def required_facts(
 
 
 async def _statuses(client: Any, base: str, token: str) -> list[Any]:
-    """The head's commit statuses (the latest per context)."""
-    body = await _get(client, f"{base}/status", "read the commit statuses of a commit", token, {"per_page": "100"})
-    items = body.get("statuses") if isinstance(body, dict) else None
-    if not isinstance(items, list):
-        raise EnrichmentError("GitHub answered something that is not a list of commit statuses")
+    """Every commit status of the head, paged up to ``gh_checks._CI_MAX_PAGES``."""
+    repo_part, sha = base.split("/repos/", 1)[1].split("/commits/", 1)
+    owner, name = repo_part.split("/", 1)
+    _state, items, truncated, err = await gh_checks.read_commit_statuses(
+        client,
+        _headers(token),
+        owner,
+        name,
+        sha,
+        action="read the commit statuses of a commit",
+        max_total_seconds=MAX_TOTAL_SECONDS,
+    )
+    if err:
+        raise EnrichmentError(err)
+    if truncated:
+        cap = gh_checks._CI_MAX_PAGES * gh_checks._CI_PAGE_SIZE
+        raise PermanentEnrichmentError(f"the commit has more than {cap} commit statuses")
     return items
 
 
