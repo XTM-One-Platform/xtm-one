@@ -60,6 +60,7 @@ from app.integrations.providers.hubspot_workflow_model import (
     refuse_hidden,
     refuse_new,
     refuse_uncovered,
+    team_email_actions,
     update_body,
 )
 from app.integrations.providers.hubspot_workflow_text import (
@@ -109,6 +110,27 @@ def flow_id_of(value: Any) -> str:
         return text
     found = _FLOW_LINK_RE.search(text)
     return next((g for g in found.groups() if g), "") if found else ""
+
+
+def _team_email_note(flow: Mapping[str, Any], *, written: bool) -> list[str]:
+    """The line on the audience setting of internal emails to teams, which HubSpot's API never returns.
+
+    A write sends the workflow without the setting, and it was found on after some: the difference read back
+    cannot show it, so every write says it may be. No line without such an email.
+    """
+    ids = team_email_actions(flow)
+    if not ids:
+        return []
+    line = (
+        f"Internal email to teams (action {', '.join(ids)}): HubSpot's API does not show whether "
+        "'Notify default team members only' is on."
+    )
+    if written:
+        line += (
+            " A write may reset it to on, and people who have the team as an additional team then get no email: check it "
+            "on each of these actions in the HubSpot editor after the write."
+        )
+    return [line]
 
 
 def _without_hidden(text: str, flow: Mapping[str, Any] | None) -> str:
@@ -412,11 +434,16 @@ class HubSpotWorkflows:
                     content_type="application/json",
                     source="HubSpot",
                     persist_file_fn=self._persist,
-                    notes=[*(["Credentials written in it are replaced by ***."] if hidden else []), *errors],
+                    notes=[
+                        *(["Credentials written in it are replaced by ***."] if hidden else []),
+                        *(f"Workflow {f['id']}. {line}" for f in flows for line in _team_email_note(f, written=False)),
+                        *errors,
+                    ],
                 )
             texts = [exact] if definition else [await self._described(client, flow) for flow in flows]
         if hidden:
             texts.append("Credentials written in the definition are shown as ***; an edit leaves them as they are.")
+        texts += [f"Workflow {f['id']}. {line}" for f in flows for line in _team_email_note(f, written=False)]
         return ToolResult(tool_call_id="", content="\n\n".join([*texts, *errors]))
 
     async def list_hubspot_workflow_action_types(
@@ -526,7 +553,8 @@ class HubSpotWorkflows:
             return {}, await self._write_failure(client, resp, err, before, changed)
         after, err = await self._read(client, flow_id)
         if err:
-            return {}, f"HubSpot accepted the change to workflow {flow_id}, but it could not be read back: {err}"
+            unread = f"HubSpot accepted the change to workflow {flow_id}, but it could not be read back: {err}"
+            return {}, "\n".join([unread, *_team_email_note(changed, written=True)])
         return after, ""
 
     async def _write_failure(
@@ -534,10 +562,11 @@ class HubSpotWorkflows:
     ) -> str:
         flow_id = str(before["id"])
         if resp is None or resp.status_code >= 500:
-            return (
+            unknown = (
                 f"{self._explain(resp, err, flow_id)} Whether the change was applied is unknown: read workflow "
                 f"{flow_id} (it was at revision {before.get('revisionId')}) before trying again."
             )
+            return "\n".join([unknown, *_team_email_note(changed, written=True)])
         now, _ = await self._read(client, flow_id) if resp.status_code in (400, 409, 412) else ({}, "")
         if now and str(now.get("revisionId")) != str(before.get("revisionId")):
             return _moved(flow_id, before.get("revisionId"), now.get("revisionId"))
@@ -599,6 +628,7 @@ class HubSpotWorkflows:
             live = " It is ON: the change applies to it at once." if before.get("isEnabled") else ""
             if preview:
                 lines = [f"Preview of {title}, revision {before.get('revisionId')}. Nothing was written.{live}", *asked]
+                lines += _team_email_note(changed, written=True)
                 lines.append(f"To apply it, send the same operations with revision_id {before.get('revisionId')}.")
                 return ToolResult(tool_call_id="", content="\n".join(lines))
             ref, kept, err = await self._keep(before)
@@ -615,6 +645,7 @@ class HubSpotWorkflows:
         other = changes_text(_without_sources(changed), _without_sources(after))
         if other:
             lines += ["HubSpot stored this differently from what was asked:", *other]
+        lines += _team_email_note(after, written=True)
         return ToolResult(tool_call_id="", content="\n".join([*lines, kept]), files=[ref])
 
     async def set_hubspot_workflow_status(self, workflow_id: str, enabled: bool, revision_id: str = "") -> ToolResult:
@@ -635,9 +666,13 @@ class HubSpotWorkflows:
             return refuse_kept(err, kept, ref)
         if bool(after.get("isEnabled")) != bool(enabled):
             still = f"Error: HubSpot accepted the request, but {title} is still {'off' if enabled else 'on'}."
-            return refuse_kept(still, kept, ref)
-        text = f"Switched {title} {state}, revision {before.get('revisionId')} -> {after.get('revisionId')}.\n{kept}"
-        return ToolResult(tool_call_id="", content=text, files=[ref])
+            return refuse_kept("\n".join([still, *_team_email_note(after, written=True)]), kept, ref)
+        lines = [
+            f"Switched {title} {state}, revision {before.get('revisionId')} -> {after.get('revisionId')}.",
+            *_team_email_note(after, written=True),
+            kept,
+        ]
+        return ToolResult(tool_call_id="", content="\n".join(lines), files=[ref])
 
     async def delete_hubspot_workflow(self, workflow_id: str, revision_id: str = "") -> ToolResult:
         """Delete a workflow, its definition kept first."""
@@ -720,8 +755,8 @@ class HubSpotWorkflows:
                 return refuse(f"Error: {exc}. Nothing was created.")
             state = "switched ON" if enabled else "switched off"
             if preview:
-                text = f"Preview, {state}. Nothing was created.\n{await self._described(client, flow)}"
-                return ToolResult(tool_call_id="", content=text)
+                lines = [f"Preview, {state}. Nothing was created.", await self._described(client, flow)]
+                return ToolResult(tool_call_id="", content="\n".join([*lines, *_team_email_note(flow, written=True)]))
             resp, err = await self._call(client, "post", _FLOWS, "create a workflow", json=flow)
             if err:
                 unknown = resp is None or resp.status_code >= 500
@@ -738,7 +773,7 @@ class HubSpotWorkflows:
                 text += f"It could not be read back: {err}"
             else:
                 text += await self._described(client, stored)
-        return ToolResult(tool_call_id="", content=text)
+        return ToolResult(tool_call_id="", content="\n".join([text, *_team_email_note(stored or flow, written=True)]))
 
     async def set_hubspot_workflow_enrollment(self, workflow_id: str, email: str, enrolled: bool) -> ToolResult:
         """Enrol a contact in a workflow, or remove it."""
@@ -827,6 +862,11 @@ _DEFINITION_HELP = (
     '"staticBranches": [{"branchValue"}]}. A dropdown value is the option\'s internal value, never its label.'
 )
 
+_TEAM_EMAIL_HELP = (
+    "An internal email to teams may come out limited to default team members, which the API does not show: check it in "
+    "the HubSpot editor."
+)
+
 _ID = {"type": "string", "description": "Workflow id or HubSpot editor link"}
 _REVISION = {"type": "string", "description": "Revision it must still be at (refused otherwise)", "default": ""}
 _OPERATIONS: dict[str, Any] = {
@@ -897,7 +937,8 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             "get_hubspot_workflow",
             Effects.READ,
             "Read HubSpot workflows: what enrols a record, the settings, then every action in order with its branches, "
-            "delays, property changes, webhooks and code. definition=true gives the exact JSON.",
+            "delays, property changes, webhooks and code. definition=true gives the exact JSON. Not in HubSpot's API: "
+            "'Notify default team members only' of an internal email to teams.",
             {
                 "workflow_ids": {
                     "type": "string",
@@ -938,7 +979,8 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             "create_hubspot_workflow",
             Effects.ADDS,
             "Create a HubSpot workflow, switched off unless enabled: from nothing, a copy of one (copy_from), or a "
-            "definition as get_hubspot_workflow gives it. operations (see update_hubspot_workflow) then change it.",
+            "definition as get_hubspot_workflow gives it. operations (see update_hubspot_workflow) then change it. "
+            + _TEAM_EMAIL_HELP,
             {
                 "name": {"type": "string", "default": ""},
                 "object_type": {"type": "string", "description": "What it enrols; contacts by default", "default": ""},
@@ -960,7 +1002,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             Effects.CHANGES,
             "Change a HubSpot workflow by operations: name, trigger, filters, re-enrolment, actions, branches, or an "
             "exact text inside a value (replace_text). The rest stays as it is. The previous definition is kept as a "
-            "file and the difference is returned. Preview first when the workflow is on.",
+            "file and the difference is returned. Preview first when the workflow is on. " + _TEAM_EMAIL_HELP,
             {"workflow_id": _ID, "operations": _OPERATIONS, "revision_id": _REVISION, "preview": preview},
             ["workflow_id", "operations"],
         ),
@@ -968,7 +1010,7 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             source,
             "set_hubspot_workflow_status",
             Effects.CHANGES,
-            "Switch a HubSpot workflow on or off.",
+            "Switch a HubSpot workflow on or off. " + _TEAM_EMAIL_HELP,
             {"workflow_id": _ID, "enabled": {"type": "boolean"}, "revision_id": _REVISION},
             ["workflow_id", "enabled"],
         ),
