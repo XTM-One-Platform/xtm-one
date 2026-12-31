@@ -665,6 +665,27 @@ def coerce_types(data: dict, schema: dict) -> dict:
     return result
 
 
+def _absent_as_null(data: Any, schema: Any) -> Any:
+    """*data* with every required key left out that *schema* lets be ``null`` written as ``null`` (#7470).
+
+    A key whose schema states no type says nothing about ``null``: it stays missing.
+    """
+    if not isinstance(schema, dict):
+        return data
+    if isinstance(data, list):
+        return [_absent_as_null(item, schema.get("items")) for item in data]
+    if not isinstance(data, dict):
+        return data
+    props = schema.get("properties") or {}
+    filled = {key: _absent_as_null(value, props.get(key)) for key, value in data.items()}
+    for key in schema.get("required") or []:
+        prop = props.get(key)
+        typed = isinstance(prop, dict) and ("type" in prop or "anyOf" in prop or "oneOf" in prop)
+        if key not in filled and typed and _admits_null(prop):
+            filled[key] = None
+    return filled
+
+
 # ---------------------------------------------------------------------------
 # 5. Full SAP pipeline
 # ---------------------------------------------------------------------------
@@ -1134,6 +1155,29 @@ async def deliver_json_answer_checked_in_thread(
     )
 
 
+async def _with_absent_nulls(
+    delivery: JsonDelivery, output_schema: dict[str, Any] | None, *, log_context: str
+) -> JsonDelivery:
+    """*delivery*, valid when all it lacks are required keys whose schema admits ``null`` (#7470).
+
+    Such a key left out says what ``null`` says: no value. Only an answer this makes
+    fully valid is changed; one off its schema for anything else keeps its errors.
+    """
+    if delivery.stop_reason != SCHEMA_VIOLATION_STOP_REASON or not output_schema:
+        return delivery
+    try:
+        filled = _absent_as_null(json.loads(delivery.content), output_schema)
+    except (ValueError, TypeError, RecursionError):
+        return delivery
+    checked = await deliver_json_answer_checked_in_thread(
+        json.dumps(filled, ensure_ascii=False), "json", output_schema, log_context=log_context
+    )
+    if checked.schema_errors:
+        return delivery
+    logger.info("Answer of %s left out required nullable key(s): delivered as null", log_context)
+    return checked
+
+
 @dataclass(frozen=True)
 class SchemaContractDelivery:
     """The answer a run with an output schema delivers, after at most one
@@ -1178,7 +1222,8 @@ async def deliver_json_answer_with_contract(
     model is asked once, with the error list, for the full object. A valid
     second answer is delivered clean; otherwise the payload with the fewer
     errors is delivered with its errors, for the run to mark itself partial.
-    A valid first answer is never re-prompted.
+    A valid first answer is never re-prompted. A required key still left out whose
+    schema admits ``null`` is then written ``null``, never a violation (#7470).
 
     An answer that is not valid JSON (OUTPUT_INVALID_STOP_REASON) is asked
     again with the decoder's error and position (#4755), with or without a
@@ -1187,6 +1232,7 @@ async def deliver_json_answer_with_contract(
     first = await deliver_json_answer_checked_in_thread(content, output_format, output_schema, log_context=log_context)
     invalid_json = first.stop_reason == OUTPUT_INVALID_STOP_REASON
     if not first.schema_errors or reprompt is None or not (output_schema or invalid_json):
+        first = await _with_absent_nulls(first, output_schema, log_context=log_context)
         return SchemaContractDelivery(first.content, first.schema_errors, stop_reason=first.stop_reason)
     logger.info(
         "Answer of %s is off its output schema (%d error(s)): one corrective re-prompt",
@@ -1207,15 +1253,18 @@ async def deliver_json_answer_with_contract(
             type(exc).__name__,
         )
         again = None
+    asked_for = first.stop_reason
+    first = await _with_absent_nulls(first, output_schema, log_context=log_context)
     if not again:
         return SchemaContractDelivery(
             first.content,
             first.schema_errors,
             reprompted=True,
             stop_reason=first.stop_reason,
-            corrective=_corrective_record(first.stop_reason, CORRECTIVE_NO_ANSWER, "first"),
+            corrective=_corrective_record(asked_for, CORRECTIVE_NO_ANSWER, "first"),
         )
     second = await deliver_json_answer_checked_in_thread(again, output_format, output_schema, log_context=log_context)
+    second = await _with_absent_nulls(second, output_schema, log_context=log_context)
     best = second if len(second.schema_errors) <= len(first.schema_errors) else first
     outcome = CORRECTIVE_CLEAN if not best.schema_errors else (best.stop_reason or SCHEMA_VIOLATION_STOP_REASON)
     logger.info("Corrective re-prompt of %s ended %s", log_context, outcome)
@@ -1224,7 +1273,7 @@ async def deliver_json_answer_with_contract(
         best.schema_errors,
         reprompted=True,
         stop_reason=best.stop_reason,
-        corrective=_corrective_record(first.stop_reason, outcome, "second" if best is second else "first"),
+        corrective=_corrective_record(asked_for, outcome, "second" if best is second else "first"),
     )
 
 

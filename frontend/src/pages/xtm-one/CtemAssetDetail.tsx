@@ -275,6 +275,15 @@ export default function CtemAssetDetail() {
       csv: (r) => r.external_id,
     },
     {
+      key: "first_seen",
+      header: "First seen",
+      cell: (r) => date(r.first_seen ?? null),
+      csv: (r) => r.first_seen ?? "",
+      sortValue: (r) => r.first_seen ?? null,
+      firstSort: "desc",
+      hideable: true,
+    },
+    {
       key: "last_seen",
       header: "Last seen",
       cell: (r) => date(r.last_seen),

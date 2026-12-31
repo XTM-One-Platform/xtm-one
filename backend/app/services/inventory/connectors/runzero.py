@@ -157,6 +157,7 @@ def asset_row(asset: dict[str, Any]) -> dict[str, Any]:
         "os_family": os_family(os_name) if os_name else "",
         "os_version": _text(asset.get("os_version"), 80),
         "last_seen": _epoch_iso(asset.get("last_seen")),
+        "first_seen": _epoch_iso(asset.get("first_seen")),
         "status": "" if alive is None else ("active" if alive else "inactive"),
         "tags": list(dict.fromkeys(t for t in tags if t))[:50],
     }

@@ -218,6 +218,16 @@ export function silentSensorLines(
   }));
 }
 
+/**
+ * The record that gives the asset its first or last seen date (#7460): the earliest first seen, the latest last seen
+ * over its sources, the rule the store applies (`asset_identity.seen_span`). Undefined when no source gives the date.
+ */
+export function seenRecord(records: readonly AssetSourceRecord[], key: "first_seen" | "last_seen"): AssetSourceRecord | undefined {
+  const at = (r: AssetSourceRecord) => Date.parse(r[key] ?? "");
+  const sign = key === "first_seen" ? 1 : -1;
+  return records.filter((r) => !Number.isNaN(at(r))).sort((a, b) => sign * (at(a) - at(b)))[0];
+}
+
 /** The words of the identifier kinds the overview shows. @i18n-keys */
 const IDENTIFIER_LABELS = {
   hostname: "Hostname",
@@ -307,21 +317,25 @@ export function AssetOverviewCard({ asset }: { asset: CanonicalAssetDetail }) {
     const values = identifierValues(asset.records, kind);
     if (values.length) facts.push(<Fact key={kind} icon={icon} label={t_i18n(IDENTIFIER_LABELS[kind])} values={values} />);
   }
-  const seen = asset.records.filter((r) => r.last_seen);
-  if (seen.length)
-    facts.push(
-      <Fact
-        key="last_seen"
-        icon="clock"
-        label={t_i18n("Last seen")}
-        values={seen.map((r) => (
-          <span key={`${r.source}|${r.external_id}`} className="inline-flex items-center gap-1.5">
-            <SourceLogo source={r.source} />
-            {sourceLabel(t_i18n, r.source)}: {date(r.last_seen!)}
-          </span>
-        ))}
-      />,
-    );
+  // #7460: one date each, with the source that gives it; every source's own dates are in the Sources table below. No
+  // first seen date is said as such: the day the asset was imported is never shown in its place.
+  for (const [key, icon, label] of [
+    ["first_seen", "calendar", "First seen"],
+    ["last_seen", "clock", "Last seen"],
+  ] as const) {
+    const record = seenRecord(asset.records, key);
+    if (!record && key === "last_seen") continue;
+    const values: ReactNode[] = record
+      ? [
+          date(record[key]!),
+          <span key="source" className="inline-flex items-center gap-1.5 font-normal text-default-secondary">
+            <SourceLogo source={record.source} />
+            {sourceLabel(t_i18n, record.source)}
+          </span>,
+        ]
+      : [<span key="none" className="whitespace-normal font-normal text-default-secondary">{t_i18n("No source gives this date")}</span>];
+    facts.push(<Fact key={key} icon={icon} label={t_i18n(label)} values={values} />);
+  }
   // #5617: a check-in is not sensor activity; a silent sensor says so in plain words, with its last activity.
   const silent = silentSensorLines(asset.records, t_i18n, date);
   if (silent.length)

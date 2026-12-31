@@ -88,6 +88,9 @@ async def test_the_retry_answers_the_closed_cases_unchanged_and_closes_them_once
 
 async def test_a_call_within_its_budget_answers_as_before_with_empty_new_lists(timed: SimpleNamespace) -> None:
     body = json.loads(await timed.call("bulk_update_ctem_cases", case_ids=timed.ids[:3], **CLOSE))
+    # #7456: a close also says how wide it was, per case.
+    signals = body.pop("signals")
+    assert set(signals) == set(timed.ids[:3]) and all(set(said) == {"closed_with"} for said in signals.values())
     assert body == {"updated": timed.ids[:3], "failed": [], "unchanged": [], "pending": []}
 
 
