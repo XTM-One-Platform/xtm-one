@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.redis import decr_if_positive, redis_client, unprefixed_key
-from app.core.utils import format_exception_message
+from app.core.utils import format_exception_message, safe_uuid
 from app.models.group import Group, GroupMember
 from app.models.platform_settings import PlatformSettings
 from app.models.user import User
@@ -246,8 +246,8 @@ QUOTA_EXCEEDED_MESSAGE = (
 ACCOUNTLESS_QUOTA_EXCEEDED_MESSAGE = "This service is at capacity right now. Please try again later."
 ACCOUNTLESS_QUOTA_UNAVAILABLE_MESSAGE = "This service is temporarily unavailable. Please try again later."
 
-# What the user of someone else's agent reads (#6650, #6669): the quota spent is
-# the one the agent is charged to (its carrier's, else its owner's), never
+# What the reader of a run charged to someone else reads (#7490: a run nobody
+# started, a sender the platform did not verify): the quota spent is not
 # "yours", and the payer's figures stay the payer's.
 OWNER_QUOTA_EXCEEDED_MESSAGE = (
     "The agentic execution quota this agent is charged to is spent for the current period. "
@@ -349,27 +349,36 @@ async def quota_store_out() -> bool:
     return await quota_store_outage() is not None
 
 
-async def quota_payer(db: AsyncSession, agent: Any, acting_user_id: Any) -> Any:
-    """Who pays the agentic quota of a run of *agent* acted for *acting_user_id*.
+async def quota_payer(_db: AsyncSession, agent: Any, acting_user_id: Any) -> Any:
+    """Who pays the agentic quota of a run of *agent* acted for *acting_user_id* (#7490).
 
-    The carrier an administrator named for the agent or its home fleet pays
-    (#6669, ``agent_carriers``), else the owner (#4093, #6650), whoever uses
-    the agent and whatever the path (chat turn, assignment run, delegated
-    task, channel turn, public widget, extension, A2A), a company-managed
-    agent and a run with no account behind it (``None``, ``"anonymous"``, a
-    platform key) included. The user's counters do not move, and the payer's
-    group budgets are the ones that hold. The cost counts for the same
-    person's department: one rule, ``agent_carriers``.
+    How the run was started decides (``services/run_origin.py``), never the
+    presence of an id: a scheduled run acts as somebody too.
 
-    With no carrier, a built-in agent and an agent with no owner charge the
-    acting person, as a call with no agent does (the General Assistant), or
-    the platform-wide tiers alone when no account is behind the run. The value
-    keeps the type it was given (UUID or text; a UUID for ``None``).
+    * A run the acting person started (chat turn, manual run, extension, API
+      call): that person, whoever owns the agent, company-managed or not.
+    * Part of a request whose payer is settled (consult, transfer, delegated
+      task, assignment it triggers): that payer.
+    * A run nobody started (schedule, webhook, event, work item inbox) or with
+      no account behind it (``None``, ``"anonymous"``, a platform key): the
+      agent's owner. A built-in agent and an agent with no owner have none:
+      the acting identity is charged, or the platform-wide tiers alone.
+
+    The person an administrator charges the agent to (``agent_carriers``)
+    carries its cost, not its quota. The value keeps the type it was given
+    (UUID or text; a UUID for ``None``).
     """
-    from app.services.agent_carriers import current_carrier
     from app.services.agent_ownership import accountable_owner
+    from app.services.run_origin import current_origin
 
-    payer = await current_carrier(db, agent) or accountable_owner(agent)
+    origin = current_origin()
+    payer: Any
+    if origin is not None and origin.payer_id is not None:
+        payer = uuid.UUID(origin.payer_id)
+    elif origin is None and safe_uuid(acting_user_id) is not None:
+        return acting_user_id
+    else:
+        payer = accountable_owner(agent)
     if payer is None or str(acting_user_id) == str(payer):
         return acting_user_id
     return str(payer) if isinstance(acting_user_id, str) else payer
@@ -379,7 +388,7 @@ def quota_refusal_text(exc: QuotaExceededError | None, payer: Any, reader: Any, 
     """What *reader* is told when *payer*'s quota refused the run.
 
     Their own quota: *own*, else the refusal with its figures. Someone else's
-    (the owner or the carrier of the agent they use): that it is not theirs
+    (the owner of an agent whose run nobody started): that it is not theirs
     and what to do, never the payer's figures.
     """
     if payer is None or str(payer) == str(reader):
@@ -4674,8 +4683,6 @@ async def _resolve_per_user_limits(
 
     Returns ``{uid: resolved_limit}`` where ``None`` means unlimited.
     """
-    from app.core.utils import safe_uuid
-
     uid_list = list(user_ids)
     valid_uuids = {uid: safe_uuid(uid) for uid in uid_list}
     valid_uuids = {k: v for k, v in valid_uuids.items() if v is not None}

@@ -649,6 +649,7 @@ def build_flow_builder_tool(
                 trigger_payload=trigger_payload,
                 trigger_context={"source": "flow_builder_tool"},
                 user_id=caller_id,
+                started_by=caller_id,
             )
         except FlowOwnerDeactivatedError:
             # Deactivated since the check above.

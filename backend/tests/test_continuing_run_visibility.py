@@ -171,7 +171,12 @@ async def _created_run(assignment, *, source_company: bool | None, clicker=None)
         None
         if source_company is None
         # Run by the identity the new run takes, who can open it.
-        else SimpleNamespace(id=uuid.uuid4(), is_company_managed=source_company, user_id=clicker or assignment.user_id)
+        else SimpleNamespace(
+            id=uuid.uuid4(),
+            is_company_managed=source_company,
+            user_id=clicker or assignment.user_id,
+            trigger_context=None,
+        )
     )
     await assignment_engine.trigger_assignment(
         assignment,
@@ -248,7 +253,7 @@ async def test_the_funnel_refuses_an_owner_who_cannot_open_the_run_before_writin
     monkeypatch.setattr(assignment_engine, "_acquire_trigger_overlap_lock", _lock)
     assignment = _assignment(company=False)
     assignment.run_as_user_id = uuid.uuid4()
-    source = SimpleNamespace(id=uuid.uuid4(), is_company_managed=False, user_id=uuid.uuid4())
+    source = SimpleNamespace(id=uuid.uuid4(), is_company_managed=False, user_id=uuid.uuid4(), trigger_context=None)
     db = _CaptureDB()
     with pytest.raises(ContinuedRunNotOpenableError) as refused:
         await assignment_engine.trigger_assignment(

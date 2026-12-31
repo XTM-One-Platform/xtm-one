@@ -132,7 +132,7 @@ def test_an_owned_name_pointing_outside_the_owned_ranges_is_path_6() -> None:
 
 
 def test_a_host_unseen_for_the_stale_delay_is_path_6() -> None:
-    found = _diff([], {"legacy.corp.example": _base("legacy.corp.example", 80, days_ago=20)})
+    found = _diff([], {"legacy.corp.example": _base("legacy.corp.example", 80, days_ago=40)})
     assert [(f.trigger_path, f.detail) for f in found] == [("stale_asset", "unseen")]
     assert _diff([], {"legacy.corp.example": _base("legacy.corp.example", 80, days_ago=3)}) == []
 

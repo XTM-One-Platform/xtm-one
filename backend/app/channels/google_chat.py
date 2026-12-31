@@ -501,6 +501,8 @@ async def googlechat_webhook(request: Request) -> JSONResponse:
         channel_user_id=sender.get("name", ""),
         channel_thread_id=space_name,
         channel_message_id=message.get("name", ""),
+        # Without a project number the delivery's token could not be checked.
+        sender_verified=bool(project_number),
         metadata={
             "sender_name": sender_name,
             "sender_email": sender_email,

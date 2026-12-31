@@ -146,6 +146,7 @@ def _plan() -> SimpleNamespace:
         gone=[],
         gone_kept=[],
         newly_missing=0,
+        still_unseen=[],
         remove_gone=False,
         excluded_removed=[],
         superseded=[],

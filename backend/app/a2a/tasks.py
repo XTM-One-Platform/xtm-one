@@ -1943,6 +1943,7 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
     from app.a2a.partner_scope import PartnerPrincipal, partner_task_scope
     from app.core.database import async_session
     from app.services.agent_chat import QUOTA_REFUSAL_ERROR_CODES, run_agent_chat
+    from app.services.run_origin import started_by_nobody
 
     async with async_session() as db:
         task = (await db.execute(select(A2ATask).where(A2ATask.id == task_id))).scalar_one_or_none()
@@ -2125,7 +2126,8 @@ async def execute_task_run(task_id: uuid.UUID) -> None:
                 if client_id and getattr(exposure, "id", None)
                 else None
             )
-            with partner_task_scope(principal=partner):
+            # A partner is no account of the platform: the agent's owner pays (#7490).
+            with partner_task_scope(principal=partner), started_by_nobody():
                 response_text, transferred_to = await run_agent_chat(
                     db=db,
                     user_id=_executing_user_id(exposure),

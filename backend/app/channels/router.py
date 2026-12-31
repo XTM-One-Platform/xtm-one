@@ -88,6 +88,7 @@ from app.services.channel_notices import (
 from app.services.chat_messages import message_cursor_filter, message_order_desc, slice_message_page
 from app.services.output_format import CONTENT_FORMAT_META_KEY, override_content_format
 from app.services.prompt_guard import ScanResult, scan_user_input
+from app.services.run_origin import started_by_nobody
 from app.tools.base import files_for_reply
 
 if TYPE_CHECKING:
@@ -3393,8 +3394,25 @@ def _holds_channel_turn(
     return _with_turn
 
 
+def _origin_of_sender(fn: Callable[..., Awaitable[OutboundMessage]]) -> Callable[..., Awaitable[OutboundMessage]]:
+    """Answer a message whose sender the channel did not verify as work no identified person started (#7490).
+
+    The address it names could be anybody's: the agent's owner pays the turn,
+    never the account the address resolves to.
+    """
+
+    @functools.wraps(fn)
+    async def scoped(inbound: InboundMessage, *args: Any, **kwargs: Any) -> OutboundMessage:
+        identified = inbound.sender_verified or inbound.channel == ChannelType.WEB
+        with contextlib.nullcontext() if identified else started_by_nobody():
+            return await fn(inbound, *args, **kwargs)
+
+    return scoped
+
+
 @_holds_channel_turn
 @known_secrets_scoped()
+@_origin_of_sender
 @_reply_redacted_for_display
 async def handle_message(
     inbound: InboundMessage,

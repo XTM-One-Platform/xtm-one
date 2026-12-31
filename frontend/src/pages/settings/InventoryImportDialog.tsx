@@ -752,7 +752,7 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
-   * The sections offered (#1367, points 4 and 5): CTEM > Inventory > Sources imports the inventory sections, Settings >
+   * The sections offered (#1367, points 4 and 5): CTEM > Inventory > Configuration imports the inventory sections, Settings >
    * Organization the business profile ones (PIRs). Every section when omitted.
    */
   sections?: readonly ImportSectionKey[];

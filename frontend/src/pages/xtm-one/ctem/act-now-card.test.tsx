@@ -298,7 +298,7 @@ describe("ActNowCard", () => {
   it("says the module facts are generic, with the link that fills the gap for an administrator", () => {
     card([row("kev", 95)], [], null, undefined, CONTEXT);
     expect(screen.getByText("These actions are generic")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Connect an inventory source" }).getAttribute("href")).toBe("/ctem/inventory/sources");
+    expect(screen.getByRole("link", { name: "Connect an inventory source" }).getAttribute("href")).toBe("/ctem/inventory/configuration");
   });
 
   it("states the limit alone when no gap explains it, and to anyone else", () => {

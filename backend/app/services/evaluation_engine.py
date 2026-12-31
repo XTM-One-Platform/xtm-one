@@ -3974,6 +3974,7 @@ async def execute_evaluation_run(
                             entry_id=entry_id,
                             input_prompt=input_prompt,
                             owner_id=evaluation.user_id,
+                            by_hand=run.trigger_reason == "manual",
                             # One idle budget per entry: past it, the execution's
                             # deadline would end the evaluation anyway.
                             timeout_seconds=float(idle_seconds),

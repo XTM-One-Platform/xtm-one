@@ -1041,11 +1041,15 @@ async def a2a_jsonrpc(
             check_agentic_quota,
             quota_payer,
         )
+        from app.services.run_origin import started_by_nobody
 
         existing = await task_svc.find_existing_task(db, client_id, message_id)
         if existing is None:
             try:
-                await check_agentic_quota(db, await quota_payer(db, agent, exposure.run_as_user_id))
+                # A partner is no account of the platform: the agent's owner pays (#7490).
+                with started_by_nobody():
+                    payer = await quota_payer(db, agent, exposure.run_as_user_id)
+                await check_agentic_quota(db, payer)
             except QuotaExceededError:
                 a2a_metrics.record_refusal("quota_exhausted")
                 await log_audit(

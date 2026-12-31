@@ -871,7 +871,7 @@ describe("OrganizationSection", () => {
     expect(within(card).queryByText(/PIR score minimum/)).toBeNull();
   });
 
-  it("has no OpenCRQ button on the primary assets card: the OpenCRQ source is run from Inventory > Sources (#1754)", async () => {
+  it("has no OpenCRQ button on the primary assets card: the OpenCRQ source is run from Inventory > Configuration (#1754)", async () => {
     renderPage("business");
     await screen.findByTestId("settings.organization.primary-assets");
     expect(screen.queryByRole("button", { name: /Check against OpenCRQ/ })).toBeNull();

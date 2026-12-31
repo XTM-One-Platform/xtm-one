@@ -51,7 +51,7 @@ KEEP_SECONDS = 24 * 3600
 #: The notification source of a finished import (``notification_feed``).
 NOTIFICATION_SOURCE = "organization_import"
 #: The page a notification of an import opens: the Sources and syncs table.
-SOURCES_ROUTE = "/ctem/inventory/sources"
+SOURCES_ROUTE = "/ctem/inventory/configuration"
 
 QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
 ACTIVE_STATES = frozenset({QUEUED, RUNNING})

@@ -540,6 +540,8 @@ async def telegram_webhook(request: Request) -> JSONResponse:
         channel_user_id=telegram_user_id,
         channel_thread_id=chat_id,
         channel_message_id=message_id,
+        # Without a secret token anybody could have posted the update.
+        sender_verified=bool(expected_secret),
         metadata={
             "username": username,
             "first_name": first_name,
