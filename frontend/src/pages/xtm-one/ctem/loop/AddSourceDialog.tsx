@@ -43,6 +43,8 @@ import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { signalSourceHref } from "./signals-configuration";
+import { producedItemLabel } from "./produced-items";
+import { ProducedIcons } from "./ProducedItems";
 import {
   ADDED_SOURCE_STATE_LABEL,
   addedSourceKey,
@@ -118,7 +120,7 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
     return label ? t_i18n(label) : id;
   };
   const providers = (catalog.data?.providers ?? []).filter((p) =>
-    catalogMatches(p, query, providerDisplayName(p.provider), p.paths.map(labelOf)),
+    catalogMatches(p, query, providerDisplayName(p.provider), [...p.paths.map(labelOf), ...(p.produces ?? []).map((item) => t_i18n(producedItemLabel(item)))]),
   );
 
   const reset = () => {
@@ -266,7 +268,8 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
                           <TruncatedText text={providerDisplayName(p.provider)} className="font-medium" />
                           {providerBadge(p)}
                         </span>
-                        <TruncatedText text={p.paths.map(labelOf).join(", ")} className="block content-compact text-default-secondary" />
+                        {/* #7468: what it can produce, with the icons of the source page. */}
+                        <ProducedIcons items={(p.produces ?? []).map((item) => ({ item, on: true }))} className="py-1" />
                         <span className="block content-compact text-default-secondary">
                           {t_i18n("{count, plural, =0 {No compatible path} one {# compatible path} other {# compatible paths}}", { count: p.paths.length })}
                         </span>

@@ -744,7 +744,7 @@ async def list_ctem_added_sources(
     integration_id: str = Query(default="", max_length=200),
     paused: bool | None = None,
     state: list[str] = Query(default=[], max_length=6),
-    kind: list[str] = Query(default=[], max_length=10),
+    kind: list[str] = Query(default=[], max_length=30),
     sort: str = Query(default="name:asc", max_length=20),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
@@ -758,9 +758,10 @@ async def list_ctem_added_sources(
     ``provider`` may repeat (the Provider filter is multi-select); ``integration_id`` with one ``provider``
     reads one source (its page). Each row carries the paths it feeds, its
     computed ``state`` (``state`` filters on it: reading, paused,
-    error, not_connected, pass_not_set_up, unrouted), the ``kinds`` of finding its provider produces (``kind`` filters on them), its
-    open findings of 30 days and its last sighting. ``sort`` is ``key:asc|desc`` (name, kinds, paths,
-    findings, last_seen, state, created).
+    error, not_connected, pass_not_set_up, unrouted), what it ``produces`` and its ``inventory`` items, each on or
+    off, a signal item with its own 30-day count (``kinds``: their keys, ``kind`` filters on them), its open findings
+    of 30 days and its last sighting. ``signals_unread`` true: the signals were not read in time, every count of them
+    is null. ``sort`` is ``key:asc|desc`` (name, kinds, paths, findings, last_seen, state, created).
     """
     _require_xtm_one()
     from app.services.ctem.sources import added_sources as added

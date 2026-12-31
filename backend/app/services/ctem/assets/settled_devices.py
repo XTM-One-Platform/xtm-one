@@ -30,6 +30,7 @@ from app.services.ctem.assets import (
     finding_reference,
     fixed_version,
     identifier_index,
+    object_references,
     opaque_ids,
     primary_assets,
     signal_assets,
@@ -66,6 +67,30 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _identified(named: Sequence[str], addresses: Sequence[str], *, one: bool) -> Devices:
+    """The devices of *named*, by the best each is known by: a name, else an identifier, else an address (pure).
+
+    The reference of an object (``openaev asset <id>``, #6699) is no second device beside any of them (#7465): it is
+    compared only when nothing else names the device.
+    """
+    references = [n for n in named if object_references.object_reference(n) is not None]
+    given = [n for n in named if n not in references]
+    names = [n for n in given if not opaque_ids.is_opaque_identifier(n)]
+    ids = [n for n in given if opaque_ids.is_opaque_identifier(n)]
+    if not names:
+        # Nothing else names the device: the identifier, else the address, is all there is to compare.
+        names, ids, addresses = (ids, [], addresses) if ids else (list(addresses), [], [])
+    return Devices(tuple(names or references), tuple(addresses), tuple(ids), one=one)
+
+
+def stored_devices(names: Iterable[str], addresses: Iterable[str], ids: Iterable[str], *, one: bool) -> Devices:
+    """The :class:`Devices` a record holds; one written before #7465 may list a reference among its names (pure)."""
+    names, addresses, ids = tuple(names), tuple(addresses), tuple(ids)
+    if any(object_references.object_reference(n) is not None for n in names):
+        return _identified((*names, *ids), addresses, one=one)
+    return Devices(names, addresses, ids, one=one)
+
+
 def named_devices(subject_kind: Any, subject_ref: Any, evidence: Any, decision: Any = None) -> Devices:
     """The devices a signal is about (pure)."""
     ev = _dict(evidence)
@@ -75,13 +100,8 @@ def named_devices(subject_kind: Any, subject_ref: Any, evidence: Any, decision: 
         dict.fromkeys(f for n in given if not finding_reference.finding_ref_id(n) and (f := folded_text.fold(n)))
     )
     addresses = signal_facts.evidence_values(ev, _ADDRESS_KEYS)
-    names = [n for n in named if not opaque_ids.is_opaque_identifier(n)]
-    ids = [n for n in named if opaque_ids.is_opaque_identifier(n)]
-    if not names:
-        # Nothing else names the device: the identifier, else the address, is all there is to compare.
-        names, ids, addresses = (ids, [], addresses) if ids else (addresses, [], [])
     one = str(ev.get("event") or "") in declared_signals.ONE_DEVICE_EVENTS
-    return Devices(tuple(names), tuple(addresses), tuple(ids), one=one)
+    return _identified(named, addresses, one=one)
 
 
 def _at_or_above_fix(running: Any, fixed: Any) -> bool:
@@ -257,4 +277,5 @@ __all__ = [
     "distinct_names",
     "named_devices",
     "states_affected_version",
+    "stored_devices",
 ]

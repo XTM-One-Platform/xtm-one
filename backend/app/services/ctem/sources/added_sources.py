@@ -13,7 +13,8 @@ single list of what feeds the CTEM signals.
   (intake off, routes kept) or resumes them; :func:`remove_sources` removes them and
   the routes that name them.
 - :func:`list_sources` answers one page, searched, filtered and sorted on the server, each row with
-  its computed state, the kinds of finding it produces and its findings of 30 days.
+  its computed state, what it produces (:mod:`produced_items`) with its own signals per item, and its findings
+  of 30 days.
 
 No recording point reads this list yet: they keep reading the exclusion lists and
 the intake switches until the slice that writes the sources and routes effective at
@@ -40,6 +41,7 @@ from app.services.ctem.signals.route_maps import NO_INTEGRATION_PROVIDERS
 from app.services.ctem.signals.signal_sources import OAUTH_DEFAULT_INTEGRATION
 from app.services.ctem.signals.source_paths import INVENTORY_PASS, PATH_SOURCES
 from app.services.ctem.signals.stored_routes import SourceRef
+from app.services.ctem.sources import produced_items
 from app.services.ctem.surface import crypto_sync
 
 #: The provider of a custom webhook source (``webhook_sources.PROVIDER``).
@@ -98,6 +100,8 @@ def catalog() -> list[dict[str, Any]]:
                 "needs_integration": entry["needs_integration"],
                 "kinds": sorted({v["kind"] for v in listed}),
                 "paths": sorted({p for v in listed for p in v["paths"]}),
+                # #7468: what it can produce, signals first, in the words its page shows.
+                "produces": produced_items.provider_items(provider),
                 "sources": listed,
             }
         )
@@ -389,16 +393,16 @@ def used_paths(
     return out
 
 
-def provider_kinds() -> dict[str, list[str]]:
-    """The kinds of finding each provider produces, by the paths it can feed (``PATH_KINDS``). Pure."""
-    from app.services.exposure_findings import PATH_KINDS
-
-    out: dict[str, set[str]] = {}
-    for path, sources in PATH_SOURCES.items():
-        for s in sources:
-            if path in PATH_KINDS:
-                out.setdefault(s.provider, set()).add(PATH_KINDS[path])
-    return {p: sorted(k) for p, k in out.items()}
+def per_source_activity(
+    sources: list[tuple[str, str]], activity: Mapping[str, dict[tuple[str, str], dict[str, Any]]]
+) -> dict[tuple[str, str], dict[str, dict[str, Any]]]:
+    """The signals of each added source per trigger path, from ``signals.activity_by_path``. Pure."""
+    out: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for path, seen in activity.items():
+        for source, row in signals.attribute_signals(sources, seen).items():
+            if row["signals_30d"] or row["last_signal_at"]:
+                out.setdefault(source, {})[path] = row
+    return out
 
 
 def parse_sort(sort: str) -> tuple[str, bool]:
@@ -423,7 +427,8 @@ def _sort_value(row: dict[str, Any], key: str) -> Any:
     if key == "paths":
         return len(row["paths"])
     if key == "signals":
-        return row.get("signals_30d") or 0
+        # Not read: below every count, never a zero among them.
+        return -1 if row.get("signals_30d") is None else row["signals_30d"]
     if key == "last_signal":
         return row.get("last_signal_at") or ""
     if key == "findings":
@@ -468,11 +473,13 @@ async def list_sources(
     Each row: ``provider``, ``integration_id``, ``name`` (the integration's, the webhook source's, or the
     provider), ``status``, ``state`` (:func:`source_state`), ``paused``, ``origin``, ``created_by``,
     ``created_at``, ``paths`` (the trigger paths a route of this source feeds: its own integration, or
-    every integration), ``kinds`` (what its provider produces), ``findings_30d`` and ``last_seen_at`` (its
+    every integration), ``produces`` and ``inventory`` (#7468: its signal items with their own count and whether each
+    is on, its inventory items), ``kinds`` (the keys of both), ``signals_by_path``, ``findings_30d`` and ``last_seen_at`` (its
     open findings seen in 30 days and its last sighting), ``last_run`` (#5219: its findings reader's last run on
     that integration, ``None`` when no reader ran), ``signals_30d`` and ``last_signal_at`` (#5598: the signals it
     delivered recorded since *signals_since*, default the UTC day 29 days before today, the Overview's window, seen
-    by *signals_reader*, and its newest signal; :func:`ctem_signals.attribute_signals`), ``assets_from_findings`` (#5219 S4: ``match_only`` or ``create``,
+    by *signals_reader*, and its newest signal; :func:`ctem_signals.attribute_signals`; every count ``None`` and
+    ``signals_unread`` true when they could not be read), ``assets_from_findings`` (#5219 S4: ``match_only`` or ``create``,
     the source's option for a finding on no inventory asset), ``findings_reader`` (#5219 S5: its provider has a
     findings reader of its own that reconciles in the inventory, so the option applies). *providers*, *states*
     and *kinds* keep the rows carrying one of them; *integration_id* keeps the rows of that integration (with
@@ -490,7 +497,12 @@ async def list_sources(
     name = func.coalesce(Integration.name, CtemWebhookSource.name, CtemAddedSource.provider)
     status = func.coalesce(Integration.status, "")
     stmt = (
-        select(CtemAddedSource, name.label("name"), status.label("status"))
+        select(
+            CtemAddedSource,
+            name.label("name"),
+            status.label("status"),
+            CtemWebhookSource.trigger_path.label("webhook_path"),
+        )
         .outerjoin(
             Integration,
             and_(
@@ -546,14 +558,12 @@ async def list_sources(
     if signals_since is None:
         today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         signals_since = today - timedelta(days=SIGNALS_WINDOW_DAYS - 1)
-    delivered: dict[tuple[str, str], dict[str, Any]] = {}
+    # #7468: read once per path and source; not read in time, every count is None and the page says so.
+    delivered: dict[str, dict[tuple[str, str], dict[str, Any]]] | None = {}
     if with_signals:
-        try:
-            delivered = await signals.activity_by_integration(
-                db, organization_id=organization_id, recorded_by=signals_reader, since=signals_since
-            )
-        except Exception:
-            delivered = {}
+        delivered = await signals.bounded_activity(
+            db, organization_id=organization_id, recorded_by=signals_reader, since=signals_since
+        )
     # Attributed over every added source of the organization, not the filtered page, so a row reads the same
     # figure on the Sources tab and on its own page.
     every = (
@@ -563,7 +573,8 @@ async def list_sources(
             )
         )
     ).all()
-    signals_of = signals.attribute_signals([(p, i or "") for p, i in every], delivered)
+    signals_of = per_source_activity([(p, i or "") for p, i in every], delivered or {})
+    feeds = await produced_items.inventory_feeds(db)
     # #5219: what the source's findings reader did last, so a row never reads "0, no error" when nothing ran.
     runs = await last_runs(db)
     intake = await intake_states(db)
@@ -574,11 +585,10 @@ async def list_sources(
     crypto_reads = await last_runs(db, key=crypto_sync.RUN_KEY)
     options = await modes(db)
     readers = reader_providers()
-    kinds_of = provider_kinds()
     wanted_states = {s for s in states if s}
     wanted_kinds = {k for k in kinds if k}
     out = []
-    for source, label, integration_status in rows:
+    for source, label, integration_status, webhook_path in rows:
         if source.provider == WEBHOOK_PROVIDER:
             keys = {f"{WEBHOOK_PROVIDER}:{WEBHOOK_PROVIDER}:{source.integration_id}"}
         else:
@@ -598,13 +608,19 @@ async def list_sources(
         state = source_state(
             bool(source.paused), str(integration_status or ""), bool(used), set_up, read_failed=read_failed
         )
-        produces = kinds_of.get(source.provider, [])
+        # What it can feed: the paths its provider declares, or the path a custom webhook was created on.
+        can_feed = {*produced_items.provider_paths(source.provider), *paths, *([webhook_path] if webhook_path else [])}
+        by_path = signals_of.get((source.provider.lower(), (source.integration_id or "").lower()), {})
+        produced = produced_items.signal_rows(
+            source.provider, paths=can_feed, used=used, activity=None if delivered is None else by_path
+        )
+        inventory = produced_items.inventory_rows(source.provider, used=used, feeds=feeds)
+        produces = [row["item"] for row in [*produced, *inventory]]
         if wanted_states and state not in wanted_states:
             continue
         if wanted_kinds and not wanted_kinds.intersection(produces):
             continue
         seen = counts.get((source.integration_id or "").lower(), {})
-        signalled = signals_of.get((source.provider.lower(), (source.integration_id or "").lower()), {})
         out.append(
             {
                 "provider": source.provider,
@@ -619,8 +635,14 @@ async def list_sources(
                 "paths": paths,
                 "excluded_paths": excluded_paths,
                 "kinds": produces,
-                "signals_30d": int(signalled.get("signals_30d") or 0),
-                "last_signal_at": signalled.get("last_signal_at"),
+                "produces": produced,
+                "inventory": inventory,
+                "signals_by_path": by_path,
+                "signals_unread": delivered is None,
+                "signals_30d": None if delivered is None else sum(int(r["signals_30d"]) for r in by_path.values()),
+                "last_signal_at": max(
+                    (r["last_signal_at"] for r in by_path.values() if r["last_signal_at"]), default=None
+                ),
                 "findings_30d": int(seen.get("findings_30d", 0)),
                 "last_seen_at": seen.get("last_seen_at"),
                 "last_run": run,
@@ -654,7 +676,7 @@ __all__ = [
     "parse_sort",
     "pass_runs_on",
     "pass_set_up",
-    "provider_kinds",
+    "per_source_activity",
     "remove_sources",
     "set_paused",
     "sort_rows",

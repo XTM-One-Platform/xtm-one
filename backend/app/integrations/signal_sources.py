@@ -33,6 +33,11 @@ class SignalSource:
     default_on: bool = True
     #: False: what it reads is no scan of a weakness, so it never counts as a measuring source (#5173).
     measures: bool = True
+    #: What its page says it produces (a key of ``produced_items.ITEMS``), when the word of its path is not the
+    #: right one (#7468). The sources of a provider on one path declare the same. Display only.
+    produces: str = ""
+    #: The kind its findings are stored under, when the kind of its path is not the right one (#7468).
+    finding_kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -129,6 +134,14 @@ def register_signal_sources(
 def signal_sources() -> Mapping[str, ProviderSignals]:
     """Every declaration by provider; a new object after each registration."""
     return _PROVIDERS
+
+
+def declared_finding_kind(provider: str, path: str) -> str:
+    """The kind *provider* declares for its findings on *path* (#7468); empty: the kind of the path."""
+    declared = _PROVIDERS.get((provider or "").strip().lower())
+    if declared is None:
+        return ""
+    return next((s.finding_kind for s in declared.sources if s.path == path and s.finding_kind), "")
 
 
 def attack_surface_sources() -> tuple[SignalSource, ...]:

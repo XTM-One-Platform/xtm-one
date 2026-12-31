@@ -338,6 +338,32 @@ async def test_a_preview_writes_nothing_and_shows_the_difference_of_the_write() 
     assert json.loads(persist.calls[0][1]) == _form()
 
 
+async def test_lists_hubspot_returns_in_another_order_are_no_change() -> None:
+    portal = _Portal()
+    domains = [f"d{n}.example.com" for n in range(40)]
+    email = portal.forms[FORM]["fieldGroups"][2]["fields"][0]
+    email["validation"] = {"blockedEmailDomains": domains, "useDefaultBlockList": False}
+    portal.forms[FORM]["configuration"]["notifyRecipients"] = ["42", "43"]
+    answer = portal._forms
+
+    def reordered(method: str, form_id: str, body: Any) -> httpx.Response:
+        stored = answer(method, form_id, body).json()
+        if method == "GET" and portal.writes:
+            stored["configuration"]["notifyRecipients"].reverse()
+            stored["fieldGroups"][2]["fields"][0]["validation"]["blockedEmailDomains"].reverse()
+        return httpx.Response(200, json=stored)
+
+    portal._forms = reordered  # type: ignore[method-assign]
+    operations = [
+        {"op": "rename", "name": "Trial licence"},
+        {"op": "change_settings", "set": {"configuration/notifyRecipients": ["42", "43", "44"]}},
+    ]
+    result = await _run(portal, "update_hubspot_form", form_id=FORM, operations=operations)
+    assert "stored this differently" not in result.content
+    assert 'configuration/notifyRecipients: ["44"] added' in result.content
+    assert "example.com" not in result.content
+
+
 async def test_a_new_editor_form_is_refused_before_the_write_and_a_copy_is_offered() -> None:
     portal = _Portal()
     result = await _run(portal, "update_hubspot_form", form_id=NEW_EDITOR, operations=_EDIT)

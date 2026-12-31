@@ -30,7 +30,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem.assets.settled_devices import Devices, devices_covered, named_devices
+from app.services.ctem.assets.settled_devices import devices_covered, named_devices, stored_devices
 from app.services.ctem.core import clock, system_actor
 from app.services.ctem.risks import case_keys, decision_subject
 from app.services.ctem.scoping import fix_resolution
@@ -93,7 +93,7 @@ def recorded_member(record: Any) -> decision_subject.Member | None:
     try:
         held = json.loads(record or "")
         kind, ref = held["about"]
-        devices = Devices(tuple(held["names"]), tuple(held["addresses"]), tuple(held["ids"]), one=held["one"] is True)
+        devices = stored_devices(held["names"], held["addresses"], held["ids"], one=held["one"] is True)
         return decision_subject.Member(
             (kind, ref), frozenset(held["cves"]), devices, dict(held["facts"]), held["fixed_version"]
         )
