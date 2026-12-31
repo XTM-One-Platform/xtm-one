@@ -134,7 +134,7 @@ async def test_the_owner_is_told_once_at_80_percent_and_once_when_it_is_spent(wo
     assert warning.title == "Quota 80% spent: 8 of 10 this month"
     assert warning.summary.startswith("Most used by Triage (6), Digest (2). ") and "2026-12-01" in warning.summary
     # Only what lands on their quota (#7490): what others start is said to count on theirs.
-    assert "What other people start on your agents counts on their own quota." in warning.summary
+    assert "What other people start counts on their own quota." in warning.summary
     assert warning.extra == {"notification_source": "agentic_quota_warning", "path": "/profile/quotas"}
 
     await _charge(world, 1, agent=triage)

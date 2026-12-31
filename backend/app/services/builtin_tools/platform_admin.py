@@ -78,7 +78,7 @@ _FORBIDDEN_ANALYTICS = (
 )
 
 _FORBIDDEN_CARRIERS = (
-    "Error 403: only an administrator can read or change who carries the quota and cost of an agent or a fleet; "
+    "Error 403: only an administrator can read or change who carries the cost of an agent or a fleet; "
     "the person this agent acts for is not one."
 )
 
@@ -779,6 +779,7 @@ def build_platform_admin_tools(
                     user_id=carrier,
                     admin=admin,
                     since=since,
+                    carries_quota=str(args.get("quota")).lower() == "true",
                 )
                 await db.commit()
                 return json.dumps(view, ensure_ascii=False)
@@ -1003,8 +1004,8 @@ def build_platform_admin_tools(
             effects=Effects.READ,
             answers_data=True,
             description=(
-                "Who carries the cost of agents and fleets instead of their owner, since when, and whether "
-                "active (false: deactivated, the owner carries it). Admins only."
+                "Who carries the cost of agents and fleets instead of their owner, since when, if active "
+                "(false: deactivated, the owner does) and if quota moved. Admins only."
             ),
             input_schema={
                 "type": "object",
@@ -1017,9 +1018,9 @@ def build_platform_admin_tools(
             name=SET_COST_CARRIER,
             effects=Effects.CHANGES,
             description=(
-                "Charge the whole cost of an agent, or of a fleet's home agents, to a person and their "
-                "department. The agent's carrier wins over its fleet's, then the owner. Quota, ownership and access "
-                "do not change. Admins only, audited."
+                "Charge the whole cost of an agent, or of a fleet's home agents, to a person's department. "
+                "The agent's carrier wins over its fleet's, then the owner. Ownership and access stay. "
+                "Admins only, audited."
             ),
             input_schema={
                 "type": "object",
@@ -1029,7 +1030,11 @@ def build_platform_admin_tools(
                     "person": {"type": "string", "description": "Email or user id; 'owner' clears it."},
                     "since": {
                         "type": "string",
-                        "description": "Past day YYYY-MM-DD: re-attributes cost from it on. Default: now.",
+                        "description": "Past day YYYY-MM-DD the cost moves from. Default: now.",
+                    },
+                    "quota": {
+                        "type": "boolean",
+                        "description": "Also move the quota of runs nobody starts.",
                     },
                 },
                 "required": ["kind", "id", "person"],

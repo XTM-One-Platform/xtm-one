@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Who carries the quota and the cost of an agent or a fleet (#6669): the
- * person who pays now, what decides it, and the dialog that charges someone
- * else, from now or from a past day. Saved by the dialog, apart from the form
- * around it. Administrators only: the caller renders it for them.
+ * Who carries the cost of an agent or a fleet (#6669): the person who carries
+ * it now, what decides it, and the dialog that charges someone else, from now
+ * or from a past day, with the quota of the runs nobody starts when chosen
+ * (#7490). Saved by the dialog, apart from the form around it. Administrators
+ * only: the caller renders it for them.
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Spinner } from "@filigran/design-system";
@@ -18,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { RefusalAlert } from "@/components/ui/refusal-alert";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
+import { SettingsField, settingsFieldHintId, settingsFieldLabelId, SettingsSwitchField } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { useUserDirectory } from "@/hooks/api/useAuthApi";
 import { useCostCarrier, useSetCostCarrier } from "@/hooks/api/useInsightsApi";
@@ -77,36 +78,46 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
     if (current.carrier) {
       return {
         value: nameOf(current.carrier) ?? "",
-        helper: t_i18n("Since {date}. Their quota and their department carry every use.", { date: startDay(current.carrier.since) }),
+        helper: current.carrier.quota
+          ? t_i18n("Since {date}. Their department carries the whole cost, and their quota the runs nobody starts.", { date: startDay(current.carrier.since) })
+          : t_i18n("Since {date}. Their department carries the whole cost. The quota does not follow.", { date: startDay(current.carrier.since) }),
       };
     }
     if (scope === "fleet") {
       return { value: t_i18n("Nobody chosen"), helper: t_i18n("Each home agent counts for its owner, a built-in one for whoever uses it.") };
     }
-    if (current.payer?.via === "fleet") return { value: nameOf(current.payer) ?? "", helper: t_i18n("Chosen on its fleet. A choice here wins over it.") };
+    if (current.payer?.via === "fleet") {
+      return {
+        value: nameOf(current.payer) ?? "",
+        helper: current.payer.quota
+          ? t_i18n("Chosen on its fleet, with the quota of the runs nobody starts. A choice here wins over it.")
+          : t_i18n("Chosen on its fleet. A choice here wins over it."),
+      };
+    }
     if (current.payer) return { value: nameOf(current.payer) ?? "", helper: t_i18n("The owner, as no active person is chosen.") };
     return { value: t_i18n("Whoever uses it"), helper: t_i18n("A built-in agent has no owner: each use counts for the person behind it.") };
   }
 
   const clear = async (current: NonNullable<CostCarrierView["carrier"]>) => {
     const person = nameOf(current) ?? t_i18n("A deleted account");
+    const cost =
+      scope === "agent"
+        ? t_i18n(
+            "From now on, the cost of {name} goes back to the person chosen on its fleet, else to its owner, or to whoever uses it for a built-in agent. Past usage does not change.",
+            { name: entityName },
+          )
+        : t_i18n(
+            "From now on, the cost of each home agent of {name} goes back to its owner, or to whoever uses it for a built-in agent. Past usage does not change.",
+            { name: entityName },
+          );
     const confirmed = await confirm({
       title: t_i18n("Stop charging this person?"),
-      description:
-        scope === "agent"
-          ? t_i18n(
-              "From now on, the quota and cost of {name} go back to the person chosen on its fleet, else to its owner, or to whoever uses it for a built-in agent. Past usage does not change.",
-              { name: entityName },
-            )
-          : t_i18n(
-              "From now on, the quota and cost of each home agent of {name} go back to its owner, or to whoever uses it for a built-in agent. Past usage does not change.",
-              { name: entityName },
-            ),
+      description: current.quota ? `${cost} ${t_i18n("The runs nobody starts stop counting on this person's quota too.")}` : cost,
       confirmLabel: t_i18n("Stop charging"),
     });
     if (!confirmed) return;
     save.mutate(
-      { kind: scope, id: entityId, person: null, since: null },
+      { kind: scope, id: entityId, person: null, since: null, quota: false },
       {
         onSuccess: () => toast({ title: t_i18n("{name} is no longer charged to {person}", { name: entityName, person }), variant: "success" }),
         onError: (error) => toast({ title: t_i18n("Nothing was changed"), description: error.message, variant: "error" }),
@@ -117,9 +128,9 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
   return (
     <SettingsField
       id={id}
-      label={t_i18n("Quota and cost charged to")}
+      label={t_i18n("Cost charged to")}
       info={t_i18n(
-        "The person whose agentic quota and department pay for every use: chats, automations, agent accounts and calls from other agents. Example: a fleet you own for oversight, charged to the head of Finance. An agent's own choice wins over its fleet's, then the owner pays, or whoever uses it for a built-in agent. Ownership, access and the account its runs act as do not change. Saved at once, apart from this form.",
+        "The person whose department carries the whole cost: chats, automations, agent accounts and calls from other agents. Example: a fleet you own for oversight, charged to the head of Finance. An agent's own choice wins over its fleet's, then the owner pays, or whoever uses it for a built-in agent. The quota is separate: a run counts for the person who starts it, and a run nobody starts for the owner, unless you move it with the cost. Ownership, access and the account its runs act as do not change. Saved at once, apart from this form.",
       )}
       helper={helper}
       error={isError ? t_i18n("Who pays could not be read. Try again later.") : undefined}
@@ -151,7 +162,15 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
         )}
       </div>
       {ConfirmEl}
-      {open && <CostCarrierDialog scope={scope} entityId={entityId} entityName={entityName} onClose={() => setOpen(false)} />}
+      {open && (
+        <CostCarrierDialog
+          scope={scope}
+          entityId={entityId}
+          entityName={entityName}
+          current={carrier?.active ? carrier : null}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </SettingsField>
   );
 }
@@ -160,18 +179,24 @@ function CostCarrierDialog({
   scope,
   entityId,
   entityName,
+  current,
   onClose,
 }: {
   scope: Scope;
   entityId: string;
   entityName: string;
+  /** The active person charged here now: the dialog opens on them, so the quota alone can change. */
+  current: CostCarrierView["carrier"];
   onClose: () => void;
 }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const id = useId();
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<UserDirectoryItem | null>(null);
+  const [picked, setPicked] = useState<Pick<UserDirectoryItem, "id" | "email" | "full_name"> | null>(
+    current && { id: current.user_id, email: current.email ?? "", full_name: current.full_name ?? "" },
+  );
+  const [quota, setQuota] = useState(current?.quota ?? false);
   const [start, setStart] = useState<"now" | "past">("now");
   const [day, setDay] = useState("");
   const { data: people, isError } = useUserDirectory(query);
@@ -183,11 +208,12 @@ function CostCarrierDialog({
     return list.map((person) => userSelectOption(person));
   }, [people, picked]);
 
-  const ready = picked !== null && (start === "now" || day !== "");
+  const changed = picked?.id !== current?.user_id || quota !== (current?.quota ?? false) || start === "past";
+  const ready = picked !== null && changed && (start === "now" || day !== "");
   const submit = () => {
     if (!ready || !picked) return;
     save.mutate(
-      { kind: scope, id: entityId, person: picked.id, since: start === "past" ? day : null },
+      { kind: scope, id: entityId, person: picked.id, since: start === "past" ? day : null, quota },
       {
         onSuccess: () => {
           toast({ title: t_i18n("{name} is now charged to {person}", { name: entityName, person: nameOf(picked) ?? "" }), variant: "success" });
@@ -199,16 +225,17 @@ function CostCarrierDialog({
   const personId = `${id}-person`;
   const startId = `${id}-start`;
   const dayId = `${id}-day`;
+  const quotaId = `${id}-quota`;
 
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{t_i18n("Charge the quota and cost")}</DialogTitle>
+          <DialogTitle>{t_i18n("Charge the cost")}</DialogTitle>
           <DialogDescription>
             {scope === "agent"
-              ? t_i18n("Every use of {name} counts for this person's quota and department.", { name: entityName })
-              : t_i18n("Every use of the home agents of {name} counts for this person's quota and department, except an agent with its own choice.", { name: entityName })}
+              ? t_i18n("The whole cost of {name} counts for this person's department, whoever uses it.", { name: entityName })
+              : t_i18n("The whole cost of the home agents of {name} counts for this person's department, except an agent with its own choice.", { name: entityName })}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -225,7 +252,7 @@ function CostCarrierDialog({
             required
             label={t_i18n("Person")}
             helper={t_i18n("Search by name or email, two letters at least.")}
-            info={t_i18n("Who pays from now on. Example: the head of the department that uses it. Check that their agentic quota covers it: once it is spent, the agent answers nobody until it resets. Only active accounts are listed.")}
+            info={t_i18n("Who carries the cost. Example: the head of the department that uses it. Only active accounts are listed.")}
             error={isError ? t_i18n("The search failed. Try again.") : undefined}
           >
             <SearchableSelect
@@ -291,6 +318,19 @@ function CostCarrierDialog({
               />
             </SettingsField>
           )}
+          <SettingsSwitchField
+            id={quotaId}
+            label={t_i18n("Also move the quota of runs nobody starts")}
+            helper={quota ? t_i18n("From now on, those runs count on this person's quota.") : t_i18n("Off: those runs do not count on this person's quota.")}
+            info={t_i18n(
+              "Runs nobody starts are the schedules, webhooks, events and work items an agent picks up. On: they count on this person's agentic quota. Off: on the owner's, or for a built-in agent on that of the account the run acts as. Check that this person's quota covers them: once it is spent, they start nothing until it resets. A run a person starts always counts on their own quota.",
+            )}
+            checked={quota}
+            onCheckedChange={(next) => {
+              save.reset();
+              setQuota(next);
+            }}
+          />
           {save.isError && <RefusalAlert message={t_i18n("Nothing was changed")} detail={save.error.message} detailOpen />}
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="secondary" onClick={onClose}>

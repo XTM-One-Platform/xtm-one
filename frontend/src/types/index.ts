@@ -8211,15 +8211,15 @@ export interface DepartmentPeoplePage {
   total_all: number;
 }
 
-/** Who carries the quota and the cost of an agent or a fleet (#6669). */
+/** Who carries the cost of an agent or a fleet (#6669); `quota`: the runs nobody starts count on their quota too (#7490). */
 export interface CostCarrierView {
   kind: "agent" | "fleet";
   id: string;
   name: string;
   /** The person an administrator named here; `active: false` on a deactivated account, whose owner pays meanwhile. */
-  carrier: { user_id: string; email: string | null; full_name: string | null; since: string; active: boolean } | null;
+  carrier: { user_id: string; email: string | null; full_name: string | null; since: string; active: boolean; quota: boolean } | null;
   /** Agents only: who pays now and through what; null on a built-in agent nobody carries. */
-  payer?: { via: "agent" | "fleet" | "owner"; user_id: string; email: string | null; full_name: string | null } | null;
+  payer?: { via: "agent" | "fleet" | "owner"; user_id: string; email: string | null; full_name: string | null; quota: boolean } | null;
 }
 
 export interface DepartmentPreview {

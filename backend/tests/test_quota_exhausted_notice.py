@@ -196,6 +196,7 @@ async def test_a_carrier_told_of_their_own_quota_is_left_out_and_the_owner_is_to
         assignment, agent, SPENT, where="delivery", payer_told=carrier, now=NOW
     )
     assert [item["user_id"] for item in world["sent"]] == [str(owner), admin]
+    assert world["sent"][0]["title"].startswith("The person charged for the quota of agent 'Triage' has spent")
 
 
 async def test_an_owner_told_of_their_own_quota_is_left_out(world: dict[str, Any]) -> None:

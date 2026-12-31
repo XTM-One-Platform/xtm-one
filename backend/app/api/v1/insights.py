@@ -10,7 +10,8 @@
   resolves the department of every stored usage again
   (``tracing/attribution_backfill.restart_walk``).
 * ``/carriers`` (admin): the person who carries the cost of an
-  agent or a fleet instead of its owner (``services/agent_carriers.py``, #6669);
+  agent or a fleet instead of its owner, and the quota of the runs nobody
+  starts when chosen (``services/agent_carriers.py``, #6669, #7490);
 * ``/analytics/export`` (any user, scoped like ``query_platform_analytics``:
   an administrator reads the platform, a group manager their teams, anyone
   else their own usage): the CSV of a read, every metric as a column, for a
@@ -116,6 +117,8 @@ class CarrierChange(BaseModel):
     person: str | None = None
     #: From this past day on, its stored usage included; None = from now.
     since: date | None = None
+    #: Whether the runs nobody starts (schedules, webhooks, events) count on their quota too, from now on.
+    quota: bool = False
 
 
 async def _backfill_state(db: AsyncSession) -> dict[str, Any]:
@@ -350,13 +353,22 @@ async def put_carrier(
 ) -> dict[str, Any]:
     """Charge the cost of an agent or a fleet to a person, from now or a past day on (admin-only).
 
-    Ownership, access and the identity its runs act as do not change.
+    With *quota*, the runs nobody starts also count on that person's quota from
+    now on; a run a person starts always counts on their own. Ownership, access
+    and the identity its runs act as do not change.
     """
     try:
         person = (body.person or "").strip()
         user_id = await agent_carriers.find_person(db, person) if person else None
         view = await agent_carriers.set_carrier(
-            db, kind=body.kind, entity_id=body.id, user_id=user_id, admin=admin, since=body.since, request=request
+            db,
+            kind=body.kind,
+            entity_id=body.id,
+            user_id=user_id,
+            admin=admin,
+            since=body.since,
+            carries_quota=body.quota,
+            request=request,
         )
     except agent_carriers.CarrierError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

@@ -19,6 +19,7 @@ import uuid
 from datetime import UTC, date, datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -28,6 +29,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -75,7 +77,8 @@ class CostCarrier(Base):
     """Who carries the cost of an agent, or of a fleet's home agents, from *effective_from* on (#6669).
 
     One row per decision of an administrator, on an agent or on a fleet; no
-    ``user_id`` ends it from that instant. Read by
+    ``user_id`` ends it from that instant. ``carries_quota``: the quota of the
+    runs nobody starts counts for that person too (#7490). Read by
     ``services/agent_carriers.py`` alone. No foreign key: the usage of an
     agent, a fleet or a person deleted since keeps its history.
     """
@@ -88,6 +91,7 @@ class CostCarrier(Base):
     fleet_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    carries_quota: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     set_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
