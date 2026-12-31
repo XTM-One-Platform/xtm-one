@@ -80,16 +80,6 @@ _CAP_SECTIONS_LISTED = 10
 _CAP_SECTIONS_QUOTED = 2
 #: A line that reads as a run diary (a date or a run id first), which the harness may remove (#6078).
 _DIARY_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:\d{4}-\d{2}-\d{2}\b|\(?run [0-9a-f]{8})", re.I)
-#: A word that makes a dated line a rule or a decision, not a diary: the line is kept (#7530).
-_RULE_WORD = re.compile(
-    r"\b(?:never|always|must|only|unless|until|should|cannot|avoid|instead|do not|(?:do|does|ca|wo)n['\u2019]t|"
-    r"requires?|required|keep|use|skip|treat|ask|prefer|ignore|check|decid\w+|decision|approv\w+|agreed)\b",
-    re.I,
-)
-#: A line that reads on from the one before it, so that one stays (#7530).
-_LEANS_BACK = re.compile(
-    r"^\W*(?:also|and|but|or|so|then|it|its|this|that|these|those|they|same|otherwise|therefore|however)\b", re.I
-)
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 _HEADING = re.compile(r"^#{1,6}\s")
 #: A line that introduces the next ones.
@@ -102,8 +92,8 @@ _NEAR_CAP_STEP = (
 )
 #: What the answer says when the harness removed text to make room (#7530).
 _REMOVED_NOTE = (
-    "To make room the harness removed the repeated and run-diary lines given in removed, and nothing else. "
-    "Read them: when one holds a rule, write it back."
+    "To make room the harness removed the lines given in removed, and nothing else: repeats, and lines that "
+    "start with a date or a run id. Read them: when one holds a rule, write it back without the date first."
 )
 
 _EMPTY_BODY = (
@@ -403,9 +393,8 @@ def _can_leave(lines: list[str], at: int) -> bool:
     after = next((line for line in lines[at + 1 :] if line.strip()), "")
     if before == [0]:
         # The first line of the section: another one must stay, a section is never emptied.
-        return bool(after) and not _LEANS_BACK.match(after)
-    introduced = _HEADING.match(lines[before[-1]]) or _LEAD_IN.search(lines[before[-1]])
-    return not introduced and not _LEANS_BACK.match(after)
+        return bool(after)
+    return not (_HEADING.match(lines[before[-1]]) or _LEAD_IN.search(lines[before[-1]]))
 
 
 def _duplicate_line(lines: list[str]) -> int | None:
@@ -432,10 +421,10 @@ def _duplicate_line(lines: list[str]) -> int | None:
 
 
 def _diary_line(lines: list[str]) -> int | None:
-    """The first line that only tells what a run did; a dated line that states a rule is kept (#7530)."""
+    """The first run-diary line, told by its form alone: what it says is never judged (invariant 18)."""
     standing = _standing_lines(lines)
     for i, line in enumerate(lines):
-        if standing[i] and _DIARY_LINE.match(line) and not _RULE_WORD.search(line) and _can_leave(lines, i):
+        if standing[i] and _DIARY_LINE.match(line) and _can_leave(lines, i):
             return i
     return None
 

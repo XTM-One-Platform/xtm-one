@@ -116,16 +116,19 @@ def test_b_a_pass_removes_repeats_and_diary_lines_and_no_other_line() -> None:
     assert _clean("no end mark", "no end mark") == (["no end mark"], ["no end mark"])
 
 
+def test_d_a_diary_line_is_told_by_its_form_and_comes_back_whole() -> None:
+    # What a line says is never judged (invariant 18), so the answer returns it for the agent to read.
+    dated = "2026-12-10: prod is out of scope."
+    assert _clean(RULE, dated) == ([RULE], [dated])
+
+
 @pytest.mark.parametrize(
     "lines",
     [
         pytest.param(["2026-12-10 the run read 4 cases."], id="the only line of a section"),
-        pytest.param([RULE, "2026-12-10: Sam decided that prod is out."], id="a dated decision"),
-        pytest.param([RULE, "2026-12-10, run 1a2b3c4d: never launch on prod."], id="a dated rule"),
-        pytest.param([RULE, "2026-12-10: don\u2019t launch on prod."], id="a dated rule, curly apostrophe"),
         pytest.param([RULE, "The window opened on", "2026-12-10 and closed the same day."], id="wrapped before"),
         pytest.param([RULE, "2026-12-10 the run read 4 cases and", "never closed one."], id="wrapped after"),
-        pytest.param([RULE, "2026-12-10 the VPN pool was noise.", "Also the guest Wi-Fi."], id="read on from"),
+        pytest.param([RULE, "On 2026-12-10 prod was ruled out."], id="a date inside the line"),
         pytest.param([RULE, "Dates of the freeze:", "2026-12-10 to 2026-12-12."], id="introduced"),
         pytest.param([RULE, "- 2026-12-10 the run read 4 cases.", "  - Prod is out."], id="with a sub-item"),
         pytest.param(["If a case is open,", RULE, "", RULE], id="a repeat of a part of a sentence"),
