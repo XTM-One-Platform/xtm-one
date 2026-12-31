@@ -33,13 +33,14 @@ def opencti_threat_key(signal: Any, kind: str) -> str:
     merge or a delivery under another alias keeps; its name is not. An indicator sighting is
     not a threat object (its external id is the sighting's own) and keeps its subject key.
     """
-    if str(getattr(signal, "source_provider", "") or "").lower() != "opencti":
-        return ""
     if getattr(signal, "subject_kind", None) != "threat":
+        return ""
+    desk = pir_desk_threat_id(signal)
+    # #7522: the hits of a hunt name their threat whatever integration their rows were read in.
+    if not desk and str(getattr(signal, "source_provider", "") or "").lower() != "opencti":
         return ""
     evidence = getattr(signal, "evidence", None)
     stix_type = str(evidence.get("stix_type") or "").lower() if isinstance(evidence, dict) else ""
-    desk = pir_desk_threat_id(signal)
     # #6138: a PIR desk hunt or hits signal keys on the threat it names, whatever its source external id
     # holds (the desk may fill it with the report it read); any other signal keys on its source external id.
     internal = desk or str(getattr(signal, "source_external_id", "") or "").strip()
@@ -58,7 +59,7 @@ def pir_desk_threat_id(signal: Any) -> str:
     provider, subject_kind = getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None)
     if scope_gate.pir_desk_hunt(provider, subject_kind, dedupe):
         return dedupe[len(scope_gate.PIR_DESK_HUNT_PREFIX) :].strip()
-    if scope_gate.pir_desk_hits(provider, subject_kind, dedupe):
+    if scope_gate.pir_desk_hits(subject_kind, dedupe):
         return str(getattr(signal, "subject_ref", "") or "").strip()
     return ""
 

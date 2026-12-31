@@ -19,8 +19,20 @@ from app.services.ctem.scoping import control_findings, decision_devices, device
 from app.services.ctem.signals import member_devices as ctem_member_devices
 from app.services.ctem.signals import open_devices as ctem_open_devices
 from app.services.ctem.signals import signal_refused as ctem_signal_refused
+from app.services.ctem.signals import signal_sources
 from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.rollback import seen_since_rollback
+
+
+async def _corrected_source(db: AsyncSession, clean: ctem_signals.SignalInput, stored: Any) -> str:
+    """#7522: the connected integration an agent's sighting corrects the source of its own signal to, else ``""``.
+
+    *stored* is the locked row. A source object id belongs to the source that gave it, so such a signal keeps both.
+    """
+    named = ctem_signals.corrected_source(clean.trigger_path, stored[4], clean.source_provider)
+    if not named or stored[5] != "tool" or stored[6]:
+        return ""
+    return named if (await signal_sources.connected_integration_ids(db, (named,))).get(named) else ""
 
 
 async def record_signal(
@@ -52,7 +64,9 @@ async def record_signal(
     the stored one (:func:`merge_evidence`, #2543: a sighting without PIR data
     never erases the PIR matches nor downgrades the floor); the first sighting's
     recorder, state, decision and case stay. Its source stays too, unless the sighting says
-    several providers can see the finding (``joins_sources``, #6855): its provider joins the stored one.
+    several providers can see the finding (``joins_sources``, #6855): its provider joins the stored one. #7522: or
+    unless an agent, which named a source that cannot produce the finding, now names the connected integration it
+    read (:func:`~app.services.ctem.signals.signals.corrected_source`); no state, decision or case follows from it.
 
     #4282: an OpenCTI ``update`` of an object already recorded is such a sighting, never a
     new row; the row answered carries ``gate_fields_changed`` (not stored), true when the
@@ -155,7 +169,13 @@ async def record_signal(
     row = CtemSignal.__table__.c
     known = (
         select(
-            CtemSignal.evidence, CtemSignal.subject_label, CtemSignal.id, CtemSignal.case_id, CtemSignal.source_provider
+            CtemSignal.evidence,
+            CtemSignal.subject_label,
+            CtemSignal.id,
+            CtemSignal.case_id,
+            CtemSignal.source_provider,
+            CtemSignal.recorded_via,
+            CtemSignal.source_external_id,
         )
         .where(CtemSignal.organization_id == organization_id, CtemSignal.recorded_by == values["recorded_by"])
         .with_for_update()
@@ -204,11 +224,12 @@ async def record_signal(
                 merged = ctem_member_devices.keep_devices(stored[0] or {}, merged, clean.evidence, placed.waiting)
         # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
         changed = ctem_signals.gate_fields_changed(stored[0], merged)
-        joined = (
-            {"source_provider": ctem_signals.joined_source(stored[4], clean.source_provider)}
-            if clean.joins_sources
-            else {}
-        )
+        source = ""
+        if clean.joins_sources:
+            source = ctem_signals.joined_source(stored[4], clean.source_provider)
+        elif recorded_via == "tool" and not clean.source_external_id:
+            source = await _corrected_source(db, clean, stored)
+        joined = {"source_provider": source} if source else {}
         statement = insert.on_conflict_do_update(
             constraint="uq_ctem_signals_org_recorder_dedupe",
             set_={

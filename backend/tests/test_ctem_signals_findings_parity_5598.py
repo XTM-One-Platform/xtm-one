@@ -42,11 +42,11 @@ def _sql(stmt: Any) -> str:
 
 
 async def test_signals_by_integration_count_the_recorded_ones_per_provider_and_integration() -> None:
-    db = _Db([("defender", "i-1", "p", 7, AT), ("opencti", "", "p", 3, EARLIER), (None, "x", "p", 1, AT)])
+    db = _Db([("defender", "i-1", "p", 7, AT, 2), ("opencti", "", "p", 3, EARLIER, 0), (None, "x", "p", 1, AT, 0)])
     out = await signals.activity_by_path(cast(AsyncSession, db), organization_id=ORG, recorded_by=None, since=EARLIER)
     assert out["p"] == {
-        ("defender", "i-1"): {"signals_30d": 7, "last_signal_at": AT.isoformat()},
-        ("opencti", ""): {"signals_30d": 3, "last_signal_at": EARLIER.isoformat()},
+        ("defender", "i-1"): {"signals_30d": 7, "agents_30d": 2, "last_signal_at": AT.isoformat()},
+        ("opencti", ""): {"signals_30d": 3, "agents_30d": 0, "last_signal_at": EARLIER.isoformat()},
     }
     sql = _sql(db.statements[0])
     # Bounded by the last-seen index, counted on the creation time the Overview's tile and Top sources read.
@@ -69,10 +69,14 @@ def test_signals_attribute_to_their_integration_then_to_the_provider_source() ->
     }
     rows = signals.attribute_signals(sources, activity)
     # Its own integration; a signal naming none with two Defender integrations has no single home and is not guessed.
-    assert rows[("defender", "i-1")] == {"signals_30d": 5, "last_signal_at": "2026-12-14T00:00:00+00:00"}
-    assert rows[("defender", "i-2")] == {"signals_30d": 0, "last_signal_at": None}
+    assert rows[("defender", "i-1")] == {
+        "signals_30d": 5,
+        "agents_30d": 0,
+        "last_signal_at": "2026-12-14T00:00:00+00:00",
+    }
+    assert rows[("defender", "i-2")] == {"signals_30d": 0, "agents_30d": 0, "last_signal_at": None}
     # The provider's source without an integration takes every signal of the provider.
-    assert rows[("opencti", "")] == {"signals_30d": 10, "last_signal_at": "2026-12-13T00:00:00+00:00"}
+    assert rows[("opencti", "")] == {"signals_30d": 10, "agents_30d": 0, "last_signal_at": "2026-12-13T00:00:00+00:00"}
     # The provider's only source takes the signals that name no integration.
     assert rows[("github", "g-1")]["signals_30d"] == 3
     # A provider with no added source is not a row.

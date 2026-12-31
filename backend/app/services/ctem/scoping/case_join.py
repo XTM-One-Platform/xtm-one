@@ -246,9 +246,7 @@ async def join_threat_hits(
     account), no open case holds its threat, or case opening is paused (#1951): hits alone never
     open a case. The caller commits.
     """
-    if not scope_gate.pir_desk_hits(
-        getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
-    ):
+    if not scope_gate.pir_desk_hits(getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")):
         return None
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     if getattr(signal, "case_id", None) is not None or decision.get("outcome") == "discarded":

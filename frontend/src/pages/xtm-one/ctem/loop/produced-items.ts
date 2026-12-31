@@ -69,9 +69,36 @@ export function producedItemIcon(item: string): IconName {
   return (ITEM_ICON as Record<string, IconName>)[item] ?? "activity";
 }
 
-/** Every item of a source with whether it is on, signals first. */
-export function itemsOfSource(source: Pick<CtemAddedSource, "produces" | "inventory">): { item: string; on: boolean }[] {
-  return [...(source.produces ?? []), ...(source.inventory ?? [])].map(({ item, on }) => ({ item, on }));
+/**
+ * Where an item stands: `off` can be turned on; `agent` and `other` are items the source cannot feed that only have
+ * signals recorded on them, by agents or another way, so there is nothing to turn on (#7522).
+ */
+export type ProducedState = "on" | "off" | "agent" | "other";
+
+/** What a tile says under its word when the source does not feed it. @i18n-keys */
+export const PRODUCED_STATE_NOTE = {
+  off: "Off",
+  agent: "Recorded by an agent",
+  other: "Recorded another way",
+} as const satisfies Record<Exclude<ProducedState, "on">, string>;
+
+/** The name of an icon the source does not feed. @i18n-keys */
+export const PRODUCED_STATE_NAME = {
+  off: "{item}: off",
+  agent: "{item}: recorded by an agent",
+  other: "{item}: recorded another way",
+} as const satisfies Record<Exclude<ProducedState, "on">, string>;
+
+export function producedState(row: Pick<CtemProducedSignal, "on"> & Partial<CtemProducedSignal>): ProducedState {
+  if (row.on) return "on";
+  // An API that does not say it yet: off, as before.
+  if (row.can_feed !== false) return "off";
+  return row.agents_30d && row.agents_30d === row.signals_30d ? "agent" : "other";
+}
+
+/** Every item of a source with its state, signals first. */
+export function itemsOfSource(source: Pick<CtemAddedSource, "produces" | "inventory">): { item: string; state: ProducedState }[] {
+  return [...(source.produces ?? []), ...(source.inventory ?? [])].map((row) => ({ item: row.item, state: producedState(row) }));
 }
 
 /** The signals of a provider on the paths of one item, recorded since *since* (the window of its count). */

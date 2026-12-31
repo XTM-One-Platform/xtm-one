@@ -269,7 +269,7 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
                           {providerBadge(p)}
                         </span>
                         {/* #7468: what it can produce, with the icons of the source page. */}
-                        <ProducedIcons items={(p.produces ?? []).map((item) => ({ item, on: true }))} className="py-1" />
+                        <ProducedIcons items={(p.produces ?? []).map((item) => ({ item, state: "on" as const }))} className="py-1" />
                         <span className="block content-compact text-default-secondary">
                           {t_i18n("{count, plural, =0 {No compatible path} one {# compatible path} other {# compatible paths}}", { count: p.paths.length })}
                         </span>

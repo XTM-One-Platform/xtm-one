@@ -114,15 +114,14 @@ def test_other_unresolved_threats_still_wait_subject_unresolved() -> None:
     for dedupe in ("", "pir-desk:hits:", f"listener:{THREAT}"):
         decision = gate.decide(_profile(), _facts(dedupe), today=NOW.date())
         assert decision.record["reason_code"] == "subject_unresolved", dedupe
-    assert gate.pir_desk_hits("opencti", "threat", HITS_KEY)
-    assert not gate.pir_desk_hits("github", "threat", HITS_KEY)
-    assert not gate.pir_desk_hits("opencti", "asset", HITS_KEY)
-    assert not gate.pir_desk_hits("opencti", "threat", f"pir-desk:hunt:{THREAT}")
+    assert gate.pir_desk_hits("threat", HITS_KEY)
+    assert not gate.pir_desk_hits("asset", HITS_KEY)
+    assert not gate.pir_desk_hits("threat", f"pir-desk:hunt:{THREAT}")
 
 
 def test_the_desk_triage_key_is_a_hits_key_and_waits_honestly_5525() -> None:
     triage = f"{HITS_KEY}:triage"
-    assert gate.pir_desk_hits("opencti", "threat", triage)
+    assert gate.pir_desk_hits("threat", triage)
     decision = gate.decide(_profile(), _facts(triage, **IDENTITY_ONLY), today=NOW.date())
     assert decision.record["reason_code"] == gate.PIR_DESK_HITS_NO_CASE_CODE
     # The form the desk invented before #5525 is no hits key: it stays unresolved, and the tool names the forms.

@@ -57,8 +57,8 @@ EXPECTED: dict[str, tuple[set[str], set[str]]] = {
 }
 
 
-def _row(number: int, last: str | None = AT) -> dict[str, Any]:
-    return {"signals_30d": number, "last_signal_at": last}
+def _row(number: int, last: str | None = AT, agents: int = 0) -> dict[str, Any]:
+    return {"signals_30d": number, "agents_30d": agents, "last_signal_at": last}
 
 
 @pytest.mark.parametrize("provider", sorted(EXPECTED))
@@ -152,12 +152,14 @@ async def test_one_grouped_read_counts_per_path() -> None:
     class _Db:
         async def execute(self, stmt: Any) -> Any:
             statements.append(stmt)
-            return SimpleNamespace(all=lambda: [("opencti", "i", "relevant_threat", 4, at), (None, "", "x", 1, at)])
+            return SimpleNamespace(
+                all=lambda: [("opencti", "i", "relevant_threat", 4, at, 1), (None, "", "x", 1, at, 0)]
+            )
 
     out = await signals.activity_by_path(
         cast(AsyncSession, _Db()), organization_id=uuid.uuid4(), recorded_by=None, since=at
     )
-    assert out == {"relevant_threat": {("opencti", "i"): _row(4, at.isoformat())}}
+    assert out == {"relevant_threat": {("opencti", "i"): _row(4, at.isoformat(), 1)}}
     assert len(statements) == 1
     dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
     assert "ctem_signals.trigger_path" in str(statements[0].compile(dialect=dialect)).split("GROUP BY")[1]
