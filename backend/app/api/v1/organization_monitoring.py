@@ -99,6 +99,8 @@ async def _detail(db: AsyncSession, organization: Organization, user: User) -> M
     known = {" ".join(name.split()).casefold() for name in await monitoring.primary_asset_names(db)}
     held = await monitoring.held_events(db, organization)
     status = await monitoring.live_status(db, organization)
+    # What the read found of the trigger is kept for the list.
+    await db.commit()
     return MonitoringDetail(
         **_told(status, user),
         primary_assets=linked,
@@ -147,9 +149,12 @@ async def preview_monitoring(
     """The reports and incidents that named it in OpenCTI lately, as the trigger would send them (administrators)."""
     organization = await _tracked(db, organization_id)
     try:
-        return MonitoringPreview(**await monitoring.preview(db, organization))
+        counted = await monitoring.preview(db, organization)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)[:300]) from None
+    # Reaching OpenCTI may have given its connection a receiver secret.
+    await db.commit()
+    return MonitoringPreview(**counted)
 
 
 @router.put("/{organization_id}/primary-assets", response_model=MonitoringDetail)

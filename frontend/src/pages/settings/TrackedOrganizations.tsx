@@ -24,13 +24,14 @@ import { Archive, Check, Network, Pencil, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
+import { DataTable, type DataTableColumn, type DataTableFilter, TOOLBAR_CONTROL_HEIGHT } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { SettingsCard, SettingsField, SettingsFieldGrid, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import {
   type Organization,
   type OrganizationCriticality,
@@ -309,12 +310,7 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
       header: "Name",
       sortValue: (o) => o.name.toLowerCase(),
       className: "max-w-[280px]",
-      // A long name is cut to its column; the title carries it whole (A1 of #9227).
-      cell: (o) => (
-        <span title={o.name} className="block truncate font-medium">
-          {o.name}
-        </span>
-      ),
+      cell: (o) => <TruncatedText text={o.name} className="font-medium" />,
     },
     {
       key: "relationship",
@@ -592,10 +588,10 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
                   onChange: setSelected,
                   actions: (
                     <>
-                      <Button variant="secondary" onClick={() => setBulk({ ids: selected, monitoring: "on" })}>
+                      <Button variant="secondary" className={TOOLBAR_CONTROL_HEIGHT} onClick={() => setBulk({ ids: selected, monitoring: "on" })}>
                         {t_i18n("Turn on monitoring")}
                       </Button>
-                      <Button variant="secondary" onClick={() => setBulk({ ids: selected, monitoring: "off" })}>
+                      <Button variant="secondary" className={TOOLBAR_CONTROL_HEIGHT} onClick={() => setBulk({ ids: selected, monitoring: "off" })}>
                         {t_i18n("Turn off monitoring")}
                       </Button>
                     </>

@@ -8,6 +8,7 @@ matches it, recorded and decided by the real gate. No model is called.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -36,6 +37,7 @@ from app.services.ctem.cases import signal_admission, signal_record, source_even
 from app.services.ctem.scoping import changed_recheck
 from app.services.ctem.signals import signal_filter_keys, signal_inbox, signals
 from app.services.ctem.sources import platform_sources
+from app.services.organization import monitoring
 from app.services.organization import profile as org_context
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_opencti_trigger_provisioning import FakeOpenCTI
@@ -333,10 +335,69 @@ async def test_opencti_refusing_is_said_with_its_error_and_never_connected(world
     assert result["reason_params"]["detail"] == MISSING
     world.octi.refuses = ""
     assert (await world.on(acme))[0]["state"] == "connected"
-    # Deleted by hand in OpenCTI since the last check: the window reads it now, and says so.
+
+
+async def test_a_trigger_deleted_or_changed_in_opencti_is_said_on_the_list_until_it_is_back(world: _World) -> None:
+    acme, mail = await world.track("Acme Vault"), await world.track("Mail Co")
+    await world.on(acme, mail)
+
+    async def read(one: uuid.UUID) -> tuple[str, str | None]:
+        found = (await world.call("GET", f"/{one}/monitoring", who="user")).json()
+        return found["state"], found["reason_code"]
+
+    async def listed() -> dict[str, tuple[str, str | None]]:
+        rows = (await world.call("GET", "/monitoring")).json()
+        return {row["organization_id"]: (row["state"], row["reason_code"]) for row in rows}
+
+    fine, missing = ("connected", None), ("error", "trigger_missing")
+    kept = dict(world.octi.triggers)
     world.octi.triggers.clear()
-    detail = (await world.call("GET", f"/{acme}/monitoring")).json()
-    assert detail["state"] == "error" and "no longer exists" in detail["reason_params"]["detail"]
+    assert await listed() == {str(acme): fine, str(mail): fine}, "nobody has read it yet"
+    assert await read(acme) == missing
+    assert await listed() == {str(acme): missing, str(mail): missing}, "one trigger for both"
+    # Back in OpenCTI: the next read clears it for both.
+    world.octi.triggers.update(kept)
+    assert await read(mail) == fine
+    assert await listed() == {str(acme): fine, str(mail): fine}
+    # Its filter changed by hand: only the organization it lost is in error, whoever is read.
+    [trigger] = [t for t in world.octi.triggers.values() if "Third-party" in t["name"]]
+    trigger["filters"] = trigger["filters"].replace("octi-acme-vault", "someone-else")
+    assert await read(mail) == fine
+    lost = ("error", "trigger_not_watching")
+    assert await listed() == {str(acme): lost, str(mail): fine}
+    assert await read(acme) == lost
+    # What the window advises: off, then on again.
+    for value, state in (("off", "off"), ("on", "connected")):
+        assert (await world.call("PATCH", f"/{acme}", json={"monitoring": value})).status_code == 200
+        assert (await read(acme))[0] == state
+    world.octi.triggers.clear()
+    assert await read(acme) == missing
+    for value, state in (("off", "off"), ("on", "connected")):
+        assert (await world.call("PATCH", f"/{acme}", json={"monitoring": value})).status_code == 200
+        assert (await read(acme))[0] == state
+    assert await listed() == {str(acme): fine, str(mail): fine}
+
+
+async def test_a_read_that_failed_is_said_in_the_window_and_never_kept(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acme = await world.track("Acme Vault")
+    await world.on(acme)
+    before = await world.state()
+
+    async def silent(*_a: Any) -> Any:
+        await asyncio.sleep(5)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(monitoring, "READ_SECONDS", 0.01)
+        patched.setattr(prov, "trigger_misses", silent)
+        detail = (await world.call("GET", f"/{acme}/monitoring")).json()
+    assert (detail["state"], detail["reason_code"], detail["fix_route"]) == ("error", "no_answer", "/integrations")
+    world.octi.refuses = MISSING
+    assert (await world.call("GET", f"/{acme}/monitoring")).json()["reason_code"] == "provider_error"
+    assert await world.state() == before
+    [status] = (await world.call("GET", "/monitoring")).json()
+    assert status["state"] == "connected"
 
 
 async def test_bulk_turns_on_those_it_can_in_one_reconcile_and_names_the_other(

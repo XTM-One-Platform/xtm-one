@@ -10,6 +10,12 @@ from typing import Any
 IDLE = "idle"
 
 
+#: What a trigger read again in its source platform answers (#7464), each with its own code below.
+TRIGGER_MISSING = "the trigger no longer exists in the source platform"
+TRIGGER_NOT_WATCHING = "the trigger does not watch this organization"
+NO_ANSWER = "no answer in time"
+
+
 def is_connected(state: Any) -> bool:
     """Connected: the objects exist in the source platform and the last check passed."""
     return (
@@ -59,6 +65,9 @@ _REASON_CODES: tuple[tuple[str, str], ...] = (
     (r"^organization context: (?P<fields>.+?) not filled", "organization_context_missing"),
     (r"^objects not removed: (?P<detail>.+)$", "objects_not_removed"),
     (r"^not provisioned", "not_provisioned_yet"),
+    (rf"^{TRIGGER_MISSING}$", "trigger_missing"),
+    (rf"^{TRIGGER_NOT_WATCHING}$", "trigger_not_watching"),
+    (rf"^{NO_ANSWER}$", "no_answer"),
 )
 
 
@@ -105,6 +114,18 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
     "not_provisioned_yet": {
         "action": "Wait for the next check, or turn the source off and on again.",
         "route": "/ctem/signals",
+    },
+    "trigger_missing": {
+        "action": "Turn monitoring off and save, then turn it on again to create the trigger.",
+        "route": "/ctem/inventory/business",
+    },
+    "trigger_not_watching": {
+        "action": "Turn monitoring off and save, then turn it on again to add the organization to the trigger.",
+        "route": "/ctem/inventory/business",
+    },
+    "no_answer": {
+        "action": "Check that the source platform is reachable, then try again.",
+        "route": "/integrations",
     },
     #: #7331: the findings reader's last read ended on an error.
     "read_failed": {

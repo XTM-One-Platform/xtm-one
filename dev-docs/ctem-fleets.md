@@ -1385,6 +1385,11 @@ that the primary does not own.
   organization, and the deployment records its events. A requirement that
   is not met (`not_recorded`, `opencti_not_connected`, `source_off`,
   `path_off`, `not_linked`) is `unavailable`, never `connected`.
+- `GET /{id}/monitoring` reads the trigger again. One found deleted
+  (`trigger_missing`), or no longer naming an organization
+  (`trigger_not_watching`), is kept on the source, so `GET /monitoring` says
+  the same for every organization on it; the next read clears it once the
+  trigger is back. A read that failed (`no_answer`) is said and never kept.
 - The trigger filter, the receiver (`named_organizations`), the resync and
   the 30-day preview select the same things: a report whose `object_refs`
   hold the identity, and an incident with a `targets` relationship to it.

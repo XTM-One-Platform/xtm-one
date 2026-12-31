@@ -70,26 +70,6 @@ def concerned_organizations(data: Any, organizations: Any) -> list[str]:
     return sorted({str(o["id"]) for o in entries if seen & set(o.get("sector_ids") or [])})
 
 
-def _named_ids(data: Any) -> set[str]:
-    """The ids an OpenCTI object is about: what a report contains, or what an incident targets (#7464).
-
-    The fields the trigger filter tests (``objects``, ``toId``), so what is counted, delivered and recorded is one
-    rule. The author of a report (``created_by_ref``) is not named by it.
-    """
-    from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
-
-    if not isinstance(data, dict):
-        return set()
-    extensions = data.get("extensions")
-    extension = extensions.get(OPENCTI_EXTENSION) if isinstance(extensions, dict) else None
-    extension = extension if isinstance(extension, dict) else {}
-    if data.get("type") == "relationship":
-        if data.get("relationship_type") != "targets":
-            return set()
-        return _strings([data.get("target_ref"), extension.get("target_ref")])
-    return _strings([data.get("object_refs"), extension.get("object_refs"), extension.get("object_refs_inferred")])
-
-
 def named_organizations(data: Any, organizations: Any) -> list[str]:
     """The XTM One ids of the tracked *organizations* whose OpenCTI identity *data* names (CTEM-29).
 
@@ -98,7 +78,9 @@ def named_organizations(data: Any, organizations: Any) -> list[str]:
     """
     if not isinstance(organizations, list) or not organizations:
         return []
-    seen = _named_ids(data)
+    from app.services.opencti_trigger_provisioning import about
+
+    seen = _strings(about(data))
     entries = [o for o in organizations if isinstance(o, dict) and o.get("id")]
     return sorted({str(o["id"]) for o in entries if seen & set(o.get("identity_ids") or [])})
 

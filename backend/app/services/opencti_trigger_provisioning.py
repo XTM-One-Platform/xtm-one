@@ -525,21 +525,45 @@ def _named_organizations_filters(spec: dict[str, Any], ids: list[str]) -> str:
     return json.dumps({"mode": "or", "filters": [], "filterGroups": groups}, sort_keys=True)
 
 
-async def trigger_error(gql: Gql, trigger_id: str, identity_ids: list[str]) -> str | None:
-    """Why the trigger *trigger_id* does not watch one of *identity_ids* in OpenCTI now; ``None`` when it does (#7464)."""
+async def trigger_misses(gql: Gql, trigger_id: str, watched: dict[str, list[str]]) -> tuple[str | None, list[str]]:
+    """The trigger *trigger_id* read in OpenCTI now: why it cannot be, and the *watched* it no longer names (#7464).
+
+    *watched* are the identity ids of each organization, by the organization's own id.
+    """
+    from app.services.ctem.signals.source_status import TRIGGER_MISSING
+
     data, err = await gql(
         "query XtmTrigger($id: String!) { triggerKnowledge(id: $id) "
         "{ id name description event_types filters notifiers { id } } }",
         {"id": trigger_id},
     )
     if err:
-        return err[:500]
+        return err[:500], []
     current = data.get("triggerKnowledge")
     if not current:
-        return "the trigger no longer exists in OpenCTI"
-    if not any(identity in str(current.get("filters") or "") for identity in identity_ids):
-        return "the trigger in OpenCTI does not watch this organization"
-    return None
+        return TRIGGER_MISSING, []
+    filters = str(current.get("filters") or "")
+    return None, [key for key, ids in watched.items() if not any(one in filters for one in ids)]
+
+
+def about(data: Any) -> list[Any]:
+    """The ids an OpenCTI object is about: what a report contains, or what an incident targets (#7464).
+
+    The fields the trigger filter tests (``objects``, ``toId``), so what is counted, delivered and recorded is one
+    rule. The author of a report (``created_by_ref``) is not named by it.
+    """
+    from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
+
+    if not isinstance(data, dict):
+        return []
+    extensions = data.get("extensions")
+    extension = extensions.get(OPENCTI_EXTENSION) if isinstance(extensions, dict) else None
+    extension = extension if isinstance(extension, dict) else {}
+    if data.get("type") == "relationship":
+        if data.get("relationship_type") != "targets":
+            return []
+        return [data.get("target_ref"), extension.get("target_ref")]
+    return [data.get("object_refs"), extension.get("object_refs"), extension.get("object_refs_inferred")]
 
 
 def trigger_filters(

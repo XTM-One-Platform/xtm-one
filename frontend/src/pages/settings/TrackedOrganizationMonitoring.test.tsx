@@ -127,6 +127,20 @@ describe("the monitoring of a tracked organization", () => {
     expect(within(dialog).queryByText("Connected")).toBeNull();
   });
 
+  it.each([
+    ["trigger_missing", "/ctem/inventory/business", "The trigger was deleted in OpenCTI. Turn monitoring off and save, then turn it on again to create it.", null],
+    ["trigger_not_watching", "/ctem/inventory/business", "The trigger in OpenCTI no longer watches this organization. Turn monitoring off and save, then turn it on again to add the organization back.", null],
+    ["no_answer", "/integrations", "OpenCTI did not answer in time. Check that OpenCTI is reachable, then open this window again.", "Open integrations"],
+  ] as const)("says %s found by the read, and the list follows", async (reason_code, fix_route, text, link) => {
+    organizations = [{ ...VAULT, monitoring: "on" }, MAIL];
+    statuses = [CONNECTED];
+    detail = asDetail({ ...CONNECTED, state: "error", reason_code, fix_route });
+    const dialog = await open("Vault Co");
+    expect(await within(dialog).findByText(text)).toBeTruthy();
+    expect(within(dialog).queryByRole("link")?.textContent ?? null).toBe(link);
+    await waitFor(() => expect(get.mock.calls.filter(([path]) => path === "/organizations/monitoring")).toHaveLength(2));
+  });
+
   it("cannot be turned on without a linked OpenCTI organization, and leads to the field that links it", async () => {
     detail = asDetail({ ...OFF, organization_id: "t2", blocked_by: "not_linked" });
     await open("Mail Co");

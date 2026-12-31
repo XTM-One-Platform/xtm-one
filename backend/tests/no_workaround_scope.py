@@ -252,6 +252,8 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "api/v1/organization_opencti.py",
         "services/organization/opencrq_agent_tool.py",
         "services/investigation_opencti_querier.py",
+        # The monitoring of tracked organizations: what it turns on, reads and counts is one trigger in OpenCTI.
+        "services/organization/monitoring.py",
         "services/organization/opencti.py",
         "services/organization/opencti_agent_tool.py",
         "services/organization/opencti_pirs.py",

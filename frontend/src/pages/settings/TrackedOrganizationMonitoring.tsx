@@ -6,19 +6,20 @@
  * switch is a field of the form: it is saved with it, like every other field of the window.
  */
 import { type ReactNode, useId } from "react";
-import { Chip, Spinner } from "@filigran/design-system";
-import { Link } from "react-router-dom";
+import { Chip, Link, Spinner } from "@filigran/design-system";
+import { Link as RouterLink } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { MultiSelect } from "@/components/ui/multi-select";
-import { SettingsCard, SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
+import { SettingsCard, SettingsField, settingsFieldHintId, SettingsSwitchField } from "@/components/ui/settings-form";
 import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { type MonitoringDetail, type MonitoringStatus, type Organization, useMonitoringPreview, useSwitchMonitoring } from "@/hooks/api/useOrganizationsApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
-import { LabelledSwitch } from "@/pages/xtm-one/ctem/loop/LabelledSwitch";
 import { platformSourceFixRoute } from "@/pages/xtm-one/ctem/loop/platform-sources";
 
 import { MONITORING_STATE_LABEL, MONITORING_STATE_TONE, monitoringReason, previewText, REQUIREMENT_FIX_LABEL, requirementText } from "./tracked-organization-monitoring";
@@ -82,6 +83,7 @@ export function MonitoringCard({
   onPickOrganization: () => void;
 }) {
   const { t_i18n } = useFormatter();
+  const switchId = useId();
   const card = (children: ReactNode) => (
     <SettingsCard
       title={t_i18n("Monitoring")}
@@ -107,15 +109,7 @@ export function MonitoringCard({
   const fixLabel = platform && platform in REQUIREMENT_FIX_LABEL ? REQUIREMENT_FIX_LABEL[platform as keyof typeof REQUIREMENT_FIX_LABEL] : null;
   return card(
     <>
-      <LabelledSwitch
-        label={t_i18n("Monitor this organization")}
-        checked={checked}
-        disabled={!!blocked && !checked}
-        onCheckedChange={onChange}
-        testId="settings.organizations.monitoring"
-        // The card has no note: the switch starts the row, above the text it explains.
-        className="flex-row-reverse justify-end"
-      />
+      <SettingsSwitchField id={switchId} label={t_i18n("Monitor this organization")} checked={checked} disabled={!!blocked && !checked} onCheckedChange={onChange} />
       {blocked && (
         <p data-testid="settings.organizations.monitoring-blocked">
           {requirementText(blocked, t_i18n)}{" "}
@@ -126,8 +120,8 @@ export function MonitoringCard({
           ) : (
             fixLabel &&
             detail.blocked_fix_route && (
-              <Link to={detail.blocked_fix_route} className="text-accent hover:underline">
-                {t_i18n(fixLabel)}
+              <Link asChild size="compact" className={IN_APP_LINK_CLASS}>
+                <RouterLink to={detail.blocked_fix_route}>{t_i18n(fixLabel)}</RouterLink>
               </Link>
             )
           )}
@@ -149,9 +143,10 @@ export function MonitoringCard({
           />
           {detail.state === "connected" && <span className="text-default-secondary">{t_i18n("The trigger was just read in OpenCTI and watches this organization.")}</span>}
           {detail.state === "error" && <span className="text-feedback-error-primary">{reason}</span>}
-          {fixRoute && (
-            <Link to={fixRoute} className="text-accent hover:underline">
-              {t_i18n("Open the page that fixes it")}
+          {/* The other pages a fix names are this one: turning the switch off and on is done here. */}
+          {fixRoute === "/integrations" && (
+            <Link asChild size="compact" className={IN_APP_LINK_CLASS}>
+              <RouterLink to={fixRoute}>{t_i18n("Open integrations")}</RouterLink>
             </Link>
           )}
         </p>
@@ -260,9 +255,7 @@ export function BulkMonitoringDialog({
               const reason = missing ? requirementText(missing, t_i18n) : result ? monitoringReason(result, t_i18n) : "";
               return (
                 <li key={o.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-2 [&+&]:border-t [&+&]:border-elevation-subtle-soft">
-                  <span className="min-w-0 truncate font-medium" title={o.name}>
-                    {o.name}
-                  </span>
+                  <TruncatedText text={o.name} className="font-medium" />
                   {result && <Chip label={t_i18n(MONITORING_STATE_LABEL[result.state])} severity={MONITORING_STATE_TONE[result.state]} className="shrink-0" />}
                   {reason ? <span className="col-span-2">{reason}</span> : on && !result && <span className="col-span-2"><Volume organizationId={o.id} enabled={!change.isPending} /></span>}
                 </li>

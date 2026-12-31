@@ -154,9 +154,16 @@ export function useMonitoringStatuses() {
 
 /** One organization's state, its trigger read in OpenCTI now, and the primary assets linked to it. */
 export function useOrganizationMonitoring(id: string | null) {
+  const qc = useQueryClient();
   return useQuery<MonitoringDetail>({
     queryKey: [...MONITORING_KEY, id],
-    queryFn: () => api.get(`/organizations/${id}/monitoring`),
+    queryFn: async () => {
+      const detail = await api.get<MonitoringDetail>(`/organizations/${id}/monitoring`);
+      const listed = qc.getQueryData<MonitoringStatus[]>(MONITORING_KEY)?.find((status) => status.organization_id === id);
+      // What this read found may change the state of every organization on the same trigger: the list is read again.
+      if (listed && (listed.state !== detail.state || listed.reason_code !== detail.reason_code)) void qc.invalidateQueries({ queryKey: MONITORING_KEY, exact: true });
+      return detail;
+    },
     enabled: !!id,
     retry: false,
     throwOnError: false,

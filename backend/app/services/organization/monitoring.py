@@ -35,7 +35,6 @@ PROVIDER, KIND, PATH = "opencti", "listener", "third_party_event"
 PREVIEW_DAYS = 30
 #: How long a person waits for OpenCTI before the window says it did not answer.
 READ_SECONDS, COUNT_SECONDS = 10, 25
-_SILENT = "OpenCTI did not answer in time"
 
 #: What keeps an organization from being watched, and the page that fixes it (``""``: the organization's own window).
 REQUIREMENTS: dict[str, str] = {
@@ -145,44 +144,66 @@ def status_of(organization: Organization, platform: Platform) -> dict[str, Any]:
         return {**base, **_error(str(left.get("error") or ""), left.get("checked_at"))} if left else base
     if blocked:
         return {**base, "state": "unavailable"}
-    for sub, entry in states:
-        if entry and source_status.is_connected(sub):
+    watching = [sub for sub, entry in states if entry and source_status.is_connected(sub)]
+    for sub in watching:
+        if str(organization.id) not in (sub.get("unwatched") or []):
             return {**base, "state": "connected", "checked_at": sub.get("checked_at")}
     failed = next((sub for sub, _entry in states if sub.get("status") == "error"), None)
     if failed is not None:
         return {**base, **_error(str(failed.get("error") or ""), failed.get("checked_at"))}
+    if watching:
+        return {**base, **_error(source_status.TRIGGER_NOT_WATCHING, watching[0].get("checked_at"))}
     return {**base, **_error("not provisioned yet", None)}
 
 
-async def live_status(db: AsyncSession, organization: Organization) -> dict[str, Any]:
-    """:func:`status_of`, a ``connected`` one confirmed by reading the trigger in OpenCTI now."""
+async def _read_trigger(db: AsyncSession, row: Any, sub: dict[str, Any]) -> tuple[str | None, list[str]]:
+    """The trigger of *sub* read in OpenCTI now: why it could not be, and the organizations it no longer watches."""
     from app.services.ctem.sources import platform_sources
-    from app.services.opencti_trigger_provisioning import trigger_error
+    from app.services.opencti_trigger_provisioning import trigger_misses
+
+    conn = await platform_sources._connection(db, row)
+    if isinstance(conn, str):
+        return conn, []
+    entries = [o for o in sub.get("organizations") or [] if isinstance(o, dict)]
+    watched = {str(o.get("id")): list(o.get("identity_ids") or []) for o in entries}
+    try:
+        async with asyncio.timeout(READ_SECONDS):
+            return await trigger_misses(conn[0], str(sub.get("trigger_id")), watched)
+    except TimeoutError:
+        return source_status.NO_ANSWER, []
+    except Exception as exc:
+        return str(exc) or type(exc).__name__, []
+
+
+async def live_status(db: AsyncSession, organization: Organization) -> dict[str, Any]:
+    """:func:`status_of`, confirmed by reading the trigger in OpenCTI now.
+
+    A trigger found missing, no longer watching an organization, or back, is kept on the source: the list says the
+    same for every organization on it. A read that failed is said here and never kept. The caller commits.
+    """
+    from app.services.ctem.sources import platform_sources
 
     platform = await platform_state(db)
     status = status_of(organization, platform)
-    if status["state"] != "connected":
+    if organization.monitoring != "on" or status["blocked_by"]:
         return status
     reasons: list[str] = []
+    checked_at = datetime.now(UTC).isoformat()
     for row in platform.rows:
         sub, entry = _watched(row, organization)
-        if entry is None or not source_status.is_connected(sub):
+        if entry is None or not platform_sources.path_readable(sub):
             continue
-        conn = await platform_sources._connection(db, row)
-        if isinstance(conn, str):
-            reasons.append(conn)
-            continue
-        try:
-            async with asyncio.timeout(READ_SECONDS):
-                reason = await trigger_error(conn[0], str(sub.get("trigger_id")), list(entry.get("identity_ids") or []))
-        except TimeoutError:
-            reason = _SILENT
-        except Exception as exc:
-            reason = str(exc) or type(exc).__name__
-        if reason is None:
-            return {**status, "checked_at": datetime.now(UTC).isoformat()}
-        reasons.append(reason)
-    return {**status, **_error(reasons[0] if reasons else "not provisioned yet", datetime.now(UTC).isoformat())}
+        reason, unwatched = await _read_trigger(db, row, sub)
+        if reason in (None, source_status.TRIGGER_MISSING):
+            trigger_id = str(sub.get("trigger_id"))
+            await platform_sources.note_path_read(
+                db, row, PATH, trigger_id, missing=reason is not None, unwatched=unwatched
+            )
+        if reason is None and str(organization.id) not in unwatched:
+            found: dict[str, Any] = {"state": "connected", "reason_code": None, "reason_params": {}, "fix_route": None}
+            return {**status, **found, "checked_at": checked_at}
+        reasons.append(reason or source_status.TRIGGER_NOT_WATCHING)
+    return {**status, **_error(reasons[0], checked_at)} if reasons else status
 
 
 async def reconcile(db: AsyncSession) -> Platform:
@@ -246,7 +267,7 @@ async def preview(db: AsyncSession, organization: Organization) -> dict[str, Any
             async with asyncio.timeout(COUNT_SECONDS):
                 counted = await count_third_party(conn[0], str(organization.opencti_organization_id), since)
         except TimeoutError:
-            raise RuntimeError(_SILENT) from None
+            raise RuntimeError(source_status.NO_ANSWER) from None
         total["reports"] += counted["reports"]
         total["incidents"] += counted["incidents"]
         total["capped"] = total["capped"] or counted["capped"]

@@ -567,6 +567,51 @@ async def reconcile_path_objects(db: Any, provider: str, kind: str, *, now: date
     return rows
 
 
+def path_readable(sub: Any) -> bool:
+    """Whether the trigger of a path's state *sub* can be read again in its platform (pure).
+
+    One found missing by an earlier read still can: it may be back.
+    """
+    if not isinstance(sub, dict):
+        return False
+    missing = sub.get("status") == "error" and sub.get("error") == source_status.TRIGGER_MISSING
+    return source_status.is_connected({**sub, "status": "provisioned"} if missing else sub)
+
+
+async def note_path_read(db: Any, row: Any, path: str, trigger_id: str, *, missing: bool, unwatched: list[str]) -> None:
+    """Keep on *row* what a read of *path*'s trigger found, so every reader of its state is told the same (#7464).
+
+    *unwatched* are the organizations the trigger no longer names. Nothing is written when the state already says it,
+    or when a save holds the row or replaced the trigger meanwhile: that state is newer. The caller commits.
+    """
+    from sqlalchemy import select
+
+    from app.models.ctem_signal_source import CtemSignalSource
+
+    def told(state: Any) -> dict[str, Any] | None:
+        paths = dict((state or {}).get("paths") or {})
+        sub = paths.get(path)
+        if not isinstance(sub, dict) or not path_readable(sub) or str(sub.get("trigger_id")) != trigger_id:
+            return None
+        found = {k: v for k, v in sub.items() if k != "unwatched"}
+        found["status"] = "error" if missing else "provisioned"
+        found["error"] = source_status.TRIGGER_MISSING if missing else None
+        if unwatched:
+            found["unwatched"] = sorted(unwatched)
+        if found == sub:
+            return None
+        return {**state, "paths": {**paths, path: {**found, "checked_at": datetime.now(UTC).isoformat()}}}
+
+    if told(row.state) is None:
+        return
+    query = select(CtemSignalSource).where(CtemSignalSource.id == row.id).with_for_update(skip_locked=True)
+    held = (await db.execute(query.execution_options(populate_existing=True))).scalar_one_or_none()
+    state = told(held.state) if held is not None else None
+    if held is not None and state is not None:
+        held.state = state
+        await db.flush()
+
+
 #: How long the removal of one source's objects may hold the deletion of its integration.
 RELEASE_SECONDS = 20.0
 
