@@ -130,7 +130,9 @@ def test_the_desk_triage_key_is_a_hits_key_and_waits_honestly_5525() -> None:
     assert decision.record["reason_code"] == "subject_unresolved"
     hint = ctem_tools.evidence_hint(dict(IDENTITY_ONLY), decision.record, invented)
     assert hint and "pir-desk:hits:" in hint and ":triage" in hint
-    assert ctem_tools.evidence_hint(dict(IDENTITY_ONLY), decision.record, f"listener:{THREAT}") is None
+    # #7535: any other key answers the names the evidence gave and the inventory lacks, never the desk's key forms.
+    other = ctem_tools.evidence_hint(dict(IDENTITY_ONLY), decision.record, f"listener:{THREAT}")
+    assert other and 'Not in the inventory: "203.0.113.7".' in other and "pir-desk:" not in other
 
 
 def test_hosts_resolve_an_asset_exactly_as_hostnames_5525() -> None:

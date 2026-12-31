@@ -56,7 +56,7 @@ EVIDENCE_DESCRIPTION = (
     "software, products, cpe (CPE 2.3); cve, cves. Version facts: fixed_version, running_version, "
     "affected_package, fixes [{product, fixed_version, running_versions}]; version_basis: inferred if "
     "not read. new_vulnerability hosts without running_version or version_basis: "
-    "to validate, no case. pir-desk triage: threat_seen (bool). Others: text."
+    "candidate to validate, no case. pir-desk triage: threat_seen (bool). Others: text."
 )
 #: #2883: the version facts the case loop reads from ``evidence``; versions in any other key stay text.
 VERSION_FACT_KEYS: tuple[str, ...] = (
