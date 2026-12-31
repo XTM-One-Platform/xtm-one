@@ -67,7 +67,9 @@ def test_the_orchestrator_holds_the_case_subset_of_the_ctem_group_only():
     assert allowed["signals"] == ["record_ctem_signal"]
     assert allowed["ctem"] == ["get_ctem_case"]
     # #5257: the coordination and files sub-suites are written as platform-scoped lists of their groups.
-    assert set(allowed) == {"signals", "ctem", "coordination", "files"}
+    # #7471: the platform group holds the two reads of the desk's own runs, and nothing else.
+    assert allowed["platform"] == ["list_runs", "get_run"]
+    assert set(allowed) == {"signals", "ctem", "coordination", "files", "platform"}
     assert set(agent["implicit_builtin_scope"]) == {"coordination", "files"}
 
 
