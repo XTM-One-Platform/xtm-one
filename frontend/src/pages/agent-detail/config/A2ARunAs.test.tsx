@@ -16,7 +16,11 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
-vi.mock("@/hooks/useAiDisabled", () => ({ useAiActionDisabled: () => false, useAiDisabledReason: () => null }));
+const ai = vi.hoisted(() => ({ off: false }));
+vi.mock("@/hooks/useAiDisabled", () => ({
+  useAiActionDisabled: () => ai.off,
+  useAiDisabledReason: () => (ai.off ? "AI is off" : null),
+}));
 
 const get = vi.mocked(api.get);
 const put = vi.mocked(api.put);
@@ -52,6 +56,7 @@ describe("A2ARunAs", () => {
   beforeEach(() => {
     get.mockReset();
     put.mockReset();
+    ai.off = false;
     answers(NONE);
   });
 
@@ -151,6 +156,21 @@ describe("A2ARunAs", () => {
     expect(within(dialog).getByRole("combobox", { name: "Run external work as" })).toHaveAttribute("aria-invalid", "true");
     expect(within(dialog).queryByTestId("a2a-run-as-modules")).toBeNull();
     expect(screen.getByTestId("a2a-run-as-save")).toBeDisabled();
+  });
+
+  it("does not save once AI went off with the dialog open", async () => {
+    show();
+    await pickReader();
+    await waitFor(() => expect(screen.getByTestId("a2a-run-as-save")).toBeEnabled());
+    ai.off = true;
+    fireEvent.click(screen.getByRole("combobox", { name: "Run external work as" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Seed Admin/ }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Run external work as" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Partner Reader/ }));
+    await waitFor(() => expect(screen.queryByText("Checking this user's access to the modules...")).toBeNull());
+    expect(screen.getByTestId("a2a-run-as-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("a2a-run-as-save"));
+    expect(put).not.toHaveBeenCalled();
   });
 
   it("shows the server's refusal in the dialog and keeps it open", async () => {

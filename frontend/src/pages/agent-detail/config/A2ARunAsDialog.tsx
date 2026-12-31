@@ -18,6 +18,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  *  included: what the partner will see through the user is said before saving. */
 
 import { useId, useState } from "react";
+import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { userSelectOption } from "@/components/ui/entity-select-options";
@@ -26,6 +27,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { useA2ARunAsModules, useSetA2ARunAs, type A2AExposureStatus } from "@/hooks/api/useA2AApi";
+import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import type { UserListItem } from "@/types";
@@ -49,6 +51,8 @@ export function A2ARunAsDialog({
   const { toast } = useToast();
   const fieldId = useId();
   const [picked, setPicked] = useState("");
+  // The button that opens this dialog is gated too; AI can go off while it is open.
+  const aiOff = useAiActionDisabled();
   const save = useSetA2ARunAs(agentId);
   const modules = useA2ARunAsModules(agentId, open ? picked : null, true);
 
@@ -137,13 +141,15 @@ export function A2ARunAsDialog({
           <Button variant="secondary" onClick={() => close(false)} disabled={save.isPending}>
             {t_i18n("Cancel")}
           </Button>
-          <Button
-            onClick={submit}
-            disabled={!picked || unchanged || blocking.length > 0 || modules.isFetching || save.isPending}
-            data-testid="a2a-run-as-save"
-          >
-            {t_i18n("Change user")}
-          </Button>
+          <AiDisabledTip>
+            <Button
+              onClick={submit}
+              disabled={aiOff || !picked || unchanged || blocking.length > 0 || modules.isFetching || save.isPending}
+              data-testid="a2a-run-as-save"
+            >
+              {t_i18n("Change user")}
+            </Button>
+          </AiDisabledTip>
         </DialogFooter>
       </DialogContent>
     </Dialog>
