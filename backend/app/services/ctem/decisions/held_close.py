@@ -147,11 +147,7 @@ def _assets(signal: Any) -> set[str]:
 
 def _hunt_result(signal: Any) -> bool:
     """Whether *signal* is what a PIR desk hunt found, its hits or their triage (pure)."""
-    return scope_gate.pir_desk_hits(
-        getattr(signal, "source_provider", None),
-        getattr(signal, "subject_kind", None),
-        getattr(signal, "dedupe_key", None),
-    )
+    return scope_gate.pir_desk_hits(getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", None))
 
 
 def _clears_the_threat(signal: Any) -> bool:

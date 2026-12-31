@@ -81,8 +81,8 @@ async def test_each_row_equals_the_source_facet_over_the_same_window() -> None:
             session, organization_id=org, recorded_by=None, group_by=["source"], recorded_since=SINCE
         )
     newest = (T0 + timedelta(hours=9)).isoformat()
-    assert rows[("shodan", "s-1")] == {"signals_30d": 4, "last_signal_at": newest}
-    assert rows[("censys", "c-1")] == {"signals_30d": 4, "last_signal_at": newest}
+    assert rows[("shodan", "s-1")] == {"signals_30d": 4, "agents_30d": 0, "last_signal_at": newest}
+    assert rows[("censys", "c-1")] == {"signals_30d": 4, "agents_30d": 0, "last_signal_at": newest}
     assert facets["source"] == {"shodan": 4, "censys": 4}
     # The distinct signals of the tile: the rows add up to more.
     assert total == 5
