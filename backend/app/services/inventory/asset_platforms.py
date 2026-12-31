@@ -32,7 +32,8 @@ def asset_platforms(organization_id: uuid.UUID, asset_ids: Select[Any] | None = 
     )
     if asset_ids is not None:
         known = known.where(asset.id.in_(asset_ids))
-    return known.cte("asset_platforms").prefix_with("MATERIALIZED", dialect="postgresql")
+    # No name, which a statement gives once: several of these reads may go as one (#7486).
+    return known.cte().prefix_with("MATERIALIZED", dialect="postgresql")
 
 
 def os_fields() -> FromClause:
