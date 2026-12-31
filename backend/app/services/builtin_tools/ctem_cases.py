@@ -5968,8 +5968,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "type": "object",
                 "properties": {
                     "case_id": {"type": "string"},
-                    "integration": {"type": "string", "description": "Provider key or integration id."},
-                    "key": {"type": "string", "description": "Ticket key or number."},
+                    "integration": {"type": "string", "description": "Provider key or id."},
+                    "key": {"type": "string", "description": "Key or number."},
                     "url": {"type": "string"},
                     "status": {"type": "string", "enum": ["open", "in_progress", "done", "cancelled"]},
                 },
