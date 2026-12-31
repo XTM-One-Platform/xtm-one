@@ -22,7 +22,9 @@ Rules here, no model call, run by the scheduled case sweep
   decision (``ctem:remediation:CASE_ID``) and nothing about the case changed
   since (no validation result, signal, member, retarget, fold, applied change,
   risk record at a new scenario or stage, or reopen, #4312, #6037): the cancel
-  holds, so the loop is not re-run to file it again.
+  holds, so the loop is not re-run to file it again. A card its agent withdrew
+  unanswered (#7462) is no such cancel: with nothing filed since, the case waits
+  on nobody.
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed and due on or before the case's ``sla_due_at``
   (any due time on a case with no SLA, or on a case whose SLA is already past, #6226).
@@ -70,11 +72,11 @@ from sqlalchemy.orm import aliased
 
 from app.core.json_sql import when_json_parseable
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
-from app.services.ctem.cases import agent_decisions, decision_notes, decision_recheck, open_gates, risk_facts
+from app.services.ctem.cases import cancel_holds, decision_notes, decision_recheck, open_gates, risk_facts
 from app.services.ctem.cases import gate_keys as ctem_gate_keys
 from app.services.ctem.cases.case_due import SLA_KIND
 from app.services.ctem.core import case_header_text
-from app.services.ctem.risks import accepted_risks, case_events
+from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import pending_events, stale_decisions
 
 if TYPE_CHECKING:
@@ -677,7 +679,6 @@ def _unworked_since(case_id_text: ColumnElement[str], cutoff: datetime) -> Colum
 def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
     from app.models.work_item import WorkItem
-    from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
     # #6037: a risk record is a fact change at a scenario and stage the case had no earlier record for,
     # the rule of ``risk_facts.last_fact_change``.
@@ -717,12 +718,7 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
             WorkItem.correlation_key == literal(REMEDIATION_KEY_PREFIX, String) + case_id_text,
             WorkItem.status == "cancelled",
             WorkItem.completed_at.is_not(None),
-            # A cancel the platform wrote (#4388) is never a person's.
-            WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
-            # Nor the cancel of a decision the re-scope asked to refile (#4391, #4435).
-            WorkItem.payload[agent_decisions.FLAG_KEY].as_string().is_(None),
-            # Nor the end of a card whose accept left a part of the case open (#7465): that part waits on nobody.
-            ~accepted_risks.accepted_part(CtemCase.id, WorkItem.id),
+            cancel_holds.persons_cancel(),
             ~fact_since,
         )
         .correlate(CtemCase)
