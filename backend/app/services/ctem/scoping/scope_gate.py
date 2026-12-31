@@ -269,9 +269,6 @@ class SignalFacts:
     #: #5986: how the signal was recorded (``api``, ``tool`` or ``listener``); ``""`` when not read. An agent's
     #: ``tool`` row naming hosts with no version fact is a hypothesis (:func:`unversioned_tool_reach`).
     recorded_via: str = ""
-    #: #7464: the primary assets linked to the tracked organization a ``third_party`` signal is about, read by the
-    #: store from that organization's profile whoever recorded the signal; never taken from the evidence.
-    linked_primary_assets: tuple[str, ...] = ()
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
@@ -738,7 +735,7 @@ HOST_SUBJECT_KINDS: frozenset[str] = frozenset({"asset"})
 #: #5777: the ``reason_code`` of a signal whose host subject no inventory source has seen past the stale threshold.
 ASSET_NOT_SEEN_CODE = "asset_not_seen"
 #: #5777: the default of ``attack_surface.stale_after_days`` (``live_devices.DEFAULT_STALE_DAYS``).
-DEFAULT_STALE_DAYS = 14
+DEFAULT_STALE_DAYS = 30
 
 
 def naming_keys(facts: SignalFacts) -> set[str]:
@@ -818,8 +815,6 @@ class Resolution:
     assets: list[AssetEntry] = field(default_factory=list)
     groups: list[str] = field(default_factory=list)
     named_primary_assets: list[str] = field(default_factory=list)
-    #: #7464: those of them a person linked to the tracked organization: a recorded link, ``proven``.
-    linked_primary_assets: list[str] = field(default_factory=list)
     products: list[str] = field(default_factory=list)
     keys: list[str] = field(default_factory=list)
     #: CTEM-29: the owned domain an identity subject belongs to.
@@ -1515,12 +1510,7 @@ def resolve(
             narrow = narrow or bool(names & evidence_keys)
     # CTEM-29: the primary assets a tracked organization's services support, named in the evidence.
     named = {n.strip().lower() for n in _evidence_list(facts.evidence, "primary_assets")}
-    # #7464: and those linked to that organization in its profile.
-    linked = {" ".join(n.split()).casefold() for n in facts.linked_primary_assets}
     for pa in profile.primary_assets:
-        if " ".join(pa.name.split()).casefold() in linked:
-            out.linked_primary_assets.append(pa.name)
-            named.add(pa.name.lower())
         names = frozenset({stable_key(pa.name), *(stable_key(i) for i in pa.known_ids)} - {""})
         if names & wanted or pa.name.lower() in named:
             out.named_primary_assets.append(pa.name)
@@ -2885,10 +2875,10 @@ def decide(
                 },
             )
         if facts.subject_kind == "third_party":
-            # CTEM-29: a third party no primary asset is linked to is watched, never a case (#7464).
+            # CTEM-29: a third party no primary asset depends on is watched, never a case.
             return done(
                 "watchlist",
-                "no primary asset is linked to this organization",
+                "no primary asset depends on this organization",
                 code="no_dependency",
             )
         if resolution.shared_names:
@@ -3010,8 +3000,7 @@ def decide(
         key = " ".join(n.split()).casefold()[:200]
         chain = chains.get(key)
         # #2396: whether a recorded link (manual, OpenCRQ) supports it, read on every chain before the cut.
-        # #7464: so is the link of a tracked organization, which passes through no asset.
-        source["basis"] = "proven" if n in resolution.linked_primary_assets else link_basis(chain)
+        source["basis"] = link_basis(chain)
         if chain:
             source["chain"] = chain[:CHAINS_KEPT]
             # #1979: the record keeps the first chains and says how many there are, never a silent cut.

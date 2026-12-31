@@ -157,7 +157,7 @@ A link icon marks a primary asset linked to an OpenCRQ asset.
 
 ## Primary assets and OpenCRQ
 
-OpenCRQ rates the same business assets as primary assets. With OpenCRQ connected as a company-managed integration, the primary assets are an Inventory source: `CTEM` > `Inventory` > `Sources` lists the OpenCRQ primary-asset sync next to the asset sources, with the same controls (enabled, schedule, last run with its counts, next run, `Run now`, errors). It is on and daily by default, and it links the supporting assets to their primary assets unless turned off.
+OpenCRQ rates the same business assets as primary assets. With OpenCRQ connected as a company-managed integration, the primary assets are an Inventory source: `CTEM` > `Inventory` > `Configuration` lists the OpenCRQ primary-asset sync next to the asset sources, with the same controls (enabled, schedule, last run with its counts, next run, `Run now`, errors). It is on and daily by default, and it links the supporting assets to their primary assets unless turned off.
 
 - A primary asset you add or edit by hand, and a link you add or remove by hand, always win over the sync.
 - Turning the source off stops the schedule; the rows it already wrote stay.
@@ -191,41 +191,6 @@ After the change, the signals on the watchlist for these assets are checked agai
 ## AI targets are assets
 
 The AI your organization runs or exposes is an asset of category `AI target`, as in OpenAEV, with its subcategory (`LLM model`, `AI agent`, `MCP server` or `RAG pipeline`), provider, endpoint, model and modality. It is listed, filtered and synced in CTEM > Inventory > Assets like any other asset, and AI security work reads it from there: an agent reads them with the `assets_exposure` category and the query `category:ai_target`. The profile has no separate AI list: entries saved in it before were turned into AI target assets, linked to their OpenAEV record when they had one.
-
-## Tracked organizations
-
-A tracked organization is a provider, customer, partner or subsidiary your organization depends on or serves. The list under your own profile holds them; administrators add, edit and archive them.
-
-### Monitor a tracked organization
-
-Monitoring watches in OpenCTI the reports that contain the organization and the incidents that target it. Each one becomes an exposure event in [Signals](../usage/ctem-signals.md).
-
-1. Open the organization and choose its **OpenCTI organization**.
-2. Read the volume under **Monitoring**: how many reports and incidents named it in the last 30 days.
-3. Turn on **Monitor this organization** and save.
-
-To change several at once, tick them in the list and select **Turn on monitoring** or **Turn off monitoring**. Each organization shows its own result.
-
-| State | Meaning |
-| --- | --- |
-| **Off** | Nothing is watched |
-| **Connected** | The trigger exists in OpenCTI and watches this organization. Opening the organization reads it again |
-| **Not watched** | Monitoring is on, but a requirement is missing. The state names it |
-| **Error** | OpenCTI refused or did not answer. The state gives the reason, and XTM One tries again on its next check. If the trigger was deleted or changed in OpenCTI, turn monitoring off and save, then turn it on again |
-
-Monitoring needs OpenCTI connected, the OpenCTI live listener turned on in the signal sources, and the organization linked to an OpenCTI organization. The window names what is missing and links to the page that fixes it.
-
-Turning monitoring off, archiving the organization or removing its OpenCTI link stops the watch. The trigger is shared by every monitored organization and is removed from OpenCTI with the last one. Events already recorded are kept.
-
-### Primary assets that depend on it
-
-**Primary assets that depend on it** decides whether an event about the organization opens a case. For example, link your password manager's vendor to your secrets vault.
-
-- With a primary asset linked, an event can open a case, which takes that asset's criticality. Your exposure policy still applies.
-- With none, the event stays on the watchlist.
-- Linking a primary asset decides the events already on the watchlist again, a few at a time, under the same limit as any other change of your profile.
-
-The link follows a primary asset you rename or merge, and goes away with one you delete.
 
 ## Saving and the audit log
 
@@ -283,7 +248,23 @@ A sync keeps the source, the filters, the batch type, the choice for the rows th
 
 A section can carry several syncs, for example one per source or one per filter set. **Sync all** is one more schedule that runs every enabled section sync in the order they were saved. **Run now** queues a sync: the scheduler runs it within a minute, one sync after the other, without moving its next scheduled run. **Run all syncs** queues every enabled sync of the page the same way. While a sync runs its row reads **Running**, its icon turning, its last run **Running since** the start time, and its controls are off until it ends; a sync waiting for the scheduler reads **Queued**. A sync that meets another writer of the organization's assets (an agent, an import) waits behind it, queued, and is never recorded as failed. The page header counts the syncs running and queued.
 
-Every person with a CTEM right reads `CTEM` > `Inventory` > `Configuration` (the sources, the syncs, their history and Asset matching), read-only; adding, editing, running and deleting a sync stay with administrators.
+Every person with a CTEM right reads `CTEM` > `Inventory` > `Configuration` (the sources, the syncs, their history, Asset matching and Stale and removed assets), read-only; adding, editing, running and deleting a sync stay with administrators.
+
+### Stale and removed assets
+
+Two ages, set by an administrator in `CTEM` > `Inventory` > `Configuration`, say what happens to an asset no source sees any more. Both count from the newest date any of its sources saw it:
+
+- **Stale after** (30 days by default): the asset stays in the inventory, marked **Stale asset** in the list and on its page, and the list filters on it. Signals and cases follow the same limit.
+- **Removed after** (90 days by default, on by default): the asset leaves the inventory at the next daily check. Saving a change to either age starts that check within minutes. Switch it off to keep every asset.
+
+The card counts the assets concerned today, before you save.
+
+Some assets stay whatever their age: one a person, a CSV or an agent added, one with no last seen date, one that a cloud, code, CMDB or identity source still lists, and one whose source failed, is paused or has not run since.
+
+A removed asset comes back by itself when a source sees it again, with the owner, groups, tags and primary asset links people had set. A platform that only repeats an old date, or gives none, does not bring it back. The audit log says once per run how many assets were removed and names the first 50; the inventory change log lists every one and restores it.
+
+!!! warning "First run after an upgrade"
+    The first daily check removes every asset unseen for 90 days, and it can run within minutes of the upgrade. To keep them, set **Stale after** above their age before you upgrade (an asset is never removed before it is stale), then switch the removal off once the upgrade is done.
 
 **Settings > Organization > Syncs** lists them: the section, the source, the filters, the schedule, the last run (when, rows added, updated and removed, or its error on hover), the next run, the status (**Enabled**, **Paused** with its reason on hover, **Disabled**) and the enabled switch, with **Run now**, **Edit** (schedule and switch) and **Delete** on each row. **Add Sync all** appears once a section sync exists. Deleting a sync stops its schedule; the rows it imported stay in the profile.
 
