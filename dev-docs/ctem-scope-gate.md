@@ -386,6 +386,10 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   - The ranges of a joined package name (`mail-mcp-bridge`) are no short form of each other
     (`_short_forms`), so they are compared too.
   - Listed versions are looked up and each range is read once per installed version (#7318).
+  - The case (`fix_resolution.with_range_fixes`): when a product has several ranges, the end of
+    each joins the fix its source names, so 8.x is fixed in 8.23.4, never in 6.2.9. Such a case
+    is titled on the CVE, not on one version. `case_product_fixes` completes the cases already
+    open the same way, only on a product they hold a fix of. Operating systems keep their rules.
   - Upgrade: the discards and the held signals of an older rule are decided again at the pace
     of `recheck_lookup_failed`. A wrong discard can open a case, under the usual policy.
 - Named device and bare OS family (#6610): a device the evidence names is not
@@ -507,8 +511,9 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    pass decides once more any one recorded under an older rule, so a change to
    the version check reaches the held backlog, 500 per pass, oldest first
    (`HELD_VERSION_RULE`: a rule that can only keep a discard open, as 7269, leaves
-   the held ones alone; 7491 can verify one, so it decides them again). So are the signals an older rule discarded
-   `version_not_affected` (#6750), except the ones a person or a rollback settled:
+   the held ones alone; 7491 can verify one, so it decides them again). So are the
+   signals an older rule discarded `version_not_affected` (#6750), except the ones a
+   person or a rollback settled:
    they are taken before the held ones, the known exploited CVEs first (#7269), and
    one chunk of each run stays for the held ones.
    **A version proven outside the CVE closes it** (#5238): when every asset an

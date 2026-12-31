@@ -11,14 +11,17 @@ from __future__ import annotations
 import itertools
 import uuid
 from datetime import date
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from app.services.ctem.assets import case_flaw, case_versions, version_verdict
 from app.services.ctem.assets import device_versions as dv
 from app.services.ctem.assets import primary_assets as pa
-from app.services.ctem.assets import version_verdict
 from app.services.ctem.assets.product_identity import Software
+from app.services.ctem.cases import case_fixes
+from app.services.ctem.scoping import fix_resolution
 from app.services.ctem.scoping import scope_gate as gate
 from app.services.organization import profile as oc
 
@@ -171,7 +174,9 @@ def test_a_second_product_of_the_device_is_judged_on_every_range() -> None:
     assert pa.judge_groups([device], refs, _flaw(refs), names)[0] == [device]
 
 
-def _decide(installed: str, refs: list[str], **evidence: Any) -> gate.Decision:
+def _decide(
+    installed: str, refs: list[str], *, label: str = ACME, ranges: tuple[tuple[str, str], ...] = STATED, **evidence: Any
+) -> gate.Decision:
     profile = oc.parse_profile(
         {
             "primary_assets": [{"name": "Portal", "criticality": "critical"}],
@@ -185,9 +190,9 @@ def _decide(installed: str, refs: list[str], **evidence: Any) -> gate.Decision:
         subject_ref="CVE-2026-749100",
         source_provider="opencti",
         evidence={"software": refs, "cve": "CVE-2026-749100", "kev": True, "cvss": 9.8, **evidence},
-        cve_ranges=STATED,
+        cve_ranges=ranges,
     )
-    index = pa.PrimaryAssetIndex(loaded=True, reachers=[_asset((ACME, installed), repository=True)])
+    index = pa.PrimaryAssetIndex(loaded=True, reachers=[_asset((label, installed), repository=True)])
     return gate.decide(profile, facts, primary_assets=index, today=date(2026, 12, 31))
 
 
@@ -204,6 +209,66 @@ def test_the_gate_still_closes_a_version_every_range_excludes() -> None:
     for refs in map(list, itertools.permutations(REFS)):
         decision = _decide("8.23.4", refs, fixed_version="6.2.9")
         assert (decision.outcome, decision.record["reason_code"]) == CLOSED
+
+
+def test_a_held_signal_opens_on_the_listed_version_it_runs() -> None:
+    refs = ["acme 8.0.1", "acme 8.1.0"]
+    for ordered in (refs, refs[::-1]):
+        assert _decide("8.1.0", ordered, label="acme", ranges=()).outcome == "case"
+        held = _decide("8.2.0", ordered, label="acme", ranges=())
+        assert (held.outcome, held.record["reason_code"]) == HELD
+        assert held.record["version_rule"] == gate.VERSION_RULE
+
+
+BRANCH_FIXES = ["5.2.10", "6.2.9", "7.5.16", "8.23.4"]
+
+
+def _signal(ranges: tuple[tuple[str, str], ...] = STATED, **evidence: Any) -> Any:
+    return SimpleNamespace(
+        trigger_path="new_vulnerability",
+        lens="inside",
+        subject_kind="vulnerability",
+        subject_ref="CVE-2026-749100",
+        subject_label="CVE-2026-749100",
+        source_provider="opencti",
+        source_external_id=None,
+        evidence={"software": [ACME], "cve": "CVE-2026-749100", **evidence},
+        decision={"reconcile": {"affected_ranges": [list(pair) for pair in ranges]}},
+    )
+
+
+@pytest.mark.parametrize(
+    "named", [{"fixed_version": "6.2.9"}, {"fixes": [{"product": ACME, "fixed_version": "6.2.9"}]}, {}]
+)
+def test_a_case_holds_the_fix_of_every_branch(named: dict[str, Any]) -> None:
+    fix = fix_resolution.fix_of(_signal(**named))
+    assert (fix.title, fix.fixed_version) == ("Patch CVE-2026-749100", None)
+    assert fix.fixed_versions == {ACME: BRANCH_FIXES}
+
+
+def test_a_fix_read_later_never_leaves_a_branch_out() -> None:
+    opencti = {"CVE-2026-749100": [{"product": ACME, "fixed_version": "6.2.9"}]}
+    fixes = case_fixes.case_product_fixes({}, [_signal()], opencti)
+    assert fixes == {ACME: BRANCH_FIXES}
+    assert case_fixes.case_product_fixes(fixes, [_signal()], opencti) == fixes
+    # A case no source names a fix of stays as it was.
+    assert case_fixes.case_product_fixes({}, [_signal()]) == {}
+
+
+def test_one_range_keeps_the_update_its_source_names() -> None:
+    fix = fix_resolution.fix_of(_signal(STATED[:1], fixed_version="6.2.9"))
+    assert fix.title == f"Apply 6.2.9 to {ACME}"
+    named = fix_resolution.fix_of(_signal(recommended_update="KB5099001"))
+    assert named.title == f"Apply KB5099001 to {ACME}"
+
+
+@pytest.mark.parametrize("fixes", [["6.2.9"], BRANCH_FIXES])
+def test_the_case_reads_each_version_on_its_own_branch(fixes: list[str]) -> None:
+    flaw = case_flaw.CaseFlaw(case_versions.stated_ranges([_signal()]))
+    for installed, end in {"5.2.0": "5.2.10", "6.2.0": "6.2.9", "7.5.0": "7.5.16", "8.18.0": "8.23.4"}.items():
+        status, _reason, fix = case_versions.status_on_own_line(ACME, installed, fixes, flaw)
+        assert (status, fix) == ("below_fixed", end)
+        assert case_versions.status_on_own_line(ACME, end, fixes, flaw)[0] == "fixed"
 
 
 def test_the_signals_of_the_previous_rule_are_decided_again() -> None:
