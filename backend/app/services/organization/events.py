@@ -78,7 +78,9 @@ def named_organizations(data: Any, organizations: Any) -> list[str]:
     """
     if not isinstance(organizations, list) or not organizations:
         return []
-    seen = _strings(data)
+    from app.services.opencti_trigger_provisioning import about
+
+    seen = _strings(about(data))
     entries = [o for o in organizations if isinstance(o, dict) and o.get("id")]
     return sorted({str(o["id"]) for o in entries if seen & set(o.get("identity_ids") or [])})
 
