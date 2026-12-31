@@ -52,6 +52,12 @@ from app.core.egress import egress_route
 from app.integrations.file_delivery import FetchError, fetch_file
 from app.integrations.providers.microsoft._cards import build_chat_message
 from app.integrations.providers.microsoft._drive import _encode_drive_filename, _encode_share_id
+from app.integrations.providers.microsoft._message_images import (
+    INLINE_IMAGE_TYPES,
+    MAX_INLINE_IMAGE_BYTES,
+    hosted_image,
+    inline_image_tag,
+)
 from app.integrations.providers.microsoft._teams import (
     _external_image_refs,
     _format_external_images,
@@ -138,13 +144,6 @@ PRESENCE_PERMISSION = "Presence.ReadWrite"
 PRESENCE_EXPIRATION = "PT1H"
 
 
-#: The image types a Teams message shows inline from its ``hostedContents``.
-INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif"})
-#: The bytes of images one reply carries inline at most; an image past it goes
-#: out as a file card, the way any other file does.
-MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
-
-
 def is_inline_image(file: ReplyFile) -> bool:
     """Whether *file* is an image Teams draws inline (by media type, else by name)."""
     media = (file.content_type or "").split(";")[0].strip().lower()
@@ -158,20 +157,6 @@ def _inline_media(file: ReplyFile) -> str:
     if media in INLINE_IMAGE_TYPES:
         return media
     return (mimetypes.guess_type(file.name or "")[0] or "image/png").lower()
-
-
-def hosted_image(file: ReplyFile, index: int) -> dict[str, str]:
-    """The ``hostedContents`` entry of an image posted inline, its temporary id *index*."""
-    return {
-        "@microsoft.graph.temporaryId": str(index),
-        "contentBytes": base64.b64encode(file.data).decode("ascii"),
-        "contentType": _inline_media(file),
-    }
-
-
-def inline_image_tag(entry: dict[str, str]) -> str:
-    """The body tag that shows the hosted content *entry* where it stands."""
-    return f'<p><img src="../hostedContents/{entry["@microsoft.graph.temporaryId"]}/$value"></p>'
 
 
 _chats = _TTLCache()
@@ -1200,7 +1185,7 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
                 undelivered.append(file.name)
                 continue
             if is_inline_image(file) and hosted_bytes + len(file.data) <= MAX_INLINE_IMAGE_BYTES:
-                hosted.append(hosted_image(file, len(hosted) + 1))
+                hosted.append(hosted_image(file.data, _inline_media(file), len(hosted) + 1))
                 hosted_bytes += len(file.data)
                 continue
             try:
@@ -1221,7 +1206,7 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
             if caption
             else {"body": {"contentType": "html", "content": ""}}
         )
-        images = "".join(inline_image_tag(item) for item in hosted)
+        images = "".join(f"<p>{inline_image_tag(item)}</p>" for item in hosted)
         tags = "".join(f'<attachment id="{a["id"]}"></attachment>' for a in attachments)
         payload = {
             **message,

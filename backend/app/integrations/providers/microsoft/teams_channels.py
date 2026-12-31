@@ -10,7 +10,14 @@ from app.core.failures import failure
 from app.integrations.http import AutoRefreshClient
 from app.services import chat_reply_guard
 from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, record_teams_channel_post, thread_conversation_key
-from app.tools.base import CallableToolExecutor, SendGuard, ToolDefinition, WriteCoalescing, WriteReadBack
+from app.tools.base import (
+    CallableToolExecutor,
+    FileContext,
+    SendGuard,
+    ToolDefinition,
+    WriteCoalescing,
+    WriteReadBack,
+)
 from app.tools.effects import Effects
 
 from ._cards import card_note, card_schema, card_sent_note, nothing_to_post, parse_card
@@ -29,6 +36,7 @@ from ._mentions import (
     refused_note,
     sent_note,
 )
+from ._message_images import EDIT_IMAGE_HINT, IMAGE_HINT, images_note, keep_images
 from ._teams import (
     _channel_message_call,
     _channel_message_target,
@@ -571,14 +579,16 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         content_type: str = "text",
         mentions: list | str | None = None,
         card: dict | str | None = None,
+        file_context: FileContext | None = None,
     ) -> str:
         """Send a message to a Microsoft Teams channel.
 
         Posts a new message in the specified channel.  Use
         ``list_microsoft_teams_and_channels`` first to find the ``team_id``
         and ``channel_id``.  Supports plain text (default) or HTML content,
-        ``mentions`` of people, the channel, the team or a team tag, and an
-        Adaptive Card (``card``) below the text.
+        ``mentions`` of people, the channel, the team or a team tag, an
+        Adaptive Card (``card``) below the text, and Markdown images naming a
+        platform file, embedded at their place.
         """
         if err := _validate_teams_channel_ids(team_id, channel_id, "send_microsoft_channel_message"):
             return err
@@ -600,6 +610,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 team_id=team_id,
                 channel_id=channel_id,
                 card=adaptive_card,
+                file_context=file_context,
             )
             if err:
                 return err
@@ -638,6 +649,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 f"Sent at: {msg.get('createdDateTime', '')}."
                 + posted_note(sent, msg, "list_microsoft_channel_messages")
                 + card_note(payload, msg, "list_microsoft_channel_messages")
+                + images_note(payload, msg, "list_microsoft_channel_messages")
             )
 
     async def update_microsoft_channel_message(
@@ -649,12 +661,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         parent_message_id: str = "",
         mentions: list | str | None = None,
         card: dict | str | None = None,
+        file_context: FileContext | None = None,
     ) -> str:
         """Edit a previously sent Microsoft Teams channel message.
 
         Sends the whole message again (its body, and its card when ``card``
         is given) for a message the signed-in user sent. A file the message
-        carries (sent by ``send_microsoft_channel_file``) is kept on it. Use
+        carries (sent by ``send_microsoft_channel_file``) is kept on it, and
+        so are the images it shows when the edit embeds none. Use
         the ``message_id`` returned by ``send_microsoft_channel_message`` (or
         listed by ``list_microsoft_channel_messages``). For a thread
         *reply*, also pass ``parent_message_id`` (the root message ID).
@@ -682,12 +696,15 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 team_id=team_id,
                 channel_id=channel_id,
                 card=adaptive_card,
+                file_context=file_context,
             )
             if err:
                 return err
-            # Graph replaces the message whole: its file cards are sent back.
+            # Graph replaces the message whole: its images and file cards are sent back.
             current, read_err = await _throttled_request(client, "get", url, _PROVIDER, "read channel message")
-            files = file_attachments(current.json() if current is not None and not read_err else None)
+            before = current.json() if current is not None and not read_err else None
+            images = keep_images(payload, before)
+            files = file_attachments(before)
             keep_file_attachments(payload, files)
             resp, err = await _throttled_request(
                 client,
@@ -698,7 +715,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 json=payload,
             )
             if err:
-                return failure(err + refused_note(sent), err)
+                return failure(err + refused_note(sent) + images.refused_note(), err)
             # Graph answers an edit with 204 No Content: there is no message to read.
             msg = resp.json() if resp is not None and resp.status_code != 204 else {}
             return (
@@ -706,6 +723,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 f"Last edited: {msg.get('lastModifiedDateTime', '')}."
                 + sent_note(sent)
                 + card_sent_note(payload)
+                + await images.note(client, _throttled_request, url)
                 + kept_files_note(files, read_err)
             )
 
@@ -802,6 +820,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         content_type: str = "text",
         mentions: list | str | None = None,
         card: dict | str | None = None,
+        file_context: FileContext | None = None,
     ) -> str:
         """Reply to a specific message in a Microsoft Teams channel.
 
@@ -836,6 +855,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 team_id=team_id,
                 channel_id=channel_id,
                 card=adaptive_card,
+                file_context=file_context,
             )
             if err:
                 await guard.release()
@@ -875,6 +895,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 f"Sent at: {reply.get('createdDateTime', '')}."
                 + posted_note(sent, reply, "list_microsoft_channel_messages")
                 + card_note(payload, reply, "list_microsoft_channel_messages")
+                + images_note(payload, reply, "list_microsoft_channel_messages")
                 + chat_reply_guard.answered_note(guard)
             )
 
@@ -1107,7 +1128,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "update_microsoft_channel_message with the returned message "
                 "ID - do not post a follow-up. To post a file (a PDF, a "
                 "deck) with the message, use send_microsoft_channel_file. To "
-                "post an Adaptive Card, pass card."
+                "post an Adaptive Card, pass card." + IMAGE_HINT
             ),
             input_schema={
                 "type": "object",
@@ -1169,7 +1190,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "pass parent_message_id (the root message ID). Write the new "
                 "body in Markdown - the platform converts it to Teams HTML. "
                 "The edit sends the whole message: pass card again to keep a "
-                "card."
+                "card." + EDIT_IMAGE_HINT
             ),
             input_schema={
                 "type": "object",
@@ -1326,7 +1347,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "list_microsoft_channel_messages to find the message_id. "
                 "Write the body in Markdown - the platform converts it to "
                 "Teams HTML. Do not wrap the body in HTML tags. To @mention, "
-                "pass mentions."
+                "pass mentions." + IMAGE_HINT
             ),
             input_schema={
                 "type": "object",

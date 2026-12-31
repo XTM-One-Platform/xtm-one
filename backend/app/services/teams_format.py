@@ -95,7 +95,10 @@ The sanitizer allows no ``<img>``, so each image (Markdown or authored HTML)
 is written as its alt text and its address is dropped. A caller that can post a
 card passes ``images`` to :func:`build_graph_chat_body`: an image on a trusted
 media host (``channels.base.trusted_media_hosts``) then leaves the body and is
-handed back, to be shown by an Adaptive Card.
+handed back, to be shown by an Adaptive Card. A caller that can post the bytes
+passes ``platform_images``: an image naming a file of the platform is handed
+back with a token that holds its place in the final HTML, for the caller to
+swap for the ``<img>`` it hosts with the message.
 """
 
 from __future__ import annotations
@@ -388,8 +391,9 @@ def _autolink_bare_urls_line(line: str) -> str:
         return f"[{url}]({url}){trailing}"
 
     result = _HTTP_URL_RE.sub(_linkify, masked)
-    for idx, original in enumerate(protected):
-        result = result.replace(f"\x00LNK{idx}\x00", original)
+    # Last masked first: a code span can hold a link that was masked before it.
+    for idx in reversed(range(len(protected))):
+        result = result.replace(f"\x00LNK{idx}\x00", protected[idx])
     return result
 
 
@@ -1268,12 +1272,31 @@ class MessageImage:
     alt_text: str
 
 
-def _replace_images(html: str, taken: list[MessageImage] | None) -> str:
+@dataclass(frozen=True)
+class PlatformImage:
+    """An image of a message body that names a file of the platform, and the token at its place."""
+
+    file_id: str
+    alt_text: str
+    token: str
+
+
+#: The address of a platform file in an image: the download path the screenshot
+#: and chart tools hand the agent, or the ``file:<id>`` form the file tools take.
+_PLATFORM_IMAGE_SRC_RE = re.compile(
+    r"(?:/api/v1/chat/(?:files|images)/([^/?#\s]+)(?:/download)?(?:[?#]\S*)?|file:/*(\S+))", re.IGNORECASE
+)
+
+
+def _replace_images(
+    html: str, taken: list[MessageImage] | None, platform_images: list[PlatformImage] | None = None
+) -> str:
     """*html* without ``<img>``: each one as its alt text, or moved into *taken*.
 
     Moved when *taken* is given and the address is on a trusted media host, at
     most ``MAX_EXTERNAL_CHANNEL_IMAGES`` addresses; any other address is
-    dropped, never fetched nor forwarded.
+    dropped, never fetched nor forwarded. With *platform_images*, an image
+    naming a platform file is added to that list and its token stands for it.
     """
     if "<img" not in html.lower():
         return html
@@ -1284,6 +1307,13 @@ def _replace_images(html: str, taken: list[MessageImage] | None) -> str:
         url = str(tag.get("src") or "").strip()
         alt = str(tag.get("alt") or "").strip().replace(_SHOWN_LT, "<")
         parent = tag.parent
+        if platform_images is not None and (named := _PLATFORM_IMAGE_SRC_RE.fullmatch(url)):
+            image = PlatformImage(
+                file_id=named.group(1) or named.group(2), alt_text=alt, token=f"xtmimage{secrets.token_hex(8)}e"
+            )
+            platform_images.append(image)
+            tag.replace_with(image.token)
+            continue
         if taken is not None and is_trusted_media_url(url, trusted_media_hosts()):
             known = any(image.url == url for image in taken)
             if not known and len(taken) < MAX_EXTERNAL_CHANNEL_IMAGES:
@@ -1486,7 +1516,11 @@ def _plaintext_fallback(body: str) -> str:
 
 
 def markdown_to_teams_html(
-    body: str, *, assume_html: bool | None = None, images: list[MessageImage] | None = None
+    body: str,
+    *,
+    assume_html: bool | None = None,
+    images: list[MessageImage] | None = None,
+    platform_images: list[PlatformImage] | None = None,
 ) -> str:
     """Normalize an agent-authored *body* into safe, Teams-renderable HTML.
 
@@ -1568,7 +1602,9 @@ def markdown_to_teams_html(
             shown = _show_text_in_angle_brackets(body, html_document=True)
             return _sanitize(
                 _autolink_html(
-                    _strip_line_break_whitespace(_replace_images(_wellform_html(shown), images), formatter="html")
+                    _strip_line_break_whitespace(
+                        _replace_images(_wellform_html(shown), images, platform_images), formatter="html"
+                    )
                 )
             ).replace(_SHOWN_LT, "&lt;")
         prose = _show_text_in_angle_brackets(prose)
@@ -1580,6 +1616,7 @@ def markdown_to_teams_html(
                     )
                 ),
                 images,
+                platform_images,
             )
         )
         html = _apply_table_styles(html)
@@ -1787,6 +1824,7 @@ def build_graph_chat_body(
     *,
     mention_texts: Sequence[str] = (),
     images: list[MessageImage] | None = None,
+    platform_images: list[PlatformImage] | None = None,
 ) -> dict[str, str]:
     """Build a Microsoft Graph ``chatMessage`` ``body`` dict - **always HTML**.
 
@@ -1807,13 +1845,17 @@ def build_graph_chat_body(
     a mention is placed twice, or a name is empty.
 
     With ``images``, the images on a trusted media host are moved out of the
-    body into that list, for the caller to show in a card.
+    body into that list, for the caller to show in a card. With
+    ``platform_images``, the images naming a platform file are listed there and
+    the body holds the token of each at its place, for the caller to replace.
     """
     assume_html = True if (content_type or "").strip().lower() == "html" else None
     if not mention_texts:
         return {
             "contentType": "html",
-            "content": markdown_to_teams_html(body, assume_html=assume_html, images=images),
+            "content": markdown_to_teams_html(
+                body, assume_html=assume_html, images=images, platform_images=platform_images
+            ),
         }
     if any(not (text or "").strip() for text in mention_texts):
         raise MentionPlacementError("every mention needs a name to show")
@@ -1828,7 +1870,7 @@ def build_graph_chat_body(
             marked = f"<p>{line}</p>{marked}"
         else:
             marked = f"{line}\n\n{marked}"
-    html = markdown_to_teams_html(marked, assume_html=assume_html, images=images)
+    html = markdown_to_teams_html(marked, assume_html=assume_html, images=images, platform_images=platform_images)
     return {
         "contentType": "html",
         "content": _write_mention_tags(html, mention_texts, nonce),
