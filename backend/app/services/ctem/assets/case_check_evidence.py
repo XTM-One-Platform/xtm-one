@@ -188,14 +188,14 @@ def own_date(entry: Mapping[str, Any]) -> Any:
 def named(entry: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     """``(inventory ids, folded names)`` of the assets *entry* says it ran on."""
     ids: set[str] = set()
-    names = {name_key(n) for field in ("run_order", "unresolved") for n in entry.get(field) or ()}
+    names = {_folded(str(n or "")) for field in ("run_order", "unresolved") for n in entry.get(field) or ()}
     for asset in entry.get("assets") or ():
         if isinstance(asset, Mapping):
             if asset.get("asset_id"):
                 ids.add(str(asset["asset_id"]))
-            names |= {name_key(asset.get("name")), name_key(asset.get("matched"))}
+            names |= {_folded(str(asset.get("name") or "")), _folded(str(asset.get("matched") or ""))}
         else:
-            names.add(name_key(asset))
+            names.add(_folded(str(asset or "")))
     return ids, {n for n in names if n}
 
 
@@ -500,11 +500,23 @@ def added_devices(validations: Any, kind: Any, devices: Mapping[str, str]) -> li
     if not added:
         return []
     case_names = {*devices, *(n for d in proven for n in d.names)}
+    # The cases list asks this of every case: each check is read once, then a device reads the few that may speak for it.
+    checks = [entry for entry in validations if isinstance(entry, Mapping)]
+    whole: set[int] = set()
+    naming_it: dict[tuple[str, str], set[int]] = {}
+    for n, entry in enumerate(checks):
+        # A check of the whole case states how many devices it covered: at least the ones the checks proved.
+        if covers(entry, {}, total=len(proven), case_names=case_names):
+            whole.add(n)
+        ids, names = named(entry)
+        for key in (*(("id", i) for i in ids), *(("name", name) for name in names | read_names(entry))):
+            naming_it.setdefault(key, set()).add(n)
     out: list[tuple[ProvenDevice, bool]] = []
     for device in added:
         row = {"name": device.name, "asset_id": device.asset_id, "aliases": sorted(device.names)}
-        # A check of the whole case states how many devices it covered: at least the ones the checks proved.
-        said = check_of(validations, row, kind=kind, total=len(proven), case_names=case_names)
+        keys = (("id", device.asset_id), *(("name", name) for name in _own_names(row)))
+        about = whole.union(*(naming_it.get(key, ()) for key in keys))
+        said = check_of([checks[n] for n in sorted(about)], row, kind=kind, total=len(proven), case_names=case_names)
         out.append((device, said is None or said["result"] not in CLEARED))
     return out
 
