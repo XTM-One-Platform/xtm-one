@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
-from app.services.ctem.cases import case_status, gate_answers
+from app.services.ctem.cases import case_status, gate_answers, gate_pairs
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
@@ -91,18 +91,23 @@ def gate_package_ref(events: list[Any], gate: dict[str, Any], current: dict[str,
     if str(gate.get("key") or "").strip() != REVIEW_GATE_KEY:
         return None
     if str(gate.get("outcome") or "") == "answered":
-        asked = next(
-            (
-                e
-                for e in reversed(events)
-                if e.kind == "gate" and e.from_value == REVIEW_GATE_KEY and e.to_value == "waited"
-            ),
-            None,
-        )
+        asked = _asked_review(events)
         bound = getattr(asked, "issue", None) if asked is not None else None
         if parse_package_ref(bound) is not None:
             return bound
     return package_ref(current)
+
+
+def _asked_review(events: list[Any]) -> Any | None:
+    """The newest wait of the review gate, less the one a merge brought and ended (#7441); ``None`` when none."""
+    return next(
+        (
+            e
+            for e in reversed(gate_pairs.without_item_ends(events))
+            if e.kind == "gate" and e.from_value == REVIEW_GATE_KEY and e.to_value == "waited"
+        ),
+        None,
+    )
 
 
 def _recorded_package(events: list[Any]) -> dict[str, Any] | None:
@@ -130,15 +135,9 @@ def review_package_refusal(events: list[Any], gate: dict[str, Any], current: dic
     if str(gate.get("key") or "").strip() != REVIEW_GATE_KEY:
         return None
     outcome = str(gate.get("outcome") or "")
-    asked = next(
-        (
-            e
-            for e in reversed(events)
-            if e.kind == "gate" and e.from_value == REVIEW_GATE_KEY and e.to_value == "waited"
-        ),
-        None,
-    )
-    newest = next((e for e in reversed(events) if e.kind == "gate" and e.from_value == REVIEW_GATE_KEY), None)
+    asked = _asked_review(events)
+    own = gate_pairs.without_item_ends(events)
+    newest = next((e for e in reversed(own) if e.kind == "gate" and e.from_value == REVIEW_GATE_KEY), None)
     bound = getattr(asked, "issue", None) if asked is not None else None
     # The package the case recorded before this write: a rebuild into another draft shows there first,
     # and a live page written in the same call as the answer carries no draft of its own.

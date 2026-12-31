@@ -1852,13 +1852,14 @@ POSITION_NOTE_CHARS = 400
 async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
     """The history a case's position and origin are read from (#4152), oldest first.
 
-    ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and ``at`` per event, as rows: what
+    ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor``, ``at`` and ``work_item_id`` per event, as rows: what
     ``cases_view.case_position`` and ``case_delete.origin`` read. :func:`~app.services.ctem.scoping.case_history.events_of` loads
     whole rows: for every case of a list page and of the overview that was each note's body, each
     evidence and every device snapshot of the ``versions`` records, materialised on the web event
     loop. Those records are left out (:func:`latest_versions_of` reads the newest one where a row
     needs it) and a note is read up to :data:`POSITION_NOTE_CHARS` characters. ``asked_on`` is the evidence of an
-    ``evidence_request`` alone: the machine it asks about (#6705), ``None`` on every other event.
+    ``evidence_request`` alone: the machine it asks about (#6705), ``None`` on every other event. ``wait_evidence`` is
+    the evidence of a ``waited`` gate alone: whether a merge brought it (#7441, ``gate_pairs``).
     """
     out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
     if not case_ids:
@@ -1871,8 +1872,21 @@ async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dic
         (event.kind == "note", func.substr(event.reason, 1, POSITION_NOTE_CHARS)), else_=event.reason
     ).label("reason")
     asked_on = sql_case((event.kind == "evidence_request", event.evidence), else_=None).label("asked_on")
+    is_wait = and_(event.kind == "gate", event.to_value == "waited")
+    wait_evidence = sql_case((is_wait, event.evidence), else_=None).label("wait_evidence")
     rows = await db.execute(
-        select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at, asked_on)
+        select(
+            event.case_id,
+            event.kind,
+            event.from_value,
+            event.to_value,
+            reason,
+            event.actor,
+            event.at,
+            event.work_item_id,
+            asked_on,
+            wait_evidence,
+        )
         .where(
             event.case_id.in_(case_ids),
             event.kind.not_in((version_history.KIND, case_link.COVERED_KIND, accepted_presence.KIND)),

@@ -26,7 +26,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from app.services.ctem.cases import gate_keys
+from app.services.ctem.cases import gate_keys, gate_pairs
 from app.services.ctem.cases.case_audit import GATE_PHASE
 from app.services.ctem.decisions import validation_leads
 
@@ -165,6 +165,8 @@ def _recipient(raw: str | None, names: Mapping[str, str]) -> dict[str, Any] | No
 
 def _gate_events(history: Iterable[Mapping[str, Any]], key: str) -> list[Mapping[str, Any]]:
     events = [e for e in history if e.get("kind") == "gate" and e.get("from") == key and e.get("to") in _EVENT_STATUS]
+    # The ended wait of a merged case is not this case's decision (#7441), unless it is all the gate has.
+    events = gate_pairs.without_item_ends(events) or events
     return sorted(events, key=lambda e: _parse(e.get("at")) or datetime.min.replace(tzinfo=UTC))
 
 

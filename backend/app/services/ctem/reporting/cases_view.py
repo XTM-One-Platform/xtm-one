@@ -1823,6 +1823,9 @@ def case_position(
     if state in CLOSED_STATES:
         position["waiting_on"] = None
         position["evidence_read"] = None
+    elif state and state != "waiting_decision" and not (position["waiting_on"] or {}).get("gate"):
+        # A park with no gate is over once the case is in another state: a merged case's own move there (#7441).
+        position["waiting_on"] = None
     return position
 
 

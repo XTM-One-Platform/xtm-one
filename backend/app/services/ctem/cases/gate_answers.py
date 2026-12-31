@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.cases import cases as rules
-from app.services.ctem.cases import decision_group_cards, open_gates
+from app.services.ctem.cases import decision_group_cards, gate_pairs, open_gates
 from app.services.ctem.core import system_actor
 from app.services.ctem.scoping import accept_answers
 
@@ -55,11 +55,20 @@ ANSWERED = "answered"
 
 
 #: The outcome of a gate wait that ended without an answer (#4777): its decision was withdrawn or the case closed.
-WITHDRAWN = "cancelled"
+WITHDRAWN = gate_pairs.CANCELLED
 
 
 #: The evidence of the end a close writes on a gate still waiting (#4677): nobody answered, the case closed.
 CLOSED_WITH_CASE = "closed_with_case"
+
+
+#: The evidence of the end written when a gate's decision item is cancelled outside a close (#4777).
+DECISION_WITHDRAWN = "decision_withdrawn"
+
+
+#: The evidence of the end a merge writes on a gate the merged case was waiting on (#7441): its card ended with it.
+#: On a wait: the merge brought it with its card still open, so it ends with that card alone.
+CASE_MERGED = gate_pairs.BROUGHT
 
 
 #: Who ends a gate a close or a withdrawal ended (#4677).
@@ -131,12 +140,15 @@ def unpaired_waited(events: Iterable[Any], gate: str, work_item_id: str | None =
     is never written again); before, an answer naming another item of the key is left out, so the answer
     of one gate never hides the wait of the next (a wait asked once for several items of the key still
     counts, #4839). Events with no item id (written before #6055, or by a run) are read as before.
+    The wait of another item a merge ended is no wait of this gate (#7441, ``gate_pairs``).
     """
     of_gate = [e for e in events if getattr(e, "kind", None) == "gate" and getattr(e, "from_value", None) == gate]
     if work_item_id:
         own = [e for e in of_gate if getattr(e, "work_item_id", None) == work_item_id]
         if own and getattr(max(own, key=lambda e: utc(getattr(e, "at", None))), "to_value", None) != "waited":
             return None
+    of_gate = gate_pairs.without_item_ends(of_gate)
+    if work_item_id:
         of_gate = [e for e in of_gate if not _of_another_item(e, work_item_id)]
     if not of_gate:
         return None
@@ -164,11 +176,27 @@ def unpaired_gates(events: Iterable[Any]) -> list[Any]:
     return sorted(found, key=lambda e: utc(getattr(e, "at", None)))
 
 
-def closing_answer(case: Any, waited: Any, at: datetime, *, evidence: str = CLOSED_WITH_CASE) -> Any:
+def end_waits(case: Any, waits: list[Any], at: datetime, *, evidence: str, work_item_id: str | None = None) -> Any:
+    """The one event that ends *waits*, open waits of one gate (#7441).
+
+    With *work_item_id*, the decision item they rest on, each wait names it and the end stops them alone; without it
+    the end is the gate's, and stops every wait open on it.
+    """
+    if work_item_id:
+        for wait in waits:
+            wait.work_item_id = work_item_id
+    newest = max(waits, key=lambda e: utc(getattr(e, "at", None)))
+    return closing_answer(case, newest, at, evidence=evidence, work_item_id=work_item_id)
+
+
+def closing_answer(
+    case: Any, waited: Any, at: datetime, *, evidence: str = CLOSED_WITH_CASE, work_item_id: str | None = None
+) -> Any:
     """The :data:`WITHDRAWN` gate event that ends *waited* with no answer (#4677, #4777).
 
     *evidence* says why: :data:`CLOSED_WITH_CASE` at a close, :data:`DECISION_WITHDRAWN`
-    when the decision item was cancelled. Never ``answered``: nobody answered (#4777).
+    when the decision item was cancelled, :data:`CASE_MERGED` when its case was merged away. *work_item_id*: the
+    decision item whose waits alone it ends. Never ``answered``: nobody answered (#4777).
     Written as an event, never through ``threat_package.record_gate``: the gate key of an old
     wait may have left the catalog, and an ended wait moves no status anyway.
     """
@@ -182,7 +210,27 @@ def closing_answer(case: Any, waited: Any, at: datetime, *, evidence: str = CLOS
         to_value=WITHDRAWN,
         reason=CLOSED_BY,
         evidence=evidence,
+        work_item_id=work_item_id,
         at=max(at, utc(getattr(waited, "at", None))),
+    )
+
+
+def answer_event(
+    case: Any, gate: str, *, by: str | None, option: str, at: datetime, work_item_id: str | None = None
+) -> Any:
+    """The ``answered`` event of *gate*, as ``threat_package.record_gate`` writes it, with no move of the case."""
+    from app.models.ctem_case import CtemCaseEvent
+
+    return CtemCaseEvent(
+        case_id=case.id,
+        actor=by or system_actor.SYSTEM_ACTOR,
+        kind="gate",
+        from_value=gate,
+        to_value=ANSWERED,
+        reason=(by or "").strip()[:300] or None,
+        evidence=(option or "").strip()[:300] or None,
+        work_item_id=work_item_id,
+        at=at,
     )
 
 

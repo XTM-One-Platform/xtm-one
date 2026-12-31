@@ -61,6 +61,8 @@ from app.services.ctem.cases import (
     decision_group_cards,
     evidence_requests,
     gate_answers,
+    gate_pairs,
+    merged_gates,
     open_gates,
     threat_package,
 )
@@ -69,7 +71,7 @@ from app.services.ctem.core import clock, system_actor
 from app.services.ctem.core.card_leads import ACCEPT_COVERS_LEAD
 from app.services.ctem.decisions import gate_order
 from app.services.ctem.risks import accepted_risks as ledger
-from app.services.ctem.scoping import accept_answers
+from app.services.ctem.scoping import accept_answers, case_history
 
 if TYPE_CHECKING:
     from app.services.ctem.risks.accepted_risks import Acceptance
@@ -146,7 +148,7 @@ ACCEPT_DATE_PASSED = (
 #: The result of a remediation decision answered with an accepted risk (#5174): the case is closed by the answer.
 ACCEPTED_RESULT = "Answered: risk accepted on CTEM case {case_id} until {until} by {who}: {reason}"
 #: The evidence of the end written when a gate's decision item is cancelled outside a close (#4777).
-DECISION_WITHDRAWN = "decision_withdrawn"
+DECISION_WITHDRAWN = gate_answers.DECISION_WITHDRAWN
 
 
 #: The decision cards outside the gate catalog the platform itself reads (#6169), by key prefix: the evidence
@@ -417,6 +419,8 @@ async def pair_withdrawn(db: AsyncSession, item: Any, *, now: datetime | None = 
     so the close never answers it later. Nothing is written when another item of the
     same gate is still open (a gate asked again keeps waiting on it) or on a demo
     case. The case status is left as it is. The caller commits.
+
+    #7441: the card of a case merged away since ends its wait on the survivor (:func:`end_merged_wait`).
     """
     from app.models.ctem_case import CtemCase, CtemCaseEvent
 
@@ -429,7 +433,9 @@ async def pair_withdrawn(db: AsyncSession, item: Any, *, now: datetime | None = 
     except (ValueError, TypeError):
         return False
     case = (await db.execute(select(CtemCase).where(CtemCase.id == case_id))).scalar_one_or_none()
-    if case is None or getattr(case, "demo", False):
+    if case is None:
+        return await end_merged_wait(db, item, now=now)
+    if getattr(case, "demo", False):
         return False
     own_key = getattr(item, "correlation_key", None)
     still_open = {k for k in await open_gates.open_gate_item_keys(db, str(case.id)) if k != own_key}
@@ -445,7 +451,91 @@ async def pair_withdrawn(db: AsyncSession, item: Any, *, now: datetime | None = 
     waited = gate_answers.unpaired_waited(events, gate, str(getattr(item, "id", "") or "") or None)
     if waited is None:
         return False
-    db.add(gate_answers.closing_answer(case, waited, now or datetime.now(UTC), evidence=DECISION_WITHDRAWN))
+    at = now or datetime.now(UTC)
+    if await _another_card_waits(db, events, gate, item):
+        # #7441: the card of a merged case a run still holds waits on this gate too: only this item's wait ends.
+        return merged_gates.end_card_waits(db, case, item, list(events), now=at, evidence=DECISION_WITHDRAWN)
+    db.add(gate_answers.closing_answer(case, waited, at, evidence=DECISION_WITHDRAWN))
+    return True
+
+
+async def _another_card_waits(db: AsyncSession, events: Iterable[Any], gate: str, item: Any) -> bool:
+    """Whether an open wait of *gate* names an open decision item other than *item*."""
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    named = {str(w.work_item_id) for w in gate_pairs.open_waits(events) if w.from_value == gate and w.work_item_id}
+    ids = [found for value in named - {str(item.id)} if (found := _as_uuid(value)) is not None]
+    if not ids:
+        return False
+    rows = await db.execute(
+        select(WorkItem.id).where(WorkItem.id.in_(ids), WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES)).limit(1)
+    )
+    return rows.first() is not None
+
+
+def _as_uuid(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+async def _survivor(db: AsyncSession, item: Any) -> tuple[Any, list[Any]] | None:
+    """The open case that took the merged case *item* is keyed on, locked, and its history (#7441)."""
+    from app.models.ctem_case import OPEN_STATES, CtemCase
+
+    found = gate_answers.gate_key(getattr(item, "correlation_key", None))
+    case_id = _as_uuid(found[1]) if found is not None else None
+    merged = await cases_store.merged_into(db, case_id, organization_id=None) if case_id is not None else None
+    if merged is None:
+        return None
+    query = select(CtemCase).where(CtemCase.id == merged.survivor_id).with_for_update()
+    case = (await db.execute(query)).scalar_one_or_none()
+    if case is None or case.demo or case.state not in OPEN_STATES:
+        return None
+    return case, (await case_history.events_of(db, [case.id])).get(case.id, [])
+
+
+async def end_merged_wait(db: AsyncSession, item: Any, *, now: datetime | None = None) -> bool:
+    """End, on the survivor, the wait of a merged case's card that ended without an answer (#7441); whether written.
+
+    An agent's merge leaves a card a run holds to that run, and its wait open with it. The card just ended (*item*):
+    the wait ends too, and a survivor left waiting on nothing is handed back to its loop. The caller commits.
+    """
+    found = await _survivor(db, item)
+    if found is None:
+        return False
+    case, history = found
+    at = now or datetime.now(UTC)
+    if not merged_gates.end_card_waits(
+        db, case, item, history, now=at, evidence=gate_answers.CASE_MERGED, named_only=True
+    ):
+        return False
+    if await merged_gates.hand_back(db, case, history, now=at):
+        merged_gates.ask_loop(db, case, history, now=at)
+    return True
+
+
+async def _answer_merged(db: AsyncSession, item: Any, *, option: str, by: str | None, now: datetime) -> bool:
+    """Record on the survivor the answer to a merged case's card (#7441); whether written.
+
+    It ends the wait of its own card alone: the survivor's own decision on the same gate stays open (``gate_pairs``).
+    The answer is kept in the history, under the person's name, and the survivor's loop is asked to read it. It moves
+    no state and accepts no risk by itself: the card was about the merged case, not all the survivor now holds.
+    """
+    found = await _survivor(db, item)
+    if found is None:
+        return False
+    case, history = found
+    gate, _case_ref = gate_answers.gate_key(item.correlation_key) or ("", "")
+    item_id = str(item.id)
+    if not any(w.from_value == gate and w.work_item_id == item_id for w in gate_pairs.open_waits(history)):
+        return False
+    row = gate_answers.answer_event(case, gate, by=by, option=option, at=now, work_item_id=item_id)
+    db.add(row)
+    history.append(row)
+    await merged_gates.hand_back(db, case, history, now=now)
+    merged_gates.ask_loop(db, case, history, now=now)
     return True
 
 
@@ -880,7 +970,9 @@ async def apply_answer(
         else ""
     )
     case = (await db.execute(select(CtemCase).where(CtemCase.id == case_id).with_for_update())).scalar_one_or_none()
-    if case is None or getattr(case, "demo", False):
+    if case is None:
+        return await _answer_merged(db, item, option=option or "", by=by, now=now or datetime.now(UTC))
+    if getattr(case, "demo", False):
         return False
     # #6001: a person's accept on a case already accepted edits its reason and review date (#5966).
     if case.state not in OPEN_STATES and not (accepting and case.state == "accepted_risk"):

@@ -15,7 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services.ctem.assets import settled_devices
-from app.services.ctem.cases import case_delete, case_due, case_event_rows, case_locks, case_severity, case_title_count
+from app.services.ctem.cases import (
+    case_delete,
+    case_due,
+    case_event_rows,
+    case_locks,
+    case_severity,
+    case_title_count,
+    merged_gates,
+)
 from app.services.ctem.cases import case_owner as ctem_case_owner
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases.case_scoping_origin import mark_merged_scoping, not_affected_cases
@@ -226,6 +234,10 @@ async def merge_cases(
     ``user`` (a person's merge) cancels an item a run holds too; an agent's or the loop's
     merge leaves a held item to its run.
 
+    #7441: a gate a merged case was waiting on ends with its card, as ``cancelled``, so the survivor never waits on a
+    decision that no longer exists (:mod:`merged_gates`). The survivor's own wait stays, and so does one whose card
+    is still open. A survivor left in ``waiting_decision`` with no open decision goes back to ``analyzing``.
+
     #5690: the survivor takes the most urgent severity of itself and the merged cases with the earliest
     SLA of that severity, its due date with it unless someone chose one (:func:`_take_priority`); never
     relaxes. *born* is given when the survivor is a split case taking its emptied source. One ``note`` event records what it took. #6450: a merged case
@@ -281,6 +293,8 @@ async def merge_cases(
             )
         )
     await mark_merged_scoping(db, wanted)
+    # #7441: read before the merged cases' events join the survivor's, which would hide whose wait is whose.
+    waited = await merged_gates.read(db, target_id, wanted)
 
     # #5460: the survivor's own owner event, read before the merged cases' events join its history.
     kept_owner = await ctem_case_owner.newest_owner_event(db, target_id)
@@ -358,6 +372,7 @@ async def merge_cases(
     target.tickets, gone = split_listed(with_unanswered(tickets, brought_tickets))
     merges[-1].evidence = unlisted_text(gone)
     await db.flush()
+    await merged_gates.end_merged_waits(db, target, waited, now=now)
     # #6744: an accepted case takes no flaw or device its entry does not cover: the gate decides it on its own.
     left = await send_back(db, target, leaving, now=now)
     if not_covered is not None:

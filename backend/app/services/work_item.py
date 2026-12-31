@@ -3245,6 +3245,23 @@ async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
         logger.warning("CTEM gate withdrawal of work item %s not recorded on its case", item.id, exc_info=True)
 
 
+async def _end_merged_gate(db: Any, item: WorkItem, now: datetime) -> None:
+    """The card of a merged CTEM case finished with no answer ends its wait on the surviving case (#7441).
+
+    A case that still exists writes nothing: its own run records what the item said. Never raises, as above.
+    """
+    from app.services.ctem.cases import gate_answers
+    from app.services.ctem.decisions import gate_answer as ctem_gate_answer
+
+    if gate_answers.gate_key(getattr(item, "correlation_key", None)) is None:
+        return
+    try:
+        async with db.begin_nested():
+            await ctem_gate_answer.end_merged_wait(db, item, now=now)
+    except Exception:
+        logger.warning("CTEM gate of merged case not ended for work item %s", item.id, exc_info=True)
+
+
 def parse_expect_updated_at(value: str | datetime | None) -> datetime | None:
     """The ``updated_at`` a writer read, as an aware datetime (``None``: no guard).
 
@@ -4035,6 +4052,8 @@ async def update_work_item(
         if item.status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
             await _refuse_withdrawing_held_close(db, item, writer)
             await _end_withdrawn_gate(db, item, now)
+        elif item.status == "done" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _end_merged_gate(db, item, now)
         if fleet_impact is not None:
             await check_targets(
                 db, impact, owner_agent_id=item.owner_agent_id, created_by_agent_id=item.created_by_agent_id
@@ -5219,6 +5238,8 @@ async def complete_work_item(
         if status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
             await _refuse_withdrawing_held_close(db, item, writer)
             await _end_withdrawn_gate(db, item, now)
+        elif status == "done" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _end_merged_gate(db, item, now)
         if result is not None:
             item.result = result
         if stated_verdict is not None:
