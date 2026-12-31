@@ -13,7 +13,11 @@ party's contact). Primary assets, risk appetite, rate and
 ticketing stay primary-only: the loss is always the primary's.
 
 Every tracked organization starts with ``monitoring`` ``off``; nothing in
-this module provisions or meters anything.
+this module provisions or meters anything (``services/organization/monitoring.py`` does).
+
+The primary assets that depend on a tracked organization (#7464) are those of the services it
+``supplies``: one list for a person, the services of the profile underneath. Names are the key, so a
+primary asset renamed, merged or deleted is followed here (:func:`follow_primary_assets`).
 """
 
 from __future__ import annotations
@@ -103,6 +107,118 @@ def parse_tracked_profile(raw: Any) -> TrackedOrganizationProfile:
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first.get("loc", ())) or "profile"
         raise ValueError(f"{where}: {first.get('msg', 'invalid value')}") from None
+
+
+def _name_key(name: str) -> str:
+    """A primary asset or organization name as it is compared: its words, without case."""
+    return " ".join((name or "").split()).casefold()
+
+
+def linked_primary_assets(profile: TrackedOrganizationProfile) -> list[str]:
+    """The primary assets that depend on the organization: those its supplied services support, each once.
+
+    A service it ``consumes`` is one your organization supplies: nothing of yours depends on it.
+    """
+    out: dict[str, str] = {}
+    for service in profile.services:
+        for name in service.primary_assets if service.direction == "supplies" else ():
+            out.setdefault(_name_key(name), name)
+    out.pop("", None)
+    return list(out.values())
+
+
+def with_linked_primary_assets(
+    profile: TrackedOrganizationProfile, names: list[str], *, organization_name: str
+) -> TrackedOrganizationProfile:
+    """*profile* with exactly *names* linked, every service kept (``ValueError`` past a limit).
+
+    A name taken off leaves every supplied service that held it. A name added goes to the supplied service
+    named like the organization, created when there is none: the list names no service, and guessing which
+    of the saved ones a primary asset uses would write a fact nobody gave.
+    """
+    wanted = {_name_key(n): " ".join(n.split()) for n in names if _name_key(n)}
+    held = {_name_key(n) for n in linked_primary_assets(profile)}
+    services = [
+        s.model_copy(update={"primary_assets": [n for n in s.primary_assets if _name_key(n) in wanted]})
+        if s.direction == "supplies"
+        else s
+        for s in profile.services
+    ]
+    added = [name for key, name in wanted.items() if key not in held]
+    if added:
+        own = _name_key(organization_name)
+        at = next((i for i, s in enumerate(services) if s.direction == "supplies" and _name_key(s.name) == own), None)
+        if at is None:
+            services.append(TrackedService(name=organization_name.strip()[:200]))
+            at = len(services) - 1
+        services[at] = services[at].model_copy(update={"primary_assets": [*services[at].primary_assets, *added]})
+    return parse_tracked_profile({**profile.model_dump(mode="json"), "services": [s.model_dump() for s in services]})
+
+
+def _followed(names: list[str], moves: dict[str, str], removed: set[str]) -> list[str]:
+    out: dict[str, str] = {}
+    for name in names:
+        key = _name_key(name)
+        if key in moves:
+            name = moves[key]
+        elif key in removed:
+            continue
+        out.setdefault(_name_key(name), name)
+    return list(out.values())
+
+
+async def tracked_profiles(db: AsyncSession) -> list[tuple[Organization, OrganizationProfileRecord]]:
+    """The active tracked organizations that have a saved profile, with it, in one read."""
+    rows = await db.execute(
+        select(Organization, OrganizationProfileRecord)
+        .join(OrganizationProfileRecord, OrganizationProfileRecord.organization_id == Organization.id)
+        .where(Organization.role == "tracked", Organization.archived_at.is_(None))
+    )
+    return [(organization, record) for organization, record in rows.all()]
+
+
+async def links_by_name(db: AsyncSession) -> dict[str, tuple[str, ...]]:
+    """The primary assets linked to each tracked organization that has some, by its name as compared (#7464)."""
+    out: dict[str, tuple[str, ...]] = {}
+    for organization, record in await tracked_profiles(db):
+        names = linked_primary_assets(parse_tracked_profile(record.profile))
+        if names:
+            key = _name_key(organization.name)
+            out[key] = tuple(dict.fromkeys([*out.get(key, ()), *names]))
+    return out
+
+
+async def follow_primary_assets(
+    db: AsyncSession, moves: dict[str, str], removed: set[str], *, author_user_id: uuid.UUID | None = None
+) -> int:
+    """The links of the tracked organizations after a save of the primary assets (#7464); how many profiles changed.
+
+    *moves* is previous name -> new name, *removed* the names deleted. A primary asset merged into another moves
+    to it. The caller commits.
+    """
+    renamed = {_name_key(k): v for k, v in moves.items()}
+    gone = {_name_key(n) for n in removed} - set(renamed)
+    if not renamed and not gone:
+        return 0
+    changed = 0
+    for organization, record in await tracked_profiles(db):
+        profile = parse_tracked_profile(record.profile)
+        services = [
+            s.model_copy(update={"primary_assets": _followed(s.primary_assets, renamed, gone)})
+            for s in profile.services
+        ]
+        if [s.primary_assets for s in services] == [s.primary_assets for s in profile.services]:
+            continue
+        await org_context.save_version(
+            db,
+            profile.model_copy(update={"services": services}),
+            source="api",
+            author_user_id=author_user_id,
+            organization_id=organization.id,
+            audit_summary="primary assets renamed or deleted in the inventory",
+        )
+        changed += 1
+    return changed
 
 
 def tracked_missing_fields(profile: TrackedOrganizationProfile) -> list[str]:
@@ -298,6 +414,7 @@ def archive(organization: Organization) -> None:
         raise ValueError("the primary organization cannot be archived")
     if organization.archived_at is None:
         organization.archived_at = datetime.now(UTC)
+        organization.monitoring = "off"
 
 
 def render_tracked_list(organizations: list[Organization]) -> str:

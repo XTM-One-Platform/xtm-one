@@ -145,6 +145,13 @@ async def test_the_tool_finds_the_case_by_each_checked_asset(
     assert all(row["asset_count"] == whole[title]["asset_count"] for title, row in rows.items())
 
 
+async def test_a_proven_server_is_counted_and_still_listed_by_its_check(env: SimpleNamespace, stored: None) -> None:  # noqa: F811
+    """#7484: the servers a check proved exposed count as devices of the case; no issue names them, so the row says why."""
+    rows = await _tool(env, asset=SRV_C)
+    assert {title: row["asset_count"] for title, row in rows.items()} == {"proven": 4, "passed": 1}
+    assert all("listed_by_check" in row for row in rows.values())
+
+
 async def test_a_hidden_case_is_refused_in_the_words_of_an_unknown_id(env: SimpleNamespace, stored: None) -> None:  # noqa: F811
     unknown = await env.call("list_ctem_cases", asset=str(uuid.UUID(int=99)))
     assert await env.call("list_ctem_cases", asset=SECRET) == unknown == UNKNOWN_ASSET_ID

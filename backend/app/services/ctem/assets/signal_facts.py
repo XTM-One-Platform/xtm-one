@@ -197,6 +197,19 @@ def signal_running_version(evidence: Any) -> str | None:
     return ", ".join(found)[:200] or None
 
 
+def signal_ranges(signal: Any) -> list[tuple[str, str]]:
+    """#6750: the ``(name, version)`` of the affected ranges of a signal's CVE (pure).
+
+    Those the scope gate decided on, else the evidence's.
+    """
+    decision = getattr(signal, "decision", None)
+    reconcile = decision.get("reconcile") if isinstance(decision, Mapping) else None
+    kept = (reconcile.get("affected_ranges") if isinstance(reconcile, Mapping) else None) or ()
+    found = [(str(p[0]), str(p[1])) for p in kept if isinstance(p, (list, tuple)) and len(p) == 2]
+    evidence = getattr(signal, "evidence", None)
+    return found or evidence_ranges(dict(evidence) if isinstance(evidence, Mapping) else {})
+
+
 def evidence_ranges(evidence: dict[str, Any]) -> list[tuple[str, str]]:
     """#6750: the ``(name, version)`` of the affected ranges ``evidence.software_versions`` lists (pure)."""
     listed = evidence.get("software_versions")

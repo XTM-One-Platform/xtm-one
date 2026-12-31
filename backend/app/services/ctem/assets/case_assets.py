@@ -59,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ctem.assets import (
     ambiguous_names,
     asset_keys,
+    case_check_evidence,
     case_signal_devices,
     gate_case,
     listed_names,
@@ -77,6 +78,8 @@ PROVENANCE_INFERRED = "name_match_inferred"
 PROVENANCE_ANALYST = "analyst"
 #: #6306: a host the case's own evidence requests name, which no member issue names.
 PROVENANCE_DECISION = "decision"
+#: #7484: a device a check of the case proved exposed, which no member issue names: a device of the case.
+PROVENANCE_PROVEN = "check_proven"
 #: The id space of a row's ``asset_id`` (#2448): the CTEM inventory, never a module.
 ID_SPACE = "inventory"
 #: ``asset_count_source`` when the attached assets are the only count.
@@ -86,6 +89,7 @@ MAX_ATTACHED = 50
 _WORDS: dict[str, str] = {
     PROVENANCE_ISSUE: "named by an issue",
     PROVENANCE_INVENTORY: "running the product in the inventory",
+    PROVENANCE_PROVEN: "proven exposed by a check",
     PROVENANCE_INFERRED: "inferred from a name match",
     PROVENANCE_ANALYST: "attached by an analyst",
     PROVENANCE_DECISION: "named in a decision of the case",
@@ -373,7 +377,7 @@ async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
 
 
 #: The provenances whose rows carry a name only until the read resolves them (#2492).
-_NAMED_PROVENANCES = frozenset({PROVENANCE_ISSUE, PROVENANCE_INVENTORY, PROVENANCE_DECISION})
+_NAMED_PROVENANCES = frozenset({PROVENANCE_ISSUE, PROVENANCE_INVENTORY, PROVENANCE_DECISION, PROVENANCE_PROVEN})
 
 
 async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
@@ -559,6 +563,23 @@ def attach_run_order(
         entry["assets"] = assets
     if unresolved:
         entry["unresolved"] = unresolved
+
+
+def proven_assets(validations: Iterable[Any] | None, kind: Any) -> list[dict[str, Any]]:
+    """The devices the checks of a case of *kind* put on it, as rows (``case_check_evidence.proven_devices``, #7484, pure)."""
+    validations = [entry for entry in validations or () if isinstance(entry, Mapping)]
+    proven = case_check_evidence.proven_devices(validations, kind)
+    if not proven:
+        return []
+    held: dict[str, dict[str, Any]] = {}
+    for entry in validations:
+        for asset in entry.get("assets") or ():
+            if isinstance(asset, Mapping) and asset.get("asset_id"):
+                held[str(asset["asset_id"])] = dict(asset)
+    return [
+        {**held.get(d.asset_id, {}), "name": d.name, "asset_id": d.asset_id or None, "provenance": PROVENANCE_PROVEN}
+        for d in proven
+    ]
 
 
 def attached_assets(validations: Iterable[Any] | None) -> list[dict[str, Any]]:
@@ -1297,17 +1318,32 @@ def more_not_in_inventory(issues: Iterable[Mapping[str, Any]]) -> int:
 
 
 def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """The case page's affected assets with the attached ones the issues do not name (pure)."""
+    """The case page's affected assets with the attached ones the issues do not name (pure).
+
+    Two inventory assets a check proved exposed under one name are two devices (#7484). One the case lists under another
+    name answers to both: a reader finds it by either.
+    """
     rows = answer.setdefault("assets", [])
     for row in rows:
         row.setdefault("provenance", PROVENANCE_ISSUE)
-    names = {asset_keys.asset_key(r.get("name")) for r in rows}
-    ids = {str(r["asset_id"]) for r in rows if r.get("asset_id")}
+    named: dict[str, str] = {}
+    for row in rows:
+        key = asset_keys.asset_key(row.get("name"))
+        named[key] = str(row.get("asset_id") or "") or named.get(key, "")
+    ids = {asset_id for asset_id in named.values() if asset_id}
+    listed = {str(row["asset_id"]): row for row in rows if row.get("asset_id")}
     added = 0
     for asset in attached:
-        if asset_keys.asset_key(asset.get("name")) in names or str(asset.get("asset_id") or "") in ids:
+        key, asset_id = asset_keys.asset_key(asset.get("name")), str(asset.get("asset_id") or "")
+        apart = asset.get("provenance") == PROVENANCE_PROVEN and asset_id and named.get(key)
+        if asset.get("provenance") == PROVENANCE_PROVEN and asset_id in listed and key not in named:
+            row = listed[asset_id]
+            row["aliases"] = [*(row.get("aliases") or []), asset.get("name")]
+            named[key] = asset_id
+        if asset_id in ids or (key in named and not apart):
             continue
-        names.add(asset_keys.asset_key(asset.get("name")))
+        named.setdefault(key, asset_id)
+        ids.update(filter(None, [asset_id]))
         rows.append(
             {
                 "name": asset.get("name"),

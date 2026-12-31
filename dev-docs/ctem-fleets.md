@@ -1355,7 +1355,7 @@ that the primary does not own.
 
 - Every tracked organization starts with `monitoring` `off`; nothing is
   provisioned in OpenCTI and no run is metered until an administrator
-  enables it (rule of item dev:ctem-fleets-opt-in).
+  turns it on.
 - Before enabling, the setup flow shows the expected runs per month for
   that organization: the count of OpenCTI events over the last 30 days
   that the would-be filters match (a read-only count query per purpose),
@@ -1374,6 +1374,34 @@ that the primary does not own.
   month per enabled assignment whose `provision.organizations` serves the
   organization (one read-only `globalCount` per assignment over 30 days,
   bounded by the cap). Code: `services/organization/run_cap.py`.
+- Turned on from the product (#7464, `services/organization/monitoring.py`,
+  `api/v1/organization_monitoring.py`): `PATCH /{id}` with `monitoring`,
+  or `POST /monitoring` for several, one reconcile for the batch and one
+  result each. It provisions nothing of its own: it brings the third-party
+  trigger of the OpenCTI listener (`paths.third_party_event`,
+  `dev-docs/ctem-signals.md` section 4bis) to the organizations monitored
+  now, and the last one turned off removes it.
+- `connected` means the trigger was read in OpenCTI, it names the
+  organization, and the deployment records its events. A requirement that
+  is not met (`not_recorded`, `opencti_not_connected`, `source_off`,
+  `path_off`, `not_linked`) is `unavailable`, never `connected`.
+- `GET /{id}/monitoring` reads the trigger again. One found deleted
+  (`trigger_missing`), or no longer naming an organization
+  (`trigger_not_watching`), is kept on the source, so `GET /monitoring` says
+  the same for every organization on it; the next read clears it once the
+  trigger is back. A read that failed (`no_answer`) is said and never kept.
+- The trigger filter, the receiver (`named_organizations`), the resync and
+  the 30-day preview select the same things: a report whose `object_refs`
+  hold the identity, and an incident with a `targets` relationship to it.
+  Sectors and PIRs are not in that filter: the receiver keeps an identity
+  match only.
+- The primary assets that depend on a tracked organization are those of
+  the services it `supplies` in its profile; no second store. The scope
+  gate reads them for every `third_party` signal, whoever recorded it, as
+  a `proven` link. Linking one decides again the signals held with
+  `no_dependency`, in `scoping/changed_recheck.py`, under its cap on cases
+  opened per pass. `primary_asset_store.write_rows` moves or drops the
+  names when a primary asset is renamed, merged or deleted.
 
 ### 9.8 Organization page and setup
 

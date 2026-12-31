@@ -142,6 +142,7 @@ from app.api.v1 import (
     nova_rules,
     opencrq,
     openrouter,
+    organization_monitoring,
     organization_opencti,
     organization_profile,
     organizations,
@@ -4718,6 +4719,7 @@ application.include_router(
 application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
 application.include_router(ticket_behaviors.router, prefix="/api/v1/cases/ticket-behaviors", tags=["cases"])
 application.include_router(organization_opencti.router, prefix="/api/v1/organizations", tags=["organizations"])
+application.include_router(organization_monitoring.router, prefix="/api/v1/organizations", tags=["organizations"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",

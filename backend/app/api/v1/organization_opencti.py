@@ -17,6 +17,7 @@ read before ``/{organization_id}/context``.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -113,7 +114,11 @@ async def read_opencti_identity(
         raise HTTPException(status_code=422, detail="identity_id must be 1 to 100 characters")
     gql = await _opencti(db, admin)
     try:
-        node = await read_identity(gql, identity_id.strip())
+        # #7464: the field names the organization or says OpenCTI is silent; it never waits longer than a person does.
+        async with asyncio.timeout(10):
+            node = await read_identity(gql, identity_id.strip())
+    except TimeoutError:
+        raise HTTPException(status_code=409, detail="OpenCTI did not answer") from None
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)[:300]) from None
     if not node or not node.get("id"):
@@ -206,7 +211,10 @@ async def link_opencti_identity(
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)[:300]) from None
+    from app.services.organization.monitoring import after_link_change
+
     organization.opencti_organization_id = identity_id
+    await after_link_change(db, organization)
     await db.commit()
     await db.refresh(organization)
     return LinkIdentityResponse(organization=organization_response(organization), organization_type_set=type_set)

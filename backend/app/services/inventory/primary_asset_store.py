@@ -363,6 +363,17 @@ async def write_rows(
         from app.services.inventory.asset_records import rekey_primary_asset_links
 
         await rekey_primary_asset_links(db, organization_id, moves, removed, actor=actor)
+        # #7464: the tracked organizations name the primary assets that depend on them: those names follow too.
+        from app.services.ctem.assets.primary_assets import primary_asset_key
+        from app.services.organizations import follow_primary_assets
+
+        saved = {primary_asset_key(asset.name): asset.name for asset in plan.assets}
+        names = {primary_asset_key(name): name for name in before.values()}
+        await follow_primary_assets(
+            db,
+            {names[old]: saved[new] for old, new in moves.items() if old in names and new in saved},
+            {names[key] for key in removed if key in names},
+        )
     if plan.delete:
         await db.execute(
             delete(InventoryPrimaryAsset).where(

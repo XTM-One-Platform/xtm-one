@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -52,6 +53,10 @@ class _Session:
 
     def add(self, row: Any) -> None:
         self.added.append(row)
+
+    async def execute(self, *_args: Any) -> Any:
+        """The closed issues a reopening reads (#7484): this case has none."""
+        return SimpleNamespace(scalars=lambda: [])
 
 
 async def _record(case: CtemCase, session: _Session | None = None, **kwargs: Any) -> dict[str, Any]:
