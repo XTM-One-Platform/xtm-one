@@ -50,11 +50,24 @@ def test_a_source_state_reads_paused_first_then_its_integration() -> None:
     assert added.source_state(False, "connected", False) == "unrouted"
     assert added.source_state(True, "connected", False) == "paused"
     assert added.source_state(False, "error", False) == "error"
-    assert set(added.SOURCE_STATES) == {"reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted"}
+    assert set(added.SOURCE_STATES) == {
+        "reading",
+        "paused",
+        "error",
+        "not_connected",
+        "pass_not_set_up",
+        "no_organization",
+        "unrouted",
+    }
     # B2 of UX round 3 on #4760: a routed source fed only by a pass that does not run on it reads Pass not set up.
     assert added.source_state(False, "connected", True, False) == "pass_not_set_up"
     assert added.source_state(True, "connected", True, False) == "paused"
     assert added.source_state(False, "connected", False, False) == "unrouted"
+    # UX round 1 on #7512: a source whose every path waits for an organization never reads Reading signals.
+    assert added.source_state(False, "connected", nothing_to_watch=True) == "no_organization"
+    assert added.source_state(True, "connected", nothing_to_watch=True) == "paused"
+    assert added.source_state(False, "error", nothing_to_watch=True) == "error"
+    assert added.source_state(False, "connected", read_failed=True, nothing_to_watch=True) == "error"
 
 
 def test_the_state_filter_accepts_every_state_at_once() -> None:
@@ -136,6 +149,58 @@ def test_a_route_the_path_settings_take_off_feeds_nothing() -> None:
     every: dict[str, set[tuple[str, ...]]] = {"p1": {("wiz", "listener")}, "p2": {("wiz", "listener")}}
     assert not added.used_paths(routes[:2], "i-1", every, {})
     assert added.source_state(False, "connected", bool(added.used_paths(routes[:2], "i-1", every, {}))) == "unrouted"
+
+
+def test_a_source_has_nothing_to_watch_only_when_every_path_it_feeds_waits() -> None:
+    waiting = {("opencti", "listener", "i-1"): {"third_party_event"}}
+    third = ("third_party_event", "opencti:listener", None)
+    assert added.nothing_to_watch([third], "I-1", waiting)
+    assert not added.nothing_to_watch([third], "i-2", waiting)
+    for path, key in (("new_vulnerability", "opencti:listener"), ("relevant_threat", "opencti:pir_playbook")):
+        assert not added.nothing_to_watch([third, (path, key, "i-1")], "i-1", waiting)
+    assert not added.nothing_to_watch([], "i-1", waiting)
+
+
+@pytest.mark.integration
+async def test_a_listener_waiting_on_its_only_path_never_reads_reading_signals() -> None:
+    """UX round 1 on #7512: the source reads the word of its path rows, and its State filter finds it."""
+    from app.models.ctem_signal_source import CtemSignalSource
+    from app.services.ctem.signals import source_status
+
+    key, path = "opencti:listener", "third_party_event"
+    async with _database() as sessions, sessions() as session:
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        octi = Integration(id=uuid.uuid4(), provider="opencti", name="OpenCTI", status="connected")
+        session.add_all([org, octi])
+        await session.flush()
+        listener = CtemSignalSource(
+            id=uuid.uuid4(),
+            provider="opencti",
+            kind="listener",
+            integration_id=octi.id,
+            enabled=True,
+            state={"status": source_status.IDLE, "own_paths_used": [path]},
+        )
+        session.add(listener)
+        await added.add_sources(session, org.id, [SourceRef("opencti", str(octi.id))])
+        await store.add_routes(session, org.id, [Route(path, key)])
+        await session.commit()
+
+        async def states(*wanted: str) -> list[str]:
+            return [r["state"] for r in (await added.list_sources(session, org.id, states=wanted))["sources"]]
+
+        assert await states() == ["no_organization"] == await states("no_organization")
+        assert await states("reading") == []
+        # The first monitored organization makes the trigger: the source reads.
+        held = {"status": "provisioned", "trigger_id": "t-1"}
+        listener.state = {**listener.state, "paths": {path: held}}
+        await session.commit()
+        assert await states() == ["reading"]
+        # A second path that does not depend on an organization: the source reads through it.
+        listener.state = {"status": source_status.IDLE, "own_paths_used": [path]}
+        await store.add_routes(session, org.id, [Route("new_vulnerability", key)])
+        await session.commit()
+        assert await states() == ["reading"]
 
 
 def _row(name: str, **kw: object) -> dict[str, object]:

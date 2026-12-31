@@ -223,7 +223,6 @@ export function sourceDisplayState(
   const own = platform.filter((s) => s.provider === source.provider && s.kind === source.kind);
   if (own.some((s) => s.status === "error")) return "error";
   if (own.some((s) => s.status === "connected")) return "bound";
-  if (own.some((s) => s.status === "waiting")) return "no_organization";
   return state;
 }
 

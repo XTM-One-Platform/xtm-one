@@ -1149,9 +1149,10 @@ export interface CtemAddedSource {
   paused: boolean;
   /**
    * The state the Sources tab shows and filters on, computed by the API (`unrouted`: it feeds no trigger path;
-   * `pass_not_set_up`: fed only by a scheduled pass that does not run on its integration).
+   * `pass_not_set_up`: fed only by a scheduled pass that does not run on its integration; `no_organization`: every
+   * path it feeds waits for an organization to be monitored).
    */
-  state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
+  state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "no_organization" | "unrouted";
   /** The keys of `produces` then `inventory`: what the Produces filter matches. */
   kinds: string[];
   /** #7468: the signal items it produces, each on or off with its own count. */

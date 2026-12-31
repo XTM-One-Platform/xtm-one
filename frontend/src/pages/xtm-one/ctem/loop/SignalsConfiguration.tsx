@@ -515,12 +515,13 @@ const SOURCE_ACTION_DONE = {
   remove: "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}",
 } as const;
 
-const SOURCE_STATE_ICON: Record<AddedSourceState, { icon: "circle-check" | "circle-stop" | "circle-alert" | "circle-plus"; className: string }> = {
+const SOURCE_STATE_ICON: Record<AddedSourceState, { icon: "circle-check" | "circle-stop" | "circle-alert" | "circle-plus" | "building-2"; className: string }> = {
   reading: { icon: "circle-check", className: "text-feedback-success-primary" },
   paused: { icon: "circle-stop", className: "text-default-secondary" },
   error: { icon: "circle-alert", className: "text-feedback-error-primary" },
   not_connected: { icon: "circle-plus", className: "text-default-secondary" },
   pass_not_set_up: { icon: "circle-alert", className: "text-feedback-warning-primary" },
+  no_organization: { icon: "building-2", className: "text-default-secondary" },
   unrouted: { icon: "circle-alert", className: "text-feedback-warning-primary" },
 };
 

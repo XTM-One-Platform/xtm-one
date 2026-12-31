@@ -89,7 +89,7 @@ async def test_it_turns_on_with_no_organization_monitored_and_says_what_is_missi
     assert (told["status"], told["reason_code"]) == ("waiting", "no_organization_monitored")
     assert told["fix_route"] == "/ctem/inventory/business?card=tracked_organizations"
 
-    waiting: set[tuple[str, str]] = set()
+    waiting: set[tuple[str, str, str]] = set()
     connected = {"opencti": {str(INTEGRATION)}}
     bound = catalog.BoundSources(await catalog.provisioned_pairs(db, connected, waiting=waiting))
     bound.waiting, bound.excluded = waiting, state["excluded"]
@@ -97,6 +97,10 @@ async def test_it_turns_on_with_no_organization_monitored_and_says_what_is_missi
     [source] = [s for s in path["sources"] if s["key"] == "opencti:listener"]
     assert source["bound"] and source["no_organization_monitored"]
     assert path["silent_reason"]["code"] == "no_organization_monitored"
+    # A path routed to it since, that watches no organization, never says that one is missing.
+    bound.excluded = {}
+    routed = next(p for p in signals.path_catalog(bound=bound, activity={}) if p["id"] == "new_vulnerability")
+    assert not any(s["no_organization_monitored"] for s in routed["sources"])
 
 
 async def test_the_scheduler_leaves_it_waiting_and_follows_the_organizations(only_third_party: dict[str, Any]) -> None:

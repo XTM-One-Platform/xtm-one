@@ -60,8 +60,9 @@ describe("signals overview (#4686 slice 3c)", () => {
       added("c", "3", { state: "paused" }),
       added("d", "4", { state: "unrouted" }),
       added("e", "5", { state: "not_connected" }),
+      added("f", "6", { state: "no_organization" }),
     ];
-    expect(sourceStateCounts(rows)).toEqual({ reading: 1, waiting: 2, error: 1, paused: 1 });
+    expect(sourceStateCounts(rows)).toEqual({ reading: 1, waiting: 3, error: 1, paused: 1 });
     expect(findingsKept(rows)).toBe(12);
     const fed = path("x", { sources: [{ provider: "github", kind: "listener", event: "", bound: true }] });
     expect(pathsFed([fed, path("y"), path("z")])).toEqual({ fed: 1, unfed: 2 });

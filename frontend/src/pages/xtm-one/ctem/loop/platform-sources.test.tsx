@@ -8,7 +8,7 @@ import { renderWithProviders } from "@/testing/providers";
 import type { CtemPlatformSource, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { SignalPathSettings } from "./SignalPathSettings";
 import { connectedProviders, pathStatus, pathStatusLabel } from "./signal-sources";
-import { feedsOfPath, pathFeedState, sourcePathState } from "./signals-sources-model";
+import { ADDED_SOURCE_STATE_LABEL, feedsOfPath, PATH_FEED_STATE_LABEL, pathFeedState, SOURCE_STATE_TONE, sourcePathState } from "./signals-sources-model";
 import { enableRefusalText, isProvisioned, PLATFORM_SOURCE_REASON, platformSourceReason } from "./platform-sources";
 
 const state = vi.hoisted(() => ({
@@ -131,6 +131,12 @@ describe("the OpenCTI listener on with no organization monitored (#7504)", () =>
     const added = { provider: "opencti", paused: false, status: "connected", paths: [path.id] };
     expect(sourcePathState(added, path.id, waiting)).toBe("no_organization");
     expect(sourcePathState(added, path.id, [{ ...listener, no_organization_monitored: false }])).toBe("reading");
+    // The source itself waits when all its paths do; a path taken off it still reads Not used here (UX round 1 on #7512).
+    const held = { ...added, state: "no_organization" as const };
+    expect(sourcePathState(held, path.id, waiting)).toBe("no_organization");
+    expect(sourcePathState({ ...held, excluded_paths: [path.id] }, path.id, waiting)).toBe("excluded");
+    expect(ADDED_SOURCE_STATE_LABEL.no_organization).toBe(PATH_FEED_STATE_LABEL.no_organization);
+    expect(SOURCE_STATE_TONE.no_organization).toBe("neutral");
   });
 });
 

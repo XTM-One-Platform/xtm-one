@@ -30,6 +30,11 @@ def is_connected(state: Any) -> bool:
     )
 
 
+def own_paths(state: Any) -> list[str]:
+    """The paths used through objects of their own that a source's *state* names (#7504, pure)."""
+    return list(state.get("own_paths_used") or []) if isinstance(state, dict) else []
+
+
 def status_of(row: Any) -> tuple[str, str | None]:
     """``(status, reason)`` of a row: ``connected``, ``waiting``, ``off``, ``not_configured`` or ``error``.
 
@@ -46,7 +51,7 @@ def status_of(row: Any) -> tuple[str, str | None]:
             return "connected", None
         if (failed := next((s for s in subs if s.get("status") == "error"), None)) is not None:
             return "error", failed.get("error") or "not provisioned yet"
-        if state.get("own_paths_used"):
+        if own_paths(state):
             return "waiting", NO_ORGANIZATION_MONITORED
         # Every path it feeds off: it holds nothing and is never an error (#2583 point 7).
         return "off", state.get("error")

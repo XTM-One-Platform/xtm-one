@@ -79,7 +79,7 @@ import { WebhookSourceDialog } from "./WebhookSourceDialog";
 import { SourceFindingsSection } from "./SourceFindingsSection";
 
 /** The tone of a routed path's state on the source page, as the path page draws its rows. */
-const PATH_STATE_TONE: Record<PathFeedState, HotTone> = { ...SOURCE_STATE_TONE, waiting: "yellow", no_organization: "neutral", excluded: "neutral" };
+const PATH_STATE_TONE: Record<PathFeedState, HotTone> = { ...SOURCE_STATE_TONE, waiting: "yellow", excluded: "neutral" };
 
 /** The kind word of a source XTM One provisions on its integration. @i18n-keys */
 const PLATFORM_KIND_LABEL = { listener: "Live listener", pir_playbook: "PIR playbook" } as const satisfies Record<CtemPlatformSource["kind"], string>;

@@ -64,7 +64,7 @@ export function catalogMatches(provider: CtemCatalogProvider, query: string, nam
 }
 
 /** The state of an added source on the Sources tab. */
-export type AddedSourceState = "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
+export type AddedSourceState = "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "no_organization" | "unrouted";
 
 /** @i18n-keys */
 export const ADDED_SOURCE_STATE_LABEL = {
@@ -73,6 +73,7 @@ export const ADDED_SOURCE_STATE_LABEL = {
   error: "Error",
   not_connected: "Not connected",
   pass_not_set_up: "Pass not set up",
+  no_organization: "No organization monitored",
   unrouted: "Feeds no path",
 } as const satisfies Record<AddedSourceState, string>;
 
@@ -83,6 +84,8 @@ export const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
   error: "red",
   not_connected: "neutral",
   pass_not_set_up: "yellow",
+  // On, with nothing to watch until an organization is monitored: neither off nor broken (#7504).
+  no_organization: "neutral",
   unrouted: "yellow",
 };
 
@@ -210,7 +213,7 @@ export type PathFeed = CtemAddedSource & {
  * The state of a row of the path page: an added source's state, Waiting for webhook when its listener waits, or Not
  * used here when the path settings take it off the path (B2 of UX round 1 on #4760: the two tables of one page agree).
  */
-export type PathFeedState = AddedSourceState | "waiting" | "no_organization" | "excluded";
+export type PathFeedState = AddedSourceState | "waiting" | "excluded";
 
 /** @i18n-keys */
 export const PATH_FEED_STATE_LABEL = {
@@ -232,12 +235,12 @@ export const PATH_FEED_STATE_LABEL = {
 export function pathFeedState(feed: Pick<PathFeed, "paused" | "status" | "state" | "waiting" | "noOrganization" | "excluded">): PathFeedState {
   const state = addedSourceState(feed);
   // A row of the path page feeds this path: the source-wide "feeds no path" never applies to it.
-  if (state !== "reading" && state !== "unrouted" && state !== "pass_not_set_up") return state;
+  if (state !== "reading" && state !== "unrouted" && state !== "pass_not_set_up" && state !== "no_organization") return state;
   if (feed.excluded) return "excluded";
   // A pass that does not run on the source records nothing on any path (B2 of UX round 3 on #4760).
   if (state === "pass_not_set_up") return state;
   if (feed.waiting) return "waiting";
-  return feed.noOrganization ? "no_organization" : "reading";
+  return feed.noOrganization || state === "no_organization" ? "no_organization" : "reading";
 }
 
 /**

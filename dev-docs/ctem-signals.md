@@ -1186,7 +1186,10 @@ source.
   `no_organization_monitored` while no organization is monitored. A waiting
   source holds no object, is bound on its path and is never refused, off or an
   error; the first monitored organization makes the trigger, the last one
-  turned off removes it. Every path off is still refused.
+  turned off removes it. Every path off is still refused. Only the paths named
+  in `own_paths_used` read `no_organization_monitored`; an added source whose
+  every used path does has the state `no_organization` on the Sources tab and
+  its page, never `reading`.
 - **Disable.** `POST /api/v1/ctem-signals/sources/{id}/disable` removes the
   provisioned objects; a removal that fails keeps their ids and the error on
   the row, and the next pass finishes it.
