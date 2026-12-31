@@ -157,7 +157,7 @@ A link icon marks a primary asset linked to an OpenCRQ asset.
 
 ## Primary assets and OpenCRQ
 
-OpenCRQ rates the same business assets as primary assets. With OpenCRQ connected as a company-managed integration, the primary assets are an Inventory source: `CTEM` > `Inventory` > `Sources` lists the OpenCRQ primary-asset sync next to the asset sources, with the same controls (enabled, schedule, last run with its counts, next run, `Run now`, errors). It is on and daily by default, and it links the supporting assets to their primary assets unless turned off.
+OpenCRQ rates the same business assets as primary assets. With OpenCRQ connected as a company-managed integration, the primary assets are an Inventory source: `CTEM` > `Inventory` > `Configuration` lists the OpenCRQ primary-asset sync next to the asset sources, with the same controls (enabled, schedule, last run with its counts, next run, `Run now`, errors). It is on and daily by default, and it links the supporting assets to their primary assets unless turned off.
 
 - A primary asset you add or edit by hand, and a link you add or remove by hand, always win over the sync.
 - Turning the source off stops the schedule; the rows it already wrote stay.
@@ -248,7 +248,23 @@ A sync keeps the source, the filters, the batch type, the choice for the rows th
 
 A section can carry several syncs, for example one per source or one per filter set. **Sync all** is one more schedule that runs every enabled section sync in the order they were saved. **Run now** queues a sync: the scheduler runs it within a minute, one sync after the other, without moving its next scheduled run. **Run all syncs** queues every enabled sync of the page the same way. While a sync runs its row reads **Running**, its icon turning, its last run **Running since** the start time, and its controls are off until it ends; a sync waiting for the scheduler reads **Queued**. A sync that meets another writer of the organization's assets (an agent, an import) waits behind it, queued, and is never recorded as failed. The page header counts the syncs running and queued.
 
-Every person with a CTEM right reads `CTEM` > `Inventory` > `Configuration` (the sources, the syncs, their history and Asset matching), read-only; adding, editing, running and deleting a sync stay with administrators.
+Every person with a CTEM right reads `CTEM` > `Inventory` > `Configuration` (the sources, the syncs, their history, Asset matching and Stale and removed assets), read-only; adding, editing, running and deleting a sync stay with administrators.
+
+### Stale and removed assets
+
+Two ages, set by an administrator in `CTEM` > `Inventory` > `Configuration`, say what happens to an asset no source sees any more. Both count from the newest date any of its sources saw it:
+
+- **Stale after** (30 days by default): the asset stays in the inventory, marked **Stale asset** in the list and on its page, and the list filters on it. Signals and cases follow the same limit.
+- **Removed after** (90 days by default, on by default): the asset leaves the inventory at the next daily check. Switch it off to keep every asset.
+
+The card counts the assets concerned today, before you save.
+
+Some assets stay whatever their age: one a person, a CSV or an agent added, one with no last seen date, one that a cloud, code, CMDB or identity source still lists, and one whose source failed, is paused or has not run since.
+
+A removed asset comes back by itself when a source sees it again, with the owner, groups, tags and primary asset links people had set. A platform that only repeats an old date, or gives none, does not bring it back. The audit log says once per run how many assets were removed and names the first 50; the inventory change log lists every one and restores it.
+
+!!! warning "First run after an upgrade"
+    The first daily check removes every asset unseen for 90 days, and it can run within minutes of the upgrade. To keep them, set **Stale after** above their age before you upgrade (an asset is never removed before it is stale), then switch the removal off once the upgrade is done.
 
 **Settings > Organization > Syncs** lists them: the section, the source, the filters, the schedule, the last run (when, rows added, updated and removed, or its error on hover), the next run, the status (**Enabled**, **Paused** with its reason on hover, **Disabled**) and the enabled switch, with **Run now**, **Edit** (schedule and switch) and **Delete** on each row. **Add Sync all** appears once a section sync exists. Deleting a sync stops its schedule; the rows it imported stay in the profile.
 

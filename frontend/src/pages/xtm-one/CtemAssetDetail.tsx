@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -340,6 +341,7 @@ export default function CtemAssetDetail() {
         badges={
           data ? (
             <span className="inline-flex items-center gap-1.5" data-testid="ctem-asset-header-sources">
+              {data.stale && <Badge variant="outline">{t_i18n("Stale asset")}</Badge>}
               {data.sources.map((source) => (
                 <SourceLogo key={source} source={source} />
               ))}
