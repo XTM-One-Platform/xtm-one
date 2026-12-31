@@ -73,14 +73,15 @@ const UNSETTLED_LABEL = { inconclusive: "Inconclusive" } as const satisfies Reco
 
 /**
  * Why a case none of whose issues names the asset is listed (#7472): a check of the case ran on it, with its result, so
- * a passed check never reads as an exposure. Null on a case an issue names it on.
+ * a passed check never reads as an exposure. The result comes before the name: a long name is what gets cut. Null on a
+ * case an issue names it on.
  */
 function listedByCheck(t_i18n: ReturnType<typeof useFormatter>["t_i18n"], c: CtemCaseSummary): string | null {
   const check = c.listed_by_check;
   if (!check) return null;
-  if (check.result === "pending") return t_i18n("A check of {asset} is pending", { asset: check.asset });
+  if (check.result === "pending") return t_i18n("Check pending on {asset}", { asset: check.asset });
   const labels: Record<string, string> = { ...CHECK_RESULT_LABEL, ...UNSETTLED_LABEL };
-  return t_i18n("A check ran on {asset}: {result}", { asset: check.asset, result: t_i18n(labelOf(labels, check.result)) });
+  return t_i18n("Check result: {result}, on {asset}", { asset: check.asset, result: t_i18n(labelOf(labels, check.result)) });
 }
 
 /** Whether the filter `key` still holds the values its table opens with. */

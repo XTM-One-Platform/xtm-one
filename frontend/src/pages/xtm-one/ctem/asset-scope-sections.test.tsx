@@ -142,11 +142,11 @@ describe("a case no issue names the asset on", () => {
     renderCases();
     await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(5));
     const row = (state: string) => rows("ctem-asset-case-row").find((r) => r.textContent?.includes(`Fix ${state}`))?.textContent;
-    expect(row("new")).toContain("A check ran on srv-a: Failed");
-    expect(row("analyzing")).toContain("A check ran on srv-a: Passed");
-    expect(row("remediating")).toContain("A check ran on srv-a: Inconclusive");
-    expect(row("validating")).toContain("A check of srv-a is pending");
-    expect(row("waiting_decision")).not.toContain("check");
+    expect(row("new")).toContain("Check result: Failed (asset check), on srv-a");
+    expect(row("analyzing")).toContain("Check result: Passed (asset check), on srv-a");
+    expect(row("remediating")).toContain("Check result: Inconclusive, on srv-a");
+    expect(row("validating")).toContain("Check pending on srv-a");
+    expect(row("waiting_decision")).not.toContain("Check");
   });
 });
 
