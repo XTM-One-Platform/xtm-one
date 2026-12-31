@@ -136,4 +136,4 @@ def test_every_ctem_orchestrator_carries_the_verdict_source_rule(persona: str) -
     assert "`ctem:validation:`" in line
     assert "`verdict_source`" in line
     assert "`edr_direct`" in line
-    assert "checks or repairs the collector first" in line
+    assert ba.CTEM_COLLECTOR_REPAIR_RULE in line

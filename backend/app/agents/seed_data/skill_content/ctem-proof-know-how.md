@@ -27,4 +27,5 @@ Facts that help you choose how to prove a case. They are options, not an order: 
 - An address outside the inventory that answers for the organization's name is first a question of ownership or DNS.
 
 ## Reading the collector check
-- A `SECURITY_SYSTEM_COLLECTOR` row that is EMPTY means an expectation no collector can answer: look at the collector's last execution and the uncovered expectations before proposing a repair.
+- A `SECURITY_SYSTEM_COLLECTOR` row that is EMPTY means an expectation no collector can answer, on any enabled step of the scenario, even one the launch leaves out. The healthcheck answer names the unanswered expectations and when each collector last ran: look at both before proposing a repair.
+- Only Detection and Prevention are scored through a collector. An unanswered Logging expectation keeps the row in error and changes no score.

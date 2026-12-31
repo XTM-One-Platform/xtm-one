@@ -13,6 +13,11 @@ This module mirrors that rule per inject, so a caller can say WHICH expectation 
 uncovered (the validation card, :mod:`app.services.ctem.validation.validation_healthcheck`) and leave out, when an
 inject is created, a LOGGING expectation no collector of the tenant declares (the inject tools). Pure
 helpers first, then the reads, which never raise.
+
+Two things that rule does not say (#6171, reopened). "Covered" is what is registered and declared, never
+whether the collector works: :meth:`TenantCoverage.run_state` judges the last runs of the collectors the given
+expectations need. And a LOGGING expectation no collector answers fails the healthcheck, but OpenAEV creates no
+result for it at launch, so it never makes a run unscored: only :data:`SCORED_TYPES` do.
 """
 
 from __future__ import annotations
@@ -27,10 +32,19 @@ logger = logging.getLogger(__name__)
 
 #: The expectation types that wait for a collector (OpenAEV ``collectorAnsweredType``).
 COLLECTOR_TYPES = ("PREVENTION", "DETECTION", "LOGGING")
+#: Those whose missing collector leaves a run unscored; OpenAEV skips an unanswered LOGGING at launch.
+SCORED_TYPES = frozenset({"PREVENTION", "DETECTION"})
 #: What a collector that declared no type answers (OpenAEV ``LEGACY_SUPPORTED_EXPECTATION_TYPES``).
 LEGACY_SUPPORTED = frozenset({"DETECTION", "PREVENTION"})
-#: How recent a collector's last execution must be for the card to say it is not in error.
+#: How recent a collector's last execution must be to say it runs.
 RECENT_RUN = timedelta(hours=2)
+#: Platform types that raise no alert: their collector says nothing about an expectation that names no platform.
+_NO_ALERT_PLATFORMS = frozenset({"VULNERABILITY_SCANNER"})
+#: What :meth:`TenantCoverage.run_state` answers.
+RUNNING = "running"
+STOPPED = "stopped"
+UNREAD = "unread"
+NO_COLLECTOR = "no_collector"
 
 
 def _ref_id(ref: object) -> str:
@@ -63,6 +77,26 @@ def supported_types(collector: Mapping[str, Any] | None) -> frozenset[str]:
     return frozenset(types) if types else LEGACY_SUPPORTED
 
 
+@dataclass(frozen=True)
+class CollectorRun:
+    """One collector managing a security platform: what it answers and when it last ran."""
+
+    name: str
+    types: frozenset[str]
+    #: Whether OpenAEV said which types it answers; :func:`supported_types` assumes every type otherwise.
+    declared: bool
+    #: Whether its record was read: an unread collector is neither running nor stopped.
+    read: bool
+    last_run: datetime | None
+
+    def state(self, now: datetime | None = None) -> str:
+        """:data:`RUNNING`, :data:`STOPPED` (no recent run) or :data:`UNREAD`."""
+        if not self.read:
+            return UNREAD
+        recent = self.last_run is not None and (now or datetime.now(UTC)) - self.last_run <= RECENT_RUN
+        return RUNNING if recent else STOPPED
+
+
 @dataclass
 class TenantCoverage:
     """What the tenant's collectors answer, per security platform type (``answers``), and when they ran."""
@@ -71,8 +105,8 @@ class TenantCoverage:
     answers: dict[str, set[str]] = field(default_factory=dict)
     #: Every registered security platform type, with or without a collector.
     registered: set[str] = field(default_factory=set)
-    #: The newest ``collector_last_execution`` of a collector managing a platform, when read.
-    last_run: datetime | None = None
+    #: ``{platform type: {collector id: the collector}}``.
+    collectors: dict[str, dict[str, CollectorRun]] = field(default_factory=dict)
 
     def covers(self, expectation_type: str, scope: Iterable[str]) -> bool:
         """Whether some collector answers *expectation_type* on a platform of *scope* (empty: any)."""
@@ -81,8 +115,50 @@ class TenantCoverage:
             expectation_type in types for platform, types in self.answers.items() if not wanted or platform in wanted
         )
 
-    def ran_recently(self, *, now: datetime | None = None) -> bool:
-        return self.last_run is not None and (now or datetime.now(UTC)) - self.last_run <= RECENT_RUN
+    def _needed(self, expectation_type: str, scope: Iterable[str]) -> dict[str, CollectorRun]:
+        """The collectors *expectation_type* on *scope* waits for: those answering it, else those on its platforms."""
+        wanted = {str(t).strip().upper() for t in scope if str(t or "").strip()}
+        found = {
+            cid: c
+            for platform, held in self.collectors.items()
+            if (platform in wanted if wanted else platform not in _NO_ALERT_PLATFORMS)
+            for cid, c in held.items()
+        }
+        return {cid: c for cid, c in found.items() if expectation_type in c.types} or found
+
+    def run_state(self, expectations: Iterable[tuple[str, Iterable[str]]], *, now: datetime | None = None) -> str:
+        """Whether the collectors these ``(type, scope)`` *expectations* need run (pure, #6171).
+
+        :data:`RUNNING` only when every one of them ran recently: another collector of the tenant says nothing
+        about them. One that did not is :data:`STOPPED`; else one that was not read is :data:`UNREAD`.
+        :data:`NO_COLLECTOR` when they need none that is registered.
+        """
+        needed: dict[str, CollectorRun] = {}
+        for kind, scope in expectations:
+            needed.update(self._needed(kind, scope))
+        states = {c.state(now) for c in needed.values()}
+        return next((s for s in (STOPPED, UNREAD, RUNNING) if s in states), NO_COLLECTOR)
+
+    def declares_logging(self, scope: Iterable[str]) -> bool:
+        """Whether some collector on *scope* (empty: any) is known to answer LOGGING, never assumed (pure)."""
+        return any(c.declared and "LOGGING" in c.types for c in self._needed("LOGGING", scope).values())
+
+    def logging_gaps(self, rows: object) -> list[Mapping[str, Any]]:
+        """:func:`logging_unscored` of *rows* for this tenant (pure)."""
+        return logging_unscored(rows, self)
+
+    def collectors_run(self, unscored: Iterable[Uncovered], rows: object) -> bool:
+        """Whether the collectors a launch of *rows* needs ran recently (pure, #6171).
+
+        Its *unscored* expectations are asked first: theirs is the collector a repair would be for. When they
+        need no registered collector, the scored expectations of *rows* answer. An unread run is not a run.
+        """
+        state = self.run_state((u.expectation_type, u.scope) for u in unscored)
+        if state == NO_COLLECTOR:
+            state = self.run_state(
+                pair for row in _inject_rows(rows) for pair in collector_expectations(row) if pair[0] in SCORED_TYPES
+            )
+        return state == RUNNING
 
 
 def _parse_time(value: object) -> datetime | None:
@@ -122,9 +198,13 @@ def tenant_coverage(platforms: object, collectors: object) -> TenantCoverage:
         for cid in ids:
             collector = by_id.get(cid)
             out.answers.setdefault(kind, set()).update(supported_types(collector))
-            ran = _parse_time((collector or {}).get("collector_last_execution"))
-            if ran is not None and (out.last_run is None or ran > out.last_run):
-                out.last_run = ran
+            out.collectors.setdefault(kind, {})[cid] = CollectorRun(
+                name=str((collector or {}).get("collector_name") or cid),
+                types=supported_types(collector),
+                declared=collector is not None and "collector_supported_expectation_types" in collector,
+                read=collector is not None,
+                last_run=_parse_time((collector or {}).get("collector_last_execution")),
+            )
     return out
 
 
@@ -137,10 +217,44 @@ class Uncovered:
     expectation_type: str
     scope: tuple[str, ...]
 
+    @property
+    def scored(self) -> bool:
+        """Whether it leaves the run unscored: never a LOGGING one (:data:`SCORED_TYPES`)."""
+        return self.expectation_type in SCORED_TYPES
+
 
 def _inject_rows(rows: object) -> list[Mapping[str, Any]]:
     items = rows.get("content") if isinstance(rows, Mapping) else rows
     return [r for r in items if isinstance(r, Mapping)] if isinstance(items, list) else []
+
+
+def collector_expectations(row: Mapping[str, Any]) -> list[tuple[str, tuple[str, ...]]]:
+    """The ``(type, platform scope)`` of each expectation of one inject row that waits for a collector (pure)."""
+    content = row.get("inject_content")
+    expectations = content.get("expectations") if isinstance(content, Mapping) else None
+    out: list[tuple[str, tuple[str, ...]]] = []
+    for e in expectations if isinstance(expectations, list) else []:
+        if not isinstance(e, Mapping):
+            continue
+        kind = str(e.get("expectation_type") or "").strip().upper()
+        if kind in COLLECTOR_TYPES:
+            scope = e.get("expectation_expected_security_platform_types") or []
+            out.append((kind, tuple(str(t).strip().upper() for t in scope if str(t or "").strip())))
+    return out
+
+
+def logging_unscored(rows: object, coverage: TenantCoverage) -> list[Mapping[str, Any]]:
+    """The ENABLED injects of *rows* with a LOGGING expectation no collector is known to answer (pure, #6171).
+
+    OpenAEV may not return which types a collector answers: such a collector counts here, since a healthcheck
+    in error with every other expectation answered most likely comes from it.
+    """
+    return [
+        row
+        for row in _inject_rows(rows)
+        if row.get("inject_enabled") is not False
+        and any(k == "LOGGING" and not coverage.declares_logging(s) for k, s in collector_expectations(row))
+    ]
 
 
 def uncovered_expectations(rows: object, coverage: TenantCoverage) -> list[Uncovered]:
@@ -153,21 +267,9 @@ def uncovered_expectations(rows: object, coverage: TenantCoverage) -> list[Uncov
     for row in _inject_rows(rows):
         if row.get("inject_enabled") is False:
             continue
-        content = row.get("inject_content")
-        expectations = content.get("expectations") if isinstance(content, Mapping) else None
         seen: set[str] = set()
-        for e in expectations if isinstance(expectations, list) else []:
-            if not isinstance(e, Mapping):
-                continue
-            kind = str(e.get("expectation_type") or "").strip().upper()
-            if kind not in COLLECTOR_TYPES or kind in seen:
-                continue
-            scope = tuple(
-                str(t).strip().upper()
-                for t in e.get("expectation_expected_security_platform_types") or []
-                if str(t or "").strip()
-            )
-            if not coverage.covers(kind, scope):
+        for kind, scope in collector_expectations(row):
+            if kind not in seen and not coverage.covers(kind, scope):
                 seen.add(kind)
                 out.append(
                     Uncovered(
@@ -424,23 +526,114 @@ async def unmeasurable_results_line(api: Any, base_url: str, headers: Any, exerc
     )
 
 
-async def read_tenant_coverage(base_url: str, headers: Any) -> TenantCoverage | None:
+# ── Why the collector check fails, for the agent that reads it (#6171) ──
+
+#: The healthcheck type OpenAEV raises for an expectation no collector answers.
+_COLLECTOR_CHECK = "SECURITY_SYSTEM_COLLECTOR"
+#: The most injects, and collectors, one healthcheck answer names.
+_MAX_REASON_NAMES = 5
+_MAX_REASON_TITLE_CHARS = 80
+_REASON_UNREAD = (
+    f"Why {_COLLECTOR_CHECK} is in error: not read (the injects, the security platforms or the collectors could "
+    "not be read). It does not say that a collector is down."
+)
+_STATE_WORDS = {RUNNING: "running", STOPPED: "no recent run", UNREAD: "last run not read"}
+
+
+def _named(injects: Iterable[tuple[str, str]]) -> str:
+    """``2 injects: A (id), B (id)``, each inject once, the names capped and the rest counted (pure)."""
+    titles: dict[str, str] = {}
+    for inject_id, title in injects:
+        text = " ".join(str(title or "unnamed inject").split())
+        titles.setdefault(
+            inject_id, text if len(text) <= _MAX_REASON_TITLE_CHARS else text[: _MAX_REASON_TITLE_CHARS - 3] + "..."
+        )
+    shown = ", ".join(f"{title} ({inject_id})" for inject_id, title in list(titles.items())[:_MAX_REASON_NAMES])
+    more = len(titles) - _MAX_REASON_NAMES
+    noun = "inject" if len(titles) == 1 else "injects"
+    return f"{len(titles)} {noun}: {shown}" + (f" and {more} more" if more > 0 else "")
+
+
+def collector_check_reason(rows: object, coverage: TenantCoverage) -> list[str]:
+    """The lines saying which expectations fail the collector check and when the collectors last ran (pure, #6171)."""
+    lines = [f"Why {_COLLECTOR_CHECK} is in error, on the enabled injects of the whole scenario:"]
+    gaps = [u for u in uncovered_expectations(rows, coverage) if u.scored]
+    for kind in dict.fromkeys(u.expectation_type for u in gaps):
+        found = [(u.inject_id, u.inject_title) for u in gaps if u.expectation_type == kind]
+        lines.append(f"- {kind.capitalize()}: no collector answers it on {_named(found)}. It is not scored there.")
+    logging_rows = [
+        (str(r.get("inject_id") or ""), str(r.get("inject_title") or "")) for r in logging_unscored(rows, coverage)
+    ]
+    if logging_rows and gaps:
+        lines.append(
+            f"- Logging: probably unanswered too on {_named(logging_rows)}. OpenAEV does not score it then: it calls "
+            "for no repair."
+        )
+    elif logging_rows:
+        lines.append(
+            "- Every Detection and Prevention expectation has a collector that answers it. The remaining error comes "
+            f"from an expectation OpenAEV does not score here, most likely Logging on {_named(logging_rows)}. It calls "
+            "for no repair."
+        )
+    elif not gaps:
+        lines.append("- No unanswered expectation was found on these injects: the cause is not known.")
+    lines.append(f"- Registered security platform types: {', '.join(sorted(coverage.registered)) or 'none'}.")
+    runs: dict[str, tuple[CollectorRun, list[str]]] = {}
+    for platform, held in sorted(coverage.collectors.items()):
+        for cid, c in held.items():
+            runs.setdefault(cid, (c, []))[1].append(platform)
+    told = []
+    for c, platforms in list(runs.values())[:_MAX_REASON_NAMES]:
+        when = f"last ran {c.last_run.astimezone(UTC):%Y-%m-%d %H:%M} UTC, " if c.last_run else ""
+        name = " ".join(c.name.split())[:_MAX_REASON_TITLE_CHARS]
+        told.append(f"{name} ({', '.join(platforms)}) {when}{_STATE_WORDS[c.state()]}")
+    more = len(runs) - _MAX_REASON_NAMES
+    lines.append(f"- Collectors: {'; '.join(told) or 'none'}{f'; and {more} more' if more > 0 else ''}.")
+    lines.append("Judge a launch on the injects it plays: the others do not change its score.")
+    return lines
+
+
+async def collector_check_lines(api: Any, base_url: str, headers: Any, checks: object, rows: object) -> list[str]:
+    """The reason of a collector check in error, for the healthcheck answer; ``[]`` when it does not fail (#6171).
+
+    *checks* is the healthcheck OpenAEV answered, *rows* the scenario's injects (``None``: not read), *api* the
+    calling module's ``_api``. Never raises: what cannot be read is said, never taken for a collector fault.
+    """
+    failed = any(
+        isinstance(c, Mapping)
+        and str(c.get("type") or "").upper() == _COLLECTOR_CHECK
+        and str(c.get("status") or "").upper() == "ERROR"
+        for c in (checks if isinstance(checks, list) else [])
+    )
+    if not failed:
+        return []
+    try:
+        coverage = None if rows is None else await read_tenant_coverage(base_url, headers, api=api)
+        return [_REASON_UNREAD] if coverage is None else collector_check_reason(rows, coverage)
+    except Exception:
+        logger.info("Collector check reason not read", exc_info=True)
+        return [_REASON_UNREAD]
+
+
+async def read_tenant_coverage(base_url: str, headers: Any, *, api: Any = None) -> TenantCoverage | None:
     """The tenant's :class:`TenantCoverage`, ``None`` when the security platforms cannot be read (never raises).
 
     The collectors are read too; when they cannot be, each platform's collectors are taken as answering
-    every collector type (their declared types are unknown).
+    every collector type (their declared types are unknown) and their runs as unread. *api* is the caller's own
+    ``_api`` when it has one.
     """
     from ._common import _api
 
+    call = api or _api
     try:
-        sp_resp, sp_err = await _api(base_url, headers, "get", "/api/security_platforms", "security platforms coverage")
+        sp_resp, sp_err = await call(base_url, headers, "get", "/api/security_platforms", "security platforms coverage")
         if sp_err or sp_resp is None:
             logger.info("Expectation coverage: security platforms not read (%s)", sp_err or "no response")
             return None
         platforms = sp_resp.json()
         if not isinstance(platforms, list):
             return None
-        c_resp, c_err = await _api(base_url, headers, "get", "/api/collectors", "collectors coverage")
+        c_resp, c_err = await call(base_url, headers, "get", "/api/collectors", "collectors coverage")
         collectors = c_resp.json() if not c_err and c_resp is not None else []
         return tenant_coverage(platforms, collectors)
     except Exception:
