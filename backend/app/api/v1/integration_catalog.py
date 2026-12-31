@@ -2605,6 +2605,18 @@ PROVIDER_CATALOG = {
                     "description": "Read deal property definitions (option labels)",
                 },
                 {
+                    "scope": "crm.schemas.contacts.write",
+                    "description": "Add or relabel the options of a contact property",
+                },
+                {
+                    "scope": "crm.schemas.companies.write",
+                    "description": "Add or relabel the options of a company property",
+                },
+                {
+                    "scope": "crm.schemas.deals.write",
+                    "description": "Add or relabel the options of a deal property",
+                },
+                {
                     "scope": "settings.users.teams.read",
                     "description": "List teams and their members (owner regions)",
                 },

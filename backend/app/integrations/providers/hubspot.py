@@ -55,6 +55,7 @@ from app.integrations.providers.hubspot_emails import HubSpotEmails, email_defin
 from app.integrations.providers.hubspot_forms import HubSpotForms, form_definitions
 from app.integrations.providers.hubspot_line_items import HubSpotLineItems, line_item_definitions
 from app.integrations.providers.hubspot_notes import HubSpotNotes, note_definitions
+from app.integrations.providers.hubspot_property_options import HubSpotProperties, property_definitions
 from app.integrations.providers.hubspot_records import (
     ASSOCIATION_CATEGORIES,
     ENGAGEMENT_SPECS,
@@ -2381,8 +2382,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     }
     forms = HubSpotForms(_throttled, changed=activity.forget_forms, **stored)
     emails = HubSpotEmails(_throttled, **stored)
-    for name, handler in (workflows.handlers() | forms.handlers() | emails.handlers()).items():
-        _register(name, handler)
+    properties = HubSpotProperties(
+        _throttled, changed=activity.forget_properties, headers=headers, persist_file_fn=persist_file_fn
+    )
+    for tools in (workflows, forms, emails, properties):
+        for name, handler in tools.handlers().items():
+            _register(name, handler)
 
     # ── Tool definitions ─────────────────────────────────────────────────
 
@@ -3462,6 +3467,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         *workflow_definitions(src),
         *form_definitions(src),
         *email_definitions(src),
+        *property_definitions(src),
     ]
     definitions = [replace(d, description=d.description + scopes_sentence(d.name)) for d in definitions]
     if object_type_scope is not None:
