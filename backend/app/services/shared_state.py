@@ -45,9 +45,9 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import and_, delete, false, func, not_, or_, select, true
 from sqlalchemy import case as sa_case
@@ -294,15 +294,157 @@ def largest_nested_list(value: object) -> tuple[str, int, int] | None:
     return best
 
 
-def _nested_list_hint(value: object) -> str:
-    found = largest_nested_list(value)
-    if found is None or not found[2]:
+#: How many ways to make room one hint names, and how many objects by name (#7458).
+_HINT_MAX_WAYS = 3
+_HINT_MAX_NAMES = 3
+
+
+class _Room(NamedTuple):
+    """What takes the room of a value: its lists, and its objects grouped by the object that holds them."""
+
+    lists: list[tuple[tuple[str, ...], list[Any]]]
+    objects: list[tuple[tuple[str, ...], dict[str, int]]]
+
+
+class _Way(NamedTuple):
+    """One way to make room: the characters it can free at most, and the write that does it."""
+
+    chars: int
+    text: str
+
+
+def _path_enters(key: str) -> bool:
+    """Whether a write ``path`` can go through *key* (:func:`parse_value_path` splits on dots and strips)."""
+    return bool(key) and "." not in key and key == key.strip()
+
+
+def _room(value: dict[str, Any]) -> _Room:
+    """Walk *value* to the lists and the objects a write can take out (#7458).
+
+    An object is walked into, rather than counted whole, when it is large (over a
+    tenth of the value) and mostly made of lists and objects: it is a container, and
+    what it holds is what can go. The size alone decides, so the choice of the
+    finished ones stays with the caller. A key a ``path`` cannot enter keeps its
+    object whole.
+    """
+    room = _Room([], [])
+    large = value_size(value) // 10
+    stack: list[tuple[tuple[str, ...], dict[str, Any]]] = [((), value)]
+    while stack:
+        path, node = stack.pop()
+        whole: dict[str, int] = {}
+        for key, child in node.items():
+            if isinstance(child, list):
+                room.lists.append(((*path, key), child))
+            elif isinstance(child, dict) and child:
+                size = value_size(child)
+                nested = sum(value_size(v) for v in child.values() if isinstance(v, (dict, list)))
+                deeper = len(path) < _NESTED_LIST_MAX_DEPTH and _path_enters(key)
+                if deeper and size > large and nested * 2 > size:
+                    stack.append(((*path, key), child))
+                else:
+                    whole[key] = size
+        if whole:
+            room.objects.append((path, whole))
+    return room
+
+
+def _newest_that_fit(items: list[Any], excess: int) -> int:
+    """How many of the newest *items* can stay while the list frees *excess* characters; 0 when none."""
+    for index, item in enumerate(items[:-1]):
+        excess -= len(json.dumps(item, default=str)) + 2
+        if excess <= 0:
+            return len(items) - index - 1
+    return 0
+
+
+def _list_way(value: object, path: tuple[str, ...], items: list[Any], excess: int) -> _Way:
+    dotted, name = ".".join(path), path[-1]
+    fit = _newest_that_fit(items, excess)
+    size = f"{value_size(items)} chars, {len(items)} items" + (f"; its newest {fit} fit" if fit else "")
+    freed = value_size(items[:-1])
+    if len(path) == 1:
+        return _Way(
+            freed,
+            f"Bound the list {name} ({size}): keep_last_json with archive_key (archived items are "
+            "purged after the archive retention), or remove_json the terminal items",
+        )
+    longest = largest_nested_list(value)
+    label = "The longest nested list is" if longest and longest[0] == dotted else "A long nested list is"
+    return _Way(
+        freed,
+        f"{label} {dotted} ({size}): bound it with path {'.'.join(path[:-1])!r} and "
+        f"keep_last_json {{{json.dumps(name)}: N}} with archive_key in the same write",
+    )
+
+
+def _objects_way(groups: list[tuple[tuple[str, ...], dict[str, int]]], excess: int) -> _Way:
+    path, sizes = max(groups, key=lambda group: sum(group[1].values()))
+    here, total = sum(sizes.values()), sum(sum(group.values()) for _, group in groups)
+    dotted = ".".join(path)
+    names = sorted(sizes, key=lambda key: sizes[key], reverse=True)[:_HINT_MAX_NAMES]
+    largest = ", ".join(f"{key} {sizes[key]}" for key in names)
+    where = f"under path {dotted!r}" if path else "at the top level"
+    others = ""
+    if len(groups) > 1 and here < excess:
+        others = f", and {total - here} chars of objects sit under {len(groups) - 1} other path(s)"
+    closed = [key for key in names if not _path_enters(key)]
+    whole = f" (path cannot enter {closed[0]!r}, unset_keys takes it whole)" if closed else ""
+    return _Way(
+        total,
+        f"{len(sizes)} object(s) {where} take {here} chars (largest: {largest}){others}: archive those "
+        f"that are finished, which only you can tell, with {f'path {dotted!r}, ' if path else ''}unset_keys "
+        f"[their names]{whole} and an archive_key with room, best a key of its own for them "
+        "(archived items are purged after the archive retention; archive_evict would delete that "
+        "archive's oldest items at once)",
+    )
+
+
+def _size_hint(value: object, limit: int, held: Collection[str] = ()) -> str:
+    """What to take out of *value* to bring it under *limit*: the warning's and the refusal's one advice.
+
+    Names the lists and the objects that take the room, largest first (#7458): the
+    first one that is enough alone, else the few that add up. A list beside enough
+    larger objects is named only when half of it can stay, so a small list is never
+    emptied for room the objects take. *held* names the lists a trim cannot shorten;
+    with some, no candidate answers an empty hint and the caller explains them.
+    """
+    if not isinstance(value, dict):
         return ""
-    list_path, chars, items = found
-    holder, _, name = list_path.rpartition(".")
-    return (
-        f" The longest nested list is {list_path} ({chars} chars, {items} items): bound it with "
-        f'path {holder!r} and keep_last_json {{"{name}": N}} with archive_key in the same write.'
+    excess = value_size(value) - limit
+    room = _room(value)
+    lists = [(path, items) for path, items in room.lists if ".".join(path) not in held and len(items) > 1]
+    lists = sorted(lists, key=lambda found: value_size(found[1][:-1]), reverse=True)[:_HINT_MAX_WAYS]
+    ways = [_list_way(value, path, items, excess) for path, items in lists]
+    objects = _objects_way(room.objects, excess) if room.objects else None
+    if objects:
+        ways.append(objects)
+    # What frees under a tenth of the excess is noise: naming it costs data for nothing.
+    ways = sorted((way for way in ways if way.chars * 10 >= excess), key=lambda way: way.chars, reverse=True)
+    if not ways:
+        if held:
+            return ""
+        return (
+            "No list or group of objects can bring it under the limit: shorten the longest texts, "
+            "or split the entry over several keys"
+        )
+    if ways[0].chars >= excess:
+        chosen = [ways[0].text]
+        if ways[0] is objects and lists and _newest_that_fit(lists[0][1], excess) * 2 >= len(lists[0][1]):
+            chosen.append(f"Or: {_list_way(value, *lists[0], excess).text}")
+        return ". ".join(chosen)
+    freed, named = 0, []
+    for way in ways[:_HINT_MAX_WAYS]:
+        named.append(way.text)
+        freed += way.chars
+        if freed >= excess:
+            return ". ".join(["None of these is enough alone", *named])
+    return ". ".join(
+        [
+            "This is not enough to pass under the limit: also shorten the longest texts, or split "
+            "the entry over several keys",
+            *named,
+        ]
     )
 
 
@@ -322,13 +464,14 @@ def size_limit_refusal(old_size: int, new_value: object, kept_open: dict[str, in
     new_size = value_size(new_value)
     if new_size <= hard or new_size < old_size:
         return None
+    held = {name: count for name, count in (kept_open or {}).items() if count}
+    hint = _size_hint(new_value, hard, held)
     head = (
         f"the value would be {new_size} characters (stored now: {old_size}), over the hard "
-        f"limit of {hard} (largest keys: {_keys_line(new_value)}); nothing was written."
-        f"{_nested_list_hint(new_value)} "
+        f"limit of {hard} (largest keys: {_keys_line(new_value)}); nothing was written. "
     )
-    held = {name: count for name, count in (kept_open or {}).items() if count}
     if held:
+        head += f"{hint}. " if hint else ""
         lists = ", ".join(f"{count} open item(s) of {name!r}" for name, count in held.items())
         return head + (
             f"keep_last_json trimmed only terminal items: it kept {lists}, which the "
@@ -336,10 +479,7 @@ def size_limit_refusal(old_size: int, new_value: object, kept_open: dict[str, in
             "another way: move items to a terminal state archive_when matches, "
             "remove_json them (archive_key keeps a copy), or shorten their fields"
         )
-    return head + (
-        "Shrink it in the same write: keep_last_json with archive_key on the longest "
-        "list, remove_json for terminal items, or unset_keys"
-    )
+    return f"{head}Shrink it in the same write. {hint}"
 
 
 def _list_lengths(value: object) -> dict[str, int]:
@@ -381,10 +521,8 @@ def size_warning(value: object) -> str | None:
         return None
     return (
         f"the value is {size} characters, over the soft limit of {soft} (largest keys: "
-        f"{_keys_line(value)}). Bound the longest list: keep_last_json with archive_key "
-        "(archived items are purged after the archive retention), or remove_json the "
-        "terminal items"
-    ) + (f".{hint}" if (hint := _nested_list_hint(value)) else "")
+        f"{_keys_line(value)}). {_size_hint(value, soft)}"
+    )
 
 
 def _trim_to_hard_limit(
@@ -4394,8 +4532,9 @@ def hygiene_report_description(
     )
     return (
         f"{HYGIENE_REPORT_START}{fleet_name}', counted by the platform's hourly sweep.\n"
-        f"- Oversize (value over {soft} characters): {counts.get('oversize', 0)}; {archive}. Bound the longest list "
-        "(keep_last_json with archive_key, or remove_json the terminal items) or split the entry.\n"
+        f"- Oversize (value over {soft} characters): {counts.get('oversize', 0)}; {archive}. Take out what "
+        "the SIZE WARNING of a write to the entry names: a long list (keep_last_json with archive_key, or "
+        "remove_json the terminal items), finished objects (unset_keys with archive_key), or split the entry.\n"
         f"- Stale (value unchanged for {window} days, archives aside, or past its expires_at): "
         f"{counts.get('stale', 0)}. "
         "Resolve what has concluded, or link it to its work item (work_item_id) or a date (expires_at).\n"

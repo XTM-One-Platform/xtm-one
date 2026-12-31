@@ -16,7 +16,8 @@ sensor data after the finding was last listed. No newer data, or no date at all,
   was called so for the whole staleness threshold (``claimed_at``), from the first such read (``returned_at``);
 - a finding already marked fixed whose device was not in contact since it was last listed is held again: that is how
   the rows an older build closed on silence are repaired, at the next read of their source. So is one of a device the
-  source proves sent no data since (#7319), marked fixed on a status alone.
+  source proves sent no data since (#7319), marked fixed on a status alone. One whose device spoke after it was last
+  listed stays fixed, however long the device is silent later (:func:`silent_since_listed`).
 
 A source whose read gives no device dates (``activity`` not given to ``exposure_findings.record``) keeps the plain
 rule: no longer listed by a whole read is fixed. ``record`` applies this rule and stores its answer on the finding;
@@ -98,6 +99,15 @@ def proven_gone(last_listed: datetime | None, activity: DeviceActivity | None) -
     return last_listed is not None and active_at is not None and active_at > last_listed
 
 
+def silent_since_listed(last_listed: datetime | None, activity: DeviceActivity | None) -> bool:
+    """Whether the device sent nothing after the finding was last listed (pure): what undoes a fix said before.
+
+    A later silence proves nothing against a fix proven while the device still spoke; an unknown date undoes nothing.
+    """
+    ends = (activity.contact_at, activity.quiet_since) if activity else ()
+    return last_listed is not None and any(at is not None and at <= last_listed for at in ends)
+
+
 def settle(rows: Iterable[Unlisted], activity: DeviceActivity | None, *, list_empty: bool) -> Settled:
     """What the findings of one device its source no longer lists become (pure): THE one rule, see the module.
 
@@ -108,7 +118,6 @@ def settle(rows: Iterable[Unlisted], activity: DeviceActivity | None, *, list_em
     out = Settled()
     active_at = activity.active_at if activity else None
     contact_at = activity.contact_at if activity else None
-    quiet_since = activity.quiet_since if activity else None
     silence = Hold(silent_since=None if activity is None or activity.sensor_silent else contact_at)
     holds = [r.hold for r in rows if r.state == "open" and r.hold is not None]
     back = max((h.returned_at for h in holds if h.returned_at), default=None)
@@ -119,7 +128,7 @@ def settle(rows: Iterable[Unlisted], activity: DeviceActivity | None, *, list_em
     lasted = claimed_at is not None and back is not None and claimed_at - back >= lasts
     for row in rows:
         if row.state != "open":
-            if any(at is not None and at <= row.last_seen_at for at in (contact_at, quiet_since)):
+            if silent_since_listed(row.last_seen_at, activity):
                 out.held.setdefault(silence, []).append(row.id)
             continue
         if claimed_at is not None:
@@ -202,11 +211,13 @@ async def held_ids(
 
     The findings layer already holds the answer (:func:`settle_device`): a key whose finding is still open there is
     held, whether by the rule or because its device could not be written. A key with no finding of its own (one row
-    stands for a CVE two products of a device share, or the row expired) follows its device's held findings, else
-    the same rule on the date its signal was last seen.
+    stands for a CVE two products of a device share, or the row expired) is judged on the date its signal was last
+    seen: closed at source on every case (``source_closed.closed_keys``, #7453), as a finding marked fixed; still open
+    on one, it follows its device's held findings, else the rule of an open finding.
     """
     from app.models.ctem_signal import CtemSignal as S
     from app.models.exposure_finding import ExposureFinding as F
+    from app.services.ctem.cases import source_closed
     from app.services.exposure_finding_issues import names_issue
     from app.services.exposure_findings import provider_keys
 
@@ -244,9 +255,16 @@ async def held_ids(
             .group_by(S.source_external_id)
         )
         last = {str(key): at for key, at in seen.all()}
+        closed = await source_closed.closed_keys(
+            db, organization_id=organization_id, provider=provider, keys=sorted(alone)
+        )
         held |= {
             key
             for key, device in alone.items()
-            if device in waiting or not proven_gone(last.get(key), activity.get(device))
+            if (
+                silent_since_listed(last.get(key), activity.get(device))
+                if key in closed
+                else device in waiting or not proven_gone(last.get(key), activity.get(device))
+            )
         }
     return held

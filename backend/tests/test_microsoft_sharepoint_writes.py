@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -18,6 +20,7 @@ from app.integrations import file_delivery
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import drive_ops
 from app.integrations.providers.microsoft.sharepoint import (
+    _read_back_lines,
     parse_field_values,
     parse_site_zone,
     unwritten_fields,
@@ -130,6 +133,33 @@ def test_a_site_zone_names_an_iana_zone_or_an_offset_else_nothing() -> None:
     assert parse_site_zone("") is None
 
 
+@pytest.mark.parametrize(
+    ("label", "iana"),
+    [
+        ("(UTC+01:00) Brussels, Copenhagen, Madrid, Paris", "Europe/Paris"),
+        ("(UTC-05:00) Eastern Time (US & Canada)", "America/New_York"),
+        ("(UTC+10:00) Canberra, Melbourne, Sydney", "Australia/Sydney"),
+        ("(UTC+00:00) Dublin, Edinburgh, Lisbon, London", "Europe/London"),
+        ("(UTC+10:30) Lord Howe Island", "Australia/Lord_Howe"),
+        ("(UTC+09:00) Osaka, Sapporo, Tokyo", "Asia/Tokyo"),
+        ("Europe/Paris", "Europe/Paris"),
+    ],
+)
+def test_every_day_of_a_year_is_confirmed_as_written(label: str, iana: str) -> None:
+    # An offset text names the standard-time offset: half the year, the site is an hour ahead of it (#7448).
+    zone = parse_site_zone(label)
+    wrong = []
+    for number in range(365):
+        midnight = datetime(2027, 1, 1, tzinfo=ZoneInfo(iana)) + timedelta(days=number)
+        day = midnight.date().isoformat()
+        written: dict[str, object] = {"Due": day}
+        stored: dict[str, object] = {"Due": midnight.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        (line,) = _read_back_lines(stored, written, zone, "")
+        if unwritten_fields(written, stored, zone) or f"the date {day} in the site's zone" not in line:
+            wrong.append(day)
+    assert wrong == []
+
+
 # ── update_microsoft_list_item_fields ─────────────────────────────────────
 
 
@@ -196,6 +226,62 @@ async def test_field_write_of_a_date_only_column_reads_the_site_zone_and_shows_t
 
     assert not result.is_error, result.content
     assert "Signed: 2026-03-14T23:00:00Z (UTC; the date 2026-03-15 in the site's zone" in result.content
+
+
+async def _write_date(graph: FakeGraph, zone: str, written: str, stored: str) -> str:
+    graph.on("PATCH", f"{ITEM}/listItem/fields", _json({}))
+    graph.on(
+        "GET",
+        f"{ITEM}/listItem",
+        _json({"id": "7", "parentReference": {"siteId": "S1"}, "fields": {"Due": stored}}),
+    )
+    graph.on("GET", "/beta/sites/S1/settings", _json({"timeZone": zone}))
+    result = await _call(
+        "update_microsoft_list_item_fields",
+        site_id="SITE1",
+        item_path="Contracts/A.docx",
+        fields={"Due": written},
+    )
+    return result.content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("zone", "written", "stored"),
+    [
+        ("(UTC+01:00) Brussels, Copenhagen, Madrid, Paris", "2027-06-02", "2027-06-01T22:00:00Z"),
+        ("(UTC+01:00) Brussels, Copenhagen, Madrid, Paris", "2026-12-07", "2026-12-06T23:00:00Z"),
+        ("(UTC-05:00) Eastern Time (US & Canada)", "2027-06-02", "2027-06-02T04:00:00Z"),
+    ],
+    ids=["paris-summer", "paris-winter", "new-york-summer"],
+)
+async def test_field_write_confirms_the_written_day_in_summer_and_winter_time(
+    graph: FakeGraph, zone: str, written: str, stored: str
+) -> None:
+    content = await _write_date(graph, zone, written, stored)
+
+    assert content.startswith("Wrote 1 field(s)"), content
+    assert f"Due: {stored} (UTC; the date {written} in the site's zone {zone})" in content
+
+
+@pytest.mark.asyncio
+async def test_field_write_of_another_day_is_reported_without_a_guessed_date(graph: FakeGraph) -> None:
+    zone = "(UTC+01:00) Brussels, Copenhagen, Madrid, Paris"
+    content = await _write_date(graph, zone, "2027-06-02", "2027-05-31T22:00:00Z")
+
+    assert "read back with another value: Due" in content
+    # The stored instant is 1 June in Paris; the fixed offset alone would say 31 May.
+    assert "the date 2027" not in content
+    assert "Due: 2027-05-31T22:00:00Z (UTC; the site's zone" in content
+    assert "without daylight saving, so the local date is not shown)" in content
+
+
+@pytest.mark.asyncio
+async def test_field_write_of_another_day_shows_the_stored_date_of_a_named_zone(graph: FakeGraph) -> None:
+    content = await _write_date(graph, "Europe/Paris", "2027-06-02", "2027-05-31T22:00:00Z")
+
+    assert "read back with another value: Due" in content
+    assert "the date 2027-06-01 in the site's zone Europe/Paris" in content
 
 
 @pytest.mark.asyncio

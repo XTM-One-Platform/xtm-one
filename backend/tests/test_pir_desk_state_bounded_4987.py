@@ -4,7 +4,7 @@ Step 7 (State) of the orchestrator persona bounded the answers list but told the
 append its triage runs with no bound, so ``opencti:pir-desk:state`` passed the 32,768
 soft limit within a day on an active instance. Every appended list now carries
 ``keep_last_json`` and an ``archive_key`` in the same write, and a ``size_warning`` makes
-the next write bound the longest list.
+the next write act on what the warning names (#7458).
 """
 
 from __future__ import annotations
@@ -51,7 +51,10 @@ def test_step_7_bounds_every_appended_list_with_keep_last_and_an_archive_key() -
 def test_step_7_acts_on_a_size_warning() -> None:
     step = _state_step()
     assert "When a write answers `size_warning`" in step
-    assert "bounds its longest list with `keep_last_json`, its `archive_key` and `archive_evict` `true`" in step
+    # #7458: the warning names what takes the room, a list or objects, and the desk acts on that.
+    assert "acts on what the warning names, under the `path` it gives" in step
+    assert "never below the bound set above" in step
+    assert "bounds its longest list" not in step
 
 
 def _triage_run(n: int) -> dict:

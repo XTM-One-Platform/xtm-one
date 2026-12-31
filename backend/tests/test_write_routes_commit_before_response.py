@@ -225,7 +225,7 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "depth since a passing check asks whether all the accepted risk covers is fixed (#6841)"
     ),
     r"depth limit at (_asset_names|_assets_by_record|_candidates|_case_names|_listed_on_records|_read_scope_ids"
-    r"|_replaced_by|_live_on_its_asset|asset_rows|case_device_ids|case_members|current_version|hydrated_profile"
+    r"|_replaced_by|_live_by_own_id|asset_rows|case_device_ids|case_members|current_version|hydrated_profile"
     r"|lookup_names"
     r"|matches_of_names|resolve_named_rows|signal_names|software_read_at|with_software_listed) in "
     r"app\.services\.(ctem\.\w+\.(member_states\.read_on_members|signal_names\._renamed"

@@ -846,11 +846,9 @@ def _declared_verdict(
         max_age_days=max_age_days,
     )
     if seen.state == case_drift_declared.EXPOSED:
-        return Verdict(
-            True,
-            DECLARED_BUT_EXPOSED,
-            f"{subject} is now declared ({line}) and still answers on {', '.join(seen.exposure[:8])}"[:300],
-        )
+        # #7451: a drift that records no port is held by the check that proved the exposure, which is named.
+        shown = f"still answers on {', '.join(seen.exposure[:8])}" if seen.exposure else seen.line
+        return Verdict(True, DECLARED_BUT_EXPOSED, f"{subject} is now declared ({line}) and {shown}"[:300])
     if seen.state == case_drift_declared.GONE:
         return Verdict(False, EXPOSURE_GONE, f"{subject} is now declared ({line}); {seen.line}"[:300])
     if seen.state == case_drift_declared.AGED:
