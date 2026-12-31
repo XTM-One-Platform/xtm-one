@@ -559,6 +559,8 @@ async def whatsapp_webhook(request: Request):
                     channel_thread_id=group_id if is_group else from_number,
                     channel_message_id=msg_id,
                     raw=msg,
+                    # Without an app secret anybody could have posted the message.
+                    sender_verified=bool(app_secret),
                     metadata={
                         "contact_name": contact_name,
                         "chat_type": "group" if is_group else "private",

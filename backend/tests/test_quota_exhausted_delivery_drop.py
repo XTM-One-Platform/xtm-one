@@ -47,7 +47,7 @@ def recorded(monkeypatch):
     monkeypatch.setattr(engine, "_log_quota_drop_once", _log_once)
     seen["notices"] = []
 
-    async def _notice(_db: object, assignment: SimpleNamespace, agent: object, error: Exception, *, where: str) -> None:
+    async def _notice(assignment: SimpleNamespace, agent: object, error: Exception, *, where: str) -> None:
         assert isinstance(error, quota.QuotaExceededError)
         seen["notices"].append((assignment.id, where))
 
@@ -74,8 +74,8 @@ async def test_a_webhook_for_a_quota_exhausted_agent_is_dropped_and_counted(monk
     assert recorded["filtered"] == [(assignment.id, 1)]
     assert recorded["reasons"] == [(assignment.id, {"quota_exceeded": 1})]
     assert len(recorded["warnings"]) == 1
-    # The payer: the agent's owner, since the assignment's owner (the acting
-    # identity) is someone else (#4093, quota.quota_payer).
+    # The payer: the agent's owner; the assignment's owner (the acting
+    # identity) started nothing here (#7490, quota.quota_payer).
     assert recorded["checked"] == [agent.user_id]
     assert context[engine.QUOTA_DROPPED_CONTEXT] is True
     # The once-a-day notice is asked for on every drop; it dedupes itself.

@@ -16,12 +16,13 @@
 Two notices, one mechanism (a Redis ``SET NX`` decides who sends, a bell entry
 is the message):
 
-* **The payer's quota** (:func:`notify_owner_quota_level`, #6650, #6669). The
-  carrier of an agent, else its owner, pays for everybody who uses it, so they
-  are told once per quota window when their quota passes 80%, and once when it
-  is spent, with the agents they pay for that use most of it. The figures go to
-  the payer alone. Read after each charge and at each refusal (``quota.py``).
-  An account that pays for no agent gets nothing: its composer shows its quota.
+* **The owner's quota** (:func:`notify_owner_quota_level`, #6650, #7490). What
+  the owner of an agent starts, and what its schedules and events start, counts
+  on their quota, never what other people start. They are told once per quota
+  window when it passes 80%, and once when it is spent, with the agents of
+  theirs that used most of it. The figures are their own counters and go to
+  them alone. Read after each charge and at each refusal (``quota.py``).
+  An account that owns no agent gets nothing: its composer shows its quota.
 * **An agent that stopped** (:func:`notify_quota_exhausted_once`). When a quota
   is exhausted, the agent's deliveries are dropped without a run
   (``assignment_engine._drop_delivery_over_quota``) and its queued runs end
@@ -202,18 +203,19 @@ async def notify_owner_quota_level(
             spent = _used_of(used, limit, period)
             most = ", ".join(f"{name} ({_figure(count)})" for name, count in agents)
             lead = f"Most used by {most}. " if agents else ""
-            tail = "Every use of an agent charged to you counts, whoever uses it."
+            tail = "What other people start on your agents counts on their own quota."
             if level == LEVEL_EXHAUSTED:
                 title = f"Quota spent: {spent}"
                 summary = (
-                    f"{lead}The agents charged to you answer nobody until the quota resets on {resets} (UTC) "
-                    f"or an administrator raises it. {tail}"
+                    f"{lead}You cannot start agents, and the schedules and events of yours start nothing, until "
+                    f"the quota resets on {resets} (UTC) or an administrator raises it. {tail}"
                 )
                 extra = {"notification_source": NOTIFICATION_SOURCE, "path": "/profile/quotas"}
             else:
                 title = f"Quota {used * 100 // (limit or 1)}% spent: {spent}"
                 summary = (
-                    f"{lead}Once it is spent, the agents charged to you answer nobody until {resets} (UTC). {tail}"
+                    f"{lead}Once it is spent, you cannot start agents, and the schedules and events of yours start "
+                    f"nothing, until {resets} (UTC). {tail}"
                 )
                 extra = {"notification_source": WARNING_SOURCE, "path": "/profile/quotas"}
             await notify_web_user(
@@ -243,8 +245,8 @@ async def notify_quota_exhausted_once(
     integration event dropped before any run; ``"dequeue"``: a queued run
     skipped). *refusal* gives the figures, sandbox use included, never its
     text, which is for logs and run errors. *payer_told*: whose own quota it is
-    (the agent's carrier, else its owner); :func:`notify_owner_quota_level`
-    tells them once per window, so they are left out here. Never raises.
+    (the agent's owner); :func:`notify_owner_quota_level` tells them once per
+    window, so they are left out here. Never raises.
     """
     agent_id = getattr(agent, "id", None)
     if agent_id is None or not await _first_of_the_day(agent_id, now):
@@ -264,7 +266,7 @@ async def notify_quota_exhausted_once(
         title = f"Agent '{agent_name}' has spent its agentic quota: assignment '{assignment_name}' stopped running"
         if payer_told is not None:
             title = (
-                f"The person agent '{agent_name}' is charged to has spent their agentic quota: assignment "
+                f"The owner of agent '{agent_name}' has spent their agentic quota: assignment "
                 f"'{assignment_name}' stopped running"
             )
         summary = (

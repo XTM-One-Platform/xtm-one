@@ -107,6 +107,7 @@ from app.services.run_ledger import (
     with_task_ledger,
 )
 from app.services.run_limits import RUN_LIMIT_PAYLOAD_KEY, limit_payload
+from app.services.run_origin import origin_record
 from app.services.sub_agent_files import (
     CARRIED_FILE_IDS_KEY,
     RESULT_FILE_IDS_KEY,
@@ -1179,6 +1180,8 @@ async def create_sub_agent_task(
                 # Delegated within an evaluation's run (a flow's agent node):
                 # the task is served by the models it names, as the run is.
                 MODELS_PINNED_KEY: models_pinned(),
+                # Whose quota it counts on: the payer of the request it is part of.
+                **origin_record(user_id),
                 **start_budget,
             },
             deadline_at=deadline_at,

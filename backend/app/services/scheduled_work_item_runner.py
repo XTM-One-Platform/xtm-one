@@ -1198,6 +1198,7 @@ async def _execute_instruction_body(
     from app.services.failure_causes import FailureContext, classify_run_failure
     from app.services.langfuse_tracing import next_root_trace
     from app.services.orchestration_reconciler import worker_stopping
+    from app.services.run_origin import started_by_nobody
     from app.services.sandbox_workspace.store import inherited_conversation
     from app.services.sub_agent import resolve_chat_sub_agent_timeout
 
@@ -1218,6 +1219,8 @@ async def _execute_instruction_body(
                 acting_for(user_id),
                 swi.running_one_off(action),
                 inherited_conversation(source_conversation),
+                # Its due time starts it, not a person: the agent's owner pays (#7490).
+                started_by_nobody(),
                 next_root_trace(trace_meta) if trace_meta else contextlib.nullcontext(),
             ):
                 text, _ = await asyncio.wait_for(

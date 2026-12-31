@@ -53,6 +53,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.utils import format_exception_message
+from app.services.run_origin import cut_origin_record
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +216,10 @@ class CutTurn:
     #: ``None`` (a first cut, a record of an earlier release): the resume
     #: queries it (:func:`cut_turn_trace_id`).
     trace_id: str | None = None
+    #: Whose quota the turn counts on (``run_origin.cut_origin_record``), for its
+    #: resume to charge the same payer. ``None``: a person's own request, or a
+    #: record of an earlier release.
+    quota_origin: dict[str, str] | None = None
 
     @property
     def stalled_resumes(self) -> int:
@@ -250,6 +255,7 @@ class CutTurn:
                 parent_run_id=str(data["parent_run_id"]) if data.get("parent_run_id") else None,
                 first_cut_at=str(data["first_cut_at"]) if data.get("first_cut_at") else None,
                 trace_id=str(data["trace_id"]) if data.get("trace_id") else None,
+                quota_origin=data["quota_origin"] if isinstance(data.get("quota_origin"), dict) else None,
             )
         except (ValueError, KeyError, TypeError):
             return None
@@ -360,6 +366,7 @@ async def enqueue_cut_turn(
         parent_run_id=str(parent_run_id) if parent_run_id else None,
         first_cut_at=first_cut,
         trace_id=str(trace_id) if trace_id else None,
+        quota_origin=cut_origin_record(),
     )
     try:
         client = await _redis()

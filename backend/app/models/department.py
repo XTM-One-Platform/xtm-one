@@ -72,7 +72,7 @@ class DepartmentGroupRule(Base):
 
 
 class CostCarrier(Base):
-    """Who carries the quota and the cost of an agent, or of a fleet's home agents, from *effective_from* on (#6669).
+    """Who carries the cost of an agent, or of a fleet's home agents, from *effective_from* on (#6669).
 
     One row per decision of an administrator, on an agent or on a fleet; no
     ``user_id`` ends it from that instant. Read by

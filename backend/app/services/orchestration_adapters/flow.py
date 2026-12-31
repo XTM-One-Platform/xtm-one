@@ -60,6 +60,7 @@ from app.services.orchestration_adapters.base import (
     AdapterResult,
     OrchestrationAdapter,
 )
+from app.services.run_origin import queued_origin, with_origin
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +128,7 @@ class FlowAdapter(OrchestrationAdapter):
             known_secrets_scope(run.id),
             reopened_partner_scope(payload),
             acting_for(run.user_id),
+            with_origin(queued_origin(run.trigger_context)),
             pinned_models(queued_models_pinned(run.trigger_context)),
         ):
             outcome = await walker.run_burst()
