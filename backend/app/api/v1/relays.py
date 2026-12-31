@@ -887,9 +887,8 @@ def _update_required(version: str | None) -> dict | None:
 async def relay_websocket(websocket: WebSocket):
     """The fast path: the relay holds this socket, opens are pushed to it.
 
-    The ``rly-`` credential rides in the ``Authorization: Bearer`` header
-    (query strings end up in proxy logs), with the ``token`` query parameter
-    as a fallback for clients that cannot set a header on an upgrade.
+    The ``rly-`` credential rides in the ``Authorization: Bearer`` header; the
+    ``version`` query parameter is the relay's own version.
     """
     if not relays_active():
         await websocket.close(code=4404)
@@ -898,8 +897,6 @@ async def relay_websocket(websocket: WebSocket):
     auth_header = websocket.headers.get("authorization", "")
     if auth_header[:7].lower() == "bearer ":
         token = auth_header[7:].strip()
-    if not token:
-        token = websocket.query_params.get("token", "")
     reported_version = websocket.query_params.get("version")
 
     from app.core.database import async_session

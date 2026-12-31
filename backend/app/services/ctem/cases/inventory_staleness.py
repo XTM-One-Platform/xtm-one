@@ -24,6 +24,8 @@ record of the organization seen within the threshold (any source: the same machi
 re-onboarded under a new source id) raises nothing and is counted apart as
 ``superseded_by_live_record``. The match is on the device id alone, never on a hostname or a MAC.
 
+One signal per record, one case per computer (#7440, ``cases/stale_computers.py``).
+
 Each finding goes through ``signal_record.record_signal`` like every other source
 (same exclusions, dedupe key, scope gate). The outcome of the last evaluation is
 kept so the signal sources view says why the path records nothing
@@ -56,6 +58,7 @@ from app.services.ctem.cases import (
     sensor_refresh,
     signal_admission,
     signal_record,
+    stale_computers,
     stale_signal_rescope,
 )
 from app.services.ctem.cases import case_rescope as rules
@@ -338,6 +341,10 @@ async def evaluate(
             for key in _COUNT_KEYS:
                 counts[key] += batch_counts[key]
             pending = pending_events.PendingEvents()
+            # #7440: one computer is one case, read once for the batch.
+            same = await stale_computers.read(db, organization_id, [record.id for record, _d, _e in found])
+            if found:
+                await stale_computers.free_ended(db, organization_id, [(r, detail) for r, detail, _e in found], at)
             for record, detail, evidence in found:
                 signal, created = await signal_record.record_signal(
                     db,
@@ -364,7 +371,8 @@ async def evaluate(
                     recorded_by=ctem_signals.SYSTEM_ACTOR,
                     now=at,
                 )
-                events = await signal_admission.evaluate_after_record(db, signal, created=created)
+                with stale_computers.known(same):
+                    events = await signal_admission.evaluate_after_record(db, signal, created=created)
                 if events:
                     pending.items.extend(events.items)
                     pending.verticals |= events.verticals

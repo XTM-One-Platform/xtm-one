@@ -124,6 +124,8 @@ const REASON_SENTENCE = {
   decided_no_new_fact: "Seen again with nothing new since a person closed its case by decision",
   // #6703: a decision about a flaw holds the devices its case covered.
   decided_same_devices: "Seen again on the same devices with nothing new since a person closed its case by decision",
+  // #7440: a silent computer nobody saw active since its case was closed.
+  same_silence: "Not seen active since its case was closed",
   accepted_same_devices: "Accepted risk on the same devices, owned by {owner} until {until}",
   accepted_no_new_fact: "Accepted risk owned by {owner} until {until}",
 } as const;
@@ -243,6 +245,7 @@ const NEXT_STEP = {
   pir_desk_hits_no_case: "Joins the case of the threat once that case is open",
   upgrade_asset_not_running_product: "Joins the upgrade case once one of its assets is seen running the product",
   resolved_no_new_fact: "Becomes a case on a new port, service or CVE, an active read showing it open, or a sighting past the quiet period",
+  same_silence: "Becomes a case if it is seen active again, then goes silent",
   settled_not_relevant:
     "Becomes a case if it is known exploited, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more",
   not_relevant_same_devices:

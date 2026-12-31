@@ -273,7 +273,7 @@ the call site.
 - `GET /activity/stats` — activity statistics
 - `GET /activity/adoption` — adoption statistics
 - `GET /activity/traces` — Langfuse trace listing
-- `GET /activity/stream` — SSE stream for real-time activity updates (the session JWT in the `Authorization` header, read over `fetch`; the `token` query parameter of the previous web app is accepted for one release, the header winning when both are sent)
+- `GET /activity/stream` — SSE stream for real-time activity updates (the session JWT in the `Authorization` header, read over `fetch`)
 
 ## AI API Detail
 
