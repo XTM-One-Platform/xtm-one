@@ -67,6 +67,12 @@ describe("reason codes of the loop (#5183)", () => {
     );
   });
 
+  it("says what opens a case for a silent computer whose case was closed (#7440)", () => {
+    const record = { reason_code: "same_silence", outcome: "watchlist", reason_params: { case_id: "c1", resolved: "2026-12-01" } };
+    expect(decisionSentence(record, t)).toBe("Not seen active since its case was closed");
+    expect(nextStepSentence(record, t)).toBe("Becomes a case if it is seen active again, then goes silent");
+  });
+
   it("states the CVSS and EPSS steps a settled not relevant key opens on (#5926 UX r1 B2)", () => {
     const seen: Record<string, unknown>[] = [];
     const tp = (id: string, values?: Record<string, unknown>) => {

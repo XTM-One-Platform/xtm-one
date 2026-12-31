@@ -164,6 +164,10 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "the administrator's split decisions), SELECTs only; past the depth since the opening of a case asks that "
         "rule, in begin_nested"
     ),
+    r"depth limit at held_fields in app\.services\.domain_settings\.stored_profile": (
+        "#7440: the organization's identity settings, read when a silent computer's case opens: held_fields only SELECTs "
+        "(the settings tables and the inventory lists), each in begin_nested; nothing written through the session"
+    ),
     r"depth limit at (find_assets_by_identifier|match_assets_by_identifier|identifier_index|inventory_names"
     r"|assets_by_reference"
     r"|name_candidates|_record_candidates|host_candidates|_case_assets) in "

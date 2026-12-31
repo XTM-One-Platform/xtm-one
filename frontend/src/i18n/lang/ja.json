@@ -25596,6 +25596,8 @@
   "Becomes a case when the accepted risk ends on {until}, or before if it is reported on another device, matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "受容したリスクが {until} に終了するとケースになります。それ以前でも、別のデバイスでの報告、PIR への一致、悪用可能の証明、CVSS の {cvss_step, number, ::.0} 以上の上昇、または EPSS の {epss_step, number, ::.0} 以上の上昇でケースになります",
   "Becomes a case when the accepted risk ends on {until}, or before if it matches a PIR, is proven exploitable, its CVSS rises by {cvss_step, number, ::.0} or more, or its EPSS rises by {epss_step, number, ::.0} or more": "受容したリスクが {until} に終了するとケースになります。それ以前でも、PIR への一致、悪用可能の証明、CVSS の {cvss_step, number, ::.0} 以上の上昇、または EPSS の {epss_step, number, ::.0} 以上の上昇でケースになります",
   "Seen again on the same devices with nothing new since a person closed its case by decision": "担当者が判断によりケースをクローズして以降、同じデバイスで新しい事実なしで再検出されました",
+  "Not seen active since its case was closed": "ケースのクローズ以降、活動が確認されていません",
+  "Becomes a case if it is seen active again, then goes silent": "再び活動が確認され、その後途絶えた場合にケースになります",
   "Covers": "対象範囲",
   "No end date": "終了日なし",
   "Open the accepted risks": "受容したリスクを開く",

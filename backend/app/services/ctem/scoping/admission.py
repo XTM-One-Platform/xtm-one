@@ -35,3 +35,7 @@ DECIDED_NO_NEW_FACT_CODE = "decided_no_new_fact"
 
 #: #6703: the same for a flaw or its fix, held on the devices the closed case covered.
 DECIDED_SAME_DEVICES_CODE = "decided_same_devices"
+
+
+#: #7440: the ``reason_code`` of a silent computer nobody saw active since its case was closed.
+SAME_SILENCE_CODE = "same_silence"

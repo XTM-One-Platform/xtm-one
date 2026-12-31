@@ -8,7 +8,6 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -1134,7 +1133,6 @@ async def platform_traces(
 @router.get("/stream")
 async def activity_stream(
     request: Request,
-    token: Annotated[str | None, Query(deprecated=True)] = None,
     db: AsyncSession = Depends(get_db),
 ):
     """SSE stream for real-time activity updates.
@@ -1147,20 +1145,13 @@ async def activity_stream(
     them, and so is a session past its absolute lifetime or idle too long -
     checked again while the stream is open, which then ends with a
     ``session_expired`` event.
-
-    *token* is how the web app sent the session token before the header: tabs
-    opened before an upgrade keep their stream until they reload. It follows
-    the same rules, and the header wins when both are sent.
     """
     # The scheme read as ``HTTPBearer`` reads it for REST: any case.
     scheme, _, credentials = request.headers.get("authorization", "").partition(" ")
-    # TODO: remove the ``token`` parameter in the release after the one that ships the header.
-    jwt_token = credentials if scheme.lower() == "bearer" and credentials else token
-
-    if not jwt_token:
+    if scheme.lower() != "bearer" or not credentials:
         raise HTTPException(status_code=401, detail="Missing token")
 
-    user = await resolve_session_jwt(jwt_token, db)
+    user = await resolve_session_jwt(credentials, db)
     web_session: WebSession = user.web_session
     # A companion session locked behind its PIN gets no events either: refused
     # here, and the stream ends once it locks while open (checked with the
