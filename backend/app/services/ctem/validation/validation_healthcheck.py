@@ -51,6 +51,12 @@ check to repair and who owns it. When the platform read shows a collector repair
 (:func:`repair_cannot_clear`: the collector ran recently, or the uncovered expectations name only security tool
 types the tenant never registered), an :data:`UNREPAIRABLE_LEAD` line says why instead.
 
+A launch that needs no repair (#6171, reopened). "Covered" is what is registered, never what runs, so the last
+run is read on the collectors the launch's own injects need (:meth:`ScenarioCoverage.collectors_run`). When they
+run and answer every detection and prevention, an option that waits for a collector repair gets a write warning
+(:func:`needless_repair_warning`) and the card says nothing against the run. A LOGGING expectation nothing
+answers is not scored by OpenAEV: it marks no run unscored and calls for no repair.
+
 Two facts about the steps a launch plays (#6665), each its own line naming the steps. :data:`NOT_RUN_LEAD`: the
 steps with no expectation, which the launch leaves out, read from the scenario's injects even when the
 healthcheck is clean and judged by the launch's own rule (``inject_decides``). :data:`FINDINGS_LEAD`: the steps
@@ -143,6 +149,12 @@ _REPAIR_THEN_RUN = re.compile(
     r"(?:re-?)?(?:run|launch|play|start|validate|execute)\b",
     re.I,
 )
+#: A repair, and what the collector check is about, in an option's own words (#6171).
+_REPAIRS = re.compile(r"\b(?:repair|fix|restor|reconnect|restart|re-?enabl|re-?establish)\w*", re.I)
+_REPAIR_FIRST = re.compile(rf"{_REPAIRS.pattern}[^.]*\bfirst\b|\bnothing\s+(?:runs|is\s+\w+)\s+until\b", re.I)
+_COLLECTOR_WORDS = re.compile(
+    r"\b(?:collectors?|connectors?|readers?|links?|connections?|integrations?|health ?checks?|checks?)\b", re.I
+)
 #: The room of one step's title in those lines (#6665).
 _MAX_STEP_TITLE_CHARS = 80
 #: What naming the steps may cost over counting them on a card whose text is cut either way (#6665).
@@ -231,6 +243,31 @@ class ScenarioCoverage:
         from app.integrations.providers.openaev.expectation_coverage import reads_findings_only
 
         return [r for r in self._played(inject_ids) if reads_findings_only(r, self.tenant.registered)]
+
+    def unscored(self, inject_ids: Iterable[str] | None = None, *, findings_only: bool = False) -> list[Any]:
+        """The :meth:`uncovered` expectations that leave a run unscored: never a LOGGING one (pure, #6171)."""
+        return [u for u in self.uncovered(inject_ids, findings_only=findings_only) if u.scored]
+
+    def logging_only(self, inject_ids: Iterable[str] | None = None) -> list[Any]:
+        """The played injects with a LOGGING expectation no collector is known to answer (pure, #6171)."""
+        return list(self.tenant.logging_gaps(self._played(inject_ids)))
+
+    def collectors_run(self, inject_ids: Iterable[str] | None = None) -> bool:
+        """Whether the collectors the played injects need ran recently, never another one's run (pure, #6171)."""
+        ids = None if inject_ids is None else list(inject_ids)
+        return bool(self.tenant.collectors_run(self.unscored(ids, findings_only=True), self._played(ids)))
+
+    def scorable(self, inject_ids: Iterable[str] | None = None) -> bool:
+        """Whether a launch of these injects is scored now, whatever the scenario's collector error (pure, #6171).
+
+        Every detection and prevention is answered by a collector that runs, and the error has a cause among the
+        scenario's injects: without one, OpenAEV sees a fault this read does not.
+        """
+        ids = None if inject_ids is None else list(inject_ids)
+        if ids is not None and not self.knows(ids):
+            return False
+        explained = self.uncovered(findings_only=True) or self.logging_only()
+        return bool(explained) and not self.unscored(ids, findings_only=True) and self.collectors_run(ids)
 
     def knows(self, inject_ids: Iterable[str]) -> bool:
         """Whether every inject of *inject_ids* is among the scenario's injects read (pure)."""
@@ -382,7 +419,7 @@ def healthcheck_line(
     types = list(types)
     uncovered = coverage.uncovered(scope) if coverage is not None and card_warnings.COLLECTOR_CHECK in types else []
     outside = _outside_words(coverage, scope) if coverage is not None and card_warnings.COLLECTOR_CHECK in types else ""
-    if coverage is None or not uncovered:
+    if coverage is None or not coverage.unscored(scope):
         names = ", ".join(_type_words(t) for t in types) or "unknown"
         return (
             f"{HEALTHCHECK_LEAD} the {names} check failed in OpenAEV, so a run's results would come back unscored "
@@ -396,7 +433,7 @@ def healthcheck_line(
         line += f"; the {', '.join(_type_words(t) for t in others)} check failed in OpenAEV too"
     line += "; an OpenAEV administrator repairs it, or the launch leaves those injects out."
     line += outside
-    if coverage.tenant.ran_recently():
+    if coverage.collectors_run(scope):
         line += " The collector runs; the error comes from expectations no collector answers."
     return line
 
@@ -628,14 +665,17 @@ def _covered_bounded(option: Mapping[str, Any], coverage: ScenarioCoverage | Non
     """Whether *option* plays named injects (:func:`option_scope`) a collector all answers (pure, #6171, #6280).
 
     A step only its findings answer does not count against it (#6665). An option that names no injects is
-    covered only when such steps are all the scenario's error comes from.
+    covered only when such steps are all the scenario's error comes from. A LOGGING expectation nothing answers
+    does not count either, as long as the collectors of the other expectations run (#6171).
     """
     if coverage is None:
         return False
     ids = option_scope(option, payload)
-    if ids is None:
-        return bool(coverage.findings_only()) and not coverage.uncovered()
-    return coverage.knows(ids) and not coverage.uncovered(ids)
+    if (ids is not None and not coverage.knows(ids)) or coverage.unscored(ids):
+        return False
+    if (ids is not None or coverage.findings_only()) and not coverage.uncovered(ids):
+        return True
+    return bool(coverage.logging_only(ids)) and coverage.collectors_run(ids)
 
 
 def _mark_unscored(
@@ -692,16 +732,40 @@ def repair_cannot_clear(
     Only a security system collector error judged per inject (#6171): some enabled inject carries an expectation
     no collector answers, and either the collector ran recently (it is not broken) or every such expectation
     names security tool types the tenant never registered. Repairing the collector changes neither.
-    #6280: judged on the injects of *scope* (the card's launch) when given.
+    #6280: judged on the injects of *scope* (the card's launch) when given. #6171: a LOGGING expectation is no
+    reason to repair, and the last run is that of the collectors these injects need.
     """
     if list(types or []) != [card_warnings.COLLECTOR_CHECK] or coverage is None:
         return False
     # #6665: a step only its findings answer fails the check too, and no repair changes that.
-    uncovered = coverage.uncovered(scope, findings_only=True)
+    uncovered = coverage.unscored(scope, findings_only=True)
     if not uncovered:
         return False
     registered = {str(t).upper() for t in coverage.tenant.registered}
-    return coverage.tenant.ran_recently() or all(u.scope and not set(u.scope) & registered for u in uncovered)
+    return coverage.collectors_run(scope) or all(u.scope and not set(u.scope) & registered for u in uncovered)
+
+
+def waits_for_collector(option: Mapping[str, Any]) -> bool:
+    """Whether *option* runs only once a collector is repaired (pure, #6171).
+
+    Narrower than :func:`runs_after_repair`: "Nothing runs now" also opens an option that only declines, and a
+    repair may be another one's (a payload, an agent).
+    """
+    if option.get("requires_healthcheck_ok") is True:
+        return True
+    text = _text(option)
+    waits = runs_after_repair(option) or bool(_REPAIR_FIRST.search(text))
+    return waits and bool(_REPAIRS.search(text) and _COLLECTOR_WORDS.search(text))
+
+
+def needless_repair_warning(key: str, *, recommended: bool) -> str:
+    """The write warning of an option waiting for a collector repair its launch does not need (pure, #6171)."""
+    kept = "Your recommendation is kept. " if recommended else ""
+    return (
+        f"{kept}The collector check does not affect the score of this launch: the collectors that answer the "
+        f"detection and prevention of its steps are running, so they can be scored now. Option {key} waits for a "
+        "collector repair they do not need."
+    )
 
 
 def repair_line(
@@ -716,10 +780,10 @@ def repair_line(
     if repair_cannot_clear(types, coverage, scope):
         why = (
             "the collector itself ran recently"
-            if coverage is not None and coverage.tenant.ran_recently()
+            if coverage is not None and coverage.collectors_run(scope)
             else "the failing expectations match no registered security tool"
         )
-        if coverage is not None and not coverage.uncovered(scope):
+        if coverage is not None and not coverage.unscored(scope):
             # #6665: only findings-only steps fail the check: running them is right, waiting is not.
             return (
                 f"{UNREPAIRABLE_LEAD} option {key} waits for a collector repair, but the failing expectations match "
@@ -771,7 +835,8 @@ def apply_errors(
     the card carries :data:`UNREAD_LINE` and the precondition recorded on *payload*.
 
     The recommendation is never changed (#7190). When it runs while a check fails or is unread, or waits for
-    a repair that cannot clear the check, the filing agent gets a write warning (:func:`take_warnings`).
+    a repair that cannot clear the check or that its steps do not need (#6171), the filing agent gets a write
+    warning (:func:`take_warnings`), whatever the verdict source.
 
     *reason* says why an unread healthcheck could not be read (#5552). *warnings* (no failing type) are
     the warnings of a healthcheck the agent recorded: listed first. A *payload* declaring a verdict source
@@ -796,11 +861,25 @@ def apply_errors(
     )
     findings = coverage.findings_only(scope) if collector_failed and coverage is not None else []
     # #6665: the collector error of this launch comes from steps only their findings answer: no fault to repair.
-    explained = bool(findings) and coverage is not None and not coverage.uncovered(scope)
+    explained = (
+        bool(findings)
+        and coverage is not None
+        and not coverage.unscored(scope)
+        and (not coverage.uncovered(scope) or coverage.collectors_run(scope))
+    )
     if explained and types != [card_warnings.COLLECTOR_CHECK]:
         types = [t for t in types or [] if t != card_warnings.COLLECTOR_CHECK]
     read_only = [str(r.get("inject_title") or "") for r in findings]
     if types == [card_warnings.COLLECTOR_CHECK] and coverage is not None:
+        for option in out.get("options") or []:
+            if (
+                isinstance(option, Mapping)
+                and waits_for_collector(option)
+                and coverage.scorable(option_scope(option, payload))
+            ):
+                key = str(option.get("key"))
+                chosen_one = key == str(out.get("recommendation") or "")
+                card_warnings.add_warning(needless_repair_warning(key, recommended=chosen_one))
         running = [
             o
             for o in (out.get("options") or [])
@@ -809,7 +888,9 @@ def apply_errors(
         waits_for_repair = any(
             isinstance(o, Mapping) and runs_after_repair(o) for o in (out.get("options") or [])
         ) and repair_cannot_clear(types, coverage, scope)
-        if running and all(_covered_bounded(o, coverage, payload) for o in running) and not waits_for_repair:
+        # A card whose only launch waits for a repair it does not need reads as healthy too.
+        clear = all(_covered_bounded(o, coverage, payload) for o in running) if running else coverage.scorable(scope)
+        if clear and not waits_for_repair:
             # #6171: the injects the launch plays are all answered; the scenario-wide error is not this run's.
             # #6185 fix 6: kept while an option waits for a repair that cannot clear it, so the card says so.
             types = []
@@ -892,7 +973,7 @@ def apply_errors(
         # cannot clear the check.
         line = repair_line(recommended, types, coverage, scope)
         head = f"{head}\n{line}"
-        if source == OPENAEV_SCORE and repair_cannot_clear(types, coverage, scope):
+        if repair_cannot_clear(types, coverage, scope):
             card_warnings.add_warning(f"Your recommendation is kept. {line}")
     if source != OPENAEV_SCORE:
         head = f"{head}\n{verdict_line(source)}"

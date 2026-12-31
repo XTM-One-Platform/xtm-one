@@ -9,10 +9,13 @@ writes the ``<img>`` at that place. An image that cannot be embedded refuses
 the message and is named: it is never posted as its alt text.
 
 An edit replaces the body whole. The images the message already shows are
-hosted by Teams under the message itself, so an edit that embeds no image
-sends their tags back below its text (:func:`keep_images`); an edit that
-embeds images sets all the images of the message. Graph answers an edit with
-no message, so the edit is read back to say what Teams shows.
+hosted by Teams under the message itself, so the edit sends their tags back
+below its text (:func:`keep_images`). It adds none: in a live check Graph
+accepted ``hostedContents`` on a ``PATCH`` and the message read back showed
+neither the new image nor the old ones (#7506), so an edit that embeds one is
+refused before anything is sent. Graph answers an edit with no message, so an
+edit that keeps images is read back to say what Teams shows
+(:func:`kept_images_note`).
 """
 
 from __future__ import annotations
@@ -20,7 +23,6 @@ from __future__ import annotations
 import base64
 import html as _html
 import logging
-from dataclasses import dataclass
 from typing import Any
 
 from app.services.teams_format import PlatformImage
@@ -41,10 +43,16 @@ IMAGE_HINT = (
     " To show an image in the message, write ![description](file:FILE_ID) where it goes, FILE_ID being a PNG, "
     "JPEG or GIF file of this conversation."
 )
-#: The same for an edit, which sends the whole message.
+#: The same for an edit, which cannot add one.
 EDIT_IMAGE_HINT = (
-    IMAGE_HINT + " An edit that embeds no image keeps the images already shown, below the text; an edit that "
-    "embeds one replaces them all."
+    " An edit keeps the images already shown, below the text. It cannot add an image: such an edit is refused and "
+    "nothing changes; send a new message to show one."
+)
+#: Why an edit that embeds an image is not sent.
+EDIT_IMAGE_REFUSED = (
+    "Error: an edit cannot add an image to a Teams message: Teams does not show it, and the images the message "
+    "already shows would be lost. The edit was not sent: nothing was changed. Send a new message to show the image, "
+    "or edit the text without it."
 )
 
 #: The attributes of an ``<img>`` Teams hosts that an edit sends back.
@@ -89,14 +97,17 @@ async def _read_image(image: PlatformImage, file_context: FileContext | None) ->
 
 
 async def embed_images(
-    payload: dict[str, Any], images: list[PlatformImage], file_context: FileContext | None
+    payload: dict[str, Any], images: list[PlatformImage], file_context: FileContext | None, *, edit: bool = False
 ) -> str | None:
     """Host *images* with the message *payload*, each in the place of its token.
 
-    Returns an error, and nothing is to be sent, when one cannot be embedded.
+    Returns an error, and nothing is to be sent, when one cannot be embedded,
+    or when the message is the *edit* of a posted one.
     """
     if not images:
         return None
+    if edit:
+        return EDIT_IMAGE_REFUSED
     hosted: list[dict[str, str]] = []
     content = str(payload["body"].get("content") or "")
     total = 0
@@ -151,47 +162,26 @@ def images_note(payload: dict[str, Any] | None, message: Any, read_back_tool: st
     return f" Images embedded: {sent}."
 
 
-@dataclass(frozen=True)
-class EditedImages:
-    """The images an edit sends: embedded by it, or kept from the message it edits."""
-
-    embedded: int = 0
-    kept: int = 0
-    replaced: int = 0
-
-    def refused_note(self) -> str:
-        """What a refused edit adds when it carried images."""
-        count = self.embedded or self.kept
-        return f" The edit carried {count} image(s) and was not accepted." if count else ""
-
-    async def note(self, client: Any, request: Any, url: str) -> str:
-        """What the edit adds about its images: the message at *url* is read back, only when it sent some."""
-        sent = self.embedded or self.kept
-        if not sent:
-            return ""
-        resp, err = await request(client, "get", url, _PROVIDER, "read the edited message back")
-        shown = None if err or resp is None else _shown_images(resp.json())
-        if shown is None:
-            return f" Images sent: {sent}; the message could not be read back to check them."
-        if len(shown) < sent:
-            return (
-                f" Warning: read back after the edit, the message shows {len(shown)} of the {sent} image(s) sent: "
-                "Teams did not keep the others."
-            )
-        if self.kept:
-            return f" Images kept: {self.kept}."
-        replaced = f" They replace the {self.replaced} image(s) it showed." if self.replaced else ""
-        return f" Images embedded: {self.embedded}.{replaced}"
-
-
-def keep_images(payload: dict[str, Any] | None, message: Any) -> EditedImages:
-    """Send the images *message* shows back with the edit *payload*, unless it embeds its own."""
-    if payload is None:
-        return EditedImages()
+def keep_images(payload: dict[str, Any], message: Any) -> int:
+    """Send the images *message* shows back with the edit *payload*, below its text; how many there are."""
     shown = _shown_images(message) or []
-    if embedded := len(payload.get("hostedContents") or ()):
-        return EditedImages(embedded=embedded, replaced=len(shown))
     if shown:
         body = payload["body"]
         body["content"] = str(body.get("content") or "") + "".join(f"<p>{tag}</p>" for tag in shown)
-    return EditedImages(kept=len(shown))
+    return len(shown)
+
+
+async def kept_images_note(client: Any, request: Any, url: str, kept: int) -> str:
+    """What an edit adds about the *kept* images it sent back: the message at *url* is read again to count them."""
+    if not kept:
+        return ""
+    resp, err = await request(client, "get", url, _PROVIDER, "read the edited message back")
+    shown = None if err or resp is None else _shown_images(resp.json())
+    if shown is None:
+        return f" Images sent: {kept}; the message could not be read back to check them."
+    if len(shown) < kept:
+        return (
+            f" Warning: read back after the edit, the message shows {len(shown)} of the {kept} image(s) sent: "
+            "Teams did not keep the others."
+        )
+    return f" Images kept: {kept}."

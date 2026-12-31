@@ -41,7 +41,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.integrations.providers.sentinelone import client as management
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
@@ -59,6 +59,7 @@ register_signal_sources(
     ),
     order=90,
     scanner_read=f"{__name__}.findings",
+    finding_page=NO_PAGE,
 )
 
 _PROVIDER = "SentinelOne"

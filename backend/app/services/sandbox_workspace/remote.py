@@ -78,6 +78,18 @@ class UploadReadError(RuntimeError):
     """A workspace file :func:`reconcile` could not read from the store, named with its cause."""
 
 
+#: The exit code of a helper command whose ``python`` the container's shell did not find.
+NO_PYTHON_EXIT = 127
+
+
+class HelperExitError(RuntimeError):
+    """The helper ended with *exit_code*; :data:`NO_PYTHON_EXIT` means the image has no python to run it."""
+
+    def __init__(self, message: str, exit_code: int) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
 class HelperOutputError(RuntimeError):
     """The helper left no JSON output; *exit_code* is its exit code (``None`` when it was ended)."""
 
@@ -533,6 +545,9 @@ if __name__ == "__main__":
                 os.remove(path)
             except OSError:
                 pass
+    elif action == "install":
+        # This script, written beside the installed one, takes its place in one step.
+        os.replace(sys.argv[0], sys.argv[2])
     elif action == "exec":
         _exec(sys.argv[2], sys.argv[3], sys.argv[4])
     elif action == "which":
@@ -567,8 +582,9 @@ async def _run(sandbox: Any, command: str, *, envs: dict[str, str] | None = None
 
     opts = RunCommandOpts(working_directory="/tmp", **({"envs": envs} if envs else {}))  # type: ignore[arg-type]  # noqa: S108
     result = await sandbox.commands.run(command, opts=opts)
-    if getattr(result, "exit_code", 0) not in (0, None):
-        raise RuntimeError(f"workspace helper failed ({command.split()[2]}): {_stderr_tail(result)}")
+    exit_code = getattr(result, "exit_code", 0)
+    if exit_code not in (0, None):
+        raise HelperExitError(f"workspace helper failed ({command.split()[2]}): {_stderr_tail(result)}", exit_code)
     return result
 
 
@@ -604,10 +620,22 @@ async def _read_helper_json(sandbox: Any, path: str, *, action: str, result: Any
 
 
 async def install_tool(sandbox: Any) -> None:
+    """Put the helper at :data:`TOOL_PATH`, never rewriting it in place.
+
+    A command the container holds may be starting from that file: read while it is empty, Python exits 0 and the
+    run has no output and no end marker (#7505). The same script is left alone; another one is written beside it
+    and renamed by the helper itself, since the sandbox server refuses to move a file onto an existing one.
+    """
     from opensandbox.models.filesystem import WriteEntry
 
+    source = TOOL_SRC.encode("utf-8")
+    with contextlib.suppress(Exception):
+        if await sandbox.files.read_bytes(TOOL_PATH) == source:
+            return
     await sandbox.files.create_directories([WriteEntry(path=TOOL_DIR, mode=700)])
-    await sandbox.files.write_file(TOOL_PATH, TOOL_SRC.encode("utf-8"))
+    staged = f"{TOOL_DIR}/ws_tool-{uuid.uuid4().hex}.py"
+    await sandbox.files.write_file(staged, source)
+    await _run(sandbox, f"python {staged} install {TOOL_PATH}")
 
 
 async def probe_files(sandbox: Any, root: str, paths: list[str]) -> set[str]:

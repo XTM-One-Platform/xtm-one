@@ -8,7 +8,7 @@ import logging
 import uuid
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,7 @@ from app.services.ctem.assets import cve_software as ctem_cve_software
 from app.services.ctem.assets.signal_facts import MAX_FIX_LINES
 from app.services.ctem.cases import case_fixes as ctem_case_fixes
 from app.services.ctem.cases import product_labels, set_apart, sweep_pace
+from app.services.ctem.core import batched_reads
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
@@ -214,8 +215,7 @@ async def repair_product_fixes(
                 )
             )
             repaired += 1
-        repaired += await _record_set_apart(db, case, attached, now=now)
-    return repaired
+    return repaired + await _record_all_set_apart(db, [(c, signals[c.id]) for c in cases if c.id in signals], now=now)
 
 
 #: #4331: the reason of the history note that names the members no affected product runs on.
@@ -226,6 +226,49 @@ def set_apart_note(names: list[str], last: str | None) -> str | None:
     """#4331: the ``to_value`` of the set-apart note for *names*, ``None`` when *last* already says it (pure)."""
     text = (", ".join(sorted(dict.fromkeys(names), key=fold)) or "none")[: case_events.COLUMN_MAX]
     return None if text == (last or ("none" if not names else None)) else text
+
+
+async def _record_all_set_apart(db: AsyncSession, cases: list[tuple[CtemCase, list[Any]]], *, now: datetime) -> int:
+    """#4331: the set-apart note of each of *cases*, given with its signals; how many were written.
+
+    #7486: the cases are first read together (:mod:`app.services.ctem.core.batched_reads`). A case whose note says it
+    already costs no statement of its own; any other is read again on its own before its note is written.
+    """
+
+    def reading(case: CtemCase, signals: list[Any]) -> batched_reads.Work:
+        async def work(reads: AsyncSession) -> None:
+            own = cast("batched_reads.Reads", reads).copy(case)
+            if await _new_set_apart_note(reads, own, signals) is not None:
+                raise batched_reads.NotReadOnlyError
+
+        return work
+
+    waiting = [(case, signals) for case, signals in cases if case_versions.patch_products(case)]
+    written = 0
+    while waiting:
+        size = len(await batched_reads.next_batch(db, [case.id for case, _signals in waiting]))
+        batch, waiting = waiting[:size], waiting[size:]
+        answers = await batched_reads.idle(db, [reading(case, signals) for case, signals in batch])
+        for (case, signals), nothing in zip(batch, answers, strict=True):
+            if not nothing:
+                written += await _record_set_apart(db, case, signals, now=now)
+    return written
+
+
+async def _new_set_apart_note(db: AsyncSession, case: CtemCase, signals: list[Any]) -> str | None:
+    """The set-apart note *case* takes, ``None`` when its last one says it or when a read is not whole."""
+    apart = await set_apart.set_apart_members(db, case, signals)
+    if apart is None:
+        return None
+    last = (
+        await db.execute(
+            select(CtemCaseEvent.to_value)
+            .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.reason == SET_APART_REASON)
+            .order_by(CtemCaseEvent.at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return set_apart_note(apart, last)
 
 
 async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any], *, now: datetime) -> int:
@@ -240,21 +283,10 @@ async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any]
         return 0
     try:
         async with db.begin_nested():
-            apart = await set_apart.set_apart_members(db, case, signals)
-            if apart is None:
-                return 0
-            last = (
-                await db.execute(
-                    select(CtemCaseEvent.to_value)
-                    .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.reason == SET_APART_REASON)
-                    .order_by(CtemCaseEvent.at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            text = await _new_set_apart_note(db, case, signals)
     except Exception:  # the inventory never breaks the sweep
         logger.info("CTEM set-apart read unavailable for case %s", case.id, exc_info=True)
         return 0
-    text = set_apart_note(apart, last)
     if text is None:
         return 0
     db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, to_value=text, reason=SET_APART_REASON))

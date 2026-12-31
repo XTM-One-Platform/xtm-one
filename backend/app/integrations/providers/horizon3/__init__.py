@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.integrations.file_delivery import PersistFileFn
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import SENT_PAGE, SignalSource, register_signal_sources
 from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -57,6 +57,7 @@ register_signal_sources(
         default_on=False,
     ),
     scheduled_read=f"{__name__}.signals",
+    finding_page=SENT_PAGE,
 )
 
 

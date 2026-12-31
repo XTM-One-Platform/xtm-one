@@ -70,6 +70,29 @@ def test_the_check_that_reopened_the_case_stays_current() -> None:
     assert steps_of.steps([_check(5)], events) == [{"step": "exposure", "earlier": False}]
 
 
+def test_a_proof_older_than_a_close_stays_current_until_a_newer_check_settles_it() -> None:
+    events = [_moved(5, "analyzing", "resolved"), _moved(6, "resolved", "analyzing")]
+    old, proof, scan = _check(1, "inconclusive"), _check(4, evidence_type="exposure"), _check(7, "pending")
+    assert steps_of.steps([old, proof, scan], events) == [
+        {"step": "exposure", "earlier": True},
+        {"step": "exposure", "earlier": False},
+        {"step": "retest", "earlier": False},
+    ]
+    # The close is newer than the proof: the proof contradicts no decision.
+    assert steps_of.contradiction([old, proof, scan], events) is None
+    # A scan that proves nothing leaves the proof current; one that does takes its place.
+    for result, folded in (("inconclusive", False), ("passed", True), ("failed", True)):
+        marks = steps_of.steps([old, proof, _check(7, result)], events)
+        assert [m["earlier"] for m in marks] == [True, folded, False], result
+
+
+@pytest.mark.parametrize("mark", [{}, {"before_reopening": {"at": _day(6).isoformat()}}])
+def test_a_pass_before_the_reopening_folds_the_proof_it_followed(mark: dict[str, Any]) -> None:
+    events = [_moved(5, "validating", "resolved"), _moved(6, "resolved", "analyzing")]
+    marks = steps_of.steps([_check(3), _check(4, "passed", **mark), _check(7, "pending")], events)
+    assert [m["earlier"] for m in marks] == [True, True, False]
+
+
 def test_a_newer_conclusive_proof_contradicts_a_decision_that_closed_the_case() -> None:
     decided = [_moved(3, "analyzing", "accepted_risk")]
     assert steps_of.contradiction([_check(5)], decided) == {

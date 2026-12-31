@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import en from "@/i18n/lang/en.json";
 import fr from "@/i18n/lang/fr.json";
@@ -103,6 +105,19 @@ describe("sourceLabel", () => {
       expect(sourceLabel(t, "gitlab")).toBe("GitLab");
     }
     for (const key of Object.keys(IMPORT_SOURCE_NAMES)) expect(sourceLabel(tEn, key)).toBe(IMPORT_SOURCE_NAMES[key]);
+  });
+
+  // UX round 1 on #7489, B1: a source that only sends findings read "Open in horizon3" on the arrow to its page. The
+  // sources are read from the backend, so one added there without a product name fails here.
+  it("names every source that declares what its findings open by its product, never its key", () => {
+    const providers = resolve(process.cwd(), "../backend/app/integrations/providers");
+    const declared = readdirSync(providers, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".py"))
+      .flatMap((file) => [...readFileSync(resolve(providers, file), "utf8").matchAll(/^register_signal_sources\(\s*"([a-z0-9_]+)"[^]*?\bfinding_page=/gm)])
+      .map((match) => match[1]);
+    expect(declared).toEqual(expect.arrayContaining(["openaev", "github", "gitlab", "wiz", "horizon3", "defender", "picus"]));
+    for (const t of [tEn, tFr]) expect(declared.filter((source) => sourceLabel(t, source) === source)).toEqual([]);
+    expect(sourceLabel(tEn, "horizon3")).toBe("Horizon3 NodeZero");
   });
 
   // UX round 6 on #1254, B12: the Sources tab chip and the list it lands on name a source the same way.

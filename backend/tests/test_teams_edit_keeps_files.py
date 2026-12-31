@@ -46,7 +46,7 @@ class _Graph:
         self.calls.append((method, url, kwargs.get("json")))
         if method == "get":
             if self.read_error:
-                return None, self.read_error
+                return _Resp(None, 403), self.read_error
             return _Resp({"id": MESSAGE_ID, "attachments": self.attachments}), None
         return _Resp(None, 204), None
 
@@ -113,7 +113,7 @@ async def test_an_edit_of_a_message_without_a_file_is_sent_as_before(monkeypatch
     assert not result.is_error, result.content
     _, payload = graph.patch()
     assert payload == {"body": {"contentType": "html", "content": "<p>Fixed</p>"}}
-    assert result.content.endswith("Last edited: .")
+    assert result.content.endswith(f"Message ID: {MESSAGE_ID}.")
 
 
 @pytest.mark.parametrize(("tool", "where", "url"), _EDITS)

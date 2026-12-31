@@ -44,6 +44,7 @@ BRANCH_LISTS = {
     "AB_TEST_BRANCH": "testBranches",
     "CRITERIA_BRANCH": "branches",
 }
+INTERNAL_EMAIL_ACTION = "0-8"
 CONTACT_OBJECT_TYPE = "0-1"
 #: Read fields HubSpot's guide removes before an update.
 _NOT_SENT_ON_UPDATE = ("createdAt", "updatedAt", "dataSources")
@@ -196,6 +197,15 @@ def flow_problems(flow: Mapping[str, Any]) -> list[str]:
     met = set(reachable(flow))
     problems.extend(f"action {i} can no longer be reached from the start" for i in ids if i and i not in met)
     return problems
+
+
+def team_email_actions(flow: Mapping[str, Any]) -> list[str]:
+    """The ids of the actions of *flow* that send an internal email to teams."""
+    return [
+        str(a.get("actionId"))
+        for a in actions_of(flow)
+        if str(a.get("actionTypeId")) == INTERNAL_EMAIL_ACTION and (a.get("fields") or {}).get("team_ids")
+    ]
 
 
 def connection_warnings(flow: Mapping[str, Any]) -> list[str]:

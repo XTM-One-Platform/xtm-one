@@ -128,8 +128,12 @@ async def _clear_sweep_step(vertical: str = "cyber") -> None:
         logger.debug("CTEM sweep cursor not cleared: Redis unavailable", exc_info=True)
 
 
-async def _sweep_order(vertical: str) -> tuple[list[int], int | None, int | None]:
+async def _sweep_order(
+    vertical: str, current: sweep_round.SweepRound | None = None
+) -> tuple[list[int], int | None, int | None]:
     """#4063: the step indexes the sweep runs, from the cursor's step round to the one before it.
+
+    #7486: the steps the *current* round did are left out. Without a cursor no round is under way: it starts again.
 
     A step left ``running`` (its sweep was cancelled inside it) is moved to the end, so the other
     steps run first. A step left ``running-again`` (#4094: cancelled inside it on two sweeps in a
@@ -145,6 +149,8 @@ async def _sweep_order(vertical: str) -> tuple[list[int], int | None, int | None
 
         client = await redis_client()
         raw = await client.get(SWEEP_STEP_KEY.format(vertical=vertical))
+        if raw is None and current is not None:
+            current.restart()
         if raw is not None:
             text_value = raw.decode() if isinstance(raw, bytes) else str(raw)
             index_text, _sep, state = text_value.partition(":")
@@ -157,14 +163,19 @@ async def _sweep_order(vertical: str) -> tuple[list[int], int | None, int | None
                     skipped = index
     except Exception:
         logger.debug("CTEM sweep cursor unreadable; the sweep starts from its first step", exc_info=True)
+    done = current.done if current is not None else set()
+    # Cancelled once its step was committed, a sweep left it marked as running: it is done.
+    stale = None if stale is not None and SWEEP_STEPS[stale] in done else stale
+    skipped = None if skipped is not None and SWEEP_STEPS[skipped] in done else skipped
     order = [(start + offset) % count for offset in range(count)]
+    order = [i for i in order if SWEEP_STEPS[i] not in done]
     if stale is not None:
         logger.warning(
             "CTEM sweep of %s: step '%s' did not end within the last sweep's budget; it runs last this time",
             vertical,
             SWEEP_STEPS[stale],
         )
-        order = [*order[1:], stale]
+        order = [*(i for i in order if i != stale), stale]
     if skipped is not None:
         logger.warning(
             "CTEM sweep of %s: step '%s' was cancelled inside it on two sweeps in a row; it is skipped this time "
@@ -242,10 +253,12 @@ async def sweep(
     (:data:`SWEEP_STEPS`) read against the deadline before each one: each step is committed and its
     events raised as soon as it ends, so a stop or a cancellation never rolls back the steps done; past
     the deadline the sweep stops, keeps the next step in the Redis cursor :data:`SWEEP_STEP_KEY` and
-    answers ``stopped_at_step`` in its counts; the next sweep resumes from that step and wraps round to
-    the steps before it. A step still marked running at the next sweep (cancelled past the grace) is
-    run last, after the others, so one slow step never starves the rest. The opening step also reads
-    the deadline before every waiting signal.
+    answers ``stopped_at_step`` in its counts; the next sweep resumes from that step and runs only the steps
+    the round still owes (#7486, :class:`sweep_round.SweepRound`): a round is complete once each step ran, in
+    however many sweeps, and starts over with every step one cadence after its start. ``steps_done`` counts the
+    steps of this sweep, ``round_steps_done`` those of the round. A step still marked running at the next
+    sweep (cancelled past the grace) is run last, after the others, so one slow step never starves the rest.
+    The opening step also reads the deadline before every waiting signal.
 
     *min_steps* (#4084): the first *min_steps* steps run even past the deadline, so a caller whose
     earlier work spent the budget still moves the cursor on every call and every step runs in turn.
@@ -313,9 +326,8 @@ async def sweep(
     # #6596, #6914: the steps that stopped at their deadline with work left. Every step bounded by its deadline says
     # so here but the opening: the paced opening pass opens the signals it left within the minute.
     cut: set[str] = set()
-    # #6914: where the steps run as a round go on, kept once the step is committed, and the steps run so.
+    # #6914: where the steps run as a round go on, kept once the step is committed.
     places: dict[str, sweep_round.Place] = {}
-    rounds: set[str] = set()
 
     async def _round(step: str, *passes: Callable[[PassRun], Awaitable[None]]) -> None:
         """Run the passes of *step* from where the last sweep was cut (without a deadline: all of them).
@@ -324,7 +336,6 @@ async def sweep(
         started again at once, it would take the time of the other steps and no sweep would ever complete.
         """
         place = await sweep_round.read_place(vertical, step) if step_deadline[0] is not None else None
-        rounds.add(step)
         if place is not None and place.ended(len(passes)):
             return
         stopped = await sweep_round.go_on(place, passes)
@@ -549,7 +560,9 @@ async def sweep(
                 counts["merged"] += folded
                 await db.commit()
                 await case_publish.publish_pending(events)
-    order, stale, skipped = await _sweep_order(vertical)
+    current = await sweep_round.read_round(vertical) or sweep_round.SweepRound()
+    order, stale, skipped = await _sweep_order(vertical, current)
+    counts["round_steps_done"] = len(current.done)
     if skipped is not None:
         counts["skipped_step"] = skipped
     for position, index in enumerate(order):
@@ -582,6 +595,11 @@ async def sweep(
             # ended round lasts one cadence at most, so a sweep that never completes still runs the step again.
             lasts = sweep_round.PLACE_SECONDS if SWEEP_STEPS[index] in cut else sweep_pace.sweep_seconds()
             await sweep_round.keep_place(vertical, SWEEP_STEPS[index], place, seconds=lasts)
+        if SWEEP_STEPS[index] not in cut:
+            # #7486: the round owes it no more. A cut step stays owed: it runs again after the others.
+            current.done.add(SWEEP_STEPS[index])
+            counts["round_steps_done"] = len(current.done)
+            await sweep_round.keep_round(vertical, current, seconds=sweep_pace.sweep_seconds())
         await case_publish.publish_pending(events)
     left = next((index for index in order if SWEEP_STEPS[index] in cut), None)
     if left is not None:
@@ -597,7 +615,9 @@ async def sweep(
         )
         return counts
     await _clear_sweep_step(vertical)
-    for step_name in rounds:
+    await sweep_round.keep_round(vertical, None)
+    # Every step of the round, those an earlier sweep ended included: a mark left would skip one in the next round.
+    for step_name in current.done:
         await sweep_round.keep_place(vertical, step_name, None)
     # #4084: a complete sweep says so in its counts, so its log line proves every step ran.
     counts["steps_done"] = len(order)
