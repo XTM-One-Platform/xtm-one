@@ -405,6 +405,8 @@ async def list_ctem_cases(
     ``owner_group_id`` keeps the cases that team owns (#5271).
     ``asset`` keeps the cases one of whose issues the caller sees names that asset: every device of that name.
     ``asset_id`` keeps the cases on that one inventory asset, the asset page's cases (#6688).
+    Both, and ``asset_group``, also keep a case the caller sees one of whose checks names the asset (#7472): its row
+    carries ``listed_by_check`` (why, asset, result, at), and its device counts stay as they are.
     ``primary_asset`` keeps the cases one of whose issues reaches that primary asset (#1980 S2).
     ``signal_type`` (repeatable) keeps the cases one of whose signals the caller sees has one of
     those trigger paths; ``none`` keeps the cases with no such signal (split, legacy; #2556).
