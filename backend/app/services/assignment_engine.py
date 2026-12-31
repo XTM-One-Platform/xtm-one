@@ -11065,9 +11065,7 @@ async def trigger_assignment(
     # on): the run is served by the models it names, reopened by its worker.
     from app.llm.provider_access import with_models_pin
 
-    # Whose quota it counts on (#7490): a fan-out names each person it runs for,
-    # and none of them started it.
-    starter = None if (trigger_context or {}).get("type") == "schedule_fanout" else triggered_by_user_id
+    starter = _quota_starter(trigger_context, triggered_by_user_id, continues_run)
     trigger_context = with_origin_record(webhook_deliveries.with_call(with_models_pin(trigger_context)), starter)
     webhook_deliveries.note_assignment(assignment, trigger_context, webhook_deliveries.RUNS_OFF)
 
@@ -12661,6 +12659,21 @@ async def queue_busy_pushed_event(
     if result.run_id is None and result.status == "dropped" and result.reason is None:
         await _record_suppressed_delivery(db, assignment, agent, payload, trigger_context)
     return result.run_id
+
+
+def _quota_starter(
+    trigger_context: dict[str, Any] | None, triggered_by_user_id: Any, continues_run: AssignmentRun | None
+) -> Any:
+    """The person whose quota a new run counts on (#7490), ``None`` when nobody started it.
+
+    A fan-out names each person it runs for, and none of them started it. A run
+    chained after another is part of what started that one.
+    """
+    if (trigger_context or {}).get("type") == "schedule_fanout":
+        return None
+    if triggered_by_user_id is None and continues_run is not None:
+        return queued_origin(continues_run.trigger_context).payer_id
+    return triggered_by_user_id
 
 
 async def _record_suppressed_delivery(

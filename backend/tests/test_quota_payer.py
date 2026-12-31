@@ -111,6 +111,20 @@ def test_queued_work_carries_who_started_it() -> None:
         assert queued_origin(record) == NOBODY
 
 
+def test_a_chained_run_counts_for_who_started_the_first_one() -> None:
+    from types import SimpleNamespace
+
+    from app.services.assignment_engine import _quota_starter
+
+    by_hand: Any = SimpleNamespace(trigger_context={"type": "manual", QUOTA_ORIGIN_KEY: str(USER)})
+    scheduled: Any = SimpleNamespace(trigger_context={"type": "schedule"})
+    assert _quota_starter({"type": "chain"}, None, by_hand) == str(USER)
+    assert _quota_starter({"type": "chain"}, None, scheduled) is None
+    # A follow-up counts for the person who asks it, a fan-out for none of the people it runs for.
+    assert _quota_starter({"type": "followup"}, OWNER, by_hand) == OWNER
+    assert _quota_starter({"type": "schedule_fanout"}, USER, None) is None
+
+
 def test_a_cut_turn_resumes_with_the_payer_it_had() -> None:
     import json
 
