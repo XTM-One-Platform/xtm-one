@@ -735,7 +735,7 @@ HOST_SUBJECT_KINDS: frozenset[str] = frozenset({"asset"})
 #: #5777: the ``reason_code`` of a signal whose host subject no inventory source has seen past the stale threshold.
 ASSET_NOT_SEEN_CODE = "asset_not_seen"
 #: #5777: the default of ``attack_surface.stale_after_days`` (``live_devices.DEFAULT_STALE_DAYS``).
-DEFAULT_STALE_DAYS = 14
+DEFAULT_STALE_DAYS = 30
 
 
 def naming_keys(facts: SignalFacts) -> set[str]:
