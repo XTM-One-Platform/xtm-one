@@ -24,6 +24,7 @@ recorded is answered with that signal's case and state (``joined_case``) so the 
 
 #6622: it keeps its version the same way (:data:`VERSION_FIELDS` beside the evidence), and the write answers the
 signal's state with the gate's reason when it is held (:func:`gate_answer`) and the fields it did not keep.
+#7535: held for its subject, it also answers how to name the asset (``unresolved_subject.next_step``).
 
 A ``side_finding`` event: ``from_value`` the trigger path, ``to_value`` :data:`RECORDED`,
 :data:`UNRECORDED` or :data:`REFUSED_PREMISE`, ``issue`` the signal when recorded, ``reason`` the finding
@@ -50,7 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import stated_versions
 from app.services.ctem.core import system_actor
-from app.services.ctem.scoping import control_findings
+from app.services.ctem.scoping import control_findings, unresolved_subject
 from app.services.ctem.signals import signals
 
 #: The case history event kind of a side finding.
@@ -355,6 +356,8 @@ ADD_VERSION_NOTE = (
     "record it again with the same subject, trigger_path, source, evidence.title and cves, plus running_version "
     "read on that device: the same signal is then decided again"
 )
+#: #7535: what keeps a finding recorded again on the same signal (its dedupe key).
+SAME_FINDING = "with the same subject, subject_kind, trigger_path, source, evidence and cves"
 
 
 def gate_answer(row: Any, earlier: Any = None) -> dict[str, Any]:
@@ -379,6 +382,15 @@ def gate_answer(row: Any, earlier: Any = None) -> dict[str, Any]:
         getattr(row, "evidence", None)
     ):
         out["next"] = ADD_VERSION_NOTE
+    unresolved = unresolved_subject.next_step(
+        decision,
+        subject=getattr(row, "subject_ref", None),
+        subject_kind=getattr(row, "subject_kind", None),
+        evidence=getattr(row, "evidence", None),
+        again=SAME_FINDING,
+    )
+    if unresolved:
+        out["next"] = unresolved
     return out
 
 

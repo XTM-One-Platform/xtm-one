@@ -469,7 +469,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    front with `prepare_cve_reads`, before any row is written, and decide with
    `remote_reads=False` from the session cache. `record_ctem_signal` names the
    evidence keys the gate reads and answers a `hint` when the gate left the
-   signal `subject_unresolved` and its evidence holds none of them.
+   signal `subject_unresolved`; a side finding answers the same text as `next`
+   (`unresolved_subject.next_step`, #7535). Evidence naming no asset nor primary
+   asset, a CVE or not: which keys to fill to have the same signal decided again.
+   Names given and none matched: those names, called missing only when the
+   decision lists them in `reconcile.unmatched_assets`.
    **Threat subjects read from OpenCTI** (#2523): the OpenCTI listener records a
    threat (`intrusion-set`, `threat-actor`, `threat-actor-group`, `campaign`,
    `malware`) from the event payload alone, so its evidence holds none of the

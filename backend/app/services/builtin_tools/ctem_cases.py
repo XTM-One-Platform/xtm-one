@@ -5888,8 +5888,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "side_findings": {
                         "type": "array",
                         "items": {"type": "object"},
-                        "description": "Other subjects: subject,subject_kind,trigger_path,source,evidence,cves,"
-                        "fixed_version,running_version read on it (else version_basis:inferred); one per device if versions differ",
+                        "description": "subject (ONE exact name: device, repo, IP, full sign-in name),subject_kind,"
+                        "trigger_path,source,evidence {title: the finding, assets: if several, primary_assets},cves,"
+                        "fixed_version,running_version read on it (else version_basis:inferred); one each if versions differ",
                     },
                     "cves": {"type": "array", "description": "Advisory CVEs: cve,basis,source,product,fixed_version"},
                     "priority": {"type": "string", "description": "P1-P3; needs reason"},
