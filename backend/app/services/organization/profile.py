@@ -564,6 +564,9 @@ class AssetEntry(BaseModel):
     #: The machine id of the EDR record an OpenAEV asset was read from (#6627, ``asset_external_reference``): a link
     #: to that record, never an identity key of its own.
     edr_reference: str = Field(default="", max_length=200)
+    #: The record's own id its source answered in place of the Entra device id (#7442, Intune): that id is unknown, so
+    #: ``device_id`` stays empty and the identity rules ask more of a shared name.
+    own_record_id: str = Field(default="", max_length=200)
     #: An endpoint sensor's own state apart from its check-in (#5617): ``active`` when the source says the
     #: sensor sends activity, ``silent`` when it checks in but sends none (Defender ``NoSensorData``);
     #: empty when the source does not say. ``last_seen`` stays the check-in (a heartbeat).

@@ -193,7 +193,8 @@ class GroupRead:
     """What a group source answered: group rows, members per group, counts and the error that stopped it."""
 
     rows: list[dict[str, Any]] = field(default_factory=list)
-    #: group external_id -> the external_id of its member assets in the same source.
+    #: group external_id -> the external_id of its member assets in the same source, or the directory device id of a
+    #: member the source could not name (#7442).
     members: dict[str, list[str]] = field(default_factory=dict)
     total: int | None = None
     truncated: bool = False

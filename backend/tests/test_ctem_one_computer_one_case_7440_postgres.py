@@ -35,7 +35,9 @@ from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals.case_link import SIGNAL_HELD_CLOSED
 from app.services.inventory import asset_records as records
+from app.services.inventory import asset_store
 from app.services.organization import profile as org_context
+from tests import test_asset_identity_own_record_id_7442_postgres as own_id
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_case_host_join_6596_postgres import _alone  # noqa: F401 - a fixture
 from tests.test_ctem_case_opening_postgres import _quiet  # noqa: F401 - a fixture
@@ -482,6 +484,25 @@ async def test_two_open_cases_of_one_computer_are_folded_with_no_new_card() -> N
         assert len(cards) == 2 and cards[f"ctem:remediation:{newer.id}"].status == "blocked"
         assert cards[f"ctem:remediation:{older.id}"].result == "Keep it"
         assert await _sweep(world) == 0
+
+
+async def test_the_two_open_cases_of_a_mac_listed_under_intunes_own_id_become_one() -> None:
+    """#7442: an older store holds the Mac as two assets, so two cases; its rebuild joins them and opens nothing."""
+    async with _world([]) as world:
+        async with world.sessions() as session:
+            await own_id._as_an_older_release(session, world.org, [own_id.INTUNE, own_id.DEFENDER])
+        await world.seen(SILENT)
+        await world.evaluate()
+        assert len(await world.cases()) == 2 and await _sweep(world) == 0
+        async with world.sessions() as session:
+            assert await asset_store.rebuild_if_needed(session, world.org)
+            await session.commit()
+        assert len(set((await world.assets()).values())) == 1
+        assert await _sweep(world) == 1
+        (case,) = await world.cases()
+        assert {s.case_id for s in (await world.signals()).values()} == {case.id}
+        await world.evaluate(NOW + DAY)
+        assert [c.id for c in await world.cases()] == [case.id]
 
 
 async def test_an_unreadable_inventory_keeps_the_name(monkeypatch: pytest.MonkeyPatch) -> None:

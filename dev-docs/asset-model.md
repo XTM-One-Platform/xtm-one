@@ -460,6 +460,26 @@ records several sources hold on one thing into one canonical thing; the store of
   its record is in now, and a case opened on the name of a replaced record finds the joined asset by that name
   (`case_assets.lookup_names`).
 - The all-zero device id is dropped by the normaliser for every source (#6627), so it never merges two records.
+- A record's own id is not a device id (`OWN_RECORD_ID`, #7442). For some devices Intune answers its own record id in
+  `azureADDeviceId`, where the Entra device id belongs, and the value spreads to what copies it. A device id equal to
+  the id of a record (`own_record_ids`: any source but a person, a file or the API, whose ids are chosen by hand) is
+  held as `own_record_id` instead: the record and its copies stay one thing, and it never refuses a match. The
+  Entra id of that thing is then unknown, so a match two different device ids used to refuse asks for more
+  (`unproven`): the shared FQDN or hostname has to name a single device (no source lists two, and no key, split or
+  category tells two of its holders apart), and a shared MAC address also needs a common host name (a dock lends its
+  address, #5617). Without that proof the assets stay apart, each a possible match of the other. Every other match is
+  unchanged, a record given no device id at all included.
+  The answer is computed from the records alone, so the order of the syncs never matters: when a second device of the
+  name appears, the pair parts again and becomes a possible match; an administrator's merge keeps it whatever comes.
+  The connector writes the id in the record's `own_record_id`; a record stored before is read the same way. The keys
+  table holds it under the kind `own_record_id` (`asset_records._settle_own_ids`), so a reader of the `device_id`
+  keys never sees it. Records of such an asset share no device id: `live_devices` reads the newest record of the asset,
+  so a computer silent in one source and seen by another is not stale. `ctem/assets/computers.py` (#7440) asks the same
+  question (`device_id_unknown`): a MAC address never makes one computer of two assets when one id is unknown. A copy
+  is no second machine of its source next to a record of its own (`_copy_refs`): a platform fed with both assets of the
+  computer lists two, and they join.
+  Known limits: a source that lists the computer twice by itself (an old EDR record under another device id) holds two
+  devices of the name, so the pair stays apart; a copy whose record left the inventory is a device id again.
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped
   `owner/repo` (read on github.com, the only host guessed, and only for two segments), lower-cased with `.git`,
@@ -717,7 +737,8 @@ syncs; a failed member read there keeps the stored memberships and never fails t
 
 The other group sources (`inventory/connectors/groups.py`, one reader per source; #1556) answer members in their own asset ids, so
 they bind to the asset records the same source wrote: Microsoft Intune (Entra security groups holding Intune
-devices, `deviceId` mapped to the managed device through `azureADDeviceId`; user groups left out; device
+devices, `deviceId` mapped to the managed device through `azureADDeviceId`, a member it does not name bound to the
+Intune record of the asset holding that Entra id, else counted in `unresolved_members`, #7442; user groups left out; device
 categories not used, one hand-set category per device being coarser than the groups Intune targets; Graph
 `GroupMember.Read.All`, `Device.Read.All`, `DeviceManagementManagedDevices.Read.All`), Tanium (Gateway
 `computerGroups`, members by `endpoints(filter: {memberOf})`), CrowdStrike Falcon (host groups, members from
@@ -842,7 +863,8 @@ read (`ensure_built` finds an installation without a version and rebuilds once).
 (`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher, a
 certificate publisher, an asset merged on a hostname that today's rules split, #4627 and #7272, assets sharing a
 serial, a device id or a MAC address no possible match names, #6616, a record
-keyed on the all-zero device id, or an EDR's records in turn still on several assets, #6627), it
+keyed on the all-zero device id, or an EDR's records in turn still on several assets, #6627, or a record keyed on a
+device id that is only a record's own id, #7442), it
 schedules `schedule_upgrade_rebuild` and answers at once: the read serves what the store holds. The background
 task runs once per organization and process, in its own session, takes the organization lock with
 `pg_try_advisory_xact_lock` (held: another writer is at work, the next read retries), reads the probes again

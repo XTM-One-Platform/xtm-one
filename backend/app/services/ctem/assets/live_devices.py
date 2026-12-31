@@ -66,7 +66,7 @@ def live_twin(record: Any, live: Mapping[str, LiveRecord] | None, limit: datetim
     if current is not None and current.replaces:
         return current
     key = device_key(record)
-    twin = live.get(key) if key else None
+    twin = (live.get(key) if key else None) or current
     if twin is None or str(twin.id) == str(getattr(record, "id", "")):
         return None
     seen = twin.last_seen_at if twin.last_seen_at.tzinfo else twin.last_seen_at.replace(tzinfo=UTC)
@@ -110,6 +110,39 @@ async def _replaced_by(db: AsyncSession, organization_id: uuid.UUID, records: li
     return {f"record:{rid}": newest[asset_id] for rid, asset_id in asset_of.items() if asset_id in newest}
 
 
+async def _live_on_its_asset(
+    db: AsyncSession, organization_id: uuid.UUID, records: list[Any], *, since: datetime
+) -> dict[str, LiveRecord]:
+    """Per ``record:<id>`` of the *records* on an asset with an unknown device id (#7442), its newest record since *since*.
+
+    The source of one of its records answered that record's own id as the device id, so the records of the computer
+    share no device id: the asset the inventory joined them in says they are one.
+    """
+    from app.models.organization_asset_record import OrganizationAssetIdentifier as Ident
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.inventory.asset_identity import OWN_RECORD_ID
+
+    asset_of = {r.id: r.asset_id for r in records if getattr(r, "asset_id", None)}
+    assets = sorted(set(asset_of.values()))
+    newest: dict[Any, LiveRecord] = {}
+    for start in range(0, len(assets), 500):
+        unknown = (
+            select(Rec.asset_id)
+            .join(Ident, Ident.record_id == Rec.id)
+            .where(Rec.asset_id.in_(assets[start : start + 500]), Ident.kind == OWN_RECORD_ID)
+        )
+        rows = await db.execute(
+            select(Rec.asset_id, Rec.id, Rec.source, Rec.last_seen_at)
+            .where(Rec.organization_id == organization_id, Rec.asset_id.in_(unknown), Rec.last_seen_at >= since)
+            .order_by(Rec.last_seen_at)
+        )
+        for asset_id, record_id, source, seen in rows.all():
+            if seen is None:
+                continue
+            newest[asset_id] = LiveRecord(id=record_id, source=str(source or ""), last_seen_at=seen)
+    return {f"record:{rid}": newest[asset_id] for rid, asset_id in asset_of.items() if asset_id in newest}
+
+
 async def live_devices(
     db: AsyncSession, organization_id: uuid.UUID, records: Iterable[Any], *, since: datetime
 ) -> dict[str, LiveRecord]:
@@ -117,10 +150,11 @@ async def live_devices(
 
     Read through the indexed identity keys (``organization_asset_identifiers``, kind ``device_id``),
     any source. A record another one replaced (#6627) also has, under ``record:<id>``, the current record of its
-    asset. No record: no read.
+    asset, and one whose asset has an unknown device id (#7442) the newest record of it. No record: no read.
     """
     records = list(records)
-    out: dict[str, LiveRecord] = await _replaced_by(db, organization_id, records)
+    out: dict[str, LiveRecord] = await _live_on_its_asset(db, organization_id, records, since=since)
+    out |= await _replaced_by(db, organization_id, records)
     keys = sorted({k for k in (device_key(r) for r in records) if k})
     if not keys:
         return out

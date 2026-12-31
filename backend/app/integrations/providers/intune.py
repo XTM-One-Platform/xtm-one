@@ -146,6 +146,15 @@ def _reported(d: dict[str, Any], key: str) -> str:
     return text or _NOT_REPORTED
 
 
+def _entra_device_id(d: dict[str, Any]) -> str:
+    """``azureADDeviceId``, or that it is unknown: Intune answers its own record id there for some devices (#7442)."""
+    from app.services.inventory.asset_identity import repeats_own_id
+
+    if repeats_own_id("intune", d.get("id"), d.get("azureADDeviceId")):
+        return "unknown (Intune returned its own device ID)"
+    return _reported(d, "azureADDeviceId")
+
+
 def _fmt_device(d: dict[str, Any]) -> str:
     name = d.get("deviceName", "Unknown")
     os = d.get("operatingSystem", "?")
@@ -164,7 +173,7 @@ def _fmt_device(d: dict[str, Any]) -> str:
         f"  OS: {os} {os_ver} | Model: {manufacturer} {model} | Serial: {serial}\n"
         f"  Compliance: {compliance} | Management: {mgmt}\n"
         f"  Owner: {owner} | Enrolled: {enrolled} | Last sync: {last_sync}\n"
-        f"  Entra device id: {_reported(d, 'azureADDeviceId')} | "
+        f"  Entra device id: {_entra_device_id(d)} | "
         f"Wi-Fi MAC: {_reported(d, 'wiFiMacAddress')} | "
         f"Ethernet MAC: {_reported(d, 'ethernetMacAddress')}"
     )

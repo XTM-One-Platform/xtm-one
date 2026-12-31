@@ -117,7 +117,8 @@ def test_a_group_without_id_or_name_is_left_out() -> None:
 def test_intune_members_map_entra_devices_to_managed_ids() -> None:
     managed = {"aaaa": "md-1", "bbbb": "md-2"}
     devices = [{"deviceId": "AAAA"}, {"deviceId": "cccc"}, {"deviceId": "aaaa"}, {"deviceId": "bbbb"}]
-    assert intune_groups.managed_members(devices, managed) == ["md-1", "md-2"]
+    # #7442: a member no managed device names keeps its Entra id, so it is resolved elsewhere or counted.
+    assert intune_groups.managed_members(devices, managed) == ["md-1", "cccc", "md-2"]
 
 
 def test_read_intune_groups_skips_user_groups_and_keeps_device_members() -> None:
@@ -135,7 +136,7 @@ def test_read_intune_groups_skips_user_groups_and_keeps_device_members() -> None
     read = asyncio.run(intune_groups.read_groups("t", {}, limit=100, client=client))
     assert read.error is None
     assert [r["external_id"] for r in read.rows] == ["g-dev"]
-    assert read.members == {"g-dev": ["md-1"]}
+    assert read.members == {"g-dev": ["md-1", "zzzz"]} and not read.members_unread
 
 
 def test_read_intune_groups_name_filter_matches_a_substring() -> None:
