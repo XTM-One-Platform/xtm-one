@@ -2215,6 +2215,8 @@ async def _with_remote_software(
             timings[name] = timings.get(name, 0.0) + max(0.0, moment - mark)
         mark = moment
 
+    # #7464: the primary assets linked to the tracked organization the signal is about.
+    facts = await _with_linked_primary_assets(db, facts)
     # #5383: the evidence hosts past the profile's capped asset list, read from the inventory records first.
     facts = await _with_evidence_inventory(db, row, facts, profile)
     _step("inventory_records")
@@ -2243,6 +2245,20 @@ async def _with_remote_software(
 #: #5383: the evidence host values one signal reads from the inventory records at most, and the records answered.
 EVIDENCE_INVENTORY_VALUES_MAX = 200
 EVIDENCE_INVENTORY_ROWS_MAX = 400
+
+
+async def _with_linked_primary_assets(db: AsyncSession, facts: gate.SignalFacts) -> gate.SignalFacts:
+    """#7464: *facts* with the primary assets linked to the tracked organization its subject names.
+
+    Read here, not by one recorder: a report OpenCTI delivers, a leak an agent records and a supplier rating all
+    ask the same question. An unreadable link raises, so the signal is decided later, never as having none.
+    """
+    if not isinstance(facts, gate.SignalFacts) or facts.subject_kind != "third_party" or not facts.subject_ref:
+        return facts
+    from app.services.organizations import links_by_name
+
+    links = await links_by_name(db)
+    return replace(facts, linked_primary_assets=links.get(" ".join(facts.subject_ref.split()).casefold(), ()))
 
 
 async def _with_evidence_inventory(

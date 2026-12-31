@@ -206,7 +206,10 @@ async def link_opencti_identity(
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)[:300]) from None
+    from app.services.organization.monitoring import after_link_change
+
     organization.opencti_organization_id = identity_id
+    await after_link_change(db, organization)
     await db.commit()
     await db.refresh(organization)
     return LinkIdentityResponse(organization=organization_response(organization), organization_type_set=type_set)

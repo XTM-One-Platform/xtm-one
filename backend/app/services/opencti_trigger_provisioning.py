@@ -416,7 +416,9 @@ def tracked_refs(spec: dict[str, Any], organizations: list[Any], profiles: dict[
             continue
         if scope != TRACKED_SCOPE and getattr(o, "relationship", None) not in scope:
             continue
-        profile = profiles.get(o.id)
+        # #7464: a spec scoped to the identities alone reads neither the sectors nor the PIRs, so a report
+        # naming only a sector is never delivered and an unknown sector never blocks the trigger.
+        profile = None if spec.get("identities_only") else profiles.get(o.id)
         sector = str(getattr(profile, "sector", "") or "").strip()
         pir_ids.update(getattr(profile, "pir_ids", None) or [])
         refs.append(
@@ -504,6 +506,42 @@ def notifier_configuration(url: str, secret: str, *, template: str = WEBHOOK_TEM
     )
 
 
+def _named_organizations_filters(spec: dict[str, Any], ids: list[str]) -> str:
+    """The containers holding one of *ids*, or the ``targets`` relationships from ``linked_from`` to one (#7464).
+
+    An Incident carries no ``object_refs`` and is not itself a relationship: ``entity_type`` Incident with
+    ``objects`` or ``toId`` never matches. OpenCTI's ``entity_type`` of a relationship is its type.
+    """
+
+    def where(key: str, values: list[str]) -> dict[str, Any]:
+        return {"key": [key], "values": values, "operator": "eq", "mode": "or"}
+
+    linked = sorted(spec["linked_from"])
+    containers = [t for t in spec["entity_types"] if t not in linked]
+    either = [[where("entity_type", ["targets"]), where("fromTypes", linked), where("toId", ids)]]
+    if containers:
+        either.insert(0, [where("entity_type", containers), where("objects", ids)])
+    groups = [{"mode": "and", "filters": filters, "filterGroups": []} for filters in either]
+    return json.dumps({"mode": "or", "filters": [], "filterGroups": groups}, sort_keys=True)
+
+
+async def trigger_error(gql: Gql, trigger_id: str, identity_ids: list[str]) -> str | None:
+    """Why the trigger *trigger_id* does not watch one of *identity_ids* in OpenCTI now; ``None`` when it does (#7464)."""
+    data, err = await gql(
+        "query XtmTrigger($id: String!) { triggerKnowledge(id: $id) "
+        "{ id name description event_types filters notifiers { id } } }",
+        {"id": trigger_id},
+    )
+    if err:
+        return err[:500]
+    current = data.get("triggerKnowledge")
+    if not current:
+        return "the trigger no longer exists in OpenCTI"
+    if not any(identity in str(current.get("filters") or "") for identity in identity_ids):
+        return "the trigger in OpenCTI does not watch this organization"
+    return None
+
+
 def trigger_filters(
     spec: dict[str, Any],
     label_ids: list[str],
@@ -520,7 +558,12 @@ def trigger_filters(
     *organization_ids* are the tracked organizations' identities and sectors
     (``provision.organizations``): one OR group of ``objects``, ``toId`` and
     the organizations' PIRs (``pir_score``).
+
+    ``linked_from`` (#7464) names the entity types tied to an organization by a ``targets``
+    relationship, never by ``object_refs`` (an Incident): OpenCTI then delivers the relationship.
     """
+    if spec.get("linked_from") and organization_ids:
+        return _named_organizations_filters(spec, sorted(set(organization_ids)))
     filters: list[dict[str, Any]] = []
     groups: list[dict[str, Any]] = []
     if spec["entity_types"]:

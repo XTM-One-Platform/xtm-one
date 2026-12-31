@@ -7,8 +7,9 @@ first); ``POST`` adds a tracked organization, ``PATCH /{id}`` edits it and
 ``POST /{id}/archive`` archives it (administrators). Each organization's
 profile is ``GET`` / ``PUT /{id}/context`` with the sources of
 ``/api/v1/organization``, which stays and answers the primary.
-Monitoring is never switched on here: a tracked organization starts ``off``
-(``dev-docs/ctem-fleets.md`` section 9.7). The rules are
+A tracked organization starts with monitoring ``off``; ``PATCH`` turns it on
+and off (``dev-docs/ctem-fleets.md`` section 9.7), and what else concerns it
+is ``api/v1/organization_monitoring.py``. The rules are
 ``services/organizations.py``'s.
 
 The link of an organization to OpenCTI and what is read there are the routes
@@ -31,6 +32,7 @@ from app.core.database import get_db
 from app.models.organization import MODULE_LINKS, Organization
 from app.models.user import User
 from app.services import organizations as orgs
+from app.services.organization import monitoring as org_monitoring
 from app.services.organization import profile as org_context
 
 router = APIRouter()
@@ -66,6 +68,8 @@ class UpdateOrganizationRequest(BaseModel):
     opencti_organization_id: str | None = Field(default=None, max_length=100)
     #: Runs its OpenCTI events may start per day (UTC); the extra ones run the next day as one digest (M6).
     daily_run_cap: int | None = Field(default=None, ge=1, le=100)
+    #: ``on`` watches in OpenCTI the reports and incidents that name it (#7464); 422 when it cannot be watched.
+    monitoring: Literal["off", "on"] | None = None
 
 
 class OrganizationContextResponse(BaseModel):
@@ -162,6 +166,7 @@ async def update_organization(
 ) -> OrganizationResponse:
     """Edit an organization (administrators); the primary keeps its role and no relationship."""
     organization = await load_organization(db, organization_id)
+    linked_before = organization.opencti_organization_id
     if body.name is not None:
         organization.name = body.name.strip()[:200]
     if body.relationship is not None:
@@ -177,6 +182,15 @@ async def update_organization(
         if organization.role == "primary":
             raise HTTPException(status_code=422, detail="the daily run cap applies to tracked organizations")
         organization.daily_run_cap = body.daily_run_cap
+    if body.monitoring is not None:
+        if organization.role == "primary":
+            raise HTTPException(status_code=422, detail="monitoring applies to tracked organizations")
+        [result] = await org_monitoring.switch(db, [organization], body.monitoring)
+        if result["refused"]:
+            await db.rollback()
+            raise HTTPException(status_code=422, detail=org_monitoring.refusal_text(result["refused"]))
+    elif organization.opencti_organization_id != linked_before:
+        await org_monitoring.after_link_change(db, organization)
     await db.commit()
     await db.refresh(organization)
     return organization_response(organization)
@@ -190,10 +204,13 @@ async def archive_organization(
 ) -> OrganizationResponse:
     """Archive a tracked organization (administrators): kept with its profile, out of the list."""
     organization = await load_organization(db, organization_id)
+    watched = organization.monitoring == "on"
     try:
         orgs.archive(organization)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    if watched:
+        await org_monitoring.reconcile(db)
     await db.commit()
     await db.refresh(organization)
     return organization_response(organization)

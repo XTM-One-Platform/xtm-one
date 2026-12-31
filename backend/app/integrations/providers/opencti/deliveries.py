@@ -51,6 +51,22 @@ def opencti_internal_id(data: Mapping[str, Any]) -> str:
     return internal or _text(data.get("id"))
 
 
+def targeting_incident(data: Mapping[str, Any]) -> tuple[str, str] | None:
+    """#7464: ``(OpenCTI id, name)`` of the incident a delivered ``targets`` relationship starts from.
+
+    ``None`` when it starts from something else (a campaign, an intrusion set). The extension carries the
+    incident's internal id and name; its STIX id stands in for an id the extension lacks.
+    """
+    extensions = data.get("extensions")
+    extension = extensions.get(OPENCTI_EXTENSION) if isinstance(extensions, Mapping) else None
+    extension = extension if isinstance(extension, Mapping) else {}
+    stix_id = _text(data.get("source_ref"))
+    if _text(extension.get("source_type")).lower() != "incident" and not stix_id.startswith("incident--"):
+        return None
+    found = _text(extension.get("source_ref")) or stix_id
+    return (found, _text(extension.get("source_value"))) if found else None
+
+
 def _target_value(kind: str, data: Mapping[str, Any]) -> str:
     """#2524: the name OpenCTI gives the target of a relationship or sighting, ``""`` when absent.
 

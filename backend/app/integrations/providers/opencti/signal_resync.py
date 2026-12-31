@@ -78,6 +78,23 @@ query CtemResyncReports($filters: FilterGroup, $first: Int, $after: ID) {
 """
 
 
+#: #7464: an incident names an organization through its ``targets`` relationship, never through ``objects``.
+_TARGETING_INCIDENTS = """
+query CtemResyncTargetingIncidents($toId: [String], $filters: FilterGroup, $first: Int, $after: ID) {
+  stixCoreRelationships(toId: $toId, relationship_type: ["targets"], fromTypes: ["Incident"], filters: $filters, first: $first, after: $after) {
+    edges { node { id standard_id from { ... on Incident { id standard_id name } } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+_REPORT_COUNT = """
+query CtemThirdPartyReportCount($filters: FilterGroup) {
+  reports(filters: $filters, first: 1) { pageInfo { globalCount } }
+}
+"""
+
+
 def _filters(since: datetime | None, *extra: dict[str, Any]) -> dict[str, Any]:
     filters = list(extra)
     if since is not None:
@@ -359,7 +376,7 @@ async def resync_third_party(
     now: datetime | None = None,
     note: Callable[..., Awaitable[int]] | None = None,
 ) -> dict[str, Any]:
-    """Path 11: the reports naming a tracked organization's OpenCTI identity, one signal per organization."""
+    """Path 11: the reports and incidents naming a monitored organization's OpenCTI identity, one signal per organization."""
     from app.services.organizations import list_organizations
 
     notify = note or source_events.note_tracked_organizations
@@ -370,17 +387,17 @@ async def resync_third_party(
         tracked = [
             (str(o.id), o.opencti_organization_id)
             for o in await list_organizations(db)
-            if o.role != "primary" and o.opencti_organization_id
+            # #7464: what the live trigger watches, never an organization whose monitoring is off.
+            if o.role != "primary" and o.opencti_organization_id and o.monitoring == "on"
         ]
     if not tracked:
-        out["skipped"] = "no tracked organization is linked to an OpenCTI organization"
+        out["skipped"] = "no tracked organization with monitoring on is linked to an OpenCTI organization"
         return out
     connections, errors = await _opencti_connections(sessions)
     out["errors"] += errors
     for gql in connections:
         for org_id, opencti_id in tracked:
-            named = {"key": ["objects"], "values": [opencti_id], "operator": "eq"}
-            variables = {"filters": _filters(since, named)}
+            variables = {"filters": _filters(since, _containing(opencti_id))}
             async with resync.Batch() as batch:
                 async for node in _pages(gql, _REPORTS, variables, "reports", out):
                     if not node.get("id"):
@@ -395,4 +412,59 @@ async def resync_third_party(
                     }
                     call = functools.partial(notify, {"type": "update", "data": data}, [org_id], verified=True)
                     await batch.add(f"report:{node['id']}:{org_id}", out, call)
+                async for relationship, incident in _targeting_incidents(gql, opencti_id, since, out):
+                    out["read"] += 1
+                    await resync.tick()
+                    data = {
+                        "type": "relationship",
+                        "relationship_type": "targets",
+                        "id": relationship.get("standard_id") or relationship["id"],
+                        "source_ref": incident.get("standard_id") or incident["id"],
+                        "extensions": {
+                            OPENCTI_EXTENSION: {
+                                "id": relationship["id"],
+                                "source_type": "Incident",
+                                "source_ref": incident["id"],
+                                "source_value": incident.get("name") or "",
+                            }
+                        },
+                    }
+                    call = functools.partial(notify, {"type": "update", "data": data}, [org_id], verified=True)
+                    await batch.add(f"incident:{incident['id']}:{org_id}", out, call)
     return out
+
+
+def _containing(opencti_id: str) -> dict[str, Any]:
+    return {"key": ["objects"], "values": [opencti_id], "operator": "eq"}
+
+
+async def _targeting_incidents(gql: Any, opencti_id: str, since: datetime | None, out: dict[str, Any]) -> Any:
+    """``(relationship, incident)`` of each incident targeting *opencti_id*, an incident linked twice once."""
+    seen: set[str] = set()
+    variables = {"toId": [opencti_id], "filters": _filters(since)}
+    async for node in _pages(gql, _TARGETING_INCIDENTS, variables, "stixCoreRelationships", out):
+        incident = node.get("from") or {}
+        if node.get("id") and incident.get("id") and incident["id"] not in seen:
+            seen.add(incident["id"])
+            yield node, incident
+
+
+async def count_third_party(gql: Any, opencti_id: str, since: datetime) -> dict[str, Any]:
+    """#7464: how many reports and incidents naming *opencti_id* the live trigger would have delivered since *since*.
+
+    The selection of :func:`resync_third_party`, counted: ``{"reports", "incidents", "capped"}``. Raises
+    ``RuntimeError`` with OpenCTI's answer when it refuses.
+    """
+    data, err = await gql(_REPORT_COUNT, {"filters": _filters(since, _containing(opencti_id))})
+    if err:
+        raise RuntimeError(_route_error(err))
+    reports = (((data or {}).get("reports") or {}).get("pageInfo") or {}).get("globalCount")
+    if not isinstance(reports, int):
+        raise RuntimeError("OpenCTI: the reports were not counted")
+    out: dict[str, Any] = {"errors": [], "capped": False}
+    incidents = 0
+    async for _node in _targeting_incidents(gql, opencti_id, since, out):
+        incidents += 1
+    if out["errors"]:
+        raise RuntimeError(out["errors"][0])
+    return {"reports": reports, "incidents": incidents, "capped": bool(out["capped"])}

@@ -210,7 +210,9 @@ def _opencti_third_party_spec() -> dict[str, Any]:
     )
     if spec is None:  # the block above always declares one
         raise RuntimeError("the OpenCTI third-party listener spec is empty")
-    return spec
+    # #7464: the receiver keeps an identity match only, so a sector is not asked for; an incident names an
+    # organization through its ``targets`` relationship, which OpenCTI delivers in its place.
+    return {**spec, "identities_only": True, "linked_from": ["Incident"]}
 
 
 @dataclass(frozen=True)
@@ -518,6 +520,109 @@ async def _reconcile_path_objects(
     return out
 
 
+async def rows_of(db: Any, provider: str, kind: str, *, lock: bool = False) -> list[Any]:
+    """The sources ``(provider, kind)`` of every integration, oldest first; *lock* holds them until the commit."""
+    from sqlalchemy import select
+
+    from app.models.ctem_signal_source import CtemSignalSource
+
+    query = (
+        select(CtemSignalSource)
+        .where(CtemSignalSource.provider == provider, CtemSignalSource.kind == kind)
+        .order_by(CtemSignalSource.created_at, CtemSignalSource.id)
+    )
+    if lock:
+        # Another save may have written the state since this session read the row.
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return list((await db.execute(query)).scalars().all())
+
+
+async def reconcile_path_objects(db: Any, provider: str, kind: str, *, now: datetime | None = None) -> list[Any]:
+    """The objects of the paths of their own brought up to date now, for a change that cannot wait (#7464).
+
+    The main objects are left as they are. A source that cannot be reached keeps what it holds, with the reason on
+    each path; the next pass tries again. Returns the rows that are on; the caller commits.
+    """
+    from app.core.config import settings
+
+    now = now or datetime.now(UTC)
+    rows = [row for row in await rows_of(db, provider, kind, lock=True) if row.enabled]
+    for row in rows:
+        state = dict(row.state or {})
+        held = dict(state.get("paths") or {})
+        reason = await _run_as_reason(db, row.provider, row.run_as_user_id)
+        conn = reason or await _connection(db, row)
+        if isinstance(conn, str):
+            failed = {"status": "error", "error": conn, "checked_at": now.isoformat()}
+            paths = {
+                path: {**(held.get(path) or {}), **failed} for path, _b in PROVISIONED[(provider, kind)].path_objects
+            }
+        else:
+            client, integration_id, secret = conn
+            url = receiver_url(settings.base_url, integration_id, str(row.id))
+            paths = await _reconcile_path_objects(db, row, client, held, url, secret, now)
+        state.pop("paths", None)
+        row.state = {**state, "paths": paths} if paths else state
+    await db.flush()
+    return rows
+
+
+#: How long the removal of one source's objects may hold the deletion of its integration.
+RELEASE_SECONDS = 20.0
+
+
+async def release_integrations(db: Any, integration_ids: Iterable[Any]) -> None:
+    """Remove what the sources of *integration_ids* hold, before those integrations are deleted (#7464).
+
+    The rows go with their integration, and with them the only record of the triggers left in the source platform.
+    Best effort: a platform that does not answer never keeps an administrator from disconnecting it. The caller
+    commits.
+    """
+    import asyncio
+
+    from sqlalchemy import select
+
+    from app.models.ctem_signal_source import CtemSignalSource
+
+    ids = list(integration_ids)
+    if not ids:
+        return
+    rows = (await db.execute(select(CtemSignalSource).where(CtemSignalSource.integration_id.in_(ids)))).scalars().all()
+    for row in rows:
+        if (row.provider, row.kind) not in PROVISIONED or not _held(row.state):
+            continue
+        try:
+            error = await asyncio.wait_for(_remove(db, row), timeout=RELEASE_SECONDS)
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+        if error:
+            logger.warning("signal source %s: objects left in %s on disconnect: %s", row.id, row.provider, error)
+
+
+async def _tracked_ids(db: Any) -> set[str] | None:
+    """The organizations the third-party path watches now, ``None`` when they could not be read."""
+    from app.services.opencti_trigger_provisioning import TRACKED_SCOPE, tracked_refs
+    from app.services.organizations import list_organizations
+
+    try:
+        refs = tracked_refs({"organizations": TRACKED_SCOPE}, await list_organizations(db), {})
+        return {ref["id"] for ref in refs["organization_refs"]}
+    except Exception:
+        logger.debug("signal sources: the tracked organizations were not read", exc_info=True)
+        return None
+
+
+def _path_behind(state: Any, tracked: set[str] | None) -> bool:
+    """Whether the provisioned third-party trigger watches other organizations than *tracked* (pure).
+
+    A path in error waits for its recheck, and one with no trigger is left to it: neither is asked at every pass.
+    """
+    sub = (state.get("paths") or {}).get(THIRD_PARTY_PATH) if isinstance(state, dict) else None
+    if tracked is None or not isinstance(sub, dict) or not source_status.is_connected(sub):
+        return False
+    return {str(o.get("id")) for o in sub.get("organizations") or []} != tracked
+
+
 async def _remove(db: Any, row: Any) -> str | None:
     """Delete what *row* holds in the source platform; the error text, ``None`` when nothing is left."""
     state = row.state if isinstance(row.state, dict) else {}
@@ -661,13 +766,17 @@ async def maintain(db: Any, *, now: datetime | None = None) -> int:
     now = now or datetime.now(UTC)
     changed = 0
     rows = (await db.execute(select(CtemSignalSource))).scalars().all()
+    third_party = any(
+        source_status.is_connected(((r.state or {}).get("paths") or {}).get(THIRD_PARTY_PATH)) for r in rows
+    )
+    tracked = await _tracked_ids(db) if third_party else None
     for row in rows:
         if (row.provider, row.kind) not in PROVISIONED:
             continue
         before = dict(row.state or {})
         try:
             if row.enabled:
-                if not _due(before, now):
+                if not _due(before, now) and not _path_behind(before, tracked):
                     continue
                 row.state = await _reconcile(db, row, now)
             elif _held(before):

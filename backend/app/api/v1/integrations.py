@@ -3517,6 +3517,10 @@ async def delete_integration(
     # happens. A no-op unless this integration's reminder was closed.
     await _forget_oauth_share_dismissal(db, integration, actor=user)
 
+    # #7464: the triggers its signal sources hold there go first, while a token can still remove them.
+    from app.services.ctem.sources.platform_sources import release_integrations
+
+    await release_integrations(db, [integration.id])
     await db.delete(integration)
     # Commit before answering: the integrations list refetched right after the
     # 204 must not still hold the deleted row, and the get_db teardown only
