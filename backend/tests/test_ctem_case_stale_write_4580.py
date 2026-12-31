@@ -125,3 +125,5 @@ def test_the_seeded_case_prompt_re_reads_before_a_state_write_or_a_gate() -> Non
         prompt = assignment["prompt"]
         assert "re-read the case with get_ctem_case" in prompt
         assert "expected_state" in prompt
+        # #7456: with what the read showed, so the answer names what joined since.
+        assert "signals_read" in prompt and "joined_since_read" in prompt

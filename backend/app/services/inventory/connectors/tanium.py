@@ -96,6 +96,7 @@ def endpoint_row(node: dict[str, Any]) -> dict[str, Any]:
         "os_family": os_family(os_name or platform),
         "os_version": _text(os_info.get("generation"), 80) or _text(os_info.get("name"), 80),
         "last_seen": _seen(node.get("eidLastSeen")),
+        "first_seen": _seen(node.get("eidFirstSeen")),
     }
 
 
@@ -140,7 +141,8 @@ ENDPOINTS_QUERY = (
     "  endpoints(first: $first, after: $after) {\n"
     "    totalRecords\n"
     "    pageInfo { hasNextPage endCursor }\n"
-    "    edges { node { id name serialNumber domainName ipAddress ipAddresses macAddresses eidLastSeen\n"
+    "    edges { node { id name serialNumber domainName ipAddress ipAddresses macAddresses\n"
+    "      eidFirstSeen eidLastSeen\n"
     "      os { name platform generation }\n"
     "      installedApplications @include(if: $apps) { name version } } }\n"
     "  }\n"

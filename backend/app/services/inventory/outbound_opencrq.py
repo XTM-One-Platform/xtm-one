@@ -73,6 +73,8 @@ EXPOSURE: dict[str, str] = {"yes": "internet_facing", "no": "internal"}
 CRITICALITIES: frozenset[str] = frozenset({"low", "medium", "high", "very_high"})
 #: The OS inputs of :data:`PUSH_PROCEDURE` (OpenCRQ-Platform/opencrq#1044) -> the inventory field each carries (#6497).
 OS_INPUTS: dict[str, str] = {"operatingSystem": "os_family", "osVersion": "os_version"}
+#: The date inputs of :data:`PUSH_PROCEDURE` (OpenCRQ-Platform/opencrq#1097), first then last seen (#7460).
+SEEN_INPUTS: tuple[str, str] = ("firstSeenAt", "lastSeenAt")
 #: OpenCRQ detail property -> the XTM One identity key it carries.
 _OPENCRQ_PROPERTIES: dict[str, str] = {
     "hostname": "hostname",
@@ -187,6 +189,19 @@ def _merged_os(
     return {target: value for target, value in out.items() if value and value != "unknown"}
 
 
+def _merged_seen(rows: Sequence[Mapping[str, Any]], inputs: Collection[str]) -> dict[str, str]:
+    """The :data:`SEEN_INPUTS` among *inputs*: when the sources of *rows* first and last saw the asset (#7460).
+
+    ISO 8601 with its zone: OpenCRQ refuses the whole batch on any other text, so a date nobody can read is left out.
+    """
+    from app.services.inventory import asset_identity as identity
+
+    span = identity.seen_span((row.get("first_seen"), row.get("last_seen")) for row in rows)
+    return {
+        target: seen.isoformat() for target, seen in zip(SEEN_INPUTS, span, strict=True) if seen and target in inputs
+    }
+
+
 def push_body(
     asset_id: str,
     rows: Sequence[Mapping[str, Any]],
@@ -198,8 +213,9 @@ def push_body(
     The rows of the asset's other sources come first, so a value OpenCRQ itself reported never
     outranks what XTM One holds from elsewhere. ``unknown`` is never sent as a statement.
 
-    *inputs*: the :data:`OS_INPUTS` the connected OpenCRQ declares (:func:`served_features`); the OS name and
-    version go only then, picked with the inventory's source precedence (*precedence* over its defaults, #6497).
+    *inputs*: the :data:`OS_INPUTS` and :data:`SEEN_INPUTS` the connected OpenCRQ declares
+    (:func:`served_features`), sent only then: the OS name and version picked with the inventory's source
+    precedence (*precedence* over its defaults, #6497), the dates merged over the same rows (#7460).
     """
     own = [r for r in rows if _text(r.get("source")).casefold() != OPENCRQ_SOURCE]
     if not own:
@@ -231,6 +247,7 @@ def push_body(
     groups = _texts(r.get("group") for r in own)
     if groups:
         body["groups"] = groups
+    body.update(_merged_seen(own, inputs))
     properties: dict[str, Any] = {}
     for key, target in (
         ("hostname", "hostname"),
@@ -320,7 +337,7 @@ def plan_opencrq_assets_outbound(
 
     A ``delete`` entry is keyed on the XTM One asset id; its preview name is the XTM One name when the
     asset only left the filter, else the OpenCRQ name of the supporting asset (*names*), else the id.
-    *inputs* are the optional OS inputs OpenCRQ declares (:func:`push_body`).
+    *inputs* are the optional inputs OpenCRQ declares (:func:`push_body`).
     """
     precedence = precedence_of(assets)
     plan = OutboundPlan(platform="opencrq")
@@ -457,21 +474,21 @@ async def _serves(base_url: str, headers: Any, procedure: str) -> bool:
     return manifest is not None and manifest.serves(procedure)
 
 
-def os_inputs(manifest: Any) -> frozenset[str]:
-    """The :data:`OS_INPUTS` the *manifest*'s :data:`PUSH_PROCEDURE` input declares (OpenCRQ-Platform/opencrq#1044)."""
+def asset_inputs(manifest: Any) -> frozenset[str]:
+    """The :data:`OS_INPUTS` and :data:`SEEN_INPUTS` the *manifest*'s :data:`PUSH_PROCEDURE` input declares."""
     procedures = getattr(manifest, "procedures", None) or {}
     entry = procedures.get(PUSH_PROCEDURE) if isinstance(procedures, Mapping) else None
     if not isinstance(entry, Mapping):
         return frozenset()
-    return frozenset(name for name in OS_INPUTS if _schema_names(entry.get("input"), name, 0))
+    return frozenset(name for name in (*OS_INPUTS, *SEEN_INPUTS) if _schema_names(entry.get("input"), name, 0))
 
 
 async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, frozenset[str], frozenset[str]]:
-    """``(asset push, evidence push, optional evidence inputs, OS inputs)`` OpenCRQ serves, one manifest read.
+    """``(asset push, evidence push, optional evidence inputs, optional asset inputs)`` OpenCRQ serves, one read.
 
     Fail closed. The third is the optional inputs its evidence push names (``weakness``, opencrq#762; ``cwes`` and
     the versions, opencrq#788): an older OpenCRQ refuses an input it does not know, and one refused item fails the
-    whole batch, so only those are sent. The fourth is the OS inputs its asset push names (:func:`os_inputs`).
+    whole batch, so only those are sent. The fourth is the same for its asset push (:func:`asset_inputs`).
     """
     from app.integrations.providers.opencrq.procedure_manifest import read_manifest
     from app.services.exposure_distribution_opencrq import (
@@ -489,7 +506,7 @@ async def served_features(base_url: str, headers: Any) -> tuple[bool, bool, froz
         assets,
         evidence,
         evidence_inputs(manifest) if evidence else frozenset(),
-        os_inputs(manifest) if assets else frozenset(),
+        asset_inputs(manifest) if assets else frozenset(),
     )
 
 
