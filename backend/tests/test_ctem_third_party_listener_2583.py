@@ -83,11 +83,11 @@ async def test_the_listener_source_provisions_a_scoped_third_party_trigger(world
     assert source_status.status_of(row) == ("connected", None)
     [trigger] = _third_party_triggers(octi)
     filters = json.loads(trigger["filters"])
-    assert {"key": ["entity_type"], "values": ["Incident", "Report"], "operator": "eq", "mode": "or"} in filters[
-        "filters"
-    ]
-    scoped = [f for g in filters["filterGroups"] for f in g["filters"] if f["key"] == ["objects"]]
-    assert scoped and "identity-internal" in scoped[0]["values"], "only reports naming a tracked organization"
+    # #7464: a report holds the organization, an incident targets it through a relationship.
+    reports, incidents = [{f["key"][0]: f["values"] for f in g["filters"]} for g in filters["filterGroups"]]
+    assert reports["entity_type"] == ["Report"] and "identity-internal" in reports["objects"]
+    assert (incidents["entity_type"], incidents["fromTypes"]) == (["targets"], ["Incident"])
+    assert "identity-internal" in incidents["toId"], "only what names a tracked organization"
     main = [t for t in octi.triggers.values() if t is not trigger]
     assert main and all("Report" not in json.dumps(t["filters"]) for t in main), "vulnerability intake not widened"
     sub = row.state["paths"][sources.THIRD_PARTY_PATH]

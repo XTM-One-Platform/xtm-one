@@ -9,7 +9,6 @@ and the acceptance agree: the newest conclusive check of a device decides, and a
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -28,8 +27,6 @@ UNREAD = (
     "the devices of the case could not be read, so nothing says which ones a check proved exposed: answer again in a "
     "moment"
 )
-#: The scopes of a check whose names are devices, never groups.
-_DEVICE_SCOPES = (None, "", "case_assets")
 
 
 def _exposed(check: Mapping[str, Any] | None) -> bool:
@@ -50,20 +47,6 @@ def _references(validations: Any) -> dict[str, set[str]]:
     return out
 
 
-def _named_alone(validations: Any) -> dict[str, str]:
-    """The devices the proving checks name that the inventory does not hold: folded name to name (pure)."""
-    out: dict[str, str] = {}
-    for entry in validations:
-        if not evidence.proves_exposure(entry) or entry.get("scope") not in _DEVICE_SCOPES:
-            continue
-        said = [v.get("asset") for v in entry.get("running_versions") or () if isinstance(v, Mapping)]
-        said += [*(entry.get("unresolved") or ()), *(entry.get(evidence.CHECKED_ASSETS) or ())]
-        for name in said:
-            if key := folded_text.fold(name):
-                out.setdefault(key, " ".join(str(name).split()))
-    return out
-
-
 def _keys(kind: str, subjects: Iterable[str]) -> tuple[str, ...]:
     """The case keys of a signal about each of *subjects*, as ``fix_resolution.fix_of`` writes them (pure)."""
     return tuple(pending_events.bounded_key(f"{kind}:asset/{case_keys.norm(subject)}") for subject in subjects)
@@ -78,7 +61,7 @@ async def of_case(db: AsyncSession, case: Any) -> list[Proven] | None:
     devices = await case_asset_table.device_rows(db, case)
     if devices is None:
         return None
-    references, known = _references(validations), {name for device in devices for name in device.names}
+    references = _references(validations)
     out: list[Proven] = []
     for device in devices:
         if not _exposed(device.row.get("check")):
@@ -96,14 +79,6 @@ async def of_case(db: AsyncSession, case: Any) -> list[Proven] | None:
                 keys=_keys(kind, (*names, *given)),
             )
         )
-    alone = {key: name for key, name in _named_alone(validations).items() if key not in known}
-    for key, name in alone.items():
-        # Only a check that names the device speaks for it: a count of the whole case proves no device of its own.
-        check = evidence.check_of(
-            validations, {"name": name}, kind=kind, total=sys.maxsize, case_names=[*known, *alone]
-        )
-        if _exposed(check):
-            out.append(Proven(name=name, names=(key,), keys=_keys(kind, (key,))))
     return out
 
 

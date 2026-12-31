@@ -64,10 +64,24 @@ def wrap_chat_send_file_markers(executor: CallableToolExecutor) -> None:
     ) -> Any:
         text, file_ids = split_file_markers(message if isinstance(message, str) else "")
         if not file_ids:
-            return await send(chat_id=chat_id, message=message, content_type=content_type, mentions=mentions, card=card)
+            return await send(
+                chat_id=chat_id,
+                message=message,
+                content_type=content_type,
+                mentions=mentions,
+                card=card,
+                file_context=file_context,
+            )
         parts: list[str] = []
         if text or mentions or card:
-            result = await send(chat_id=chat_id, message=text, content_type=content_type, mentions=mentions, card=card)
+            result = await send(
+                chat_id=chat_id,
+                message=text,
+                content_type=content_type,
+                mentions=mentions,
+                card=card,
+                file_context=file_context,
+            )
             content, failed = _text(result)
             if failed:
                 return result

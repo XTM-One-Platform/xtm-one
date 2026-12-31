@@ -29,7 +29,7 @@ lenses disagree. Before this change none of that had a place to land.
 | 8 | `mitigation_regression` | inside | OpenAEV scenario score degraded (CTEM-15) |
 | 9 | `control_decay` | inside | tool and API |
 | 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint); Entra ID Protection high-risk, compromised or leaked accounts: daily sync (lens inside, #3927) |
-| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet); a SecurityScorecard rating of a tracked organization at grade D or F or down 7 points or more in 30 days: daily sync, off by default (#3927) |
+| 11 | `third_party_event` | world | an OpenCTI report containing a monitored organization, or an incident targeting it, one signal per organization (the third-party trigger of the OpenCTI listener, turned on per organization, #7464); a SecurityScorecard rating of a tracked organization at grade D or F or down 7 points or more in 30 days: daily sync, off by default (#3927) |
 | 12 | `blind_spot` | inside | inventory devices no EDR sensor reports, or whose sensor went silent: daily inventory evaluation, off by default (#3927); tool and API |
 
 Path and subject kind (#2797): `normalize()` refuses a subject kind the path does not take

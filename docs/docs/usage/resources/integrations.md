@@ -261,6 +261,17 @@ An agent can post an Adaptive Card in Teams as the account that authorized the i
 - **What the agent gets back.** For a new post or a reply, the result says whether Teams kept the card, read from the message Teams returns; Teams returns no message for an edit, so the result says the card was sent. Listing the chat or the channel shows the card's text.
 - **When Teams refuses.** If Microsoft refuses the message, the agent gets the error as Microsoft returns it; the message is never posted again without its card.
 
+### Microsoft 365: images in Teams messages
+
+An agent can show images inside a Teams message, between its paragraphs, instead of sending them as separate files: a screenshot after the step it illustrates, a chart under the sentence that comments on it.
+
+- **Which tools.** `send_microsoft_chat_message`, `update_microsoft_chat_message`, `send_microsoft_channel_message`, `reply_microsoft_channel_message` and `update_microsoft_channel_message`.
+- **How.** The agent writes `![description](file:FILE_ID)` where the image goes, `FILE_ID` being a file of the conversation (a screenshot, a chart, an uploaded picture). The description is the image's alternative text.
+- **What can be shown.** PNG, JPEG and GIF, at their original resolution, 4 MB in all per message. A larger image can be sent as a file.
+- **When an image cannot be shown.** The message is not posted, and the agent is told which image is at fault and why (too large, another type, a file it cannot read).
+- **Editing.** An edit that changes the text alone keeps the images already in the message, below the new text. An edit that places images replaces the ones the message showed. The message is read back after such an edit, and the result says when Teams did not keep an image.
+- **Images on the web.** The address of an image outside the platform is not sent to Teams; its description is written instead, except for the media hosts the platform trusts (a GIF from GIPHY), shown in a card below the text.
+
 ### Microsoft 365: folders shared in SharePoint and OneDrive
 
 An agent can open a SharePoint or OneDrive folder shared with the account that authorized the integration from its link alone: the `Copy link` sharing link, or the folder's address in the browser. The folder does not need to be on a site the account is a member of, and no site has to be looked up first. The tool is `list_microsoft_folder_by_url`.

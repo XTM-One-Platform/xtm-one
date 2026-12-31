@@ -143,13 +143,20 @@ describe("TrackedOrganizations", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/organizations/t1/archive", {}));
   });
 
-  it("carries a long organization name whole in the title of its truncated row name (A1 of #9227)", async () => {
+  it("names a cut organization name whole in a tooltip its keyboard focus opens, never in a native title (UX r1 of #7482)", async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(400);
+    const client = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
     const long = "Very Long Managed Security Services Provider International Holdings Group";
     organizations = [PRIMARY, { ...PROVIDER, name: long }];
     renderWithProviders(<TrackedOrganizations />);
     const row = await screen.findByTestId("settings.organizations.row");
     const name = Array.from(row.querySelectorAll("span")).find((el) => el.textContent === long);
-    expect(name?.getAttribute("title")).toBe(long);
+    expect(name?.hasAttribute("title")).toBe(false);
+    expect(name?.getAttribute("tabindex")).toBe("0");
+    fireEvent.focus(name as HTMLElement);
+    expect((await screen.findAllByRole("tooltip"))[0].textContent).toContain(long);
+    scroll.mockRestore();
+    client.mockRestore();
   });
 
   it("moves focus to the next row's Edit button once an archived row leaves the list (A3 of #9227)", async () => {
@@ -201,7 +208,7 @@ describe("TrackedOrganizations", () => {
     expect(screen.getByText("How your organization depends on it or serves it.")).toBeTruthy();
     expect(screen.getByText("How hard a breach at this organization would hit yours.")).toBeTruthy();
     expect(screen.getByText("Search the connected OpenCTI by name or alias. Optional.")).toBeTruthy();
-    expect(screen.getByText("Off. Nothing is watched in OpenCTI and no run is counted until an administrator enables it.")).toBeTruthy();
+    expect(screen.getByText("Create the organization first, then open it to turn on its monitoring.")).toBeTruthy();
     expect(screen.queryByLabelText("OpenCTI organization id (optional)")).toBeNull();
   });
 

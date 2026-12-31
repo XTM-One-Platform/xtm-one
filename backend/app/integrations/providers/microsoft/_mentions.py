@@ -25,10 +25,12 @@ from urllib.parse import quote
 
 from app.core.utils import is_valid_uuid
 from app.integrations.http import AutoRefreshClient
-from app.services.teams_format import MentionPlacementError
+from app.services.teams_format import MentionPlacementError, PlatformImage
+from app.tools.base import FileContext
 
 from ._cards import build_chat_message
 from ._common import _BASE_URL, _PROVIDER, MicrosoftContext
+from ._message_images import embed_images
 from ._teams import _channel_url, _team_url
 
 #: Mention types of a channel message, and of a chat message.
@@ -320,16 +322,19 @@ async def build_message(
     channel_id: str = "",
     chat_id: str = "",
     card: dict | None = None,
+    file_context: FileContext | None = None,
 ) -> tuple[dict | None, list[Mention], str | None]:
     """The Graph chatMessage payload of *message* with its mentions and *card*.
 
     Without mentions or card the payload is the body alone, exactly as before.
-    A card (from :func:`._cards.parse_card`) is attached below the body.
+    A card (from :func:`._cards.parse_card`) is attached below the body. An
+    image naming a file of *file_context* is embedded where the text places it.
     Returns ``(payload, mentions, error)``; on an error nothing is to be sent.
     """
+    images: list[PlatformImage] = []
     if not requests:
-        payload, err = build_chat_message(message, content_type, card=card)
-        if err:
+        payload, err = build_chat_message(message, content_type, card=card, platform_images=images)
+        if err := err or await embed_images(payload, images, file_context):
             return None, [], err
         return payload, [], None
     resolver = _Resolver(ctx, client, team_id, channel_id, chat_id)
@@ -341,11 +346,15 @@ async def build_message(
         mentions.append(mention)
     try:
         payload, err = build_chat_message(
-            message, content_type, mention_texts=[mention.display_name for mention in mentions], card=card
+            message,
+            content_type,
+            mention_texts=[mention.display_name for mention in mentions],
+            card=card,
+            platform_images=images,
         )
     except MentionPlacementError as exc:
         return None, [], f"Error: {exc}. Nothing was posted."
-    if err:
+    if err := err or await embed_images(payload, images, file_context):
         return None, [], err
     payload["mentions"] = [mention.graph_entry(i) for i, mention in enumerate(mentions)]
     return payload, mentions, None

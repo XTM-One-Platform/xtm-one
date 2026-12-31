@@ -112,6 +112,13 @@ class FakeOpenCTI:
             )
             store = self.notifiers if root == "notifiers" else self.playbooks if root == "playbooks" else self.triggers
             nodes = [{"id": k, "name": o["name"]} for k, o in store.items()]
+            if "search" in v:
+                # #7464: OpenCTI's full-text search fails on a long name: only the short brand prefix is searched.
+                assert v["search"] == "XTM One"
+            else:
+                [named] = v["filters"]["filters"]
+                assert (named["key"], named["operator"]) == (["name"], "eq")
+                nodes = [n for n in nodes if n["name"] in named["values"]]
             return {root: {"edges": [{"node": n} for n in nodes]}}, None
         if op == "XtmNotifier":
             n = self.notifiers.get(v["id"])
