@@ -34,8 +34,9 @@ give: :func:`clearing_check` (#6839) reads that one pass with the same rules, an
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 from app.services.ctem.core import check_results, reopened_proof
@@ -287,6 +288,134 @@ def check_of(
                 continue
         newest = found
     return newest
+
+
+#: What :func:`reading_on` says of an asset no check of the case settles.
+PENDING = "pending"
+INCONCLUSIVE = "inconclusive"
+#: The reading a list row shows when several assets asked for were checked: what is still exposed comes first.
+_WORST_FIRST = (FAILED, UNNAMED, TEST_FAILED, INCONCLUSIVE, PENDING, MITIGATED, PASSED, NOT_EXPOSED)
+RAN_ON_IT = "a check ran on it; no issue you can see names it"
+PLANNED_ON_IT = "a check is planned on it; no issue you can see names it"
+
+
+def assets_checked(entry: Mapping[str, Any]) -> Iterator[tuple[str, str, set[str]]]:
+    """Each asset *entry* names, as ``(inventory id or "", name, folded names)`` (#7472).
+
+    The ones the inventory resolved, then every other name :func:`covers` reads. A name one of the first answers to
+    is that asset and no other one of its name.
+    """
+    rows = [a if isinstance(a, Mapping) else {"name": a} for a in entry.get("assets") or ()]
+    known: set[str] = set()
+    for asset in rows:
+        if asset.get("asset_id"):
+            keys = {name_key(asset.get("name")), name_key(asset.get("matched"))} - {""}
+            known |= keys
+            yield (
+                str(asset["asset_id"]),
+                str(asset.get("name") or asset.get("matched") or asset["asset_id"]).strip(),
+                keys,
+            )
+    others = [asset.get("name") or asset.get("matched") for asset in rows if not asset.get("asset_id")]
+    for field in ("run_order", "unresolved", CHECKED_ASSETS):
+        others += entry.get(field) or ()
+    others += [v.get("asset") for v in entry.get("running_versions") or () if isinstance(v, Mapping)]
+    for name in others:
+        if (key := name_key(name)) and key not in known:
+            known.add(key)
+            yield "", str(name).strip(), {key}
+
+
+@lru_cache(maxsize=50_000)
+def _folded(name: str) -> str:
+    return name_key(name)
+
+
+def _may_name(entry: Mapping[str, Any], names: Collection[str], ids: Collection[str] | None) -> bool:
+    """A quick look at the raw names of *entry*, never false when :func:`assets_checked` holds an asset asked for.
+
+    A list reads every check of every case the viewer sees; the few that pass here are then read in full.
+    """
+    for asset in entry.get("assets") or ():
+        if not isinstance(asset, Mapping):
+            if _folded(str(asset or "")) in names:
+                return True
+        elif ids is not None and asset.get("asset_id"):
+            if str(asset["asset_id"]) in ids:
+                return True
+        elif _folded(str(asset.get("name") or "")) in names or _folded(str(asset.get("matched") or "")) in names:
+            return True
+    for field in ("run_order", "unresolved", CHECKED_ASSETS):
+        if any(_folded(str(name or "")) in names for name in entry.get(field) or ()):
+            return True
+    read = entry.get("running_versions") or ()
+    return any(isinstance(v, Mapping) and _folded(str(v.get("asset") or "")) in names for v in read)
+
+
+def reading_on(
+    validations: Any, *, kind: Any, names: Collection[str], ids: Collection[str] | None = None
+) -> dict[str, Any] | None:
+    """What the case's checks say of the assets asked for, ``None`` when none names one of them (#7472).
+
+    *names* are folded names, *ids* inventory ids. With *ids*, an asset a check holds by id is compared by id alone, so
+    a device never answers for another one of its name; without, a name answers for every device that has it. Every
+    recorded check is read, not only the assets the case read shows. ``{why, asset, asset_id, result, at}``: the result
+    is the newest one that settles the asset (:func:`check_of`), a check of the whole case included, else ``pending`` or
+    ``inconclusive``, so a pass a reopening overruled is never told as a pass. Of several assets, the one still exposed
+    is told.
+    """
+    held: dict[tuple[str, str], tuple[str, set[str], list[Mapping[str, Any]]]] = {}
+    unplaced: list[tuple[str, set[str], Mapping[str, Any]]] = []
+    for entry in validations or ():
+        if not isinstance(entry, Mapping) or not _may_name(entry, names, ids):
+            continue
+        for asset_id, name, keys in assets_checked(entry):
+            if not (asset_id in ids if asset_id and ids is not None else not keys.isdisjoint(names)):
+                continue
+            if asset_id:
+                _name, known, entries = held.setdefault((asset_id, ""), (name, set(), []))
+                known |= keys
+                entries.append(entry)
+            else:
+                unplaced.append((name, keys, entry))
+    if not held and not unplaced:
+        return None
+    for name, keys, entry in unplaced:
+        # A check that only names the asset speaks for each device of that name, else for the name alone.
+        same = [entries for _name, known, entries in held.values() if known & keys]
+        for entries in same or [held.setdefault(("", min(keys)), (name, set(keys), []))[2]]:
+            if not any(e is entry for e in entries):
+                entries.append(entry)
+    checks = [entry for entry in validations if isinstance(entry, Mapping)]
+    order = {id(entry): n for n, entry in enumerate(checks)}
+    whole = [entry for entry in checks if next(assets_checked(entry), None) is None]
+    readings: list[dict[str, Any]] = []
+    for (asset_id, _key), (name, known, entries) in held.items():
+        entries.sort(key=lambda e: order[id(e)])
+        row = {"name": name, "asset_id": asset_id, "aliases": sorted(known)}
+        # The number of assets of the case is not read here: a check of the whole case that states a count settles none.
+        said = check_of(
+            sorted([*entries, *whole], key=lambda e: order[id(e)]),
+            row,
+            kind=kind,
+            total=sys.maxsize,
+            case_names=known,
+        )
+        if said is None:
+            newest = entries[0]
+            for entry in entries[1:]:
+                if not is_before(own_date(entry), own_date(newest)):
+                    newest = entry
+            result = PENDING if newest.get("result") == PENDING else INCONCLUSIVE
+            said = {"result": result, "at": own_date(newest)}
+        why = PLANNED_ON_IT if all(e.get("result") == PENDING for e in entries) else RAN_ON_IT
+        readings.append(
+            {"why": why, "asset": name, "asset_id": asset_id or None, "result": said["result"], "at": said["at"]}
+        )
+        if said["result"] == _WORST_FIRST[0]:
+            # Nothing worse to find: a large asset group is not read to its end.
+            return readings[-1]
+    return min(readings, key=lambda r: _WORST_FIRST.index(r["result"]))
 
 
 def _reads_version(entry: Mapping[str, Any], names: set[str]) -> bool:

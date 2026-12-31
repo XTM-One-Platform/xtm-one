@@ -25454,6 +25454,8 @@
   "A test by {source} failed on this asset": "Una prueba de {source} falló en este activo",
   "A test by {source} failed, which does not say whether the asset is still exposed": "Una prueba de {source} falló, lo que no indica si el activo sigue expuesto",
   "An active check by {source} proved the exposure": "Una comprobación activa de {source} demostró la exposición",
+  "Check pending on {asset}": "Comprobación pendiente en {asset}",
+  "Check result: {result}, on {asset}": "Resultado de la comprobación: {result}, en {asset}",
   "Check of this device": "Comprobación de este dispositivo",
   "Checked on (asset check)": "Comprobado el",
   "Every device of the case is fixed, not exposed or accepted: the case is closed.": "Cada dispositivo del caso está corregido, no expuesto o aceptado: el caso está cerrado.",

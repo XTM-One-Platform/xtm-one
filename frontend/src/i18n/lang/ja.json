@@ -25454,6 +25454,8 @@
   "A test by {source} failed on this asset": "{source} のテストがこの資産で不合格でした",
   "A test by {source} failed, which does not say whether the asset is still exposed": "{source} のテストは不合格でしたが、資産がまだ露出しているかどうかはわかりません",
   "An active check by {source} proved the exposure": "{source} のアクティブな確認で露出が証明されました",
+  "Check pending on {asset}": "確認は保留中です（{asset}）",
+  "Check result: {result}, on {asset}": "確認結果：{result}（{asset}）",
   "Check of this device": "このデバイスの確認",
   "Checked on (asset check)": "確認日",
   "Every device of the case is fixed, not exposed or accepted: the case is closed.": "ケースのすべてのデバイスが修正済み、露出なし、または受容済みです。ケースは閉じています。",
