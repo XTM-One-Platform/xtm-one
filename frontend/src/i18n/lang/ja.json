@@ -22452,6 +22452,7 @@
   "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource": "Prisma Cloud のアラート読み取りが、クラウドリソース上の未解決のネットワークポリシーアラートを検出する",
   "The Prisma Cloud alerts read finds an open workload vulnerability alert on a cloud resource": "Prisma Cloud のアラート読み取りが、クラウドリソース上の未解決のワークロード脆弱性アラートを検出する",
   "The Snyk issues read finds an open dependency vulnerability or code issue": "Snyk の問題読み取りが、未解決の依存関係の脆弱性またはコードの問題を検出する",
+  "The GitLab findings read finds a vulnerable dependency in one of your projects": "GitLab の検出事項の読み取りが、プロジェクトのいずれかで脆弱な依存関係を検出する",
   "NodeZero tripwire alert": "NodeZero トリップワイヤーのアラート",
   "NodeZero tripwire event, test or not unknown": "NodeZero トリップワイヤーのイベント（テストかどうか不明）",
   "NodeZero tripwire test": "NodeZero トリップワイヤーのテスト",
