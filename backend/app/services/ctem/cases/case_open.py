@@ -401,6 +401,10 @@ async def open_from_signal(
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
         # with no case and opens on a next pass (the paced pass of the autonomous tick, the sweep).
         return None
+    if case is not None and not await ctem_open_cases.still_open(db, case):
+        # #7456: an agent or a person closed it since it was found: the signal is decided again without it, never
+        # added to a case that closed before anyone saw it.
+        return await open_from_signal(db, signal, vertical=vertical, events=events, now=now, by=by, ended=ended)
     created = case is None
     urgency: tuple[str | None, datetime | None] | None = None
     if case is None:
