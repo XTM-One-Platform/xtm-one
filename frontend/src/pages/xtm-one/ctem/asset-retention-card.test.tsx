@@ -80,6 +80,9 @@ describe("AssetRetentionCard (#7459)", () => {
     type(/Stale after/, "45");
     type(/Removed after/, "120");
     expect(state.asked[state.asked.length - 1]).toEqual([45, 120]);
+    const preview = screen.getByTestId("ctem-inventory.retention.preview").textContent;
+    expect(preview).toContain("2 assets will be removed within minutes of saving.");
+    expect(preview).not.toContain("daily check");
     fireEvent.click(saveButton());
     expect(state.save.mock.calls[0][0]).toEqual({
       fields: {
@@ -88,6 +91,44 @@ describe("AssetRetentionCard (#7459)", () => {
       },
       revision: 4,
     });
+  });
+
+  it("says a removal starts within minutes of the save: a lower bound, none, and the toast", () => {
+    state.preview = { stale: 0, to_remove: 200, kept: {}, complete: false };
+    const { unmount } = renderWithProviders(<AssetRetentionCard />);
+    edit();
+    expect(screen.getByText("At least 200 assets would be removed at the next daily check.")).toBeTruthy();
+    type(/Removed after/, "120");
+    expect(screen.getByText("At least 200 assets will be removed within minutes of saving.")).toBeTruthy();
+    unmount();
+    state.preview = { stale: 0, to_remove: 0, kept: {}, complete: true };
+    state.save.mockImplementation((_body: unknown, options: { onSuccess: () => void }) => options.onSuccess());
+    renderWithProviders(<AssetRetentionCard />);
+    edit();
+    type(/Removed after/, "120");
+    expect(screen.getByText("No asset will be removed when you save.")).toBeTruthy();
+    fireEvent.click(saveButton());
+    expect(screen.getByText("Stale and removed assets saved. The check starts within minutes.")).toBeTruthy();
+  });
+
+  it("draws large counts compact, the exact sentence on focus", async () => {
+    state.preview = { stale: 12345, to_remove: 4321, kept: { typed: 1234 }, complete: true };
+    renderWithProviders(<AssetRetentionCard />);
+    const line = screen.getByText("12.3K assets are stale today.");
+    expect(screen.getByText("4.3K assets would be removed at the next daily check.")).toBeTruthy();
+    expect(screen.getByText(/^1\.2K assets unseen for as long stay/)).toBeTruthy();
+    fireEvent.focus(line);
+    expect((await screen.findByRole("tooltip")).textContent).toContain("12,345 assets are stale today.");
+  });
+
+  it("saves with removal off whatever was left in the hidden age", () => {
+    renderWithProviders(<AssetRetentionCard />);
+    edit();
+    type(/Removed after/, "abc");
+    expect(saveButton().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(saveButton());
+    expect(state.save.mock.calls[0][0].fields.asset_retention).toEqual({ enabled: false, remove_after_days: 90 });
   });
 
   it("refuses to remove an asset before it is stale, unless removal is off", () => {

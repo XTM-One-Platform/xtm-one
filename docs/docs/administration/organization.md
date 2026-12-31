@@ -255,7 +255,7 @@ Every person with a CTEM right reads `CTEM` > `Inventory` > `Configuration` (the
 Two ages, set by an administrator in `CTEM` > `Inventory` > `Configuration`, say what happens to an asset no source sees any more. Both count from the newest date any of its sources saw it:
 
 - **Stale after** (30 days by default): the asset stays in the inventory, marked **Stale asset** in the list and on its page, and the list filters on it. Signals and cases follow the same limit.
-- **Removed after** (90 days by default, on by default): the asset leaves the inventory at the next daily check. Switch it off to keep every asset.
+- **Removed after** (90 days by default, on by default): the asset leaves the inventory at the next daily check. Saving a change to either age starts that check within minutes. Switch it off to keep every asset.
 
 The card counts the assets concerned today, before you save.
 

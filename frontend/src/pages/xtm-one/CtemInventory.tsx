@@ -148,7 +148,7 @@ function AssetsTab({ add }: { add: AddRequest }) {
       cell: (a) => (
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <TruncatedText text={a.name} className="max-w-[16rem] font-medium" />
-          {a.stale && <Badge variant="outline">{t_i18n("Stale asset")}</Badge>}
+          {a.stale && <Badge variant="outline" className="shrink-0 whitespace-nowrap">{t_i18n("Stale asset")}</Badge>}
         </span>
       ),
       csv: (a) => a.name,

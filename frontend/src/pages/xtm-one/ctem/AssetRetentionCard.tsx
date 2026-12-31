@@ -21,11 +21,13 @@ import {
   settingsFieldLabelId,
 } from "@/components/ui/settings-form";
 import { SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-read-view";
+import { Tip, TIP_WRAP_FOCUS_RING } from "@/components/ui/tooltip";
 import { useToast } from "@/components/ui/toast";
 import { useAssetRetentionPreview } from "@/hooks/api/useInventoryApi";
 import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { ASSET_RETENTION_BOUNDS, ATTACK_SURFACE_BOUNDS, DEFAULT_ASSET_RETENTION, DEFAULT_ATTACK_SURFACE, boundedInteger } from "@/lib/organization-profile";
 
@@ -35,27 +37,55 @@ interface Draft {
   remove: string;
 }
 
-/** What the two ages do to the inventory as it stands, from the server's own judgement. */
-function RetentionPreview({ stale, remove, enabled }: { stale: number | null; remove: number | null; enabled: boolean }) {
+/** One count sentence: the count compact, the same sentence with the exact count on hover and focus when they differ. */
+function CountLine({ value, text }: { value: number; text: (count: number, shown: string) => string }) {
+  const { count, exactCount } = useNumberFormat();
+  const line = text(value, count(value));
+  const exact = text(value, exactCount(value));
+  if (line === exact) return <p>{line}</p>;
+  return (
+    <p>
+      <Tip content={exact}>
+        <span tabIndex={0} className={TIP_WRAP_FOCUS_RING}>
+          {line}
+        </span>
+      </Tip>
+    </p>
+  );
+}
+
+/**
+ * What the two ages do to the inventory as it stands, from the server's own judgement. A save runs the check at once
+ * (`_with_rechecks`), so `unsaved` ages say the removal starts within minutes, not at the next daily check.
+ */
+function RetentionPreview({ stale, remove, enabled, unsaved }: { stale: number | null; remove: number | null; enabled: boolean; unsaved: boolean }) {
   const { t_i18n } = useFormatter();
   const { data, isError } = useAssetRetentionPreview(useDebounce(stale, 400), useDebounce(remove, 400));
   if (isError) return <p className="content-compact text-default-secondary">{t_i18n("The assets concerned could not be counted.")}</p>;
   if (!data) return <p className="content-compact text-default-secondary">{t_i18n("Counting the assets concerned")}</p>;
   const kept = Object.values(data.kept).reduce((total, n) => total + n, 0);
+  const removal = (count: number, shown: string) => {
+    if (unsaved) {
+      return data.complete
+        ? t_i18n("{count, plural, =0 {No asset will be removed when you save.} one {{shown} asset will be removed within minutes of saving.} other {{shown} assets will be removed within minutes of saving.}}", { count, shown })
+        : t_i18n("{count, plural, one {At least {shown} asset will be removed within minutes of saving.} other {At least {shown} assets will be removed within minutes of saving.}}", { count, shown });
+    }
+    return data.complete
+      ? t_i18n("{count, plural, =0 {No asset would be removed at the next daily check.} one {{shown} asset would be removed at the next daily check.} other {{shown} assets would be removed at the next daily check.}}", { count, shown })
+      : t_i18n("{count, plural, one {At least {shown} asset would be removed at the next daily check.} other {At least {shown} assets would be removed at the next daily check.}}", { count, shown });
+  };
   return (
     <div className="space-y-1 content-compact text-default-secondary" role="status" data-testid="ctem-inventory.retention.preview">
-      <p>{t_i18n("{count, plural, =0 {No asset is stale today.} one {# asset is stale today.} other {# assets are stale today.}}", { count: data.stale })}</p>
-      {enabled && (
-        <p>
-          {data.complete
-            ? t_i18n("{count, plural, =0 {No asset would be removed at the next daily check.} one {# asset would be removed at the next daily check.} other {# assets would be removed at the next daily check.}}", { count: data.to_remove })
-            : t_i18n("{count, plural, one {At least # asset would be removed at the next daily check.} other {At least # assets would be removed at the next daily check.}}", { count: data.to_remove })}
-        </p>
-      )}
+      <CountLine
+        value={data.stale}
+        text={(count, shown) => t_i18n("{count, plural, =0 {No asset is stale today.} one {{shown} asset is stale today.} other {{shown} assets are stale today.}}", { count, shown })}
+      />
+      {enabled && <CountLine value={data.to_remove} text={removal} />}
       {enabled && kept > 0 && (
-        <p>
-          {t_i18n("{count, plural, one {# asset unseen for as long stays: a person added it, a source still lists it, or its source has not looked since.} other {# assets unseen for as long stay: a person added them, a source still lists them, or their source has not looked since.}}", { count: kept })}
-        </p>
+        <CountLine
+          value={kept}
+          text={(count, shown) => t_i18n("{count, plural, one {{shown} asset unseen for as long stays: a person added it, a source still lists it, or its source has not looked since.} other {{shown} assets unseen for as long stay: a person added them, a source still lists them, or their source has not looked since.}}", { count, shown })}
+        />
       )}
     </div>
   );
@@ -75,8 +105,10 @@ export function AssetRetentionCard() {
   // An asset is never removed before it is stale: a stale age saved earlier above the removal age wins (backend `effective_days`).
   const retention = { ...saved, remove_after_days: Math.max(saved.remove_after_days, surface.stale_after_days + 1) };
   const stale = draft ? boundedInteger(draft.stale, ATTACK_SURFACE_BOUNDS.stale_after_days) : surface.stale_after_days;
-  const remove = draft ? boundedInteger(draft.remove, ASSET_RETENTION_BOUNDS.remove_after_days) : retention.remove_after_days;
   const enabled = draft ? draft.enabled : retention.enabled;
+  const typedRemove = draft ? boundedInteger(draft.remove, ASSET_RETENTION_BOUNDS.remove_after_days) : retention.remove_after_days;
+  // With the removal off its age is hidden: an invalid one left there never blocks the save, the saved age stays.
+  const remove = enabled ? typedRemove : (typedRemove ?? retention.remove_after_days);
   const tooEarly = enabled && stale !== null && remove !== null && remove <= stale;
   const blocked = stale === null || remove === null || tooEarly;
   const dirty = draft !== null && (stale !== surface.stale_after_days || remove !== retention.remove_after_days || enabled !== retention.enabled);
@@ -91,7 +123,7 @@ export function AssetRetentionCard() {
       {
         onSuccess: () => {
           setDraft(null);
-          toast({ title: t_i18n("Stale and removed assets saved. The next check applies it."), variant: "success" });
+          toast({ title: t_i18n("Stale and removed assets saved. The check starts within minutes."), variant: "success" });
         },
         onError: (err) => toast({ title: t_i18n("Stale and removed assets were not saved"), description: err.message, variant: "error" }),
       },
@@ -184,7 +216,7 @@ export function AssetRetentionCard() {
             </SettingsSwitchField>
           </>
         )}
-        {!blocked && <RetentionPreview stale={stale} remove={remove} enabled={enabled} />}
+        {!blocked && <RetentionPreview stale={stale} remove={remove} enabled={enabled} unsaved={dirty} />}
         {draft && <SettingsSaveBar dirty={dirty} saving={save.isPending} saveDisabled={!dirty || blocked} onSave={onSave} onCancel={() => setDraft(null)} />}
       </div>
     </SettingsCard>
