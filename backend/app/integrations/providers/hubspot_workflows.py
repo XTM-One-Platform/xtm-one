@@ -52,8 +52,11 @@ from app.integrations.providers.hubspot_workflow_model import (
     flow_differences,
     flow_problems,
     hidden_values,
+    in_stable_order,
     mask_flow,
+    matched,
     new_flow,
+    position_needing_revision,
     refuse_hidden,
     refuse_new,
     refuse_uncovered,
@@ -117,6 +120,7 @@ def _without_hidden(text: str, flow: Mapping[str, Any] | None) -> str:
 
 def changes_text(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
     """What differs, credentials hidden; a credential that changed is named without its value."""
+    before, after = matched(before, after)
     shown = flow_differences(mask_flow(before), mask_flow(after), action_title)
     places = {line.partition(": ")[0] for line in shown}
     for line in flow_differences(before, after, action_title):
@@ -183,13 +187,14 @@ class HubSpotWorkflows:
         return err if not words or words in err else f"{err} HubSpot: {words}"
 
     async def _read(self, client: httpx.AsyncClient, flow_id: str) -> tuple[Flow, str]:
+        """The workflow; a position in its lists names the same item at every read of one revision."""
         resp, err = await self._call(client, "get", f"{_FLOWS}/{flow_id}", f"read workflow {flow_id}")
         if err:
             return {}, self._explain(resp, err, flow_id)
         flow = body_of(resp)
         if not flow.get("id"):
             return {}, f"Error: HubSpot answered workflow {flow_id} without a definition."
-        return flow, ""
+        return in_stable_order(flow), ""
 
     async def _all(self, client: httpx.AsyncClient) -> tuple[list[dict[str, Any]], bool, str]:
         """Every workflow listed, whether pages were left unread, and an error."""
@@ -575,7 +580,14 @@ class HubSpotWorkflows:
             if refused:
                 return refused
             try:
-                changed = apply_operations(before, given(operations, list, "operations"))
+                changes = given(operations, list, "operations")
+                changed = apply_operations(before, changes)
+                moving = "" if preview or str(revision_id or "").strip() else position_needing_revision(changes)
+                if moving:
+                    raise DefinitionChangeError(
+                        f"'{moving}' names a trigger by its position, which another revision can give to another "
+                        "trigger: pass revision_id, the revision the position was read at"
+                    )
                 refuse_hidden(before, changed)
                 refuse_uncovered(before, changed)
             except DefinitionChangeError as exc:
@@ -821,7 +833,8 @@ _OPERATIONS: dict[str, Any] = {
     "type": "array",
     "description": (
         "Changes, applied in order. rename {name}; change_settings {set, unset}, e.g. enrollmentCriteria/shouldReEnroll, "
-        "suppressionListIds, timeWindows; add_action {action, after, branch}; change_action {action_id, set, unset}, "
+        "suppressionListIds, timeWindows (a trigger named by its position needs revision_id); add_action {action, "
+        "after, branch}; change_action {action_id, set, unset}, "
         "e.g. set {'fields/delta': '5'}; replace_text {action_id, path, find, replace, all}: exact text inside a long "
         "value such as sourceCode, there once unless all; the hidden parts are never matched and stay; move_action "
         "{action_id, after, branch}; remove_action {action_id}; add_branch {action_id, definition, position}; "
