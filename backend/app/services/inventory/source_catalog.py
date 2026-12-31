@@ -11,7 +11,7 @@ Pure data, no I/O and no import of a reader, so any module of the inventory can 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -72,6 +72,14 @@ class InventorySource:
     module_route: str = ""
     #: Its records live in a tenant its page needs; the key that carries it among the base URLs.
     tenant_key: str = ""
+    #: The page of a record of any kind: (base URL, kind, id, tenant) -> its address, empty when that kind has none.
+    record_page: Callable[[str, str, str, str], str] | None = None
+    #: The key that carries the tenant of ``record_page`` among the base URLs, when one is known.
+    record_tenant_key: str = ""
+    #: Its route opens a record of any kind, not its assets alone.
+    any_record_route: bool = False
+    #: The hosts its record pages are on, beside the ones of its routes.
+    record_hosts: tuple[str, ...] = ()
     #: A record's ``fields.url`` is the asset's own address, never its page in the source.
     url_is_the_asset: bool = False
     #: It answers the owners it was sent, so an unknown name of its own is never a suggestion to map (#5583).
@@ -95,6 +103,13 @@ class InventorySource:
 
 _SEARCH = ("search",)
 
+
+def _openaev_page(base_url: str, kind: str, record_id: str, tenant: str) -> str:
+    from app.integrations.providers.openaev.record_pages import record_page
+
+    return record_page(base_url, kind, record_id, tenant)
+
+
 #: In the order the dialog lists them.
 INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
@@ -108,6 +123,8 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         },
         group_rank=1,
         module_route="/admin/assets/{id}",
+        record_page=_openaev_page,
+        record_tenant_key="openaev_tenant",
         echoes_owners=True,
         ranks={
             "os_family": 3,
@@ -155,6 +172,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
             "pirs": ("pir_ids",),
         },
         module_route="/dashboard/id/{id}",
+        any_record_route=True,
         ranks={
             "criticality": 4,
             "category": 4,
@@ -275,6 +293,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         categories=("source_code",),
         writes_software=True,
         bare_repository_host="github.com",
+        record_hosts=("github.com",),
     ),
     InventorySource(
         key="gitlab",
@@ -284,6 +303,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         sections={"assets": ("groups", "include_archived", "include_forks", "skip_dependencies")},
         categories=("source_code",),
         writes_software=True,
+        record_hosts=("gitlab.com",),
     ),
     InventorySource(
         # #3925: cloud workloads and their technologies; its groups are its projects.
