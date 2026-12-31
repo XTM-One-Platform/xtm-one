@@ -105,6 +105,22 @@ def forget_open_cases(organization_id: uuid.UUID, vertical: str) -> None:
         held.pop((organization_id, vertical), None)
 
 
+async def still_open(db: AsyncSession, case: CtemCase) -> bool:
+    """Whether *case*, found open a moment ago, still is; it then stays so until the caller's commit (#7456).
+
+    A close holds the case row until its commit, and nothing the finder read says so: a signal joining meanwhile
+    would land on a case that closes without anyone having seen it. ``FOR KEY SHARE`` is the lock the new member
+    row takes on its case anyway: it waits for a close and never for another join.
+    """
+    if not is_postgres(db):
+        return True
+    query = select(CtemCase.state).where(CtemCase.id == case.id).with_for_update(read=True, key_share=True)
+    if (await db.execute(query)).scalar_one_or_none() in OPEN_STATES:
+        return True
+    forget_open_cases(case.organization_id, case.vertical)
+    return False
+
+
 async def add_keys(db: AsyncSession, case: CtemCase, *keys: str) -> bool:
     """Add *keys* to an open *case*, to the keys its row holds now, read again under its lock (#7243).
 
