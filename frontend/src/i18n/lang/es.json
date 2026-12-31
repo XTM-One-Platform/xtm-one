@@ -25429,6 +25429,7 @@
   "Decision needed: {decision}": "Decisión necesaria: {decision}",
   "{source} could not be read: its findings are missing from the rows": "No se ha podido leer {source}: sus hallazgos faltan en las filas",
   "Open in {source}": "Abrir en {source}",
+  "Open the device in {source}": "Abrir el dispositivo en {source}",
   "Open the finding page": "Abrir la página del hallazgo",
   "Finding on this device": "Hallazgo en este dispositivo",
   "Open the device page": "Abrir la página del dispositivo",
