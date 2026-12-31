@@ -173,7 +173,7 @@ every reader; the administrator's Change opens a picker of teams then people, ne
 asset also answers `fallback`, what the asset resolves to once it is removed (the inherited group owner, else the
 default): the picker names that choice ("Use the inherited owner"), "No owner" only when nothing remains.
 `GET /organization-context/assets/owners/unresolved` (administrators) lists the suggested texts no account or team
-matched, each with the asset or group it names (`subject_id`, `subject_name`); the inventory sources page lists them
+matched, each with the asset or group it names (`subject_id`, `subject_name`); the inventory Configuration page lists them
 with a Set owner picker per row. The device user a source reports stays its own field (Device user) on the asset page.
 
 ## 5. Groups

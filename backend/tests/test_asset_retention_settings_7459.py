@@ -49,6 +49,14 @@ def test_the_profile_tools_reach_the_two_settings() -> None:
     assert {"attack_surface.stale_after_days", "asset_retention"} <= set(profile_changes.PROPOSABLE_EXPOSURE_PATHS)
 
 
+def test_only_the_asset_search_offers_the_stale_filter() -> None:
+    """The other two reads that share its filters do not judge the age: offered there, it would be ignored."""
+    from app.services.builtin_tools.inventory_query import build_inventory_query_tools
+
+    tools = {tool.name: tool.input_schema["properties"] for tool in build_inventory_query_tools()[0]}
+    assert [name for name, properties in tools.items() if "stale" in properties] == ["search_assets"]
+
+
 def test_a_name_removed_as_unseen_is_told_from_one_its_source_deleted() -> None:
     gone = [("pc-1", "r-1", "defender"), ("pc-2", "r-2", "defender")]
     out = retire.retired_of(["pc-1", "pc-2"], [], gone, unseen={"r-1"})

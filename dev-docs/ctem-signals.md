@@ -812,7 +812,7 @@ OpenCRQ integration reads the same `connected` or `off` as the administrator.
 The Signals page (`/ctem/signals`) is a row of the CTEM menu group, between
 Cases and Inventory (#1401), with the standard list header and no tabs: a
 secondary "Sources" button top right of the header, with the connected count,
-opens the signal sources as a page of their own (the Inventory Sources and
+opens the signal sources as a page of their own (the Inventory Configuration and
 Platform Health settings pattern), "Back to Signals" first, then its title.
 That page (`/ctem/signals/sources`, `SignalSourcesPanel.tsx`) is a compact table grouped
 by lens: trigger path, sources (the event sentence in a tooltip), status,

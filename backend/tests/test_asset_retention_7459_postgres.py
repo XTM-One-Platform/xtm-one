@@ -41,6 +41,7 @@ from app.models.user import User
 from app.services.ctem.assets import asset_removal as removal
 from app.services.inventory import asset_owners, asset_retention, asset_store, platform_import
 from app.services.inventory import asset_records as records
+from app.services.inventory import query as inventory_query
 from app.services.inventory.connectors.reading import ReadResult
 from app.services.organization import profile as org_context
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -425,6 +426,9 @@ async def test_the_list_says_and_filters_the_stale_assets_and_the_preview_counts
             counts = await removal.preview(session, world.org, stale_after_days=30, remove_after_days=90)
             assert (counts["stale"], counts["to_remove"], counts["complete"]) == (2, 1, True)
             assert (await session.execute(select(func.count()).select_from(OrganizationAssetRecord))).scalar() == 4
+            for asked_stale, names in ((True, {"old", "stale"}), (False, {"live", "undated"})):
+                read = await inventory_query.search_assets(session, world.org, stale=asked_stale)
+                assert {row["name"] for row in read["items"]} == names
 
 
 async def test_the_migration_moves_the_former_default_alone() -> None:
