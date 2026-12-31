@@ -61,7 +61,7 @@ from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core.shared_reads import SharedReads
 from app.services.ctem.core.verticals import normalize_vertical
 from app.services.ctem.decisions import case_gate_records_view as case_gates_view
-from app.services.ctem.reporting import case_audit_view, case_waits
+from app.services.ctem.reporting import case_audit_view, case_waits, validation_steps
 from app.services.ctem.reporting import cases_list_query as list_query_of
 from app.services.ctem.reporting import cases_overview as overview
 from app.services.ctem.reporting import cases_view as view_of
@@ -311,9 +311,11 @@ async def visible_case(
     case, rows, events = found
     members = [f"{r.source}:{r.external_id}" for r in rows] if read_only else None
     view = await view_of.viewer_view(db, user_id, vertical, members=members)
+    view = await validation_steps.readable_sources(db, user_id, case, view)
     rendered = view_of.hydrate(case, rows, events, view)
     if rendered is None:
         return None
+    await validation_steps.with_links(db, user_id, case, rendered, view)
     # The list's asset-count rule on the single read (#1704): list and case read agree.
     version_history.with_asset_count(rendered, events)
     # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
@@ -1854,7 +1856,8 @@ async def get_ctem_case(
     # #6303: the same phases in the logs, as the list writes its own: a slow open names its phase, and what the
     # phase sent to the database.
     logger.info("CTEM cases: case page of %s: %s; database: %s", case.id, timing, view_of.database_text(phases))
-    return body
+    # #7475: the device table and the versions name the checks they read; the ones this viewer cannot read are not named.
+    return validation_steps.without_records(body, case, rendered)
 
 
 async def _assembled(

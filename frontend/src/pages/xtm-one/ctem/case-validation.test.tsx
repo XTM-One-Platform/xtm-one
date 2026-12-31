@@ -5,13 +5,13 @@
 // the card out of the page unless OpenAEV is not connected (#2786).
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import { CaseLoopProvider } from "./CaseSectionReason";
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
-import { autoPassReason, chosenOptionLabel, isExposureProof, latestValidations } from "./case-validation";
+import { autoPassReason, checkLacked, checksByStep, chosenOptionLabel, isContradicted, isExposureProof } from "./case-validation";
 
 const state = vi.hoisted(() => ({ items: [] as unknown[], calls: [] as unknown[] }));
 
@@ -48,9 +48,31 @@ beforeEach(() => {
 });
 
 describe("case-validation helpers", () => {
-  it("lists the newest references first", () => {
+  it("sorts the checks by step, the newest first, the earlier ones apart (#7475)", () => {
     const older = { ...SAFE, ref: "old" };
-    expect(latestValidations([older, SAFE]).map((v) => v.ref)).toEqual(["sc-1", "old"]);
+    const proof = { ...SAFE, ref: "proof", kind: "retest", step: "exposure" as const };
+    const past = { ...proof, ref: "past", earlier: true };
+    const steps = checksByStep([past, older, SAFE, proof]);
+    expect(steps.retest.map((v) => v.ref)).toEqual(["sc-1", "old"]);
+    expect(steps.exposure.map((v) => v.ref)).toEqual(["proof"]);
+    expect(steps.earlier.map((v) => v.ref)).toEqual(["past"]);
+  });
+
+  it("asks for a version only on a case a version settles, for a control host on an open port (#7475)", () => {
+    const check = { result: "inconclusive" as const, evidence_type: "validation" };
+    expect(checkLacked(check, "patch")).toBe("version");
+    expect(checkLacked(check, "close_exposure")).toBe("control");
+    expect(checkLacked({ ...check, control: { answered: true } }, "close_exposure")).toBeNull();
+    expect(checkLacked(check, "rule")).toBeNull();
+    expect(checkLacked({ ...check, result: "failed" }, "patch")).toBeNull();
+  });
+
+  it("contradicts the decision that closed the case, not a later one (#7475)", () => {
+    const contradiction = { closed_at: "2026-12-20T10:00:00Z" };
+    expect(isContradicted("2026-12-20T09:59:00Z", contradiction)).toBe(true);
+    expect(isContradicted("2026-12-21T10:00:00Z", contradiction)).toBe(false);
+    expect(isContradicted(null, contradiction)).toBe(false);
+    expect(isContradicted("2026-12-20T09:59:00Z", null)).toBe(false);
   });
 
   it("names the fleet as the reason of an automatic pass, never a class of the inject", () => {
@@ -354,10 +376,78 @@ describe("CaseValidation", () => {
       { ...SAFE, ref: "retest", kind: "retest", result: "failed" as const, evidence_type: "remediation", run_order: undefined },
     ];
     renderWithProviders(<CaseValidation caseId="c1" validations={rows} history={[]} />);
-    const kinds = screen.getAllByTestId("ctem-case-validation-kind").map((k) => k.textContent);
-    expect(kinds).toEqual(["Initial exposure proof"]);
-    const words = screen.getAllByTestId("ctem-case-validation-result").map((b) => b.textContent);
-    expect(words).toEqual(["Failed", "Exposure confirmed"]);
+    // #7475: each in its own numbered step, the proof first.
+    expect(within(screen.getByTestId("ctem-case-validation-step-exposure")).getByText("Exposure confirmed")).toBeTruthy();
+    expect(screen.getByTestId("ctem-case-validation-step-exposure").textContent).toContain("1Exposure proof");
+    expect(within(screen.getByTestId("ctem-case-validation-step-retest")).getByText("Failed")).toBeTruthy();
+    expect(screen.getByTestId("ctem-case-validation-step-retest").textContent).toContain("2Re-test");
+    expect(screen.queryByTestId("ctem-case-validation-step-decision")).toBeNull();
+  });
+
+  it("claims no fix on a check that waits after the proof while none was applied (#7475)", () => {
+    const rows = [
+      { ...SAFE, ref: "proof", result: "failed" as const, evidence_type: "exposure", step: "exposure" as const, at: "2026-12-31T08:00:00Z" },
+      { ...SAFE, ref: "scan", kind: "retest", result: "pending" as const, step: "retest" as const, at: "2026-12-31T09:00:00Z" },
+    ];
+    renderWithProviders(<CaseValidation caseId="c1" validations={rows} history={[]} />);
+    const retest = screen.getByTestId("ctem-case-validation-step-retest");
+    expect(within(retest).getByText("Re-test")).toBeTruthy();
+    expect(within(retest).getAllByTestId("ctem-case-validation-run")).toHaveLength(1);
+    expect(screen.getByTestId("ctem-case-validation").textContent).not.toMatch(/after the fix/i);
+  });
+
+  it("shows the new proof first, says the old decision is contradicted, and folds the old check (#7475)", () => {
+    const rows = [
+      { ...SAFE, ref: "old", result: "inconclusive" as const, step: "exposure" as const, earlier: true, note: "Old read", at: "2026-12-18T10:00:00Z" },
+      { ...SAFE, ref: "new", result: "failed" as const, evidence_type: "exposure", step: "exposure" as const, at: "2026-12-31T08:00:00Z" },
+    ];
+    const history = [ev({ from: "ctem.validation.non_readonly", to: "answered", evidence: "B", at: "2026-12-20T09:59:59Z" })];
+    const contradiction = { closed_at: "2026-12-20T10:00:00Z", check_at: "2026-12-31T08:00:00Z" };
+    renderWithProviders(<CaseValidation caseId="c1" validations={rows} history={history} contradiction={contradiction} />);
+    expect(screen.getAllByTestId("ctem-case-validation-run")).toHaveLength(1);
+    expect(screen.getByTestId("ctem-case-validation-result").textContent).toBe("Exposure confirmed");
+    expect(screen.getByTestId("ctem-case-validation-contradicted").textContent).toContain("contradicts this decision");
+    expect(screen.queryByTestId("ctem-case-validation-option")).toBeNull();
+    fireEvent.click(screen.getByTestId("ctem-case-validation-decision-toggle"));
+    expect(screen.getByTestId("ctem-case-validation-option").textContent).toBe("Option B");
+    const earlier = screen.getByTestId("ctem-case-validation-earlier-toggle");
+    expect(earlier.textContent).toBe("Earlier checks (1)");
+    expect(earlier.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(earlier);
+    expect(within(screen.getByTestId("ctem-case-validation-earlier")).getByText("Old read")).toBeTruthy();
+  });
+
+  it("opens the page of each check, a device never as its proof, and nothing unsafe (#7475)", () => {
+    const link = (id: string, over = {}) => ({ url: `https://aev.example.com/admin/simulations/${id}`, opens: "record" as const, type: "simulation", platform: "openaev", ...over });
+    const rows = [
+      { ...SAFE, link: link("s-1") },
+      { ...SAFE, link: link("s-2") },
+      {
+        ...SAFE,
+        provider: "defender",
+        link: { url: "/operations/executions/r-1", opens: "run" as const, type: "run", platform: "xtm_one" },
+        device_link: link("d-1", { opens: "device", type: "device", platform: "defender", url: "https://security.example.com/machines/d-1" }),
+      },
+    ];
+    const { unmount } = renderWithProviders(<MemoryRouter><CaseValidation caseId="c1" validations={rows} history={[]} /></MemoryRouter>);
+    const opened = screen.getAllByRole("link", { name: "Open in OpenAEV (opens in a new tab)" }).map((a) => a.getAttribute("href"));
+    expect(opened).toEqual([link("s-2").url, link("s-1").url]);
+    expect(screen.getByRole("link", { name: "Open device (opens in a new tab)" }).getAttribute("href")).toBe("https://security.example.com/machines/d-1");
+    expect(screen.getByRole("link", { name: "Read by an agent" }).getAttribute("href")).toBe("/operations/executions/r-1");
+    unmount();
+    // A label alone, an unsafe address, a viewer who cannot read the platform: no button.
+    const none = [{ ...SAFE, ref: "nightly scan" }, { ...SAFE, link: link("x", { url: "javascript:alert(1)" }) }, { ...SAFE, ref: "", restricted: true }];
+    renderWithProviders(<CaseValidation caseId="c1" validations={none} history={[]} />);
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByTestId("ctem-case-validation-restricted").textContent).toContain("You cannot read OpenAEV");
+  });
+
+  it("draws the scenario button once, on the check that ran it (#7475)", () => {
+    const id = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    const check = { ...SAFE, link: { url: SCENARIO_URL, opens: "record" as const, type: "scenario", platform: "openaev" } };
+    renderWithProviders(<CaseValidation caseId="c1" validations={[check]} history={[]} scenario={{ restricted: false, scenario_id: id, url: SCENARIO_URL, playable: true }} />);
+    expect(screen.getAllByRole("link", { name: /Open scenario in OpenAEV/ })).toHaveLength(1);
+    expect(within(screen.getByTestId("ctem-case-validation-run")).getByRole("link")).toBeTruthy();
   });
 
   // #6700: a proof too old to count confirms nothing, so its badge never contradicts the title and the asset row.

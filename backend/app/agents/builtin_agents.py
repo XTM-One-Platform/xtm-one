@@ -3993,6 +3993,9 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "validation, weakness false, never failed; its note is short markdown: one bold outcome line, "
             "then at most 5 bullets of the facts that decide it, no raw ids, no code statuses) and "
             "move the case's work item to its next step. "
+            "Every check you record names the record you read in source {platform, type, id, url}: the OpenAEV "
+            "simulation, atomic_test or scenario, or the device or alert of another platform; url only as that "
+            "platform gave it, never written by you. "
             + CTEM_PLATFORM_RESULT_RULE
             + " "
             + CTEM_EXPOSURE_SOURCE_RULE

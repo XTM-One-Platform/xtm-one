@@ -23,6 +23,27 @@ Open `CTEM` > `Cases`, then the case. `Start` and `Resolve` are buttons at the t
 | **The test passed** | The case closes, except when it asks for a patch or an upgrade: a passing test does not show that the new version is installed. The case then stays open and says why. |
 | **Still exposed** | A case in validation goes back to remediation. |
 
+## Read the validation of a case
+
+The `Validation` section shows the checks in numbered steps. A step with nothing in it is not shown.
+
+1. **Exposure proof**: the checks that say whether the weakness is there.
+2. **Validation decision**: what a person or the fleet decided. When a newer check proves the exposure, the decision is marked `No longer current`, with the date of that check.
+3. **Re-test**: the checks made after the exposure was proven, or after a fix was applied. A check here does not mean that a fix is in place.
+
+Checks made before the case was last reopened are under `Earlier checks`.
+
+A check can have a button that opens where its result comes from:
+
+| Button | What it opens |
+|---|---|
+| `Open in` and the platform name | The record the check was read on, for example a simulation |
+| `Open scenario in` and the platform name | The scenario |
+| `Open device` | The device the check is about. This is not the proof itself. |
+| `Read by an agent` | The agent run that read the result |
+
+A check with no button has no reliable address. When you cannot read the platform of a check, the case says so and shows no reference to its record.
+
 ## Record the fixed version
 
 A case that asks for a new version compares each device with the version that fixes the problem. When no source names that version, the case asks for it.

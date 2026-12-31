@@ -287,8 +287,17 @@ def _conclusive_exposure(*versions: str) -> list[dict[str, Any]]:
     ]
 
 
-async def test_get_reads_the_empty_reasons_from_the_validated_running_versions(read: SimpleNamespace) -> None:
+async def test_get_reads_the_empty_reasons_from_the_validated_running_versions(
+    read: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """#3026: a patch case whose conclusive validation read versions serves them and no empty reason."""
+    from app.services.ctem.reporting import validation_steps
+
+    async def no_source(_db: object, _user_id: str, _case: object, view: object) -> object:
+        return view
+
+    # Which platforms the viewer reads (#7475) is not what this test is about.
+    monkeypatch.setattr(validation_steps, "readable_sources", no_source)
     read.case.remediation_kind = "patch"
     read.case.validations = _conclusive_exposure("120.0", "121.0")
     body = json.loads(await read.read_for(str(read.user_id))("get_ctem_case", case_id=str(read.case.id)))

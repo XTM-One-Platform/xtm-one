@@ -235,6 +235,8 @@ async def test_a_case_carries_its_loop_fields(api):
     api.case.validations = [{"provider": "openaev", "kind": "validation", "ref": "sim-1", "result": "passed"}]
     api.case.validation_plan = True
     api.case.resolution_kind = "not_exposed"
+    # The reference of a check is served to a viewer who reads its platform (#7475).
+    api.views[str(api.user.id)].openaev = True
     async with api.client as client:
         response = await client.get("/api/v1/ctem-cases", params={"state": "new"})
     assert response.status_code == 200, response.text

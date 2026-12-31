@@ -18,6 +18,7 @@ from typing import Any
 
 from app.models.ctem_case import CtemCaseEvent
 from app.services.ctem.reporting import cases_view as view_of
+from app.services.ctem.reporting.validation_steps import shown_events
 
 #: Entries a page serves unless ``history_limit`` says otherwise, and at most.
 HISTORY_PAGE = 20
@@ -86,7 +87,8 @@ def history_answer(
         if at is None:
             return f"No history entry {read.event_id} on case {case.id}."
         # Its place in the unfiltered history, so the entries around it can be read next.
-        return {**head, "history": [view_of._event(rows[at], view)], "history_total": len(rows), "history_offset": at}
+        entry = shown_events([view_of._event(rows[at], view)], case.validations, events, view)
+        return {**head, "history": entry, "history_total": len(rows), "history_offset": at}
     kinds = Counter(e.kind for e in rows)
     if read.kind:
         rows = [e for e in rows if e.kind == read.kind]
@@ -101,7 +103,7 @@ def history_answer(
     end = read.offset + len(page)
     return {
         **head,
-        "history": page,
+        "history": shown_events(page, case.validations, events, view),
         "history_total": len(rows),
         "history_offset": read.offset,
         "history_next_offset": end if end < len(rows) else None,

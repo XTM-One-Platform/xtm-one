@@ -537,6 +537,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "user's own) for a tool-suffix uniqueness count, never a caller tier; the "
         "route already checked the caller may edit it"
     ),
+    ("services/inventory/record_links.py", "link_bases"): (
+        "the Tenant field of the company-managed row of a registered module, for the address of its pages (#7475); "
+        "lists nothing to a caller, and who may read a record is decided where its link is served"
+    ),
     ("services/inventory/opencrq_primary_assets.py", "_opencrq_connection"): (
         "the company-wide OpenCRQ an administrator's sync writes the profile against, "
         "on top of integration_visible_filter for that signed-in administrator; never a caller tier"
