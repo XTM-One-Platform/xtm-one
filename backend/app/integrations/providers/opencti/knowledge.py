@@ -8353,8 +8353,8 @@ def register_knowledge(
             description=(
                 "Read-only: list the marking downgrades a draft introduces: an object marked lower "
                 "than an object it references (relationship ends, container members, derived-from or "
-                "related-to targets), and what to correct. Mismatches already in the live data are "
-                "named apart, nothing to raise; so is each live object whose marking the draft raises. "
+                "related-to targets), and what to correct. Mismatches that predate the draft are named "
+                "apart, nothing to raise; so is each existing object whose marking the draft raises. "
                 "Run it before asking anyone to validate a draft."
             ),
             input_schema={
