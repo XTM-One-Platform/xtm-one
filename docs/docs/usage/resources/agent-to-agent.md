@@ -78,7 +78,7 @@ The card URL and the partner's credentials stay the same, and so does the quota 
 
 - A task already running finishes as the previous user. When a task waits for its caller's answer, the answer continues it as the new user.
 - `Partners read fleets and runs as this user` is switched off, because it lends one person's runs. Switch it on again if partners may read the new user's.
-- If the user is deactivated, partners can no longer reach the agent until you choose another one.
+- If the user is deactivated, partners can no longer reach the agent until you choose another one or reactivate the account. The card shows a warning meanwhile.
 - Disabling then enabling the agent, or removing then binding the integration again, puts the work back on the agent's owner. The card says so until an administrator chooses.
 
 ### Quota and limits

@@ -91,7 +91,10 @@ export function A2ARunAsDialog({
             helper={t_i18n("Prefer a dedicated account that has only the rights partners need.")}
             error={
               blocking.length > 0
-                ? t_i18n("{modules} not connected for this user. Connect it for them, or choose another user.", { modules: formatList(blocking, locale) })
+                ? t_i18n(
+                    "{count, plural, one {{modules} not connected for this user. Connect it for this user, or choose another one.} other {{modules} not connected for this user. Connect them for this user, or choose another one.}}",
+                    { count: blocking.length, modules: formatList(blocking, locale) },
+                  )
                 : undefined
             }
           >

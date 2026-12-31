@@ -133,6 +133,9 @@ export interface A2AExposureStatus {
   run_as_user_id?: string | null;
   /** Whether an administrator chose that user; else they are the agent's owner. */
   run_as_chosen?: boolean;
+  /** That user is deactivated: partners cannot reach the agent until they are
+   * reactivated or another user is chosen. */
+  run_as_inactive?: boolean;
   /** Whether the reader may choose that user: an administrator, on a
    * company-managed agent. */
   can_choose_run_as?: boolean;

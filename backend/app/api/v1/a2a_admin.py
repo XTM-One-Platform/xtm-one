@@ -92,6 +92,9 @@ class ExposureStatus(BaseModel):
     # Whether an administrator chose ``run_as_user_id`` (#7507). False: it is
     # the agent's owner. Told to every reader, who may not see user names.
     run_as_chosen: bool = False
+    # Whether that user is deactivated: the card and the partner's credential
+    # answer nothing until they are reactivated or another user is chosen.
+    run_as_inactive: bool = False
     # Whether the caller may choose ``run_as_user_id`` (#7507): an
     # administrator, on a company-managed agent. A personal agent acts as its
     # owner.
@@ -122,6 +125,7 @@ async def _status_of(
     this rather than reassembling the fields and quietly disagreeing.
     """
     can_choose = bool(user.is_admin and agent.is_company_managed)
+    active = (await db.execute(select(User.is_active).where(User.id == exposure.run_as_user_id))).scalar_one_or_none()
     return ExposureStatus(
         exposed=True,
         card_url=card_url(external_base(request), exposure.card_token),
@@ -130,6 +134,7 @@ async def _status_of(
         partner_fleet_reads=bool(getattr(exposure, "partner_fleet_reads", False)),
         partner_owner_reads=bool(getattr(exposure, "partner_owner_reads", False)),
         run_as_chosen=getattr(exposure, "run_as_chosen_at", None) is not None,
+        run_as_inactive=active is False,
         can_choose_run_as=can_choose,
         run_as_reset_from_user_id=await reset_from(db, exposure) if can_choose else None,
     )
@@ -256,7 +261,7 @@ async def get_run_as_modules(
     a user other than the one in force is the administrator's, as the choice is.
     """
     from app.a2a.partner_modules import modules_without_account
-    from app.a2a.run_as import check_modules
+    from app.a2a.run_as import INACTIVE_REFUSAL, check_modules
     from app.core.suite_products import product_name
     from app.services.ctem.scheduling.module_preflight import forget
     from app.services.integration_tools import resolve_agent_integration_bindings
@@ -275,7 +280,7 @@ async def get_run_as_modules(
             )
         candidate = await db.get(User, who)
         if candidate is None or not candidate.is_active:
-            raise HTTPException(status_code=422, detail="user_id does not reference an active user")
+            raise HTTPException(status_code=422, detail=INACTIVE_REFUSAL)
 
     check = await check_modules(db, agent, who)
     resolved = await resolve_agent_integration_bindings(db, agent, str(who))

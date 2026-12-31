@@ -26309,12 +26309,11 @@
   "The chosen user was reset when this agent was exposed again. Choose who external work runs as.": "The chosen user was reset when this agent was exposed again. Choose who external work runs as.",
   "This user's access to the modules could not be checked.": "This user's access to the modules could not be checked.",
   "No account in {modules} for this user: partner tasks get nothing from there.": "No account in {modules} for this user: partner tasks get nothing from there.",
-  "{modules} not connected for this user: partner tasks get nothing from there.": "{modules} not connected for this user: partner tasks get nothing from there.",
+  "{count, plural, one {{modules} not connected for this user: partner tasks get nothing from it.} other {{modules} not connected for this user: partner tasks get nothing from them.}}": "{count, plural, one {{modules} not connected for this user: partner tasks get nothing from it.} other {{modules} not connected for this user: partner tasks get nothing from them.}}",
   "Tasks from A2A partners run as this user, in this agent and in every agent it calls. The card URL and the partners' credentials stay the same.": "Tasks from A2A partners run as this user, in this agent and in every agent it calls. The card URL and the partners' credentials stay the same.",
   "Run external work as": "Run external work as",
   "The XTM One user whose connections, markings and rights partner tasks use. Example: a service account with read access in OpenCTI. If that user is deactivated, partners can no longer reach this agent until you choose another one.": "The XTM One user whose connections, markings and rights partner tasks use. Example: a service account with read access in OpenCTI. If that user is deactivated, partners can no longer reach this agent until you choose another one.",
   "Prefer a dedicated account that has only the rights partners need.": "Prefer a dedicated account that has only the rights partners need.",
-  "{modules} not connected for this user. Connect it for them, or choose another user.": "{modules} not connected for this user. Connect it for them, or choose another user.",
   "Partners will see exactly what {user} sees, personal and group-shared data included.": "Partners will see exactly what {user} sees, personal and group-shared data included.",
   "A task already running finishes as the current user.": "A task already running finishes as the current user.",
   "\"Partners read fleets and runs as this user\" will be switched off. Switch it on again if partners may read this user's runs.": "\"Partners read fleets and runs as this user\" will be switched off. Switch it on again if partners may read this user's runs.",
@@ -26325,5 +26324,11 @@
   "Partners read fleets and runs as this user": "Partners read fleets and runs as this user",
   "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.": "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.",
   "A partner's task reads the fleets, fleet health and runs that user can read, and the running build. Never a write; each read is audited with the partner task.": "A partner's task reads the fleets, fleet health and runs that user can read, and the running build. Never a write; each read is audited with the partner task.",
-  "External work runs as a user an administrator chose: partners see exactly what that user sees.": "External work runs as a user an administrator chose: partners see exactly what that user sees."
+  "External work runs as a user an administrator chose: partners see exactly what that user sees.": "External work runs as a user an administrator chose: partners see exactly what that user sees.",
+  "{count, plural, one {{modules} not connected for this user. Connect it for this user, or choose another one.} other {{modules} not connected for this user. Connect them for this user, or choose another one.}}": "{count, plural, one {{modules} not connected for this user. Connect it for this user, or choose another one.} other {{modules} not connected for this user. Connect them for this user, or choose another one.}}",
+  "External work runs as {user}.": "External work runs as {user}.",
+  "External work runs as a user an administrator chose.": "External work runs as a user an administrator chose.",
+  "External work runs as this agent's owner.": "External work runs as this agent's owner.",
+  "This user is deactivated: partners cannot reach this agent. Choose another user.": "This user is deactivated: partners cannot reach this agent. Choose another user.",
+  "This user is deactivated: partners cannot reach this agent.": "This user is deactivated: partners cannot reach this agent."
 }

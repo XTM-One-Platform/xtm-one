@@ -55,6 +55,9 @@ from app.services.run_origin import NOBODY, RunOrigin
 #: exposure acts as a chosen user. Absent: the acting identity, as before.
 PAYER_KEY = "a2a_payer"
 
+#: Read by the administrator in the dialog: it names no request field.
+INACTIVE_REFUSAL = "This user is deactivated or no longer exists. Choose another user."
+
 
 def carried_modules(agent: Any) -> list[str]:
     """The modules (OpenCTI, OpenAEV, OpenCRQ) *agent* is bound to, in a stable order."""
@@ -124,7 +127,12 @@ async def choose_run_as(
         raise RunAsRefusedError(409, "A personal agent always acts as its owner.")
     if agent.enabled is False:
         raise RunAsRefusedError(409, "This agent is off: switch it on before choosing who it acts as.")
-    chosen = await resolve(db, actor=actor, raw=user_id, providers=[])
+    try:
+        chosen = await resolve(db, actor=actor, raw=user_id, providers=[])
+    except RunAsRefusedError as exc:
+        if exc.status == 422:
+            raise RunAsRefusedError(422, INACTIVE_REFUSAL) from None
+        raise
     check = await check_modules(db, agent, chosen)
     if check.blocking:
         raise RunAsRefusedError(400, missing_refusal(list(check.blocking)))

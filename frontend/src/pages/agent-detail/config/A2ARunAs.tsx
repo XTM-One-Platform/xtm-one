@@ -51,22 +51,36 @@ export function A2ARunAs({
   const { t_i18n } = useFormatter();
   const [choosing, setChoosing] = useState(false);
   const aiOff = useAiActionDisabled();
-  const modules = useA2ARunAsModules(agentId, exposure.run_as_user_id);
+  const inactive = exposure.run_as_inactive === true;
+  // No partner task runs as a deactivated user: what the modules answer says nothing.
+  const modules = useA2ARunAsModules(agentId, inactive ? null : exposure.run_as_user_id);
 
   const runner = a2aUserLabel(users, exposure.run_as_user_id);
   const resetFrom = exposure.run_as_reset_from_user_id;
   const formerRunner = a2aUserLabel(users, resetFrom);
+
+  const identity = () => {
+    if (runner) {
+      return inactive
+        ? t_i18n("External work runs as {user}.", { user: runner })
+        : t_i18n("External work runs as {user}: partners see exactly what that user sees.", { user: runner });
+    }
+    if (exposure.run_as_chosen) {
+      return inactive
+        ? t_i18n("External work runs as a user an administrator chose.")
+        : t_i18n("External work runs as a user an administrator chose: partners see exactly what that user sees.");
+    }
+    return inactive
+      ? t_i18n("External work runs as this agent's owner.")
+      : t_i18n("External work runs as this agent's owner: partners see exactly what that user sees.");
+  };
 
   return (
     <div className="space-y-1.5 rounded-sm bg-elevation-hover px-3 py-2.5 content-caption text-default-secondary">
       <div className="flex items-center gap-1.5">
         <UserCog className="h-3.5 w-3.5 shrink-0 text-accent" />
         <p className="min-w-0 flex-1 break-words">
-          {runner
-            ? t_i18n("External work runs as {user}: partners see exactly what that user sees.", { user: runner })
-            : exposure.run_as_chosen
-              ? t_i18n("External work runs as a user an administrator chose: partners see exactly what that user sees.")
-              : t_i18n("External work runs as this agent's owner: partners see exactly what that user sees.")}
+          {identity()}
         </p>
         {exposure.can_choose_run_as && (
           <AiDisabledTip>
@@ -84,6 +98,13 @@ export function A2ARunAs({
           </AiDisabledTip>
         )}
       </div>
+      {inactive && (
+        <A2AWarningLine data-testid="a2a-run-as-inactive">
+          {exposure.can_choose_run_as
+            ? t_i18n("This user is deactivated: partners cannot reach this agent. Choose another user.")
+            : t_i18n("This user is deactivated: partners cannot reach this agent.")}
+        </A2AWarningLine>
+      )}
       {resetFrom && (
         <A2AWarningLine data-testid="a2a-run-as-reset">
           {formerRunner

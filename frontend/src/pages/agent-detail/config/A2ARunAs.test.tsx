@@ -59,7 +59,7 @@ describe("A2ARunAs", () => {
     answers({ without_account: ["OpenAEV"], not_connected: ["OpenCRQ"], blocking: ["OpenCRQ"] });
     show();
     expect(await screen.findByText("No account in OpenAEV for this user: partner tasks get nothing from there.")).toBeInTheDocument();
-    expect(screen.getByText("OpenCRQ not connected for this user: partner tasks get nothing from there.")).toBeInTheDocument();
+    expect(screen.getByText("OpenCRQ not connected for this user: partner tasks get nothing from it.")).toBeInTheDocument();
   });
 
   it("keeps the identity on screen when the modules cannot be read", async () => {
@@ -77,6 +77,33 @@ describe("A2ARunAs", () => {
       screen.getByText("External work runs as a user an administrator chose: partners see exactly what that user sees."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/this agent's owner/)).toBeNull();
+  });
+
+  it("says that a deactivated user keeps partners out, and what to do about it", () => {
+    show({ ...EXPOSURE, run_as_user_id: "gone", run_as_chosen: true, run_as_inactive: true });
+    expect(screen.getByText("External work runs as Former Person (gone@example.com).")).toBeInTheDocument();
+    expect(
+      screen.getByText("This user is deactivated: partners cannot reach this agent. Choose another user."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/partners see exactly/)).toBeNull();
+    // No task runs as this user, so the modules are not asked.
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing of a reader who may not choose when the owner is deactivated", () => {
+    renderWithProviders(
+      <A2ARunAs agentId={AGENT} exposure={{ exposed: true, run_as_user_id: "gone", run_as_inactive: true }} />,
+    );
+    expect(screen.getByText("External work runs as this agent's owner.")).toBeInTheDocument();
+    expect(screen.getByText("This user is deactivated: partners cannot reach this agent.")).toBeInTheDocument();
+  });
+
+  it("names several missing modules in the plural", async () => {
+    answers({ without_account: [], not_connected: ["OpenCTI", "OpenCRQ"], blocking: [] });
+    show();
+    expect(
+      await screen.findByText("OpenCTI and OpenCRQ not connected for this user: partner tasks get nothing from them."),
+    ).toBeInTheDocument();
   });
 
   it("offers no change to a reader who may not choose", () => {
@@ -119,7 +146,7 @@ describe("A2ARunAs", () => {
     show();
     const dialog = await pickReader();
     expect(
-      await within(dialog).findByText("OpenCTI not connected for this user. Connect it for them, or choose another user."),
+      await within(dialog).findByText("OpenCTI not connected for this user. Connect it for this user, or choose another one."),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("combobox", { name: "Run external work as" })).toHaveAttribute("aria-invalid", "true");
     expect(within(dialog).queryByTestId("a2a-run-as-modules")).toBeNull();

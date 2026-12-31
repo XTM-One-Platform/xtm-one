@@ -656,8 +656,9 @@ table above: reactivating the user restores the exposure with the same card URL
 and the same credentials. A suspension that permanently destroyed a partner
 integration would be a worse answer than one that pauses it. So there is no
 `owner_deactivated` reason to look for in `revoked_reason` — an exposure that has
-gone quiet for this reason still reads as live in the UI, and `GET
-/api/v1/agents/{id}/a2a` still shows it, which is what lets you find it. There is
+gone quiet for this reason still reads as exposed on `GET
+/api/v1/agents/{id}/a2a`, with `run_as_inactive: true`, and the agent's Tooling
+tab warns that partners cannot reach it, which is what lets you find it. There is
 no fallback to the agent's owner. If the person is not coming back, choose
 another user (company-managed agent) or unbind the integration.
 

@@ -57,7 +57,10 @@ export function A2ARunAsModuleLines({
       )}
       {notConnected.length > 0 && (
         <A2AWarningLine>
-          {t_i18n("{modules} not connected for this user: partner tasks get nothing from there.", { modules: formatList(notConnected, locale) })}
+          {t_i18n(
+            "{count, plural, one {{modules} not connected for this user: partner tasks get nothing from it.} other {{modules} not connected for this user: partner tasks get nothing from them.}}",
+            { count: notConnected.length, modules: formatList(notConnected, locale) },
+          )}
         </A2AWarningLine>
       )}
     </div>

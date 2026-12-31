@@ -154,6 +154,7 @@ async def test_who_may_choose_and_whom(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(HTTPException) as unknown:
             await _choose(it, uuid.uuid4())
         assert unknown.value.status_code == 422
+        assert unknown.value.detail == run_as.INACTIVE_REFUSAL
         assert exposure.run_as_user_id == it.seed.id
 
 
@@ -213,9 +214,28 @@ async def test_deactivating_the_chosen_user_stops_the_card_without_a_fallback(mo
         await it.session.commit()
         assert await get_exposure_by_token(it.session, exposure.card_token) is None
         assert (await it.live()).run_as_user_id == it.reader.id
+        request: Any = None
+        status = await a2a_admin._status_of(request, it.session, exposure, it.agent, it.admin)
+        assert (status.exposed, status.run_as_inactive) == (True, True)
+        with pytest.raises(HTTPException) as refused:
+            await _choose(it, it.reader.id)
+        assert (refused.value.status_code, refused.value.detail) == (422, run_as.INACTIVE_REFUSAL)
         # An administrator puts it back with another active user.
-        await _choose(it, it.admin.id)
+        status = await _choose(it, it.admin.id)
+        assert status.run_as_inactive is False
         assert await get_exposure_by_token(it.session, exposure.card_token) is not None
+
+
+async def test_a_deactivated_owner_is_said_on_a_personal_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _exposed(monkeypatch, company=False) as it:
+        request: Any = None
+        exposure = await it.live()
+        status = await a2a_admin._status_of(request, it.session, exposure, it.agent, it.admin)
+        assert status.run_as_inactive is False
+        it.seed.is_active = False
+        await it.session.commit()
+        status = await a2a_admin._status_of(request, it.session, exposure, it.agent, it.admin)
+        assert (status.run_as_inactive, status.can_choose_run_as) == (True, False)
 
 
 @pytest.mark.parametrize("how", ["disabled", "unbound"])
