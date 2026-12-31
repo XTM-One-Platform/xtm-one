@@ -536,8 +536,10 @@ async def _asset_filter(
 
     A name on a visible case comes first, so a device named like an id is found by its name. An id is looked up
     in the inventory, then on the visible cases: the view keeps the id of an asset deleted or merged since it was
-    built. The next build reads the ids again, and the case is then found by the asset's name alone.
+    built. The next build reads the ids again, and the case is then found by the asset's name alone, or by the id
+    when a check of the case holds it (#7472): a check keeps the ids it was recorded with.
     """
+    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem.reporting import cases_view as view_of
     from app.services.inventory import asset_store
 
@@ -550,7 +552,13 @@ async def _asset_filter(
         pass
     if any(view_of.about_assets(members, view, {str(wanted)}, ()) for _case, members in cases):
         return None, [(str(wanted), "")], None
-    if await asset_store.holds_name(db, organization_id, text):
+    # After the inventory: a check also keeps the text it was asked with, which can be the id of a known asset.
+    held = {asset_key(text), str(wanted)}
+    if any(view_of.check_on_assets(case, members, view, names=held, ids={str(wanted)}) for case, members in cases):
+        return None, [(str(wanted), "")], None
+    if await asset_store.holds_name(db, organization_id, text) or any(
+        view_of.check_on_assets(case, members, view, names=held) for case, members in cases
+    ):
         return text, None, None
     return None, None, UNKNOWN_ASSET_ID
 
@@ -5641,8 +5649,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": list(CASE_PRIORITIES)},
                     "owner_user_id": {"type": "string"},
-                    "owner_group_id": {"type": "string", "description": "Owning team (group id)."},
-                    "asset": {"type": "string", "description": "Asset name or inventory id."},
+                    "owner_group_id": {"type": "string", "description": "Owning team."},
+                    "asset": {
+                        "type": "string",
+                        "description": "Name or inventory id. listed_by_check: only a check names it.",
+                    },
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
@@ -5656,7 +5667,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "remediation_kind": {"type": "string"},
                     "sort": {"type": "string", "enum": list(CASE_SORTS), "description": "state_since: latest first."},
                     "compact": {"type": "boolean", "description": "id, title, state, state_since, resolution_kind."},
-                    "fields": {"type": "array", "items": {"type": "string"}, "description": "Keep only these keys."},
+                    "fields": {"type": "array", "items": {"type": "string"}, "description": "Keys to keep."},
                     "limit": {"type": "integer", "description": "Default 20, max 50."},
                     "offset": {"type": "integer"},
                 },
