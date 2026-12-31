@@ -1785,7 +1785,7 @@ class PrimaryAssetIndex:
             named = family = ""
             fits = compatible.get(reacher.os_family)
             if fits is None:
-                fits = [platform_compatible(ref, reacher.os_family) for ref, _is_family in refs]
+                fits = [_fits_platform(ref, reacher.os_family) for ref, _is_family in refs]
                 compatible[reacher.os_family] = fits
             for n in runs.get(i, ()):
                 ref, is_family = refs[n]
@@ -1825,7 +1825,7 @@ class PrimaryAssetIndex:
 
     def may_run(self, reacher: Reacher, ref: str, *, os_only: bool = False, titles_by_word: bool = True) -> bool:
         """Whether *ref* names a product *reacher* runs, on its platform, as :meth:`_matching` asks (#7491)."""
-        if not platform_compatible(ref, reacher.os_family):
+        if not _fits_platform(ref, reacher.os_family):
             return False
         label = self._label(reacher, ref, titles_by_word=titles_by_word)
         return bool(label) and not (reacher.repository and (os_only or not repository_reach_allowed(ref, label)))
@@ -2529,6 +2529,12 @@ class SameProduct:
 
 
 @lru_cache(maxsize=65536)
+def _fits_platform(ref: str, os_family: str) -> bool:
+    """:func:`platform_compatible`, kept: the match and the verdict ask it of the same references (#7318, #7491)."""
+    return platform_compatible(ref, os_family)
+
+
+@lru_cache(maxsize=65536)
 def _family(ref: str) -> str:
     """:func:`software_family`, kept: every version of a product asks it on each resolve (#7318)."""
     return " ".join(software_family(ref).replace("\\", "").split())
@@ -2590,6 +2596,12 @@ class _Judge:
         spoken = (r for r in refs if r and r not in self.silent and not is_family_word(r) and not is_generic_word(r))
         self.products = same_products(spoken, flaw)
 
+    def _runs(self, reacher: Reacher, matched: str, ref: str) -> bool:
+        """Whether *reacher* may run *ref*; *matched*, the one the index matched, is known to."""
+        return ref == matched or self.index.may_run(
+            reacher, ref, os_only=self.os_only, titles_by_word=self.titles_by_word
+        )
+
     def _full(self, reacher: Reacher, ref: str) -> tuple[frozenset[str], ...]:
         return (self.whole if reacher.repository else self.longer).get(ref, ())
 
@@ -2609,7 +2621,7 @@ class _Judge:
             return VersionVerdict(basis, rows, ref, not basis and self._excluded(reacher, ref))
         installed = sorted({v for own in _own_rows(reacher, ref, self.flaw).values() for v in own or ()})
         same = same.on_line_of(installed)
-        runs = partial(self.index.may_run, reacher, os_only=self.os_only, titles_by_word=self.titles_by_word)
+        runs = partial(self._runs, reacher, ref)
         covering = [r for r in dict.fromkeys(r for v in installed for r in same.covering(v)) if runs(r)]
         unranged = [r for r in same.unranged.values() if runs(r)]
         ref = ref if ref in same.refs else next((r for r, _bounds in same.ranges if runs(r)), ref)
