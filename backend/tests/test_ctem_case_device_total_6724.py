@@ -332,7 +332,8 @@ def test_the_decision_for_an_added_device_is_one_a_person_can_take(states: list[
     assert (out["added_unsettled"], out["added_fix_unknown"]) == (len(states), states.count("fix_unknown"))
 
 
-def test_a_case_its_checks_close_weighs_the_hosts_they_ran_on() -> None:
+def test_a_host_a_check_only_ran_on_never_holds_the_close() -> None:
+    """#7484: the closing line says what a pass does; a host a check proved exposed is a device of the case."""
     out = table.fold(
         affected={"assets": [_asset("m-1"), _ran_on("lab-1")]},
         findings=[],
@@ -340,9 +341,7 @@ def test_a_case_its_checks_close_weighs_the_hosts_they_ran_on() -> None:
         now=NOW,
     )
     assert out["led_by_checks"] is True and _sizes(out) == (1, 1, 1, 1)
-    assert out["closing"]["text"].endswith(
-        "The close also waits for 1 device not on this case: 1 a check has not cleared."
-    )
+    assert out["closing"]["text"].endswith("1 device not on this case does not hold the close.")
     assert consistency.table_contradictions(out, remediation_kind="restore_control") == ([], {})
 
 

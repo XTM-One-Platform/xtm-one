@@ -1320,7 +1320,8 @@ def more_not_in_inventory(issues: Iterable[Mapping[str, Any]]) -> int:
 def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """The case page's affected assets with the attached ones the issues do not name (pure).
 
-    Two inventory assets a check proved exposed under one name are two devices (#7484).
+    Two inventory assets a check proved exposed under one name are two devices (#7484). One the case lists under another
+    name answers to both: a reader finds it by either.
     """
     rows = answer.setdefault("assets", [])
     for row in rows:
@@ -1330,10 +1331,15 @@ def with_attached(answer: dict[str, Any], attached: Iterable[Mapping[str, Any]])
         key = asset_keys.asset_key(row.get("name"))
         named[key] = str(row.get("asset_id") or "") or named.get(key, "")
     ids = {asset_id for asset_id in named.values() if asset_id}
+    listed = {str(row["asset_id"]): row for row in rows if row.get("asset_id")}
     added = 0
     for asset in attached:
         key, asset_id = asset_keys.asset_key(asset.get("name")), str(asset.get("asset_id") or "")
         apart = asset.get("provenance") == PROVENANCE_PROVEN and asset_id and named.get(key)
+        if asset.get("provenance") == PROVENANCE_PROVEN and asset_id in listed and key not in named:
+            row = listed[asset_id]
+            row["aliases"] = [*(row.get("aliases") or []), asset.get("name")]
+            named[key] = asset_id
         if asset_id in ids or (key in named and not apart):
             continue
         named.setdefault(key, asset_id)

@@ -43,8 +43,8 @@ from app.services.ctem.assets import (
 )
 from app.services.ctem.assets import case_assets as ctem_case_assets
 from app.services.ctem.assets import case_check_evidence as evidence
-from app.services.ctem.core.reopened_proof import name_key
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.core.reopened_proof import name_key
 
 logger = logging.getLogger(__name__)
 
