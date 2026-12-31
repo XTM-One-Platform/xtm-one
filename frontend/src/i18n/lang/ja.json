@@ -2075,7 +2075,7 @@
   "Connect GitHub": "GitHubを接続",
   "Connect MCP servers so your agents can use external tools (GitHub, databases, search, ...).": "MCP サーバーを接続すると、エージェントが外部ツール（GitHub、データベース、検索など）を利用できるようになります。",
   "Connect OpenAEV": "OpenAEVを接続",
-  "Connect OpenCTI": "OpenCTI を接続",
+  "Connect OpenCTI": "OpenCTIを接続",
   "Connect an integration": "連携を接続",
   "Connect at least one Enterprise product (OpenCTI or OpenAEV EE) to configure automated syncing for this knowledge base. Any existing sources remain visible above.": "このナレッジベースの自動同期を設定するには、少なくとも 1 つの Enterprise 製品（OpenCTI または OpenAEV EE）を接続してください。既存のソースは上に表示されたままです。",
   "Connect external AI tools (Cursor, Claude Desktop, etc.) to your {platform} agents via MCP.": "外部AIツール（Cursor、Claude Desktopなど）をMCP経由で{platform}のエージェントに接続します。",
@@ -26238,6 +26238,6 @@
   "Watches in OpenCTI the reports and incidents that name this organization, and records each one as an exposure event.": "この組織を名指しするレポートとインシデントを OpenCTI で監視し、それぞれをエクスポージャーイベントとして記録します。",
   "{changed} of {count, plural, one {# organization is} other {# organizations are}} no longer monitored": "{count, plural, other {# 件の組織}}のうち {changed} 件の監視をオフにしました",
   "{changed} of {count, plural, one {# organization is} other {# organizations are}} now monitored": "{count, plural, other {# 件の組織}}のうち {changed} 件を監視しています",
-  "{count, plural, one {# past event about it waits on the watchlist because no primary asset is linked.} other {# past events about it wait on the watchlist because no primary asset is linked.}} Linking one decides them again, a few at a time.": "{count, plural, other {主要資産がリンクされていないため、この組織に関する過去のイベント # 件がウォッチリストで待機しています。}}リンクすると、数件ずつ再判定されます。",
-  "{reports, plural, =0 {No report} one {{shownReports} report} other {{shownReports} reports}} and {incidents, plural, =0 {no incident} one {{shownIncidents} incident} other {{shownIncidents} incidents}} named it in OpenCTI in the last {days} days.": "過去 {days} 日間に OpenCTI でこの組織を名指ししたのは、レポート {reports, plural, other {{shownReports} 件}}、インシデント {incidents, plural, other {{shownIncidents} 件}}です。"
+  "{reports, plural, =0 {No report} one {{shownReports} report} other {{shownReports} reports}} and {incidents, plural, =0 {no incident} one {{shownIncidents} incident} other {{shownIncidents} incidents}} named it in OpenCTI in the last {days, plural, one {# day} other {# days}}.": "過去 {days, plural, other {# 日間}}に OpenCTI でこの組織を名指ししたのは、レポート {reports, plural, other {{shownReports} 件}}、インシデント {incidents, plural, other {{shownIncidents} 件}}です。",
+  "{count, plural, one {{shown} past event about it waits on the watchlist because no primary asset is linked.} other {{shown} past events about it wait on the watchlist because no primary asset is linked.}} Linking one decides them again, a few at a time.": "{count, plural, other {主要資産がリンクされていないため、この組織に関する過去のイベント {shown} 件がウォッチリストで待機しています。}}リンクすると、数件ずつ再判定されます。"
 }
