@@ -14,6 +14,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import computers
+
 logger = logging.getLogger(__name__)
 
 
@@ -120,7 +122,6 @@ async def _live_by_own_id(
     hold a copy of the record (#7449), as :func:`~app.services.ctem.assets.computers.assets_by_own_id` answers.
     """
     from app.models.organization_asset_record import OrganizationAssetRecord as Rec
-    from app.services.ctem.assets import computers
 
     asset_of = {r.id: r.asset_id for r in records if getattr(r, "asset_id", None)}
     if not asset_of:
