@@ -157,10 +157,10 @@ def run_operations(
 # ── Differences ─────────────────────────────────────────────────────────────
 
 
-def shown_value(value: Any) -> str:
+def shown_value(value: Any, size: int = _SHOWN_MAX) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
     text = f"'{text}'" if isinstance(value, str) else text
-    return clipped(text, _SHOWN_MAX)
+    return clipped(text, size)
 
 
 def clipped(text: str, size: int) -> str:
@@ -203,10 +203,18 @@ def changed_lines(old: str, new: str) -> str:
     return "\n".join([f"text changed ({len(old)} -> {len(new)} characters)", *lines])
 
 
-def diff(before: Any, after: Any, path: str, out: list[str], unordered: frozenset[str] = frozenset()) -> None:
+def diff(
+    before: Any,
+    after: Any,
+    path: str,
+    out: list[str],
+    unordered: frozenset[str] = frozenset(),
+    whole: int = _SHOWN_MAX,
+) -> None:
     """Append to *out* one entry per place where *before* and *after* differ.
 
-    The order of a list held by one of the *unordered* keys means nothing.
+    The order of a list held by one of the *unordered* keys means nothing. *whole* is
+    the longest value shown whole when a key is added or removed.
     """
     if before == after:
         return
@@ -214,11 +222,11 @@ def diff(before: Any, after: Any, path: str, out: list[str], unordered: frozense
         for key in dict.fromkeys([*before, *after]):
             here = f"{path}/{key}" if path else str(key)
             if key not in after:
-                out.append(f"- {here}: {shown_value(before[key])} removed")
+                out.append(f"- {here}: {shown_value(before[key], whole)} removed")
             elif key not in before:
-                out.append(f"- {here}: {shown_value(after[key])} added")
+                out.append(f"- {here}: {shown_value(after[key], whole)} added")
             else:
-                diff(before[key], after[key], here, out, unordered)
+                diff(before[key], after[key], here, out, unordered, whole)
     elif isinstance(before, list) and isinstance(after, list) and path.rpartition("/")[2] in unordered:
         for word, items in (
             ("removed", [i for i in before if i not in after]),
@@ -228,7 +236,7 @@ def diff(before: Any, after: Any, path: str, out: list[str], unordered: frozense
                 out.append(f"- {path}: {shown_value(items)} {word}")
     elif isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
         for n, (old, new) in enumerate(zip(before, after, strict=True)):
-            diff(old, new, f"{path}/{n}", out, unordered)
+            diff(old, new, f"{path}/{n}", out, unordered, whole)
     elif isinstance(before, str) and isinstance(after, str) and before and after and _long(before, after):
         out.append(f"- {path}: {changed_lines(before, after)}")
     else:

@@ -22,10 +22,10 @@ import { CategoryMark, SourceLogo } from "./inventory-icons";
 import { assetFieldLabel, criticalityShortLabel, orderFacetValues, sourceLabel } from "./inventory";
 
 /** The facets of the sidebar, in the order it shows them; a subcategory is drawn under its category. */
-export const SIDEBAR_FACETS: readonly AssetFilterKey[] = ["category", "subcategory", "criticality", "internet_facing", "source", "group", "asset_owner", "device_user"];
+export const SIDEBAR_FACETS: readonly AssetFilterKey[] = ["category", "subcategory", "criticality", "internet_facing", "stale", "source", "group", "asset_owner", "device_user"];
 
 /** The facets drawn as one flat list of checkboxes. */
-type SimpleFacet = "criticality" | "internet_facing" | "source" | "group" | "asset_owner" | "device_user";
+type SimpleFacet = "criticality" | "internet_facing" | "stale" | "source" | "group" | "asset_owner" | "device_user";
 /** The facets whose values are names (people or groups), shown as the source wrote them (#5583 UX r2 B3). */
 const NAME_FACETS: ReadonlySet<SimpleFacet> = new Set(["asset_owner", "device_user"]);
 
@@ -64,6 +64,7 @@ const GROUP_LABELS: Record<Exclude<AssetFilterKey, "subcategory">, string> = {
   category: "Category",
   criticality: "Criticality",
   internet_facing: "Internet facing",
+  stale: "Last seen",
   source: "Source",
   group: "Asset group",
   asset_owner: "Asset owner",
@@ -114,6 +115,8 @@ export function AssetFacetSidebar({
   const valueLabel = (facet: SimpleFacet, value: string) =>
     NAME_FACETS.has(facet)
       ? value
+      : facet === "stale"
+      ? t_i18n("Stale asset")
       : facet === "group"
       ? (groupNames.get(value) ?? value)
       : facet === "source"
@@ -207,6 +210,7 @@ export function AssetFacetSidebar({
       )}
       {simple("criticality", true)}
       {simple("internet_facing", true)}
+      {simple("stale", true)}
       {simple("source", true)}
       {simple("group", true)}
       {simple("asset_owner", true)}

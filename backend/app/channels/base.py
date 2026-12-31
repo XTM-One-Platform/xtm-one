@@ -135,6 +135,10 @@ class InboundMessage:
         raw: Original platform payload (for debugging / advanced handling).
         agent_id: If the user explicitly invoked an agent.
         metadata: Extra key-value pairs.
+        sender_verified: Whether the platform vouches for the sender: a signed
+            or authenticated delivery. An unsigned webhook leaves it ``False``,
+            and its turn never counts on the quota of the account it names
+            (#7490).
     """
 
     channel: ChannelType
@@ -148,6 +152,7 @@ class InboundMessage:
     raw: dict[str, Any] = field(default_factory=dict)
     agent_id: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    sender_verified: bool = False
 
 
 @dataclass

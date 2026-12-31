@@ -836,6 +836,7 @@ async def _answer_turn(
     from app.channels.router import NO_RESPONSE_MARKER
     from app.services.agent_chat import run_agent_chat
     from app.services.langfuse_tracing import next_root_trace
+    from app.services.run_origin import started_by_nobody
 
     account_id = str(account.id)
     provider = get_provider(account.provider)
@@ -915,7 +916,11 @@ async def _answer_turn(
         owner_writing = decision.owner_instruction or await sender_is_owner(
             db, account, event, verified_sender=provider.capabilities.verified_sender
         )
-        with next_root_trace(resumed_from) if resumed_from else contextlib.nullcontext():
+        with (
+            next_root_trace(resumed_from) if resumed_from else contextlib.nullcontext(),
+            # The account acts as its owner, but only what the owner wrote is their request (#7490).
+            contextlib.nullcontext() if owner_writing else started_by_nobody(),
+        ):
             text, _transfer = await run_agent_chat(
                 db,
                 str(account.user_id),

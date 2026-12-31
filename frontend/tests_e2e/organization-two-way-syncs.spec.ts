@@ -2,7 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 
 // ---------------------------------------------------------------------------
 // Two-way organization syncs (#1982 S4), end to end in the browser:
-// - "Add a sync" on CTEM > Inventory > Sources opens the stepper, "Push to a
+// - "Add a sync" on CTEM > Inventory > Configuration opens the stepper, "Push to a
 //   platform" offers only the sections and platforms an outbound sync takes,
 //   the stepper ends on the schedule (no preview, #3923), then the sync is
 //   saved with direction outbound.
@@ -98,7 +98,7 @@ async function serveSyncs(page: Page): Promise<Sent[]> {
 test.describe('Organization syncs: push to a platform and edit the filters (#1982)', () => {
   test('Add a sync pushes the assets to OpenCTI with no preview step (#3923)', async ({ page }) => {
     const sent = await serveSyncs(page);
-    await page.goto('/ctem/inventory/sources');
+    await page.goto('/ctem/inventory/configuration');
     await page.getByTestId('organization-sources.add').click();
 
     const dialog = page.getByRole('dialog');
@@ -134,7 +134,7 @@ test.describe('Organization syncs: push to a platform and edit the filters (#198
 
   test('Edit saves a filter change at once, with no preview (#3923)', async ({ page }) => {
     const sent = await serveSyncs(page);
-    await page.goto('/ctem/inventory/sources');
+    await page.goto('/ctem/inventory/configuration');
     await page.getByRole('button', { name: 'Actions on OpenAEV' }).click();
     await page.getByRole('menuitem', { name: 'Edit' }).click();
 

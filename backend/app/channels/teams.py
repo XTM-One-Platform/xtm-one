@@ -1043,6 +1043,8 @@ async def teams_messages(request: Request):
         channel_message_id=data.get("id"),
         file_attachments=teams_file_attachments,
         raw=data,
+        # Without an app id the delivery's token could not be checked.
+        sender_verified=bool(app_id),
         metadata={
             "service_url": service_url,
             "tenant_id": tenant_id,
@@ -3731,6 +3733,8 @@ async def _route_graph_channel_message(
         channel_message_id=message_id,
         file_attachments=file_attachments,
         raw={},
+        # The message was read from Graph with the platform's own token.
+        sender_verified=True,
         metadata={
             "service_url": service_url,
             "tenant_id": tenant_id,

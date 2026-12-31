@@ -139,6 +139,12 @@ async def test_the_pass_pages_past_the_cases_it_leaves_open(monkeypatch: pytest.
         settled.append(case.id)
         return bool(case.id == cases[-1].id)
 
+    async def live(_db: Any, case_id: uuid.UUID) -> Any:
+        return next(c for c in cases if c.id == case_id)
+
+    async def to_decide(_db: Any, ahead: list[Any], **_kw: Any) -> dict[uuid.UUID, bool]:
+        return {c.id: False for c in ahead}
+
     @asynccontextmanager
     async def nested() -> Any:
         yield
@@ -146,6 +152,8 @@ async def test_the_pass_pages_past_the_cases_it_leaves_open(monkeypatch: pytest.
     monkeypatch.setattr(close, "PASS_BATCH", 2)
     monkeypatch.setattr(close, "_case_batch", batch)
     monkeypatch.setattr(close, "_settle_case", settle)
+    monkeypatch.setattr(close, "_live_case", live)
+    monkeypatch.setattr(close, "_nothing_to_write", to_decide)
     db: Any = SimpleNamespace(begin_nested=nested)
     assert await close.close_unaffected_patch_cases(db) == 1
     assert settled == [c.id for c in cases]

@@ -54,7 +54,15 @@ PROPOSABLE_POLICY_PATHS: tuple[str, ...] = org_context.POLICY_SETTABLE_PATHS
 #: owned domains, the address ranges (CIDR, validated by the profile model) and the attack
 #: surface pass, and the OpenCRQ evidence health pass (CTEM-28, #2196), validated by
 #: ``EvidenceHealthPass``. They stay exposure fields: out of the always-on block and of missing_fields.
-PROPOSABLE_EXPOSURE_PATHS: tuple[str, ...] = ("owned_domains", "address_ranges", "attack_surface", "evidence_health")
+#: The two ages of the inventory (#7459): stale, one key of the attack surface settings, and removed.
+PROPOSABLE_EXPOSURE_PATHS: tuple[str, ...] = (
+    "owned_domains",
+    "address_ranges",
+    "attack_surface",
+    "attack_surface.stale_after_days",
+    "asset_retention",
+    "evidence_health",
+)
 #: The reference exchange rates the risk agents cite to convert a figure (#1383): an
 #: administrator sets them by API or through an agent; not a contract field.
 PROPOSABLE_RATE_PATHS: tuple[str, ...] = ("fx_rates",)
@@ -292,6 +300,10 @@ async def apply_changes(
         profile = orgs.parse_for(target, data)
     except ValueError as exc:
         raise ProfileChangeError(str(exc)) from None
+    if target.role == "primary":
+        problem = org_context.retention_problem(org_context.profile_json(current), org_context.parse_profile(data))
+        if problem:
+            raise ProfileChangeError(problem)
     fields = [entry["field"] + (" (confirmed)" if entry.get("confirmed") else "") for entry in kept]
     try:
         row = await org_context.save_version(

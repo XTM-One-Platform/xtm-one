@@ -654,6 +654,7 @@ async def run_flow(
             "triggered_by": str(user.id),
         },
         user_id=user.id,
+        started_by=user.id,
     )
     await log_audit(
         db,

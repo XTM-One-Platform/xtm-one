@@ -46,7 +46,7 @@ CASES: dict[str, dict[str, Any]] = {
 VISIBLE = sorted(title for title in CASES if not title.startswith("hidden"))
 COUNTS = {"resolved": 4, "new": 2}
 #: The keys a full row carries only when they say something.
-OCCASIONAL = {"asset_count_as_of", "asset_count_reason", "version_inventory_unread", "catch_up"}
+OCCASIONAL = {"asset_count_as_of", "asset_count_reason", "version_inventory_unread", "catch_up", "listed_by_check"}
 
 
 def _seed(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, cases: dict[str, dict[str, Any]]) -> None:  # noqa: F811
@@ -200,7 +200,7 @@ async def test_a_compact_page_is_short(env: SimpleNamespace, monkeypatch: pytest
     short = await env.call("list_ctem_cases", limit=50, compact=True)
     body = json.loads(short)
     assert body["matched"] == 60 and len(body["cases"]) == 50
-    assert all(tuple(row) == COMPACT_CASE_KEYS for row in body["cases"])
+    assert all(tuple(row) == tuple(k for k in COMPACT_CASE_KEYS if k != "listed_by_check") for row in body["cases"])
     assert [r["id"] for r in body["cases"]] == [r["id"] for r in json.loads(full)["cases"]]
     assert len(short) * 5 < len(full)
     assert env.reads == ["cases"], "no history, no running version, no evidence request, no backlog"

@@ -41,6 +41,7 @@ DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
         "owned_domains",
         "address_ranges",
         "asset_identity",
+        "asset_retention",
     ),
     "exposure_policy": (
         "prioritization_policy",

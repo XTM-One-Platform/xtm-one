@@ -172,6 +172,7 @@ async def test_a_turn_cut_by_a_platform_stop_is_queued(redis, caplog):
         "parent_run_id": None,
         "first_cut_at": now.isoformat(),
         "trace_id": None,
+        "quota_origin": None,
     }
     assert f"queued for its automatic resume 1 of {MAX_TOTAL_AUTO_RESUMES}" in caplog.text
 

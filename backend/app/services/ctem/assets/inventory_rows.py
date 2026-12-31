@@ -1005,7 +1005,8 @@ async def read_asset_rows(
         *renamed_package_rows(soft),
         *package_case_rows(soft, case_id),
     )
-    installed = select(*columns).join(asset, asset.id == soft.asset_id).where(*where).cte("installed")
+    # No name: the same read of several cases may go as one statement (#7486), where a name is taken once.
+    installed = select(*columns).join(asset, asset.id == soft.asset_id).where(*where).cte()
     known = asset_platforms(organization_id, select(installed.c.asset_id))
     row = installed.c
     # The order the rows are answered in below.

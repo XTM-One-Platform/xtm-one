@@ -147,7 +147,7 @@ _READ_ONLY_TRACES = frozenset(
 # ``list_oauth_defaults`` reads which providers have an admin OAuth default
 # (booleans, never a value); its upsert and delete siblings stay gated.
 # ``get_platform_storage_report`` lists the object store and counts it (#3405).
-# ``get_cost_carriers`` reads who carries the quota and cost of agents and
+# ``get_cost_carriers`` reads who carries the cost of agents and
 # fleets (#6669), ``get_departments`` the department mapping and
 # ``get_user_quota`` a person's agentic quota; the tools that change them stay
 # gated. ``list_mcp_clients`` reads the registered OAuth clients (never a

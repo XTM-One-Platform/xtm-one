@@ -1003,8 +1003,8 @@ def build_platform_admin_tools(
             effects=Effects.READ,
             answers_data=True,
             description=(
-                "Who carries the quota and cost of agents and fleets instead of their owner, since when, and whether "
-                "active (false: deactivated, the owner pays). Admins only."
+                "Who carries the cost of agents and fleets instead of their owner, since when, and whether "
+                "active (false: deactivated, the owner carries it). Admins only."
             ),
             input_schema={
                 "type": "object",
@@ -1017,9 +1017,9 @@ def build_platform_admin_tools(
             name=SET_COST_CARRIER,
             effects=Effects.CHANGES,
             description=(
-                "Charge the quota and whole cost of an agent, or of a fleet's home agents, to a person and their "
-                "department. The agent's carrier wins over its fleet's, then the owner. Ownership and access do not "
-                "change. Admins only, audited."
+                "Charge the whole cost of an agent, or of a fleet's home agents, to a person and their "
+                "department. The agent's carrier wins over its fleet's, then the owner. Quota, ownership and access "
+                "do not change. Admins only, audited."
             ),
             input_schema={
                 "type": "object",

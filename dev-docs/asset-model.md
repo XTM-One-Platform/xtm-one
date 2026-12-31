@@ -173,7 +173,7 @@ every reader; the administrator's Change opens a picker of teams then people, ne
 asset also answers `fallback`, what the asset resolves to once it is removed (the inherited group owner, else the
 default): the picker names that choice ("Use the inherited owner"), "No owner" only when nothing remains.
 `GET /organization-context/assets/owners/unresolved` (administrators) lists the suggested texts no account or team
-matched, each with the asset or group it names (`subject_id`, `subject_name`); the inventory sources page lists them
+matched, each with the asset or group it names (`subject_id`, `subject_name`); the inventory Configuration page lists them
 with a Set owner picker per row. The device user a source reports stays its own field (Device user) on the asset page.
 
 ## 5. Groups
@@ -784,6 +784,41 @@ only the changed rows logged and re-matched. The sync result says `rows_written`
 one-off import (`POST /organization-context/import/apply`) and the agent's import tool answer `applied`
 without a version. The other sections keep the profile plan.
 
+Assets nobody sees any more (#7459). `attack_surface.stale_after_days` (30 by default) is the one threshold: past
+it an asset is stale, in the list (`stale`, its filter and facet on `GET /inventory/assets`), the agent reads and the
+path 6 signals alike. `asset_retention` (`enabled` true, `remove_after_days` 90) then removes it. Both are set in
+CTEM > Inventory > Configuration, and the profile refuses a removal age not above the stale one. The migration
+`a7459removal1` turns a stored 14, the former default every save wrote, into 30.
+
+`services/ctem/assets/asset_removal.py` runs at the start of the daily inventory evaluation, asset by asset in batches
+of 200 under the inventory lock, each committed, resumed from a cursor in Redis when the deadline cuts it. The age is
+the newest `last_seen_at` of all the asset's records, and an asset no source dates is never read. `why_kept` names why
+an old one stays:
+
+| Reason | The asset stays because |
+|---|---|
+| `typed` | a person, a CSV or an agent wrote one of its records |
+| `listed` | a source that lists what exists (classes `cmdb`, `cspm`, `idp`, `scm`) still answers it: a quiet repository is not a gone one |
+| `undated` | a source, a Filigran platform apart, answers it with no date |
+| `not_looked` | the sync of a record failed, paused, is off or has not run since (`source_looks.withheld`) |
+| `seen_elsewhere` | its source gave a finding or a signal on it since, or its device is live under another record |
+
+The records go through `delete_records` with origin `retention`, so cases and findings end as for an asset its source
+no longer returns and the outbound syncs send the same withdrawal as for any asset that leaves the inventory. What the
+platform then does is its own rule: OpenCRQ keeps a withdrawn asset that carries tags XTM One pushed, until
+OpenCRQ-Platform/opencrq#1099. A `stale_asset` case whose every asset went this
+way closes by itself, its pending decision cancelled; a case with other devices stays open. One audit row
+(`retention_purge`, entity `asset`) carries the count, the records per source and up to 50 names; the change log
+holds every row (`origin = 'retention'`) and restores it.
+
+`organization_asset_removals` (`services/inventory/asset_retention.py`) keeps each removed record out while its source
+still lists it: `upsert_records` writes it again only with a last seen date newer than the asset's at its removal. No
+date is not a newer one, so the copy OpenCRQ, OpenCTI or OpenAEV holds of the asset never brings it back, the copy an
+outbound sync pushed and no read answered yet included. On the return the owner, groups, primary asset links and
+local fields people had set are given back. A row with nothing kept goes once a complete read of its own sync no longer
+lists the record; one with something kept lasts 365 days more. A new id at the source is a new asset. Raising the
+age, or turning removal off, lets what the setting no longer removes come back at the next sync.
+
 ### 9.3 Software of the organization
 
 The software the assets run is read as Software entities (`organization_software_store`, #1495): one
@@ -1033,7 +1068,7 @@ repository): an inventory asset, never a primary asset.
   `organization_context_sync.SECTION_SCOPES` (and `organization_context_sources.FIELD_SCOPES`), so
   `GET /organization-context/syncs?scope=inventory` and `/sources?scope=inventory` list the OpenCRQ primary-asset
   sync next to the asset sources, on the same scheduler (no second one). Nothing is pre-provisioned (Sam,
-  24 Nov 2026): an administrator adds the OpenCRQ primary-asset source from Inventory > Sources like any other
+  24 Nov 2026): an administrator adds the OpenCRQ primary-asset source from Inventory > Configuration like any other
   source, and the Primary assets card names no source. Migration `n1883nodefsync01` deleted the daily source
   older builds saved by themselves (create audit `details.default`) when no person had edited it since; the rows
   it had imported stayed, as an administrator's delete in its default `leave` mode keeps them. Manual rows and

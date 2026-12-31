@@ -172,6 +172,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "cases_recompute",
     # Asset identity and field precedence (#1178): read by the asset store, never dumped into the always-on block.
     "asset_identity",
+    # Asset removal (#7459): read by the inventory retention, never dumped into the always-on block.
+    "asset_retention",
     # Cases attention weights (#1176): read by the Cases list and case page, never dumped into the always-on block.
     "case_attention",
     # Per path source exclusions (#1445): read where a signal is recorded, never dumped into the always-on block.
@@ -1071,8 +1073,9 @@ class AttackSurfacePass(BaseModel):
     integrations: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=10)
     #: Hours between two passes (daily by default).
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
-    #: A host unseen for this many days is a stale asset (path 6).
-    stale_after_days: int = Field(default=14, ge=1, le=365)
+    #: An asset unseen for this many days is stale (#7459): the one threshold of the inventory's Stale mark, the path 6
+    #: signals, the cases and the health checks. Set in CTEM > Inventory > Configuration.
+    stale_after_days: int = Field(default=30, ge=1, le=365)
     #: A passive sighting older than this many days neither keeps a declared host's drift case open nor
     #: reopens it (#4300): its exposure is judged on newer evidence, else it is no longer current.
     drift_exposure_max_age_days: int = Field(default=14, ge=1, le=365)
@@ -1084,6 +1087,19 @@ class AttackSurfacePass(BaseModel):
     excluded_hosts: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=lambda: list(DEFAULT_EXCLUDED_HOSTS), max_length=100
     )
+
+
+class AssetRetention(BaseModel):
+    """When the inventory removes an asset no source has seen (#7459, ``services/inventory/asset_retention.py``).
+
+    On by default. The age is always longer than ``attack_surface.stale_after_days`` (:func:`retention_problem`).
+    """
+
+    model_config = _Strict
+
+    enabled: bool = True
+    #: An asset no source has seen for this many days leaves the inventory.
+    remove_after_days: int = Field(default=90, ge=2, le=3650)
 
 
 #: Ephemeral pull-request review hosts, left out of the baseline re-raise by default (#3097).
@@ -1417,6 +1433,8 @@ class OrganizationProfile(BaseModel):
     signal_sources: SignalSourcesSettings = Field(default_factory=SignalSourcesSettings)
     #: How one asset is matched across sources and which source each field shows (#1178).
     asset_identity: AssetIdentity = Field(default_factory=AssetIdentity)
+    #: When an asset no source has seen leaves the inventory (#7459).
+    asset_retention: AssetRetention = Field(default_factory=AssetRetention)
     #: The points of the Cases attention score (#1176): what needs attention first.
     case_attention: CaseAttentionWeights = Field(default_factory=CaseAttentionWeights)
     #: The OpenAEV asset group each platform's validation sample launches on (#3023), one per platform.
@@ -1700,6 +1718,24 @@ def parse_profile(raw: Any) -> OrganizationProfile:
         raise ValueError(f"{where}: {first.get('msg', 'invalid value')}") from None
 
 
+def retention_problem(before: dict[str, Any] | None, profile: OrganizationProfile) -> str:
+    """Why the stale and removal ages of *profile* cannot be saved over *before*, ``""`` when they can (#7459).
+
+    Judged only when the save changes one of them, so a save of another field never answers for them.
+    """
+    stale, retention = profile.attack_surface.stale_after_days, profile.asset_retention
+    if not retention.enabled or retention.remove_after_days > stale:
+        return ""
+    held = before or {}
+    was = (held.get("attack_surface") or {}).get("stale_after_days"), held.get("asset_retention")
+    if was == (stale, retention.model_dump(mode="json")):
+        return ""
+    return (
+        f"asset_retention.remove_after_days: {retention.remove_after_days} must be more than the "
+        f"{stale} days after which an asset is stale (attack_surface.stale_after_days)"
+    )
+
+
 #: The prioritization policy rules an agent may set or propose, one path each (#937, #2129): the scope
 #: threshold and the scalar rules (thresholds, the KEV override, the time to fix per severity). The lists
 #: (exclusions, accepted risks) stay with the settings form.
@@ -1729,6 +1765,8 @@ PROVENANCE_EXTRA_PATHS: tuple[str, ...] = (
     "owned_domains",
     "address_ranges",
     "attack_surface",
+    "attack_surface.stale_after_days",
+    "asset_retention",
     "fx_rates",
     "shipped_products",
     "enterprise_knowledge",

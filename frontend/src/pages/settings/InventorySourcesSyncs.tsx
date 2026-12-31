@@ -203,7 +203,7 @@ interface Props {
   /** Why the actions are off, said in a tooltip on Add a source. */
   disabledReason?: string;
   /**
-   * "card": its own Settings card with the shared-context notice (CTEM > Inventory > Sources). "section": a block inside
+   * "card": its own Settings card with the shared-context notice (CTEM > Inventory > Configuration). "section": a block inside
    * a host card, titled by the host (the OpenCTI PIR sources on the Prioritization policy card); the import and
    * sync dialogs carry the shared-context notice.
    */
