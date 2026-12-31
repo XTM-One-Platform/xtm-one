@@ -813,7 +813,7 @@ async def test_delete_integration_commits_before_answering(monkeypatch):
     monkeypatch.setattr(integrations_api, "dispatch_on_disconnect", _nothing)
     monkeypatch.setattr(integrations_api, "_forget_oauth_share_dismissal", _nothing)
     monkeypatch.setattr(integrations_api, "log_audit", _record_audit)
-    # No linked platform registration, no agent binding it.
+    # No linked platform registration, no agent binding it, no signal source holding a trigger there.
     session = _RecordingSession(_Result(None), _Result([]))
 
     await integrations_api.delete_integration(
@@ -824,4 +824,4 @@ async def test_delete_integration_commits_before_answering(monkeypatch):
     )
 
     # The integrations list refetched right after the 204 must not hold the row.
-    assert session.calls == ["audit", "execute", "execute", "delete", "commit"], session.calls
+    assert session.calls == ["audit", "execute", "execute", "execute", "delete", "commit"], session.calls
