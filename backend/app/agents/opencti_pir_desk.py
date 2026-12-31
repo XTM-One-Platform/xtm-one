@@ -510,18 +510,31 @@ _CASE_JOIN = (
     "cases_updated only when a record_ctem_signal answer of this run names its case_id." + _NO_CASE_NO_CARD
 )
 
+#: #7450: the desk raised live public reports to pass the check, because of what they already
+#: held. It raises only what it wrote; source content written by others keeps its marking.
+_MARKING_RAISE_RULE = (
+    "Raise an object to the stricter marking with add_opencti_marking only when the draft creates it "
+    "or when it is the desk's own work (a standing case of a PIR, a hunt package it commissioned), or "
+    "remove the citing text or link. Never raise the marking of a live object written by others (a "
+    "report or any other source content) to pass the check: remove what the draft adds to it, put back "
+    "a marking the draft lowers, or name it on the ask card. Mismatches the check says were already in "
+    "the live data need nothing. When it says the draft raises a live object that is not the desk's "
+    "own, undo that raise in the draft (remove_opencti_marking, then add_opencti_marking with the live "
+    "marking the check names) and run the check again; when you cannot undo it, never apply the draft "
+    "yourself: file its approval item, naming the object and both markings."
+)
+
 #: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to
 #: validate it.
 _MARKING_CHECK = (
     "Before you file or refresh a draft's approval item, run check_opencti_draft_markings on that draft. "
-    "Each object it lists as marked lower than an object it references: raise it to the stricter "
-    "marking with add_opencti_marking, or remove the citing text or link, then run the check "
+    "Each downgrade it lists is one the draft introduces. " + _MARKING_RAISE_RULE + " Then run the check "
     "again; file the item only once the check says no downgrade. A partial check (it says Partial "
     "check: some references were not read, or the draft was not read whole) is not a pass: run it "
     "once more; if it is still partial, file the item naming the unread references and their "
     "reasons on the ask card, and never state no downgrade. The ask card states markings "
     "checked: no downgrade, or names what was corrected, and names any downgrade you could not "
-    "correct, never hiding it."
+    "correct and each live object the draft raises, never hiding it."
 )
 
 #: #4946: a draft whose approval item a person answered (or a run took) is under decision: the
@@ -875,8 +888,10 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         ),
         apply=(
             f"A key under {DRAFT_APPROVAL_PREFIX} (a staged draft): validated, run "
-            "check_opencti_draft_markings on the draft first and correct any downgrade it lists "
-            "(add_opencti_marking), then validate exactly that "
+            "check_opencti_draft_markings on the draft first and correct any downgrade it lists. "
+            + _MARKING_RAISE_RULE
+            + " A live object the answered card already names as raised is the person's decision: leave it. "
+            "Then validate exactly that "
             "draft with apply_opencti_draft, which applies only the content the card disclosed (#6073). "
             "When it refuses because the draft changed since the card (or the card named no draft "
             "fingerprint), apply nothing: rewrite this item's card from the draft as it is now (read with "
