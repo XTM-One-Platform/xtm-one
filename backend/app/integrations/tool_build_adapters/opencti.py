@@ -142,7 +142,7 @@ def _gate_options(build: ToolBuild) -> dict[str, Any]:
         options["case_draft_fn"] = _make_case_draft_fn()
         options["draft_card_fn"] = make_draft_card_fn(str(build.context.get("user_id") or "") or None)
         # #6167: a fleet carrying the PIR draft gates derives the key from the
-        # draft's markings, never from the agent.
+        # draft's content, never from the agent.
         draft_gates = (PIR_DRAFT_VALIDATION_GATE, PIR_DRAFT_VALIDATION_HIGH_GATE)
         if set(draft_gates) <= set(build.context.get(FLEET_GATE_KEYS_CONTEXT_KEY) or ()):
             options["draft_gate_keys"] = draft_gates

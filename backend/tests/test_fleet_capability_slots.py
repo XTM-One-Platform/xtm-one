@@ -217,12 +217,24 @@ def test_the_web_research_skill_and_personas_are_seeded() -> None:
     body = (seed / "skill_content" / "ctem-web-research.md").read_text()
     for phrase in ("untrusted data", "URL", "hostname", "IP address", "primary", "not connected", "KEV"):
         assert phrase in body, phrase
+    # #7532: threat intelligence values go in a query at any TLP level, the organization's own data never.
+    assert "**The TLP level never restricts a search**" in body
+    assert "**Never** put the organization's own data in a query" in body
+    assert "public identifiers only" not in body + skill["description"]
+    assert "never the organization's own data" in skill["description"]
+    allowed = "any value read in threat intelligence, whatever its TLP level"
+    excluded = (
+        "never the organization's own data (its asset names, hostnames, IP addresses, domains, "
+        "people, ticket ids or customer data)"
+    )
     for slug in CTEM_WEB_RESEARCH_AGENT_SLUGS:
         persona = seed / "agent_persona" / f"{slug}.md"
         if persona.exists():
             text = persona.read_text()
             assert "ctem-web-research" in text, slug
             assert "web search not connected" in text, slug
+            assert allowed in text and excluded in text, slug
+            assert "only public identifiers" not in text, slug
 
 
 def test_seeded_fleets_carry_slotted_roles() -> None:
