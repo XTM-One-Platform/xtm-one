@@ -665,12 +665,11 @@ def coerce_types(data: dict, schema: dict) -> dict:
     return result
 
 
-#: The keywords that constrain a value: a schema with none of them says nothing about null.
-_VALUE_KEYWORDS = ("type", "enum", "const", "anyOf", "oneOf")
-
-
 def _absent_as_null(data: Any, schema: Any) -> Any:
-    """*data* with every required key left out that *schema* lets be ``null`` written as ``null`` (#7470)."""
+    """*data* with every required key left out that *schema* lets be ``null`` written as ``null`` (#7470).
+
+    A key whose schema states no type says nothing about ``null``: it stays missing.
+    """
     if not isinstance(schema, dict):
         return data
     if isinstance(data, list):
@@ -681,8 +680,8 @@ def _absent_as_null(data: Any, schema: Any) -> Any:
     filled = {key: _absent_as_null(value, props.get(key)) for key, value in data.items()}
     for key in schema.get("required") or []:
         prop = props.get(key)
-        constrained = isinstance(prop, dict) and any(keyword in prop for keyword in _VALUE_KEYWORDS)
-        if key not in filled and constrained and _admits_null(prop):
+        typed = isinstance(prop, dict) and ("type" in prop or "anyOf" in prop or "oneOf" in prop)
+        if key not in filled and typed and _admits_null(prop):
             filled[key] = None
     return filled
 
