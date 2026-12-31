@@ -34,8 +34,10 @@ The bar is the prioritization policy's ``relevance_min_score_threat`` (#2798), r
 at each finalize, ``CTEM_RELEVANCE_MIN_SCORE`` when the profile cannot be read.
 
 The PIR half of the relevance rule (a PIR score at or above the policy's
-``pir_min_score_threat``) is not in the answer: a threat the analyst called relevant
-while its own score was under the bar was called relevant by that rule, and keeps it.
+``pir_min_score_threat``) is the analyst's to apply: a threat it called relevant while its
+own score was under the bar was called relevant by that rule, and keeps it when the answer
+names an active PIR in ``pir_id`` (#7328). ``pir_score`` and ``pir_bar`` are the figures it
+compared, kept for the case's record and cleared when the PIR does not count (#7470).
 
 The exploitation floor of the rule (#3948) is in the answer: a threat with
 ``known_exploited`` and ``exposure_confirmed`` both true (in CISA KEV or exploited in the
@@ -1045,6 +1047,12 @@ def _correct_threat(
         changes["pir"] = (threat.get("pir_id"), why)
         computed = weighted_score(threat.get("factors"), weights)
     pir_counts = active is None or active_pirs.pir_key(threat.get("pir_id")) in active
+    if not pir_counts:
+        # The figures of a PIR that does not count never reach the case's record (#7470).
+        for figure in ("pir_score", "pir_bar"):
+            if threat.get(figure) is not None:
+                changes[figure] = (threat[figure], None)
+                threat[figure] = None
     if (
         search
         and threat.get("known_exploited") is True
