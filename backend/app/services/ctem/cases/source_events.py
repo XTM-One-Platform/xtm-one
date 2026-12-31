@@ -231,17 +231,11 @@ async def note_tracked_organizations(
 
     if not verified or settings.is_copilot_like or not organization_ids or not isinstance(payload, Mapping):
         return 0
-    from app.integrations.providers.opencti.deliveries import opencti_internal_id, stix_object, targeting_incident
-
-    kind, data = stix_object(payload)
-    internal_id, title = opencti_internal_id(data), ctem_signal_listeners._text(data.get("name"))
-    if kind == "relationship:targets":
-        incident = targeting_incident(data)
-        if incident is None:
-            return 0
-        kind, (internal_id, title) = "incident", incident
-    if kind not in ("report", "incident"):
+    read = deliveries.of("opencti").organization_event
+    event = read(payload) if read is not None else None
+    if event is None:
         return 0
+    kind, internal_id, title = event
     from app.core.database import async_session
     from app.services.organizations import get_organization, primary_for_signal
 

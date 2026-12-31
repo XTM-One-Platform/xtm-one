@@ -43,7 +43,12 @@ class _Session:
 
 def _tracked():
     return SimpleNamespace(
-        id="org-1", name="Acme", role="tracked", relationship="supplier", opencti_organization_id=None
+        id="org-1",
+        name="Acme",
+        role="tracked",
+        relationship="supplier",
+        monitoring="off",
+        opencti_organization_id=None,
     )
 
 

@@ -67,6 +67,20 @@ def targeting_incident(data: Mapping[str, Any]) -> tuple[str, str] | None:
     return (found, _text(extension.get("source_value"))) if found else None
 
 
+def organization_event(payload: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    """#7464: ``(kind, OpenCTI id, name)`` of the report or incident a delivery is about, ``None`` for anything else.
+
+    An incident names an organization through its ``targets`` relationship: the event is the incident.
+    """
+    kind, data = stix_object(payload)
+    if kind == "relationship:targets":
+        incident = targeting_incident(data)
+        return ("incident", *incident) if incident else None
+    if kind not in ("report", "incident"):
+        return None
+    return kind, opencti_internal_id(data), _text(data.get("name"))
+
+
 def _target_value(kind: str, data: Mapping[str, Any]) -> str:
     """#2524: the name OpenCTI gives the target of a relationship or sighting, ``""`` when absent.
 
@@ -475,4 +489,8 @@ def pir_matches(data: Mapping[str, Any], payload: Mapping[str, Any]) -> list[dic
     return sorted(found, key=lambda p: p["pir_id"])
 
 
-DELIVERIES = SourceDeliveries(signal=signal, delivered_object=lambda payload: payload.get("data"))
+DELIVERIES = SourceDeliveries(
+    signal=signal,
+    delivered_object=lambda payload: payload.get("data"),
+    organization_event=organization_event,
+)

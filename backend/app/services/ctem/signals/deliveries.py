@@ -46,6 +46,8 @@ class SourceDeliveries:
     complete: Callable[[Mapping[str, Any], str | None], Awaitable[Mapping[str, Any]]] | None = None
     #: ``(signal fields, payload, integration id)``: names the subject of a matched delivery, in place; never raises.
     name_subject: Callable[[dict[str, Any], Mapping[str, Any], str | None], Awaitable[None]] | None = None
+    #: ``(kind, id, title)`` of the report or incident a delivery says names an organization, else ``None`` (pure).
+    organization_event: Callable[[Mapping[str, Any]], tuple[str, str, str] | None] | None = None
 
     def acts(self, event_key: str) -> bool:
         """Whether a delivery of *event_key* changes the state of a finding and records no signal."""
