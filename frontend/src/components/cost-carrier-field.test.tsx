@@ -120,7 +120,9 @@ describe("CostCarrierField", () => {
     const dialog = await pickAda();
     const move = dialog.getByRole("switch", { name: "Also move the quota of runs nobody starts" });
     expect(move).not.toBeChecked();
-    expect(dialog.getByText("Off: those runs do not count on this person's quota.")).toBeTruthy();
+    // The person can also be the owner, who pays those runs with the option off: the text names no payer.
+    expect(dialog.getByText("Off: the quota of those runs does not move with the cost.")).toBeTruthy();
+    expect(dialog.queryByText(/on this person's quota/)).toBeNull();
     fireEvent.click(move);
     expect(dialog.getByText("From now on, those runs count on this person's quota.")).toBeTruthy();
     fireEvent.click(dialog.getByRole("button", { name: "Charge this person" }));
@@ -160,7 +162,9 @@ describe("CostCarrierField", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Clear" }));
     expect(put).not.toHaveBeenCalled();
     expect(await screen.findByText(/or to whoever uses it for a built-in agent/)).toBeTruthy();
-    expect(screen.queryAllByText(/stop counting on this person's quota too/)).toHaveLength(quota ? 1 : 0);
+    expect(screen.queryAllByText(/The quota of the runs nobody starts no longer follows this choice\./)).toHaveLength(quota ? 1 : 0);
+    // The person cleared can still pay those runs, as the owner: the text does not say they stop.
+    expect(screen.queryByText(/this person's quota/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop charging" }));
     await waitFor(() => expect(put).toHaveBeenCalledWith("/insights/carriers", { kind: scope, id: "e-1", person: null, since: null, quota: false }));
   }

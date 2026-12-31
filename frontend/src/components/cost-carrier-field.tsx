@@ -115,7 +115,7 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
           );
     const confirmed = await confirm({
       title: t_i18n("Stop charging this person?"),
-      description: current.quota ? `${cost} ${t_i18n("The runs nobody starts stop counting on this person's quota too.")}` : cost,
+      description: current.quota ? `${cost} ${t_i18n("The quota of the runs nobody starts no longer follows this choice.")}` : cost,
       confirmLabel: t_i18n("Stop charging"),
     });
     if (!confirmed) return;
@@ -336,7 +336,7 @@ function CostCarrierDialog({
           <SettingsSwitchField
             id={quotaId}
             label={t_i18n("Also move the quota of runs nobody starts")}
-            helper={quota ? t_i18n("From now on, those runs count on this person's quota.") : t_i18n("Off: those runs do not count on this person's quota.")}
+            helper={quota ? t_i18n("From now on, those runs count on this person's quota.") : t_i18n("Off: the quota of those runs does not move with the cost.")}
             info={t_i18n(
               "Runs nobody starts are the schedules, webhooks, events and work items an agent picks up. On: they count on this person's agentic quota. Off: on the owner's, or for a built-in agent on that of the account the run acts as. Check that this person's quota covers them: once it is spent, they start nothing until it resets. A run a person starts always counts on their own quota.",
             )}
