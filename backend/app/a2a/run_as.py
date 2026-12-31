@@ -30,7 +30,7 @@ the live exposure. What the choice does, and does not do:
   (:func:`payer_context`);
 * a new exposure starts as the agent's owner again. The choice is not carried
   over, and the reset is said: in the exposure notice and on the agent's
-  Channels & Bots tab (:func:`reset_from`).
+  Tooling tab (:func:`reset_from`).
 
 A personal agent always acts as its owner. No agent tool makes this choice.
 """

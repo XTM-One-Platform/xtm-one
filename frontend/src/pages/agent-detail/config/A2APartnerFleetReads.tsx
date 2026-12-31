@@ -17,7 +17,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * - #2202: a partner's task also reads the exposed agent's home fleet, its
  *   health, its work items and the running build;
  * - #2638: a partner's task reads fleets, fleet health and runs with the
- *   owner's read scope, and the running build, each read audited.
+ *   read scope of the user external work runs as, and the running build, each
+ *   read audited. It names that user, and changing them switches it off (#7507).
  *
  * Rendered only while the agent is exposed, and the exposure read already
  * answers 404 to a caller who may not manage it, so whoever sees a switch
@@ -78,7 +79,16 @@ function A2AReadOptIn({
   );
 }
 
-export function A2APartnerFleetReads({ agentId, exposure }: { agentId: string; exposure: A2AExposureStatus }) {
+export function A2APartnerFleetReads({
+  agentId,
+  exposure,
+  runner = null,
+}: {
+  agentId: string;
+  exposure: A2AExposureStatus;
+  /** The user external work runs as, when the reader may see their name; else they are the agent's owner. */
+  runner?: string | null;
+}) {
   const { t_i18n } = useFormatter();
   return (
     <>
@@ -96,10 +106,17 @@ export function A2APartnerFleetReads({ agentId, exposure }: { agentId: string; e
         agentId={agentId}
         optIn="partner-owner-reads"
         enabled={exposure.partner_owner_reads === true}
-        label={t_i18n("Partners read fleets and runs as the owner")}
-        explanation={t_i18n(
-          "A partner's task reads the fleets, fleet health and runs the owner can read, and the running build. Never a write; each read is audited with the partner task.",
-        )}
+        label={t_i18n("Partners read fleets and runs as this user")}
+        explanation={
+          runner
+            ? t_i18n(
+                "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.",
+                { user: runner },
+              )
+            : t_i18n(
+                "A partner's task reads the fleets, fleet health and runs the owner can read, and the running build. Never a write; each read is audited with the partner task.",
+              )
+        }
         errorTitle={t_i18n("Could not change the partner owner reads")}
       />
     </>

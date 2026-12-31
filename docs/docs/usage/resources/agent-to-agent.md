@@ -59,11 +59,31 @@ Find it on the integration's `Configuration` tab, in the `Agent card URLs` card:
 
 ## Whose identity the work runs as
 
-A partner's task runs as the agent's owner — never as the person who bound the integration. For a company-managed agent, that is the account that created it, often an administrator. The `Integrations` card on the agent's `Tooling` tab names that user in a line that starts with `External work runs as`.
+A partner's task runs as the agent's owner, never as the person who bound the integration. For a company-managed agent, that is the account that created it, often an administrator, until an administrator chooses another user. The `Integrations` card on the agent's `Tooling` tab names that user in a line that starts with `External work runs as`.
 
-Read that line before you send the card URL. The partner reaches everything that user can see, their personal and group-shared data included, through the agent's whole tool set and the agents it hands work to. There is no per-partner narrowing of tools. If that is too much, do not expose the agent, or duplicate it under an owner whose reach fits.
+Read that line before you send the card URL. The partner reaches everything that user can see, their personal and group-shared data included, through the agent's whole tool set and the agents it hands work to. There is no per-partner narrowing of tools. If that is too much, choose a user with fewer rights (company-managed agent), do not expose the agent, or duplicate it under an owner whose reach fits.
 
-The work counts against the agentic quota of the agent's owner (of that user for a built-in agent). A partner is still treated as an outside caller: it gets no trace inspection, cannot change platform objects and cannot drive the owner's machines (XTM One Desktop runners), whatever the owner may do. Work it schedules keeps those limits, and no longer runs once you revoke the exposure. See [Sharing and access](sharing-and-access.md#through-what) for how this fits with the agent's other audiences.
+Under the line, the card names the modules (OpenCTI, OpenAEV, OpenCRQ) where that user has no account or no connection. A partner's task gets nothing from those modules, and is told so before it starts.
+
+### Choose the user of a company-managed agent
+
+An administrator can choose the user, built-in agents included. A personal agent always runs as its owner.
+
+1. Create or pick an account that has only the rights the partner needs, for example a service account with read access in OpenCTI. Sign in to each module once with it, so that the account exists there.
+2. Open the agent, then `Configuration` > `Tooling`. In the `Integrations` card, on the `External work runs as` line, choose `Change`.
+3. Pick the user. The dialog says what partners will see, and names the modules that refuse this user. A user without a module the agent needs cannot be chosen.
+4. Choose `Change user`.
+
+The card URL and the partner's credentials stay the same, and so does the quota the work counts against. Both the previous and the new user are notified. What else to know:
+
+- A task already running finishes as the previous user. When a task waits for its caller's answer, the answer continues it as the new user.
+- `Partners read fleets and runs as this user` is switched off, because it lends one person's runs. Switch it on again if partners may read the new user's.
+- If the user is deactivated, partners can no longer reach the agent until you choose another one.
+- Disabling then enabling the agent, or removing then binding the integration again, puts the work back on the agent's owner. The card says so until an administrator chooses.
+
+### Quota and limits
+
+The work counts against the agentic quota of the agent's owner, whoever it runs as. A partner is still treated as an outside caller: it gets no trace inspection, cannot change platform objects and cannot drive the machines of the user it runs as (XTM One Desktop runners), whatever that user may do. Work it schedules keeps those limits, and no longer runs once you revoke the exposure. See [Sharing and access](sharing-and-access.md#through-what) for how this fits with the agent's other audiences.
 
 ## What a partner can do
 

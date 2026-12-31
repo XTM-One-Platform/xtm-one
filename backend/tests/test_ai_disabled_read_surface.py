@@ -28,6 +28,7 @@ AI_STATE_GATES = {"require_agentic_ai", "require_chat_enabled"}
 # ``test_no_read_sits_behind_a_gate_that_consults_the_ai_state``.
 _A2A_READS_FOLLOW_CHAT = {
     "get_exposure_status",
+    "get_run_as_modules",
     "get_verification_state",
     "list_delegations",
 }

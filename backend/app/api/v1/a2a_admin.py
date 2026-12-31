@@ -234,8 +234,8 @@ class RunAsModules(BaseModel):
     without_account: list[str] = []
     #: On this platform, but this user has no connection to it.
     not_connected: list[str] = []
-    #: Why this user cannot be chosen, ``None`` when they can.
-    refusal: str | None = None
+    #: The ones of ``not_connected`` this user cannot be chosen without.
+    blocking: list[str] = []
 
 
 @router.get("/run-as/modules", response_model=RunAsModules)
@@ -255,7 +255,6 @@ async def get_run_as_modules(
     from app.a2a.run_as import check_modules
     from app.core.suite_products import product_name
     from app.services.ctem.scheduling.module_preflight import forget
-    from app.services.fleet_run_as import missing_refusal
     from app.services.integration_tools import resolve_agent_integration_bindings
 
     agent = await _load_agent(db, agent_id)
@@ -282,7 +281,7 @@ async def get_run_as_modules(
     return RunAsModules(
         without_account=[product_name(p) for p in refused],
         not_connected=[product_name(p) for p in check.not_connected if p not in refused],
-        refusal=missing_refusal(list(check.blocking)) if check.blocking else None,
+        blocking=[product_name(p) for p in check.blocking],
     )
 
 

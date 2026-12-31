@@ -464,7 +464,7 @@ def _exposed_notice_values(agent: Agent, run_as: uuid.UUID, lost: A2AExposure | 
 
     reset = (
         " The user an administrator had chosen for external work was reset: it runs as the agent's owner "
-        "again until an administrator chooses, on the agent's Channels & Bots tab."
+        "again until an administrator chooses, on the agent's Tooling tab."
         if lost is not None
         else ""
     )
