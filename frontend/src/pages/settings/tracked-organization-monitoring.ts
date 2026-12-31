@@ -21,9 +21,10 @@ export const MONITORING_STATE_LABEL = {
 export const MONITORING_STATE_TONE = {
   off: "neutral",
   connected: "low",
-  unavailable: "neutral",
+  // On, yet nothing arrives: it asks for attention, unlike a monitoring that is off.
+  unavailable: "medium",
   error: "critical",
-} as const satisfies Record<MonitoringStatus["state"], "low" | "critical" | "neutral">;
+} as const satisfies Record<MonitoringStatus["state"], "low" | "medium" | "critical" | "neutral">;
 
 /** What is missing before an organization can be watched. @i18n-keys */
 const REQUIREMENT_TEXT = {

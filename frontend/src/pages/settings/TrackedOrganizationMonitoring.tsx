@@ -113,6 +113,8 @@ export function MonitoringCard({
         disabled={!!blocked && !checked}
         onCheckedChange={onChange}
         testId="settings.organizations.monitoring"
+        // The card has no note: the switch starts the row, above the text it explains.
+        className="flex-row-reverse justify-end"
       />
       {blocked && (
         <p data-testid="settings.organizations.monitoring-blocked">
