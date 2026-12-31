@@ -85,6 +85,7 @@ from app.services.ctem.core import case_header_text, own_session
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.core.verticals import VERTICAL_CYBER, normalize_vertical
 from app.services.ctem.decisions.remediation_decision import checks_versions
+from app.services.ctem.reporting import validation_steps
 from app.services.ctem.risks import accepted_presence
 from app.services.ctem.scoping import case_relevance, exposure_read, trigger_rules
 from app.services.ctem.signals import case_link
@@ -184,6 +185,8 @@ class ViewerView:
     #: The signal members (``signal:<id>``) this viewer may read, read fresh on
     #: every call and never cached: the signals API judges them, not a product.
     signals: set[str] = field(default_factory=set)
+    #: The platforms of the case's checks this viewer has an integration of (#7475), read per case and never cached.
+    check_sources: frozenset[str] = frozenset()
     #: What each signal member of ``signals`` is (#1936): its name, path, lens and
     #: source, read fresh with ``signals`` so a row never shows a bare id.
     signal_details: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -1686,7 +1689,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "risk_currency": case.risk_currency if view.opencrq else None,
         # #5415, #6227: a ticket the pass has not read in a full lap reads out of date with read_overdue.
         "tickets": _tickets_as_read(case),
-        "validations": list(case.validations or []),
+        # #7475: without the record of a platform this viewer cannot read.
+        "validations": [validation_steps.shown(v, view) for v in case.validations or [] if isinstance(v, Mapping)],
         "validation_plan": bool(case.validation_plan),
         "resolution_kind": case.resolution_kind,
         # A running version not read, or that OpenCTI cannot place (#2004): priority and SLA unchanged. What is
@@ -2788,7 +2792,12 @@ def hydrate(
         # #6430: the parts of the open evidence requests' assets not read as hosts, until rewritten.
         **({"evidence_assets_not_read": not_read} if (not_read := case_assets.decision_parts_not_read(events)) else {}),
         # The running-versions record (#1694) is served by the case read's ``running_versions.history``.
-        "history": [_event(e, view) for e in _served_history(events, history_page)],
+        "history": validation_steps.shown_events(
+            [_event(e, view) for e in _served_history(events, history_page)], case.validations, events, view
+        ),
+        # #7475: each check with its step, and the decision a newer check contradicts.
+        "validations": validation_steps.served_checks(case.validations, events, view),
+        "validation_contradiction": validation_steps.contradiction(case.validations, events),
         "exploitation": exploitation_for(case, view),
         "attack_path": attack_path_for(case, view),
         "treatment_plan": treatment_plan_for(events, view),
