@@ -76,7 +76,9 @@ _OBJECT_ID = re.compile(r"[0-9A-Za-z_-]+")
 #: The evidence keys of a surface signal that name its ports (``ctem_attack_surface``).
 _PORT_KEYS: tuple[str, ...] = ("new_port", "port", "ports")
 #: The history reason of the plan's note event.
-PLAN_REASON = "validation plan: covering OpenAEV scan (#4301)"
+PLAN_REASON = "validation plan: covering OpenAEV scan"
+#: The note of a planned scan; one stored before #7475 ends with an issue number the reads take off.
+PLAN_NOTE = "recurring OpenAEV scan covering the case's asset"
 #: Seconds a case found with no covering scan is skipped before it is read again, so the
 #: uncovered cases never use up the batch and the older covered ones are reached.
 RECHECK_AFTER = 6 * 3600.0
@@ -263,7 +265,7 @@ def plan_case(case: CtemCase, scenario_ids: Iterable[str], now: datetime) -> lis
             "result": "pending",
             "at": at,
             "mitigation_only": False,
-            "note": "recurring OpenAEV scan covering the case's asset (#4301)",
+            "note": PLAN_NOTE,
         }
         for s in added
     ]

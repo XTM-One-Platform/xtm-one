@@ -204,9 +204,13 @@ def build_case_read(*, user_id: str, agent_id: str) -> tuple[ToolDefinition, Any
                 members = [f"{r.source}:{r.external_id}" for r in rows]
                 view = await view_of.viewer_view(db, str(scope), vertical, members=members)
                 # Every section from the whole history, only the served page cut (#2429).
+                from app.services.ctem.reporting import validation_steps
+
+                view = await validation_steps.readable_sources(db, str(scope), case, view)
                 rendered = view_of.hydrate(case, rows, events, view, history_page=_HISTORY_PAGE)
                 if rendered is None:
                     return f"No case {case_id}."
+                await validation_steps.with_links(db, str(scope), case, rendered, view)
                 if history is not None:
                     # The history alone (#6473), as the case tools answer it.
                     answer = case_history.history_answer(case, events, view, history, budget=_ANSWER_BUDGET)

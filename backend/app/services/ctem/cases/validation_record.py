@@ -19,6 +19,7 @@ from app.services.ctem.cases import (
     case_asset_table,
     case_status,
     case_topics,
+    check_source,
     close_cancel,
     drift_titles,
     exposure_paths,
@@ -39,6 +40,7 @@ from app.services.ctem.core.check_results import (
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import accepted_risk_fixed, case_events
 from app.services.ctem.scoping import acceptance_restore, case_history, pending_events
+from app.services.inventory.record_links import link_bases
 
 logger = logging.getLogger(__name__)
 
@@ -387,6 +389,7 @@ async def record_validation(
     protocol_mismatch: str | None = None,
     open_ports: list[str] | None = None,
     run: Mapping[str, Any] | None = None,
+    source: Mapping[str, Any] | None = None,
     actor: str = SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: pending_events.PendingEvents | None = None,
@@ -398,6 +401,9 @@ async def record_validation(
     (``ctem.validation.retest``), kept on the pending entry and on the final one of the same reference. An
     entry of a validation platform other than the native one is ``validation`` evidence whatever the
     writer said, never a source re-scan, and ``mitigation_only`` when that platform tests controls.
+
+    ``source`` (#7475): the record of the platform the check was read on, ``{platform, type, id, url}``, kept as
+    ``check_source.parse`` checks it. One that names no record is dropped; the check is recorded all the same.
 
     ``weakness`` (#4790), set by the agent that read the check: false when the check confirms
     the observation but finds no weakness in it (TLS 1.2 accepted beside TLS 1.3, under a rule
@@ -545,6 +551,8 @@ async def record_validation(
         )
     if weakness is not None:
         entry["weakness"] = bool(weakness)
+    if source and (record := check_source.parse(source, await link_bases(db))):
+        entry[check_source.SOURCE] = record
     mode = (source_mode or "").strip().lower() or None
     if mode is not None and mode not in SOURCE_MODES:
         raise rules.CaseRuleError(f"unknown source_mode {source_mode!r}: active or passive")
