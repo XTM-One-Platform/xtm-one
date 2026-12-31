@@ -85,12 +85,12 @@ async def test_the_caseless_close_is_still_raised_for_the_ctem_readers(monkeypat
     async def kept(resource_id: str) -> dict[str, Any]:
         return dict(WINDOW)
 
-    async def no_scenario(integration_id: Any, resource_id: str) -> str:
-        return "s9"
+    async def no_scenario(integration_id: Any, resource_id: str) -> tuple[str, None]:
+        return "s9", None
 
     monkeypatch.setattr(aev, "matching_cases", no_cases)
     monkeypatch.setattr(aev, "read_window", kept)
-    monkeypatch.setattr(aev, "simulation_scenario", no_scenario)
+    monkeypatch.setattr(aev, "simulation_facts", no_scenario)
     delivery = {"_openaev_event": {"resource_type": "SIMULATION", "resource_id": "sim-9", "message": "done"}}
     [(name, data, eid)] = await aev.route(None, "simulation_finished", delivery, now=NOW)  # type: ignore[arg-type]
     assert name == aev.CASE_VALIDATION_FINISHED and eid == "ctem-window-sim-9-finished"

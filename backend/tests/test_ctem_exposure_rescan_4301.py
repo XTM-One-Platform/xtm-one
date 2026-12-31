@@ -198,9 +198,9 @@ async def test_a_finished_simulation_of_the_scenario_raises_validation_finished_
     scenarios = {"sim-1": "S", "sim-9": "U"}
     read: list[tuple[str | None, str]] = []
 
-    async def scenario_of(integration_id: str | None, simulation_id: str) -> str | None:
+    async def facts_of(integration_id: str | None, simulation_id: str) -> tuple[str | None, str | None]:
         read.append((integration_id, simulation_id))
-        return scenarios.get(simulation_id)
+        return scenarios.get(simulation_id), None
 
     async def matching(_db: Any, resource_id: str, scenario_id: str | None = None) -> list[Any]:
         return [c for c in (case, other) if aev.references(c, [], resource_id, scenario_id)]
@@ -208,7 +208,7 @@ async def test_a_finished_simulation_of_the_scenario_raises_validation_finished_
     async def no_window(_resource_id: str) -> None:
         return None
 
-    monkeypatch.setattr(aev, "simulation_scenario", scenario_of)
+    monkeypatch.setattr(aev, "simulation_facts", facts_of)
     monkeypatch.setattr(aev, "matching_cases", matching)
     monkeypatch.setattr(aev, "read_window", no_window)
     delivery = {
@@ -327,8 +327,8 @@ async def test_the_rescan_result_resolves_or_keeps_the_case(
     # The resolve path reads its side rows (work items, decision groups): none here.
     db.cases = []
 
-    async def scenario_of(_integration_id: str | None, _simulation_id: str) -> str | None:
-        return "S"
+    async def facts_of(_integration_id: str | None, _simulation_id: str) -> tuple[str | None, str | None]:
+        return "S", None
 
     async def matching(_db: Any, resource_id: str, scenario_id: str | None = None) -> list[Any]:
         return [case] if aev.references(case, [], resource_id, scenario_id) else []
@@ -336,7 +336,7 @@ async def test_the_rescan_result_resolves_or_keeps_the_case(
     async def no_window(_resource_id: str) -> None:
         return None
 
-    monkeypatch.setattr(aev, "simulation_scenario", scenario_of)
+    monkeypatch.setattr(aev, "simulation_facts", facts_of)
     monkeypatch.setattr(aev, "matching_cases", matching)
     monkeypatch.setattr(aev, "read_window", no_window)
     delivery = {"_openaev_event": {"resource_type": "SIMULATION", "resource_id": "sim-7", "message": "ended"}}

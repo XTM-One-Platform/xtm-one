@@ -85,7 +85,7 @@ async def test_an_atomic_test_result_moves_the_case_whose_ref_is_the_inject(monk
         raise AssertionError("no simulation read for an atomic test")
 
     monkeypatch.setattr(aev, "matching_cases", _matching)
-    monkeypatch.setattr(aev, "simulation_scenario", _no_read)
+    monkeypatch.setattr(aev, "simulation_facts", _no_read)
     monkeypatch.setattr(aev, "read_window", _no_read)
     db = _Db()
     out = await aev.route(db, "atomic_test_finished", _delivery("atomic_test_finished", "INJECT", "inj-1"))

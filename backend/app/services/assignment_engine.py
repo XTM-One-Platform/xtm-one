@@ -11470,7 +11470,8 @@ class QueuedTriggerResult:
 
     - ``"duplicate"``   — a run of the same agent already carries this event's
       dedup key within the window (``services/event_run_dedup.py``); ``run_id``
-      is the ``skipped`` run that records the refusal. Nothing executes.
+      is the ``skipped`` run that records the refusal, or for a platform event
+      the run that already took it. Nothing executes.
     - ``"coalesced"``   — a chat message merged into the waiting turn of a run
       of the same conversation and sender (``services/chat_turn_coalescing.py``),
       or an event folded into the waiting run of its coalesce key, or of its
@@ -11947,6 +11948,20 @@ async def trigger_or_queue_assignment(
     ordering_key = (trigger_context or {}).get(assignment_dispatch.ORDERING_KEY_CONTEXT)
 
     await _acquire_trigger_overlap_lock(db, assignment.id)
+
+    # A platform event's own key names its assignment, so this lock is enough: two
+    # deliveries of one event that both passed the dispatcher's unlocked check start
+    # one run (#7536). Answered as that check answers, with no run recorded.
+    from app.services import platform_events
+
+    event_key = platform_events.standing_dedup_key(trigger_context)
+    if event_key is not None:
+        original = await duplicate_event_run(
+            db, assignment.agent_id, event_key, window_seconds=platform_events.DEDUP_WINDOW_SECONDS
+        )
+        if original is not None:
+            await db.commit()
+            return QueuedTriggerResult(status="duplicate", run_id=str(original))
 
     # A duplicate of a run this agent already started for the same inbound
     # event is refused before any slot or queue decision, whichever assignment
