@@ -11,7 +11,7 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""The carrier of an agent or a fleet carries its cost (#6669), never its quota (#7490), against PostgreSQL.
+"""The carrier of an agent or a fleet carries its cost (#6669), its quota only when chosen (#7490), against PostgreSQL.
 
 Synthetic tenant of ``test_analytics_cost_department_postgres``: an owner of
 the Office department, a built-in ``finance`` agent in a fleet, a built-in
@@ -57,7 +57,13 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 async def _charge(
-    tenant: Tenant, kind: str, entity_id: uuid.UUID, person: User | None, since: date | None = None
+    tenant: Tenant,
+    kind: str,
+    entity_id: uuid.UUID,
+    person: User | None,
+    since: date | None = None,
+    *,
+    quota: bool = False,
 ) -> dict[str, Any]:
     async with tenant.sessions() as session:
         view = await agent_carriers.set_carrier(
@@ -67,6 +73,7 @@ async def _charge(
             user_id=person.id if person is not None else None,
             admin=tenant.admin,
             since=since,
+            carries_quota=quota,
         )
         await session.commit()
         return view
@@ -96,12 +103,15 @@ async def _paid_by(tenant: Tenant, person: User) -> dict[uuid.UUID, str]:
         return await agent_carriers.paid_agents(session, person.id)
 
 
+@pytest.mark.parametrize("quota", [False, True], ids=["cost alone", "cost and quota"])
 @pytest.mark.parametrize("builtin", [False, True], ids=["owned agent", "built-in agent"])
-async def test_every_path_counts_the_cost_for_the_carrier_and_the_quota_for_who_started_it(builtin: bool) -> None:
+async def test_every_path_counts_the_cost_for_the_carrier_and_the_quota_for_who_started_it(
+    builtin: bool, quota: bool
+) -> None:
     async with _tenant() as tenant:
         people = await _people(tenant)
         agent = await _agent(tenant, tenant.owner, is_builtin=builtin)
-        await _charge(tenant, "agent", agent.id, people.finance)
+        await _charge(tenant, "agent", agent.id, people.finance, quota=quota)
         async with tenant.sessions() as session:
             assignment_id = (
                 await session.execute(
@@ -139,10 +149,10 @@ async def test_every_path_counts_the_cost_for_the_carrier_and_the_quota_for_who_
         for name, (acting, refs) in paths.items():
             trace = _trace(now, **{"source": "agent-chat", "agent_id": agent.id, **refs})
             row = (await _flush(tenant, trace))[trace.id]
-            # The carrier's counters never move: the colleague pays what they started, the owner the
-            # rest (a built-in agent has no owner: whom it acts as, or nobody).
+            # The colleague pays what they started, option on or off. The rest is the owner's (a built-in
+            # agent has no owner: whom it acts as, or nobody), or the carrier's with the option.
             started_by = people.legal.id if acting == people.legal.id else None
-            otherwise = acting if builtin else tenant.owner.id
+            otherwise = people.finance.id if quota else acting if builtin else tenant.owner.id
             assert await _payer(tenant, agent.id, acting, started_by=started_by) == str(started_by or otherwise), name
             assert _placed(row) == (tenant.departments["Finance"], BASIS_CARRIER), name
             placed[trace.id] = name
@@ -181,6 +191,70 @@ async def test_the_agent_s_carrier_wins_over_its_fleet_s_then_the_owner_and_no_q
         assert await _payer(tenant, plain, people.nowhere.id) == str(tenant.owner.id)
         assert plain in await _paid_by(tenant, tenant.owner)
         assert await _paid_by(tenant, people.legal) == {}
+
+
+async def test_the_quota_option_moves_the_runs_nobody_starts_and_the_agent_s_choice_wins_over_its_fleet_s() -> None:
+    async with _tenant() as tenant:
+        people = await _people(tenant)
+        agent_id = tenant.agents["finance"]
+        fleet_id = await _fleet_of(tenant, agent_id)
+        async with tenant.sessions() as session:
+            await session.execute(update(Agent).where(Agent.id == agent_id).values(is_builtin=False))
+            await session.commit()
+        owner = str(tenant.owner.id)
+
+        view = await _charge(tenant, "fleet", fleet_id, people.legal, quota=True)
+        assert view["carrier"]["quota"] is True
+        assert await _payer(tenant, agent_id, tenant.owner.id) == str(people.legal.id)
+        assert agent_id in await _paid_by(tenant, people.legal)
+        assert agent_id not in await _paid_by(tenant, tenant.owner)
+        # The agent's own choice decides alone: charged for the cost only, the quota is its owner's again.
+        view = await _charge(tenant, "agent", agent_id, people.finance)
+        assert view["carrier"]["quota"] is False and view["payer"]["quota"] is False
+        assert await _payer(tenant, agent_id, tenant.owner.id) == owner
+        assert await _paid_by(tenant, people.legal) == await _paid_by(tenant, people.finance) == {}
+        assert agent_id in await _paid_by(tenant, tenant.owner)
+        # Moved later, the person is still the one charged since the first day.
+        since = view["carrier"]["since"]
+        view = await _charge(tenant, "agent", agent_id, people.finance, quota=True)
+        assert view["carrier"]["since"] == since and view["payer"]["quota"] is True
+        assert await _payer(tenant, agent_id, tenant.owner.id) == str(people.finance.id)
+        assert set(await _paid_by(tenant, people.finance)) == {agent_id}
+        # Deactivated, they carry neither: the owner does.
+        async with tenant.sessions() as session:
+            away = {"is_active": False, "deactivated_at": datetime.now(UTC)}
+            await session.execute(update(User).where(User.id == people.finance.id).values(**away))
+            await session.commit()
+        assert await _payer(tenant, agent_id, people.nowhere.id) == owner
+        assert agent_id in await _paid_by(tenant, tenant.owner)
+        with pytest.raises(agent_carriers.CarrierError, match="name one"):
+            await _charge(tenant, "agent", agent_id, None, quota=True)
+
+
+async def test_the_notice_of_a_stopped_agent_leaves_out_whose_quota_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import database
+    from app.services import assignment_engine, quota_exhausted_notice
+    from app.services.quota import QuotaExceededError
+
+    told: list[uuid.UUID | None] = []
+
+    async def _notice(*_args: Any, payer_told: uuid.UUID | None, **_kwargs: Any) -> bool:
+        told.append(payer_told)
+        return True
+
+    async with _tenant() as tenant:
+        people = await _people(tenant)
+        monkeypatch.setattr(database, "async_session", tenant.sessions)
+        monkeypatch.setattr(quota_exhausted_notice, "notify_quota_exhausted_once", _notice)
+        async with tenant.sessions() as session:
+            agent = await session.get(Agent, tenant.agents["plain"])
+        refusal = QuotaExceededError("agentic", 10, 10, "monthly")
+        for quota in (False, True):
+            await _charge(tenant, "agent", tenant.agents["plain"], people.legal, quota=quota)
+            await assignment_engine._notify_quota_exhausted(None, agent, refusal, where="delivery")
+        platform = QuotaExceededError("agentic", 10, 10, "monthly", platform_wide=True)
+        await assignment_engine._notify_quota_exhausted(None, agent, platform, where="delivery")
+    assert told == [tenant.owner.id, people.legal.id, None]
 
 
 async def test_a_carrier_wins_over_the_cost_department_of_a_built_in_agent() -> None:
@@ -356,6 +430,9 @@ async def test_the_tools_set_and_read_a_carrier_for_an_administrator_only(monkey
             ({"kind": "group"}, "kind is one of"),
         ):
             assert said in str(await admin[SET_COST_CARRIER](**{**wanted, **wrong}))
+        assert view["carrier"]["quota"] is False
+        moved = json.loads(str(await admin[SET_COST_CARRIER](**{**wanted, "quota": True})))
+        assert moved["carrier"]["quota"] is True
         cleared = json.loads(str(await admin[SET_COST_CARRIER](**{**wanted, "person": "owner"})))
         assert cleared["carrier"] is None
         async with tenant.sessions() as session:
@@ -363,5 +440,6 @@ async def test_the_tools_set_and_read_a_carrier_for_an_administrator_only(monkey
                 text("SELECT summary FROM audit_logs WHERE entity_type = 'fleet' ORDER BY created_at")
             )
             summaries = list(audit.scalars())
-        assert len(summaries) == 2
-        assert f"to {people.legal.email}" in summaries[0] and "to nobody" in summaries[1]
+        assert len(summaries) == 3
+        assert f"to {people.legal.email}" in summaries[0] and "quota" not in summaries[0]
+        assert "with the quota of the runs nobody starts" in summaries[1] and "to nobody" in summaries[2]

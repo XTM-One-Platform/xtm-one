@@ -51,7 +51,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.integrations.providers.rapid7 import client as insightvm
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
@@ -67,6 +67,7 @@ register_signal_sources(
     aliases=("insightvm",),
     order=70,
     scanner_read=f"{__name__}.findings",
+    finding_page=NO_PAGE,
 )
 
 _PROVIDER = "Rapid7"

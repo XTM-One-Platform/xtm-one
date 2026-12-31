@@ -15,7 +15,6 @@
  * card under Fix chosen, a rule's production change or a detection gap under Production change, an execution
  * fault under Re-test, as tabs when a step holds several (`CaseDecisionCards`).
  */
-import type * as React from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type {
   CtemCaseDecisionCard,
@@ -44,6 +43,7 @@ import {
 import { REMEDIATION_GATE, latestGate, remediationOptionLines } from "./case-gates";
 import { CaseDecisionCards, CaseRelatedIntelligence } from "./CaseDecisionCards";
 import { CaseDeployedRules, CaseDraftedRules } from "./CaseDetectionRules";
+import { CaseFlowStep } from "./CaseFlowStep";
 import { CaseGateDecision } from "./CaseGateDecision";
 import { CaseRemediationDecision } from "./CaseRemediationDecision";
 import { useHideEmptySection } from "./CaseSectionReason";
@@ -53,23 +53,6 @@ import { caseDateOptions, gateRecordOf } from "./GateDecisionRecord";
 
 /** The ids shown before "+N more" on a push that is not a set of rules. */
 const IDS_SHOWN = 8;
-
-function FlowStep({ index, title, testId, children }: { index: number; title: string; testId: string; children: React.ReactNode }) {
-  return (
-    <li className="flex min-w-0 gap-3" data-testid={testId}>
-      <span
-        aria-hidden
-        className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-elevation-subtle content-caption text-default-secondary"
-      >
-        {index}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <span className="font-medium">{title}</span>
-        {children}
-      </div>
-    </li>
-  );
-}
 
 /** One push, one tile (#5346): its kind, the system it went to, the date, what it deployed, and how to undo it. */
 function AppliedChangeRow({ change, rules }: { change: AppliedChange; rules: DeployedRule[] }) {
@@ -177,27 +160,27 @@ export function CaseMobilization({
       <CardContent className="content-base">
         <ol className="flex min-w-0 flex-col gap-4" aria-label={t_i18n("Remediation")}>
           {fixShown && (
-            <FlowStep index={stepNumber(0)} title={t_i18n("Fix chosen")} testId="ctem-case-flow-fix">
+            <CaseFlowStep index={stepNumber(0)} title={t_i18n("Fix chosen")} testId="ctem-case-flow-fix">
               {(hasFix || drafted.length > 0) && (
                 <CaseRemediationDecision caseId={caseId} history={history} gates={gates} personName={personName}>
                   <CaseDraftedRules rules={drafted} />
                 </CaseRemediationDecision>
               )}
               <CaseDecisionCards decisions={fixCards} />
-            </FlowStep>
+            </CaseFlowStep>
           )}
           {(mobilize || hasTicket) && (
-            <FlowStep index={stepNumber(1)} title={t_i18n("Ticket")} testId="ctem-case-flow-ticket">
+            <CaseFlowStep index={stepNumber(1)} title={t_i18n("Ticket")} testId="ctem-case-flow-ticket">
               {mobilize && <CaseGateDecision record={mobilize} history={history} personName={personName} testId="ctem-case-mobilization-gate-mobilize" />}
               {hasTicket && (
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <CaseTicketChip tickets={tickets} ticketing={ticketing} />
                 </div>
               )}
-            </FlowStep>
+            </CaseFlowStep>
           )}
           {productionShown && (
-            <FlowStep index={stepNumber(2)} title={t_i18n("Production change")} testId="ctem-case-flow-production">
+            <CaseFlowStep index={stepNumber(2)} title={t_i18n("Production change")} testId="ctem-case-flow-production">
               <CaseDecisionCards decisions={productionCards} />
               {production && (
                 <CaseGateDecision record={production} history={history} personName={personName} testId="ctem-case-mobilization-gate-production-change" />
@@ -209,10 +192,10 @@ export function CaseMobilization({
                   ))}
                 </ul>
               )}
-            </FlowStep>
+            </CaseFlowStep>
           )}
           {retestShown && (
-            <FlowStep index={stepNumber(3)} title={t_i18n("Re-test")} testId="ctem-case-flow-retest">
+            <CaseFlowStep index={stepNumber(3)} title={t_i18n("Re-test")} testId="ctem-case-flow-retest">
               {retest && (
                 <span className="flex min-w-0 flex-wrap items-center gap-2">
                   <span>{t_i18n("Re-test started: the ticket is done")}</span>
@@ -220,7 +203,7 @@ export function CaseMobilization({
                 </span>
               )}
               <CaseDecisionCards decisions={retestCards} />
-            </FlowStep>
+            </CaseFlowStep>
           )}
         </ol>
         <CaseRelatedIntelligence cards={intelligence} />

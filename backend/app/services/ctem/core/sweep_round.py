@@ -13,14 +13,19 @@ of the last pass, and a case created behind the place waits for the next round. 
 started again before the sweep completes (:meth:`Place.ended`), or the sweep would never have time for its other steps.
 The sweep keeps the place only once the step is committed, so a cancelled step never skips a case whose close was
 rolled back.
+
+The round of the sweep itself is every step run once (:class:`SweepRound`, #7486): the steps it did are kept, so a sweep
+that goes on runs the others only. It is forgotten one cadence after it started: a round abandoned, or held open by one
+long step, never keeps the other steps waiting.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import func, select
@@ -32,6 +37,8 @@ logger = logging.getLogger(__name__)
 PLACE_KEY = "ctem:cases:sweep-place:{vertical}:{step}"
 #: How long a place is kept: past it the step starts again from its first pass and case.
 PLACE_SECONDS = 24 * 3600
+#: The round under way: ``<epoch seconds of its start>|<step>,<step>`` (the steps done).
+ROUND_KEY = "ctem:cases:sweep-round:{vertical}"
 
 
 @dataclass
@@ -96,6 +103,49 @@ async def keep_place(vertical: str, step: str, place: Place | None, *, seconds: 
         logger.debug("CTEM sweep: the place of step '%s' was not kept", step, exc_info=True)
 
 
+@dataclass
+class SweepRound:
+    """A round of the sweep: when it started (epoch seconds) and the steps it did."""
+
+    started: float = field(default_factory=time.time)
+    done: set[str] = field(default_factory=set)
+
+    def restart(self) -> None:
+        """Owe every step again, from now."""
+        self.started = time.time()
+        self.done.clear()
+
+
+async def read_round(vertical: str) -> SweepRound | None:
+    """The round under way; ``None`` without one, unreadable or without Redis. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        raw = await (await redis_client()).get(ROUND_KEY.format(vertical=vertical))
+        if raw is None:
+            return None
+        started, _sep, done = (raw.decode() if isinstance(raw, bytes) else str(raw)).partition("|")
+        return SweepRound(float(started), {step for step in done.split(",") if step})
+    except Exception:
+        logger.debug("CTEM sweep: the round is unreadable, every step runs", exc_info=True)
+        return None
+
+
+async def keep_round(vertical: str, current: SweepRound | None, *, seconds: int = 0) -> None:
+    """Keep the round until *seconds* after its start, or forget it (``None``, or past that). Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client, key = await redis_client(), ROUND_KEY.format(vertical=vertical)
+        left = 0 if current is None else int(current.started + seconds - time.time())
+        if current is None or left <= 0:
+            await client.delete(key)
+        else:
+            await client.set(key, f"{current.started}|{','.join(sorted(current.done))}", ex=left)
+    except Exception:
+        logger.debug("CTEM sweep: the round was not kept", exc_info=True)
+
+
 async def whole_cases(db: AsyncSession, query: Any, case_id: Any, limit: int) -> tuple[list[Any], bool]:
     """About *limit* signals of *query* (in case order, *case_id* its column of the case), and whether more may follow.
 
@@ -119,11 +169,15 @@ async def cases_left(db: AsyncSession, query: Any, case_id: Any) -> int:
 
 __all__ = [
     "PLACE_KEY",
+    "ROUND_KEY",
     "PassRun",
     "Place",
+    "SweepRound",
     "cases_left",
     "go_on",
     "keep_place",
+    "keep_round",
     "read_place",
+    "read_round",
     "whole_cases",
 ]

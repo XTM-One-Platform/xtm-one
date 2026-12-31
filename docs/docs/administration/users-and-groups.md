@@ -117,10 +117,10 @@ The `Quotas` tab sets limits for this person alone, above their groups' limits a
 
 **Who carries the cost.** The owner of the agent, whoever uses it: the cost counts for their department in the analytics (see [Departments](../deployment/monitoring.md#departments)).
 
-- **An administrator can charge the cost of an agent or a fleet to another person** instead of the owner, who keeps the agent. The quota does not follow (see [Departments](../deployment/monitoring.md#departments)).
+- **An administrator can charge the cost of an agent or a fleet to another person** instead of the owner, who keeps the agent. The quota does not follow, unless the administrator also moves the quota of the runs nobody starts (see [Departments](../deployment/monitoring.md#departments)).
 - **Built-in agents and the General Assistant** have no owner to charge: they count for the person who uses them or whom the run acts for, and a run with no account behind it counts against the platform-wide quota alone.
 - **A consulted agent.** One request counts one action, on the agent that was asked. The cost follows the work: what the consulted agent spent counts for its own owner.
-- **The owner is told in the notification bell**, once per quota period when their agentic quota passes 80% and once when it is spent, with the agents of theirs that use most of it. It counts what they start and what nobody starts on their agents, never what other people start. A person who owns no agent gets neither, and a limit everybody shares tells nobody.
+- **The owner is told in the notification bell**, once per quota period when their agentic quota passes 80% and once when it is spent, with the agents of theirs that use most of it. It counts what they start and what nobody starts on their agents, never what other people start. A person an administrator moved that quota to is told instead of the owner. A person no agent counts on gets neither, and a limit everybody shares tells nobody.
 - **When the owner's quota is spent**, the schedules and events of their agents start nothing until it resets. Other people keep using the agents on their own quota.
 - **The owner reads what their agents cost.** The [Platform insights](../usage/platform-insights.md) analytics give an owner who is not an administrator the whole usage of the agents they own, whoever used them.
 - **After a transfer**, new usage counts for the new owner. The past stays with the former one.

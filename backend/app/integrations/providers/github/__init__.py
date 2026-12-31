@@ -60,7 +60,7 @@ from app.integrations.reference_state import (
 )
 from app.integrations.run_payload_shapers import register_run_payload_shaper
 from app.integrations.signal_resync import SignalResync, register_signal_resync
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import SENT_PAGE, SignalSource, register_signal_sources
 from app.integrations.ticketing import register_ticketing
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -167,6 +167,7 @@ register_signal_sources(
     pass_read=f"{__name__}.dependabot_gone",
     deliveries=f"{__name__}.deliveries",
     code_host=f"{__name__}.code_host",
+    finding_page=SENT_PAGE,
 )
 
 __all__ = ["GITHUB_API", "GitHubIntegration", "build_tools", "gh_graphql"]

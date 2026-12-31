@@ -7,6 +7,7 @@
  */
 import type * as React from "react";
 import { Link as RouterLink } from "react-router-dom";
+import { OpenInLink } from "@/components/ui/module-pivot-link";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { exactPercent } from "@/lib/number-format";
@@ -14,7 +15,7 @@ import type { CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { caseDetailPath } from "./cases-kanban";
 import { CASE_STATE_LABEL, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
-import { advisoryHref, type FindingDetailFields, identityKeys, safeHref, scoreText, softwareName } from "./finding-detail";
+import { advisoryHref, type FindingDetailFields, identityKeys, scoreText, softwareName } from "./finding-detail";
 import { findingCaption } from "./finding-value";
 import { INVENTORY_PATH, sourceLabel } from "./inventory";
 import { SourceLogo } from "./inventory-icons";
@@ -75,7 +76,7 @@ export function FindingFacts({
   const when = (at: string | null | undefined) => (at ? intl.formatDate(at, { dateStyle: "medium", timeStyle: "short" }) : "");
   const software = softwareName(f);
   const advisory = advisoryHref(f.finding_key);
-  const sourceLink = safeHref(f.source_link);
+  const source = sourceLabel(t_i18n, f.source_provider);
   const keys = identityKeys(f);
   const cvss = scoreText(f.cvss);
   // EPSS is a 0-1 probability: the exact rate to one decimal, never a compact figure.
@@ -172,13 +173,16 @@ export function FindingFacts({
           <Fact key="source" label={t_i18n("Source")} testId="ctem-finding-detail-provider">
             <span className="inline-flex items-center gap-1.5">
               <SourceLogo source={f.source_provider} />
-              {sourceLink ? (
-                <a href={sourceLink} target="_blank" rel="noreferrer noopener" className={findingLinkClass}>
-                  {sourceLabel(t_i18n, f.source_provider)}
-                </a>
-              ) : (
-                sourceLabel(t_i18n, f.source_provider)
-              )}
+              {source}
+              {/* #7485: the finding where it comes from, or the page of its device when its source gives no other. */}
+              <OpenInLink
+                href={f.source_page?.url}
+                label={f.source_page?.opens === "device" ? t_i18n("Open the device in {source}", { source }) : t_i18n("Open in {source}", { source })}
+                iconOnly
+                // The 24 px target keeps the line of its neighbours.
+                className="-my-1"
+                testId="ctem-finding-open-at-source"
+              />
             </span>
           </Fact>,
           f.trigger_path && pathLabel && (

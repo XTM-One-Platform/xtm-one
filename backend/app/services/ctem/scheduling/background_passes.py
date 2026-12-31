@@ -45,6 +45,7 @@ from app.services.ctem.cases import case_opening as ctem_case_opening
 from app.services.ctem.cases import (
     case_publish,
     case_routing,
+    check_source_types,
     decision_due,
     exposure_settle,
     inbox_drain,
@@ -772,6 +773,10 @@ async def _exposure_rescan_plans(deadline: float) -> None:
         await db.commit()
         if planned:
             logger.info("CTEM exposure rescan plans: %s case(s) linked to a covering OpenAEV scan", planned)
+        # #7475: what kind of OpenAEV record the checks stored with an id alone name, asked once each.
+        typed = await check_source_types.resolve_types(db, deadline=deadline)
+        if typed:
+            logger.info("CTEM check sources: the kind of record was read for the checks of %s case(s)", typed)
 
 
 async def _inventory_evaluation(deadline: float) -> None:

@@ -127,6 +127,11 @@ async def test_the_route_adds_the_opencrq_link_or_null(monkeypatch: pytest.Monke
     monkeypatch.setattr(api, "get_primary", _primary)
     monkeypatch.setattr(api.findings, "get_finding", _finding)
     monkeypatch.setattr(link, "opencrq_finding_url", _url)
+
+    async def _bases(_db: Any) -> dict[str, str]:
+        return {}
+
+    monkeypatch.setattr("app.services.inventory.record_links.link_bases", _bases)
     db = cast(AsyncSession, _Db([]))
     first = await api.get_exposure_finding(uuid.uuid4(), db=db, user=cast(Any, None))
     assert first["opencrq"] == {"url": URL}

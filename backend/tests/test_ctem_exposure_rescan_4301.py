@@ -136,7 +136,7 @@ async def test_a_close_exposure_case_gets_the_covering_scenario_as_its_validatio
             "result": "pending",
             "at": NOW.isoformat(),
             "mitigation_only": False,
-            "note": "recurring OpenAEV scan covering the case's asset (#4301)",
+            "note": "recurring OpenAEV scan covering the case's asset",
         }
     ]
     notes = [r for r in db.added if isinstance(r, CtemCaseEvent)]

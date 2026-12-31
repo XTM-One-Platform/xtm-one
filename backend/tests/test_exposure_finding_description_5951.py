@@ -236,7 +236,8 @@ def test_a_manifest_naming_neither_keeps_the_body_of_today() -> None:
             "status": "open",
             "observedAt": None,
             "severity": "high",
-            "externalReference": None,
+            # #7485: the page of the alert GitHub sent.
+            "externalReference": "https://github.com/acme/api/security/code-scanning/7",
         },
         sort_keys=True,
     )

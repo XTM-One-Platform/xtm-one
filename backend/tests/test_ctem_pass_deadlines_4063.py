@@ -191,8 +191,10 @@ async def test_a_sweep_stops_at_its_deadline_commits_each_step_and_resumes_there
     _steps(monkeypatch, ran)
     counts = await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=clock.now + 60)  # type: ignore[arg-type]
     assert "stopped_at_step" not in counts
-    # Resumed from the step it stopped at, round to the steps before it.
-    assert ran[0] == "declared" and ran[-3:] == ["opening", "owners", "retired"]
+    # Resumed from the step it stopped at. #7486: the steps done before it are not run again.
+    assert ran[0] == "declared" and ran[-1] == "titles" and not {"opening", "owners", "retired"} & set(ran)
+    assert counts["steps_done"] == len(case_sweep.SWEEP_STEPS) - 3
+    assert counts["round_steps_done"] == len(case_sweep.SWEEP_STEPS)
     assert case_sweep.SWEEP_STEP_KEY.format(vertical="cyber") not in redis.kv
 
 

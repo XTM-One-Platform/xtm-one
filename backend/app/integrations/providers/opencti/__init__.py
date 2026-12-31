@@ -43,7 +43,7 @@ from typing import Any
 from app.core.module_versions import RegisteredVersionFn
 from app.integrations.finding_states import FindingStates, register_finding_states
 from app.integrations.http import parse_compound_token
-from app.integrations.signal_sources import register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _format_entity, _format_relationship
@@ -72,7 +72,7 @@ logger = logging.getLogger(__name__)
 # A leaked account, a sighting or a vulnerability has no closed state in OpenCTI.
 register_finding_states("opencti", FindingStates())
 # Its sources are XTM One's own (``ctem_signal_sources``); it reads its own deliveries.
-register_signal_sources("opencti", deliveries=f"{__name__}.deliveries")
+register_signal_sources("opencti", deliveries=f"{__name__}.deliveries", finding_page=NO_PAGE)
 
 __all__ = ["_format_entity", "_format_relationship", "build_tools"]
 

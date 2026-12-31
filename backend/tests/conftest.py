@@ -512,7 +512,7 @@ def _agents_in_no_fleet(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _agents_with_no_carrier(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Nobody carries an agent's quota and cost in the unit suite (#6669).
+    """Nobody carries an agent's cost and quota in the unit suite (#6669, #7490).
 
     Every charging path reads the carriers from the database; a unit test runs
     on a fake session, where every agent is its owner's. Tests marked
@@ -525,7 +525,7 @@ def _agents_with_no_carrier(request: pytest.FixtureRequest, monkeypatch: pytest.
     async def nobody(_db: object, _usage: object) -> dict[object, object]:
         return {}
 
-    monkeypatch.setattr(agent_carriers, "carriers", nobody)
+    monkeypatch.setattr(agent_carriers, "decided_carriers", nobody)
 
 
 @pytest.fixture(autouse=True)

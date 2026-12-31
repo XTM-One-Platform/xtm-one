@@ -24,7 +24,7 @@ from typing import Any
 
 from app.integrations.finding_states import FindingStates, register_finding_states
 from app.integrations.signal_resync import SignalResync, register_signal_resync
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._client import (
@@ -53,6 +53,7 @@ register_signal_sources(
     order=10,
     finding_subject=f"{__name__}.finding_subject",
     deliveries=f"{__name__}.deliveries",
+    finding_page=NO_PAGE,
 )
 
 __all__ = [

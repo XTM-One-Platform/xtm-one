@@ -23,12 +23,46 @@ export function validationDecisionKey(caseId: string): string {
 
 type Validation = NonNullable<CtemCaseSummary["validations"]>[number];
 
-/** How many validation references the card lists, newest first. */
-const VALIDATIONS_SHOWN = 3;
+/** How many checks a step shows before the rest folds. */
+export const CHECKS_SHOWN = 3;
 
-/** The newest validation references, newest first (the store keeps them newest last). */
-export function latestValidations(validations: readonly Validation[] | undefined): Validation[] {
-  return [...(validations ?? [])].reverse().slice(0, VALIDATIONS_SHOWN);
+/**
+ * The checks of a case by step (#7475), each newest first (the store keeps them newest last): the ones that say whether
+ * the weakness is there, the ones made after the fix, and the ones older than the last reopening. The server says which;
+ * an older API leaves it to the kind of evidence.
+ */
+export function checksByStep(validations: readonly Validation[] | undefined): Record<"exposure" | "retest" | "earlier", Validation[]> {
+  const out = { exposure: [] as Validation[], retest: [] as Validation[], earlier: [] as Validation[] };
+  for (const v of [...(validations ?? [])].reverse()) {
+    out[v.earlier ? "earlier" : (v.step ?? (isExposureProof(v) ? "exposure" : "retest"))].push(v);
+  }
+  return out;
+}
+
+/** The remediation kinds a version settles (backend `VERSION_REMEDIATIONS`). */
+const VERSION_KINDS: ReadonlySet<string> = new Set(["patch", "upgrade"]);
+
+/**
+ * What an inconclusive check lacked (#2466, #7475): the running version on a case a version settles (or of unknown
+ * kind), a control host that answered on an open port. Null when nothing of the kind would settle it, or when the
+ * platform itself answered "inconclusive" (#6849).
+ */
+export function checkLacked(
+  v: Pick<Validation, "result" | "evidence_type" | "run" | "control">,
+  remediationKind: string | null | undefined,
+): "version" | "control" | null {
+  if (v.result !== "inconclusive" || v.evidence_type !== "validation" || v.run?.reported === "inconclusive") return null;
+  if (!remediationKind || VERSION_KINDS.has(remediationKind)) return "version";
+  return remediationKind === "close_exposure" && v.control?.answered !== true ? "control" : null;
+}
+
+/** The seconds a decision may be written after the close it made. */
+const SAME_MOMENT_MS = 60_000;
+
+/** Whether the decision answered at *decidedAt* is the one a newer check contradicts (#7475). */
+export function isContradicted(decidedAt: string | null | undefined, contradiction: { closed_at: string } | null | undefined): boolean {
+  if (!decidedAt || !contradiction) return false;
+  return Date.parse(decidedAt) <= Date.parse(contradiction.closed_at) + SAME_MOMENT_MS;
 }
 
 /**
