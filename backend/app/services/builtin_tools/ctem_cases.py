@@ -536,10 +536,8 @@ async def _asset_filter(
 
     A name on a visible case comes first, so a device named like an id is found by its name. An id is looked up
     in the inventory, then on the visible cases: the view keeps the id of an asset deleted or merged since it was
-    built. The next build reads the ids again, and the case is then found by the asset's name alone, or by the id
-    when a check of the case holds it (#7472): a check keeps the ids it was recorded with.
+    built. The next build reads the ids again, and the case is then found by the asset's name alone.
     """
-    from app.services.ctem.assets.asset_keys import asset_key
     from app.services.ctem.reporting import cases_view as view_of
     from app.services.inventory import asset_store
 
@@ -552,13 +550,7 @@ async def _asset_filter(
         pass
     if any(view_of.about_assets(members, view, {str(wanted)}, ()) for _case, members in cases):
         return None, [(str(wanted), "")], None
-    # After the inventory: a check also keeps the text it was asked with, which can be the id of a known asset.
-    held = {asset_key(text), str(wanted)}
-    if any(view_of.check_on_assets(case, members, view, names=held, ids={str(wanted)}) for case, members in cases):
-        return None, [(str(wanted), "")], None
-    if await asset_store.holds_name(db, organization_id, text) or any(
-        view_of.check_on_assets(case, members, view, names=held) for case, members in cases
-    ):
+    if await asset_store.holds_name(db, organization_id, text):
         return text, None, None
     return None, None, UNKNOWN_ASSET_ID
 
@@ -3027,8 +3019,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         summary: str = "",
     ) -> str:
         from app.core.database import async_session
+        from app.services.ctem.cases import cancel_holds, decision_notes, risk_facts
         from app.services.ctem.cases import cases as rules
-        from app.services.ctem.cases import decision_notes, risk_facts
         from app.services.ctem.cases import threat_package as ctem_threat_package
         from app.services.ctem.decisions import remediation_decision as decision_rules
         from app.services.ctem.risks import case_events
@@ -3139,7 +3131,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if decision.waits:
                     if history is None:
                         history = (await ctem_case_history.events_of(db, [case.id])).get(case.id, [])
-                    # A person's cancel or answer holds (#4312): the decision is not filed again until
+                    # A person's cancel or answer holds (#4312), never a card its agent withdrew unanswered
+                    # (#7462): the decision is not filed again until
                     # the case's facts change (a new validation result, signal or member, a case merged in, a
                     # reopen). A fold that brings members is a fact change (#5636): the re-file it asks passes;
                     # so is the outcome of a preparatory or approved step: a change applied, or a risk recorded
@@ -3151,15 +3144,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         history,
                     )
                     if held is not None:
-                        return (
-                            f"Refused: the remediation decision of case {case.id} was {held[0]} on "
-                            f"{held[1].isoformat()} and nothing about the case changed since (no new validation "
-                            "result, signal or member, no case merged in, no change applied, no risk recorded at a "
-                            "new scenario or stage, no reopen): a person's cancel or answer "
-                            "holds. Write a note on the case instead; file it again only once its facts change. "
-                            "Nothing was changed."
-                        )
-                    item_id, parsed, notes = await _park(
+                        return cancel_holds.refusal(case.id, *held)
+                    item_id, parsed, notes, already = await _park(
                         case,
                         parsed,
                         recommendation,
@@ -3169,6 +3155,36 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         money.line,
                         facts,
                     )
+                    if already is not None:
+                        # The open card is not rewritten (#7462): the answer and the case history say what it shows.
+                        from app.services.ctem.cases import gate_answers
+
+                        if (
+                            already.get("needs_human")
+                            and already.get("ask")
+                            and gate_answers.unpaired_waited(history, decision_notes.GATE_KEY) is None
+                        ):
+                            # Reopened by hand, its wait was not on the case yet.
+                            ctem_threat_package.record_gate(
+                                db,
+                                case,
+                                key=decision_notes.GATE_KEY,
+                                outcome="waited",
+                                by=decision.case_reason[:300],
+                                actor=agent_id,
+                                history=history,
+                            )
+                            db.add(
+                                case_events.case_event(
+                                    case.id,
+                                    agent_id,
+                                    "note",
+                                    datetime.now(UTC),
+                                    reason=decision_rules.open_card_note(already["ask"]),
+                                )
+                            )
+                            await db.commit()
+                        return _dump(decision_rules.already_open(already))
                 ctem_threat_package.record_gate(
                     db,
                     case,
@@ -3357,10 +3373,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         recipient: str | None = None,
         rate_line: str = "",
         summary: str = "",
-    ) -> tuple[str, list[Any], list[str]]:
+    ) -> tuple[str, list[Any], list[str], dict[str, Any] | None]:
         """One work item for a person with the unified decision ask; the existing one when it is still open.
 
-        Answers its id, *parsed* with the end dates its card shows (#7270), and what its write says (#7282).
+        Answers its id, *parsed* with the end dates its card shows (#7270), what its write says (#7282), and the
+        item itself when it was already open: nothing was filed then (#7462).
 
         *recipient* addresses it to the CTEM decide groups (#1748); ``None`` keeps today's routing.
         *summary* is the case facts (#4793): they lead the card and the item description, the gate's
@@ -3404,7 +3421,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             writer=agent_writer(is_company_managed=False, agent_id=agent_id),
         )
         dated = decision_rules.dated_as_card(parsed, item.get("ask"))
-        return str(item.get("id") or ""), dated, list(item.get("warnings") or [])
+        already = item if item.get("deduplicated") else None
+        return str(item.get("id") or ""), dated, list(item.get("warnings") or []), already
 
     def _relink_args(relink_key: object, recreate: object) -> dict[str, Any]:
         """The relink arguments of sync_one (#3174), only when asked: a plain sync passes none.
@@ -5623,11 +5641,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": list(CASE_PRIORITIES)},
                     "owner_user_id": {"type": "string"},
-                    "owner_group_id": {"type": "string", "description": "Owning team."},
-                    "asset": {
-                        "type": "string",
-                        "description": "Name or inventory id. listed_by_check: only a check names it.",
-                    },
+                    "owner_group_id": {"type": "string", "description": "Owning team (group id)."},
+                    "asset": {"type": "string", "description": "Asset name or inventory id."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
@@ -5641,7 +5656,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "remediation_kind": {"type": "string"},
                     "sort": {"type": "string", "enum": list(CASE_SORTS), "description": "state_since: latest first."},
                     "compact": {"type": "boolean", "description": "id, title, state, state_since, resolution_kind."},
-                    "fields": {"type": "array", "items": {"type": "string"}, "description": "Keys to keep."},
+                    "fields": {"type": "array", "items": {"type": "string"}, "description": "Keep only these keys."},
                     "limit": {"type": "integer", "description": "Default 20, max 50."},
                     "offset": {"type": "integer"},
                 },
