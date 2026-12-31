@@ -37,15 +37,15 @@ def _exposed(check: Mapping[str, Any] | None) -> bool:
 
 
 def _references(validations: Any) -> dict[str, set[str]]:
-    """Per inventory asset, the subject OpenAEV gives a signal about it (pure)."""
+    """Per inventory asset, the object references its sources give a signal about it (pure)."""
     out: dict[str, set[str]] = {}
     for entry in validations:
         for asset in entry.get("assets") or ():
             if not isinstance(asset, Mapping) or not asset.get("asset_id"):
                 continue
             for source in asset.get("source_ids") or ():
-                if str(source.get("source") or "").lower() == "openaev" and source.get("external_id"):
-                    ref = f"openaev {object_references.ASSET} {source['external_id']}"
+                ref = f"{source.get('source') or ''} {object_references.ASSET} {source.get('external_id') or ''}"
+                if object_references.object_reference(folded_text.fold(ref)) is not None:
                     out.setdefault(str(asset["asset_id"]), set()).add(folded_text.fold(ref))
     return out
 

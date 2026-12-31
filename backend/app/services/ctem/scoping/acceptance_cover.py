@@ -247,8 +247,8 @@ async def left_open(
     if not proven or (accepted.offer is None and accepted.item is None):
         return []
     if accepted.offer is not None:
-        offered = _Offered(db, case.organization_id, accepted.offer)
-        return await left_out(db, case.organization_id, offered.items, proven)
+        listed = [ctem_accepted_risks.item_of(raw) for raw in accepted.offer.get("items") or []]
+        return await left_out(db, case.organization_id, listed, proven)
     held = await held_by(db, case)
     return await left_out(db, case.organization_id, held.items, proven)
 
