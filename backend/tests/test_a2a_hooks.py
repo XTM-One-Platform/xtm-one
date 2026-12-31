@@ -125,6 +125,7 @@ class TestNotGatedOnChat:
         from tests.a2a_chat_gate import stub_chat_gate
 
         stub_chat_gate(monkeypatch, enabled=False)
+        monkeypatch.setattr(hooks, "_lost_choice", lambda *_args: None)
         agent = Agent(name="a", enabled=True)
         agent.user_id = uuid.uuid4()
         agent.integration_bindings = {"entra_a2a": [str(uuid.uuid4())]}

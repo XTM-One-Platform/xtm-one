@@ -35,7 +35,7 @@ import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
 import type { UserListItem } from "@/types";
 import { A2ARunAsDialog } from "./A2ARunAsDialog";
-import { A2ARunAsModuleLines } from "./A2ARunAsModuleLines";
+import { A2ARunAsModuleLines, A2AWarningLine } from "./A2ARunAsModuleLines";
 import { a2aUserLabel } from "./a2a-user-label";
 
 export function A2ARunAs({
@@ -83,11 +83,11 @@ export function A2ARunAs({
         )}
       </div>
       {resetFrom && (
-        <p className="rounded-sm bg-feedback-alert-primary/10 px-2 py-1 text-feedback-warning-tertiary" data-testid="a2a-run-as-reset">
+        <A2AWarningLine data-testid="a2a-run-as-reset">
           {formerRunner
             ? t_i18n("The chosen user, {user}, was reset when this agent was exposed again. Choose who external work runs as.", { user: formerRunner })
             : t_i18n("The chosen user was reset when this agent was exposed again. Choose who external work runs as.")}
-        </p>
+        </A2AWarningLine>
       )}
       <A2ARunAsModuleLines modules={modules.data} failed={modules.isError} />
       {exposure.can_choose_run_as && (
