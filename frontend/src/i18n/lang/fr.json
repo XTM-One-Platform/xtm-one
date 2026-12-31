@@ -26322,5 +26322,7 @@
   "External work runs as the chosen user": "Le travail externe s'exécute en tant que l'utilisateur choisi",
   "Change user": "Changer d'utilisateur",
   "Partners read fleets and runs as this user": "Les partenaires lisent les flottes et les exécutions en tant que cet utilisateur",
-  "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.": "La tâche d'un partenaire lit les flottes, leur santé et les exécutions que {user} peut lire, et la version en service. Jamais d'écriture ; chaque lecture est auditée avec la tâche du partenaire."
+  "A partner's task reads the fleets, fleet health and runs that {user} can read, and the running build. Never a write; each read is audited with the partner task.": "La tâche d'un partenaire lit les flottes, leur santé et les exécutions que {user} peut lire, et la version en service. Jamais d'écriture ; chaque lecture est auditée avec la tâche du partenaire.",
+  "A partner's task reads the fleets, fleet health and runs that user can read, and the running build. Never a write; each read is audited with the partner task.": "La tâche d'un partenaire lit les flottes, leur santé et les exécutions que cet utilisateur peut lire, et la version en service. Jamais d'écriture ; chaque lecture est auditée avec la tâche du partenaire.",
+  "External work runs as a user an administrator chose: partners see exactly what that user sees.": "Le travail externe s'exécute en tant qu'un utilisateur choisi par un administrateur : les partenaires voient exactement ce que cet utilisateur voit."
 }
