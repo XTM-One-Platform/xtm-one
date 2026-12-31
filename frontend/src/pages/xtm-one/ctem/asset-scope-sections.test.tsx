@@ -30,6 +30,8 @@ const OPEN = ["new", "analyzing", "waiting_decision", "remediating", "validating
 const FINDING_STATES = ["open", "ignored", "deleted", "fixed"];
 
 let caseStates: string[] = [];
+/** Per state, why the case is listed when no issue names the asset (#7472). */
+let byCheck: Record<string, object> = {};
 let findingStates: string[] = [];
 
 const tally = (states: string[]) => Object.fromEntries([...new Set(states)].map((s) => [s, states.filter((x) => x === s).length]));
@@ -41,7 +43,7 @@ function serve(path: string) {
   const q = searchParams.get("q") ?? "";
   if (pathname === "/ctem-cases") {
     const wanted = searchParams.getAll("f").map((f) => f.replace("status:", ""));
-    const searched = caseStates.map((state) => ({ id: `c-${state}`, title: `Fix ${state}`, state, priority: "high", due_at: null })).filter((c) => c.title.includes(q));
+    const searched = caseStates.map((state) => ({ id: `c-${state}`, title: `Fix ${state}`, state, priority: "high", due_at: null, ...(byCheck[state] ? { listed_by_check: byCheck[state] } : {}) })).filter((c) => c.title.includes(q));
     const kept = searched.filter((c) => wanted.length === 0 || wanted.includes(c.state));
     return Promise.resolve({ cases: kept.slice(offset, offset + limit), total: kept.length, facet_counts: { status: tally(searched.map((c) => c.state)) } });
   }
@@ -128,7 +130,24 @@ beforeEach(() => {
   get.mockImplementation(serve as never);
   downloaded.length = 0;
   caseStates = [];
+  byCheck = {};
   findingStates = [];
+});
+
+describe("a case no issue names the asset on", () => {
+  it("says a check ran on the asset and its result, on that case alone", async () => {
+    caseStates = ["new", "analyzing", "remediating", "validating", "waiting_decision"];
+    const check = (result: string) => ({ why: "a check ran on it", asset: "srv-a", asset_id: "a-1", result, at: "2026-12-30T10:00:00Z" });
+    byCheck = { new: check("failed"), analyzing: check("passed"), remediating: check("inconclusive"), validating: check("pending") };
+    renderCases();
+    await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(5));
+    const row = (state: string) => rows("ctem-asset-case-row").find((r) => r.textContent?.includes(`Fix ${state}`))?.textContent;
+    expect(row("new")).toContain("A check ran on srv-a: Failed");
+    expect(row("analyzing")).toContain("A check ran on srv-a: Passed");
+    expect(row("remediating")).toContain("A check ran on srv-a: Inconclusive");
+    expect(row("validating")).toContain("A check of srv-a is pending");
+    expect(row("waiting_decision")).not.toContain("check");
+  });
 });
 
 describe("the findings of an inventory page", () => {

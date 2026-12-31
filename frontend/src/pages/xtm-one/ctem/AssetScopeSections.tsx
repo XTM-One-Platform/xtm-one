@@ -23,6 +23,7 @@ import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/ho
 import { useFormatter } from "@/i18n";
 import { type DataTableDefaults, type DataTableState, readTableState, sameFilterValues } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";
+import { CHECK_RESULT_LABEL } from "./case-asset-rows";
 import { CASE_STATE_LABEL, CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
 import { findingSoftwareColumn } from "./finding-software";
@@ -67,6 +68,21 @@ const CASE_SORTS: Record<string, string> = { title: "fix", state: "state", prior
 /** The severities a finding carries, most severe first (the filter's order, as on a source's findings table). */
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 
+/** The result of a check that settles nothing, beside the ones of the case's asset table. @i18n-keys */
+const UNSETTLED_LABEL = { inconclusive: "Inconclusive" } as const satisfies Record<string, string>;
+
+/**
+ * Why a case none of whose issues names the asset is listed (#7472): a check of the case ran on it, with its result, so
+ * a passed check never reads as an exposure. Null on a case an issue names it on.
+ */
+function listedByCheck(t_i18n: ReturnType<typeof useFormatter>["t_i18n"], c: CtemCaseSummary): string | null {
+  const check = c.listed_by_check;
+  if (!check) return null;
+  if (check.result === "pending") return t_i18n("A check of {asset} is pending", { asset: check.asset });
+  const labels: Record<string, string> = { ...CHECK_RESULT_LABEL, ...UNSETTLED_LABEL };
+  return t_i18n("A check ran on {asset}: {result}", { asset: check.asset, result: t_i18n(labelOf(labels, check.result)) });
+}
+
 /** Whether the filter `key` still holds the values its table opens with. */
 const opensOn = (state: DataTableState, defaults: DataTableDefaults, key: string) =>
   sameFilterValues(state.filters[key] ?? [], defaults.filters?.[key] ?? []);
@@ -110,7 +126,15 @@ export function ScopedCasesSection({
     {
       key: "title",
       header: "Case",
-      cell: (c) => <TruncatedText text={c.title} className="max-w-[24rem] font-medium" />,
+      cell: (c) => {
+        const why = listedByCheck(t_i18n, c);
+        return (
+          <div className="min-w-0">
+            <TruncatedText text={c.title} className="max-w-[24rem] font-medium" />
+            {why && <TruncatedText text={why} className="content-caption max-w-[24rem] text-default-secondary" />}
+          </div>
+        );
+      },
       csv: (c) => c.title,
       sortValue: (c) => c.title.toLowerCase(),
     },

@@ -160,6 +160,14 @@ that has an asset never joins, by its name, the row of another asset nor an ambi
 asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
 carries none. The `asset` filter takes a name, so it answers for every device of that name.
 
+The same three filters also keep a case one of whose recorded checks names the asset (#7472), since `get_ctem_case`
+lists the assets of its checks: a scan can prove a port open on servers no signal of the case names.
+`case_check_evidence.reading_on` reads every entry of `validations` (never `attached_assets`, which stops at 50), by
+inventory id when the check holds one, else by name. Only a case the viewer sees an issue of is kept, so the answer
+reveals no other one. Its row carries `listed_by_check` (`why`, `asset`, `asset_id`, `result`, `at`), absent when an
+issue names the asset, with the newest result that settles the asset (`check_of`): a passed check is listed too and
+says `passed`; `pending` and `inconclusive` prove nothing. The device counts of the case do not change (#6724).
+
 A finding of an inventory pass (provider `xtm_one`) has no device id: it names the record it was raised on
 (`evidence.record_id`, then `evidence.source` with `evidence.external_id` when that record was deleted and synced
 again). `record_ref` makes it the device id of the signal, so the same rule applies (#6854): the finding is about the
@@ -2689,7 +2697,7 @@ block and the conversation goes on as an ordinary chat. No tool is added.
 
 | Tool | Does |
 |---|---|
-| `list_ctem_cases` | filters (state, owner, priority, asset, `signal_type`: trigger paths or `none`, OR inside, as the REST list's, #4208; `asset` is a name, tried first, or an inventory id, matched as the REST list's `asset_id`; an id a visible case still holds is found once its asset has left the inventory, until the viewer's view is built again and reads the ids anew (the name finds the case after that); an id in neither, a malformed owner id and an unknown priority are refused, never answered as 0 cases or unfiltered, #6873), paging (max 50) over the filtered rows; returns the API's case rows, `matched` (the filtered total before paging) and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
+| `list_ctem_cases` | filters (state, owner, priority, asset, `signal_type`: trigger paths or `none`, OR inside, as the REST list's, #4208; `asset` is a name, tried first, or an inventory id, matched as the REST list's `asset_id`; an id a visible case still holds is found once its asset has left the inventory, until the viewer's view is built again and reads the ids anew (the name finds the case after that); an id in neither, a malformed owner id and an unknown priority are refused, never answered as 0 cases or unfiltered, #6873; a case kept only because one of its checks names the asset says so in `listed_by_check`, with the result, `compact` rows included, #7472), paging (max 50) over the filtered rows; returns the API's case rows, `matched` (the filtered total before paging) and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
 | `get_ctem_case` | one case with members (source, id), the latest 20 history events; at most 100 issues (ranked, Restricted last) with `issues_total` and `issues_truncated`; reads the case's own members, never a whole view build (#2092). With `history_offset`, `history_limit`, `history_kind` or `history_id` it answers the history alone (#6473, below) |
 | `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`cases_store.create_manual_case`; a `split` event on each case they leave); the new case inherits the loop context its source cases agree on unless `inherit` is false, the answer's `inheritance` naming what was and was not inherited (#3111, section 4) |
 | `find_ctem_case_owner` | the teams (platform groups, by name, under `groups`) and active people (under `people`, by name or email) a case can be given to, 20 of each, for `query` of 2+ characters (#5399): the reach of the case page's owner picker (`GET /groups`, `GET /users/directory?q=`), which any signed-in operator reads, admin or not; answers `owner_group_id` / `owner_user_id` for the updates. |
