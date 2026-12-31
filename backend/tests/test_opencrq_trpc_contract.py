@@ -1,4 +1,4 @@
-"""The OpenCRQ provider calls only procedures OpenCRQ serves.
+"""The OpenCRQ provider and dashboard metrics call only procedures OpenCRQ serves.
 
 The provider names every OpenCRQ tRPC procedure as a ``"router.procedure"``
 string, and OpenCRQ renames its routers without knowing who calls them: a
@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from app.services.dashboard_platform.opencrq import METRICS
 from tests import app_sources
 from tests.opencrq_trpc_resolution import (
     PROVIDER,
@@ -84,6 +85,12 @@ def test_the_provider_calls_only_procedures_opencrq_serves():
         f"OpenCRQ does not serve {len(missing)} procedure(s) the provider calls: {missing}. "
         "Remap each tool to the procedure that replaced it, or drop the tool when none did."
     )
+
+
+def test_each_dashboard_metric_reads_a_query_opencrq_serves():
+    served = _served(_manifest())
+    unserved = {name: metric.procedure for name, metric in METRICS.items() if served.get(metric.procedure) != "query"}
+    assert not unserved, f"OpenCRQ serves no such query, so the widgets of these metrics draw nothing: {unserved}"
 
 
 def test_each_call_uses_the_http_method_of_its_procedures():
