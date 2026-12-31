@@ -9,8 +9,9 @@ from typing import Any
 from sqlalchemy import Uuid, and_, case, cast
 
 from app.models.ctem_case import CtemCaseIssue
-from app.services.ctem.signals import case_link
 
+#: The member source of a signal attached to a case.
+SIGNAL_SOURCE = "signal"
 #: A signal id as ``CtemCaseIssue.external_id`` holds it.
 _SIGNAL_ID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
@@ -22,9 +23,7 @@ def member_signal_id() -> Any:
     every signal cast to a text, no index serves the join and the whole table is read. The CASE keeps the cast from any
     text that is no id.
     """
-    is_signal = and_(
-        CtemCaseIssue.source == case_link.SIGNAL_SOURCE, CtemCaseIssue.external_id.regexp_match(_SIGNAL_ID)
-    )
+    is_signal = and_(CtemCaseIssue.source == SIGNAL_SOURCE, CtemCaseIssue.external_id.regexp_match(_SIGNAL_ID))
     return case((is_signal, cast(CtemCaseIssue.external_id, Uuid(as_uuid=True))), else_=None)
 
 

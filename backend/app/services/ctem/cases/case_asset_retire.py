@@ -86,8 +86,8 @@ from app.services.ctem.cases import (
     remediation_preconditions,
 )
 from app.services.ctem.cases import case_routing as ctem_case_routing
+from app.services.ctem.core import batched_reads, member_signal, sweep_round, system_actor
 from app.services.ctem.core import deadline as ctem_deadline
-from app.services.ctem.core import batched_reads, sweep_round, system_actor
 from app.services.ctem.risks import case_events, close_reasons
 from app.services.ctem.scoping import (
     case_history,
@@ -97,7 +97,7 @@ from app.services.ctem.scoping import (
     same_upgrade,
     stale_decisions,
 )
-from app.services.ctem.signals import case_link, member_signal
+from app.services.ctem.signals import case_link
 from app.services.inventory import asset_retention
 
 if TYPE_CHECKING:

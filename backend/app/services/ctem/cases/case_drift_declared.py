@@ -69,7 +69,7 @@ from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.cases import case_asset_retire as retire
 from app.services.ctem.cases import case_status, case_topics, observed_hosts, pass_coverage
-from app.services.ctem.core import check_results, sweep_round, system_actor
+from app.services.ctem.core import check_results, member_signal, sweep_round, system_actor
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import (
     case_history,
@@ -79,7 +79,7 @@ from app.services.ctem.scoping import (
     scope_gate_store,
     surface_source,
 )
-from app.services.ctem.signals import case_link, member_signal
+from app.services.ctem.signals import case_link
 
 if TYPE_CHECKING:
     from app.services.ctem.core.sweep_round import PassRun

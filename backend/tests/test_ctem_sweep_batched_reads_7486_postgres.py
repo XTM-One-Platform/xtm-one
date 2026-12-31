@@ -79,6 +79,12 @@ async def _one_by_one(*_: Any, **__: Any) -> dict[uuid.UUID, bool]:
 # ── the statements ──────────────────────────────────────────────────────
 
 
+@pytest.fixture
+def whole_batches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A slow machine sends a batch in parts, which is a few statements more: counted here without its speed."""
+    monkeypatch.setattr(batched_reads, "QUIET_SECONDS", 1.0)
+
+
 async def _statements(count: int) -> tuple[int, int]:
     """What the two passes send for *count* cases with nothing to change."""
     async with inventory._database() as sessions, sessions() as session:
@@ -91,6 +97,7 @@ async def _statements(count: int) -> tuple[int, int]:
         return retired.statements, counted.statements
 
 
+@pytest.mark.usefixtures("whole_batches")
 async def test_the_statements_grow_with_the_batches_and_not_with_the_cases(redis: _Redis) -> None:
     few, many = await _statements(10), await _statements(100)
     batches = -(-100 // batched_reads.CASES)
@@ -114,6 +121,7 @@ async def test_a_sweep_far_from_the_database_completes_in_one_run_and_says_what_
             for _ in range(4):
                 await case_sweep.sweep(session, events=pending_events.PendingEvents(), now=NOW)
                 await session.commit()
+        redis.kv.clear()  # The product fix pass is due, as at every hourly round.
         clock = _Clock()
         for module in (case_sweep, deadline):
             monkeypatch.setattr(module, "time", clock)

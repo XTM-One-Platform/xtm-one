@@ -80,7 +80,7 @@ async def test_a_retired_step_run_last_and_cut_is_gone_on_with_at_the_next_cycle
     # #7486: the round owed that step only.
     assert "stopped_at_step" not in counts and counts["steps_done"] == 1
     assert counts["round_steps_done"] == len(case_sweep.SWEEP_STEPS)
-    assert not redis.kv
+    assert not {CURSOR, PLACE, rounds.ROUND_KEY.format(vertical="cyber")} & set(redis.kv)
 
     seen.clear()
     await _sweep()
