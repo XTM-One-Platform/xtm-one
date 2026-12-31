@@ -184,26 +184,32 @@ async def test_a_member_a_refused_read_added_or_reopened_leaves_once_read_active
         assert await _open(world) == ["mac-1", "mac-2"], "silent for real: back in the case"
 
 
-async def test_a_member_found_silent_before_or_after_the_refused_read_ends_by_the_validation(source: _Source) -> None:
-    async with _estate([_device(n, SENT if n == 2 else None) for n in (1, 2, 3, 4)], "sensor_silent") as world:
+@pytest.mark.parametrize("reopened", [False, True], ids=["silent-before", "reopened-then-silent"])
+async def test_a_member_found_silent_before_or_after_the_refused_read_ends_by_the_validation(
+    source: _Source, reopened: bool
+) -> None:
+    async with _estate([_device(n, SENT if n == 2 else None) for n in (1, 2, 3)], "sensor_silent") as world:
         await _with_first(world, validated=True)
-        source.lists({"mac-3": NOW - 40 * DAY, "mac-4": None})
+        source.lists({"mac-3": NOW - 40 * DAY})
         await _fold(world, NOW - 3 * DAY)
-        await _end(world, "mac-4", "no longer holds: seen_again", NOW - DAY)
-        source.lists({"mac-2": None, "mac-3": None, "mac-4": None}, refused=True)
+        if reopened:
+            await _end(world, "mac-3", "no longer holds: seen_again", NOW - DAY)
+        listed: dict[str, datetime | None] = {"mac-2": None, "mac-3": None}
+        source.lists(listed, refused=True)
         await _fold_as_before(world, NOW)
-        everyone = ["mac-1", "mac-2", "mac-3", "mac-4"]
+        everyone = ["mac-1", "mac-2", "mac-3"]
         assert await _open(world) == everyone
+        if reopened:
+            source.lists(listed)
+            await _fold(world, NOW + HOUR)
+            assert await _open(world) == everyone, "no activity in the whole lookback: they stay"
+            source.lists(listed, refused=True)
+            await _fold(world, NOW + 2 * HOUR)
 
-        source.lists({"mac-2": None, "mac-3": None, "mac-4": None})
-        await _fold(world, NOW + HOUR)
-        assert await _open(world) == everyone, "no activity in the whole lookback: they stay"
-        source.lists({"mac-2": None, "mac-3": None, "mac-4": None}, refused=True)
-        await _fold(world, NOW + 2 * HOUR)
-        source.lists(dict.fromkeys(("mac-1", "mac-2", "mac-3", "mac-4"), NOW + 3 * HOUR))
+        source.lists(dict.fromkeys(everyone, NOW + 3 * HOUR))
         await _fold(world, NOW + 4 * HOUR)
         await _evaluate(world, NOW + 5 * HOUR)
-        assert await _open(world) == everyone
+        assert await _open(world) == (everyone if reopened else ["mac-1", "mac-3"])
 
 
 @pytest.mark.parametrize("sent", [NOW + HOUR, None], ids=["active-since", "no-word"])
