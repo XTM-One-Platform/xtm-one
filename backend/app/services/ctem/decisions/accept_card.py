@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +31,7 @@ from app.services.ctem.risks.accepted_risks import (
     offered_in,
     offers_more,
 )
-from app.services.ctem.scoping.acceptance_cover import NOT_COVERED, Held, offer_of
+from app.services.ctem.scoping.acceptance_cover import Held, offer_of
 from app.services.decision_ask import (
     MAX_CONTEXT_CHARS,
     REVISION_FIELD,
@@ -85,19 +84,6 @@ def _count(n: int, nouns: tuple[str, str]) -> str:
     return f"{n} {nouns[0] if n == 1 else nouns[1]}"
 
 
-def _left_text(left: Sequence[str], most: int, chars: int) -> str:
-    """What the line says of the proven devices accepting leaves out (pure, #7465)."""
-    if not left:
-        return ""
-    names = _listed(left, most, chars)
-    it = "it" if len(left) == 1 else "them"
-    count = _count(len(left), ("device", "devices"))
-    return (
-        f" Not covered, though a check proved {it} exposed: {count}{': ' + names if names else ''}. "
-        f"The case stays open on {it}."
-    )
-
-
 def covers_text(
     items: Iterable[Item],
     devices: Sequence[str],
@@ -105,14 +91,13 @@ def covers_text(
     on_any_device: Iterable[tuple[str, str]],
     *,
     already: bool = False,
-    left: Sequence[str] = (),
     most: int = CARD_NAMES,
     chars: int = CARD_NAMES_CHARS,
 ) -> str:
     """The line of the card (pure): the counts in its first sentence, which no cut takes, then the names.
 
     *devices* are the distinct ones, *labels* what each subject is called. One flaw on devices is not named: the card
-    is about it. *left* are the devices a check proved exposed that accepting does not cover (#7465).
+    is about it.
     """
     items = list(items)
     cves = {cve for item in items for cve in item.cves}
@@ -131,7 +116,7 @@ def covers_text(
     if not groups and (issues := {issue for item in items for issue in item.issues}):
         groups.append((_count(len(issues), ("finding", "findings")), ""))
     if not groups:
-        return f"{ACCEPT_COVERS_LEAD}this case alone: it names no flaw and no device.{_left_text(left, most, chars)}"
+        return f"{ACCEPT_COVERS_LEAD}this case alone: it names no flaw and no device."
     counts = [count for count, _ in groups]
     said = counts[0] if len(counts) == 1 else f"{', '.join(counts[:-1])} and {counts[-1]}"
     if len(groups) == 1:
@@ -139,7 +124,6 @@ def covers_text(
     else:
         text = f"{ACCEPT_COVERS_LEAD}{said}."
         text += "".join(f" {count[:1].upper()}{count[1:]}: {names}." for count, names in groups if names)
-    text += _left_text(left, most, chars)
     wide = {_NOUNS.get(s[0], _OTHER) for s in on_any_device if s in subjects}
     if any(item.where == EVERYWHERE for item in items):
         text += " Part of it is accepted on every device."
@@ -198,7 +182,7 @@ async def with_accept_covers(
             proven = await proven_devices.of_case(db, case) if case.state != "accepted_risk" else []
             if proven is None:
                 raise LookupError(proven_devices.UNREAD)
-            offer, held = await offer_of(db, case, proven=proven, now=datetime.now(UTC))
+            offer, held = await offer_of(db, case, proven=proven)
             items = [item_of(raw) for raw in offer["items"]]
             devices = sorted(await distinct_names(db, case.organization_id, [item.devices for item in items]), key=fold)
     except Exception:
@@ -207,15 +191,12 @@ async def with_accept_covers(
         return _with_line(ask, ""), payload, [UNREAD_WARNING]
     about = (items, devices, _labels(held), {(str(s[0]), str(s[1])) for s in offer["on_any_device"]})
     already = bool(offer.get("accepted_already"))
-    left = [str(name) for name in offer.get(NOT_COVERED) or []]
-    asked = _with_line(ask, covers_text(*about, already=already, left=left))
+    asked = _with_line(ask, covers_text(*about, already=already))
     earlier = offered_in(stored)
     if earlier is not None and offers_more(offer, earlier):
         asked[REVISION_FIELD] = card_revision(before) + 1
-    told = covers_text(*about, already=already, left=left, most=AGENT_NAMES, chars=AGENT_NAMES_CHARS)
+    told = covers_text(*about, already=already, most=AGENT_NAMES, chars=AGENT_NAMES_CHARS)
     advice = f"The card says it: {told} Correct the case or the card if the person should accept something else."
-    if left:
-        advice += " Once this is accepted, file the decision again: its card then covers every device left."
     return asked, {**(payload or {}), OFFER_KEY: offer}, [advice]
 
 

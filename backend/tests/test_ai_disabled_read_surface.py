@@ -509,11 +509,15 @@ _EXEMPT_PLATFORM_ADMINISTRATION = {
     "reset_ctem_loop_setup",
     # Settings > Organization, tracked organizations (#9157): an administrator
     # adding, editing, archiving an organization or saving its profile. Stored
-    # company data reaching no model; monitoring stays off.
+    # company data reaching no model.
     "create_organization",
     "update_organization",
     "archive_organization",
     "save_organization_profile",
+    # Its monitoring and the primary assets that depend on it (#7464): a stored switch, the
+    # trigger it asks OpenCTI for and stored links; no model involved.
+    "switch_monitoring",
+    "link_primary_assets",
     # The OpenCTI identity link and PIR sync of a tracked organization (#9157
     # M3): an administrator reconciling stored organizations with OpenCTI, no
     # model involved.

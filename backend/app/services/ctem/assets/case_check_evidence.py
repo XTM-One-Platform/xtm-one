@@ -27,6 +27,9 @@ The rules, each one the counterpart of what the entry did to the case:
 - *A pass the case was reopened after* (#7343) says nothing of a device the reopening is about
   (``core.reopened_proof``).
 
+Which devices the checks put on the case (#7484) is one rule too, :func:`proven_devices`: every reader of the devices of
+a case (its table, its counts, its ticket, its title, its owner, what a pass left out) asks it.
+
 A patch or upgrade case is read from versions, but a check that proves the software was removed has no version to
 give: :func:`clearing_check` (#6839) reads that one pass with the same rules, and asks more of its coverage.
 """
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
@@ -184,14 +188,14 @@ def own_date(entry: Mapping[str, Any]) -> Any:
 def named(entry: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     """``(inventory ids, folded names)`` of the assets *entry* says it ran on."""
     ids: set[str] = set()
-    names = {name_key(n) for field in ("run_order", "unresolved") for n in entry.get(field) or ()}
+    names = {_folded(str(n or "")) for field in ("run_order", "unresolved") for n in entry.get(field) or ()}
     for asset in entry.get("assets") or ():
         if isinstance(asset, Mapping):
             if asset.get("asset_id"):
                 ids.add(str(asset["asset_id"]))
-            names |= {name_key(asset.get("name")), name_key(asset.get("matched"))}
+            names |= {_folded(str(asset.get("name") or "")), _folded(str(asset.get("matched") or ""))}
         else:
-            names.add(name_key(asset))
+            names.add(_folded(str(asset or "")))
     return ids, {n for n in names if n}
 
 
@@ -416,6 +420,105 @@ def reading_on(
             # Nothing worse to find: a large asset group is not read to its end.
             return readings[-1]
     return min(readings, key=lambda r: _WORST_FIRST.index(r["result"]))
+
+
+#: The scopes of a check whose names are devices, never groups.
+DEVICE_SCOPES: tuple[str | None, ...] = (None, "", "case_assets")
+
+
+@dataclass(frozen=True)
+class ProvenDevice:
+    """One device a check of the case proved exposed, whatever a later check says of it (#7484)."""
+
+    name: str
+    #: Its inventory asset, ``""`` when the inventory held none for the name.
+    asset_id: str
+    #: Its folded names.
+    names: frozenset[str]
+
+    def is_one_of(self, devices: Mapping[str, str]) -> bool:
+        """Whether *devices*, folded name to inventory asset (``""`` unknown), hold this one: two assets that share a
+        name are two devices."""
+        if self.asset_id and self.asset_id in devices.values():
+            return True
+        return any(n in devices and not (self.asset_id and devices[n]) for n in self.names)
+
+
+def _proven_names(entry: Mapping[str, Any]) -> Iterator[tuple[str, str, set[str]]]:
+    """The devices the proving check *entry* names; the ``run_order`` alone may hold groups, so it names none."""
+    for asset_id, name, keys in assets_checked({**entry, "run_order": ()}):
+        if asset_id or entry.get("scope") in DEVICE_SCOPES:
+            yield asset_id, name, keys
+
+
+def proven_devices(validations: Any, kind: Any) -> list[ProvenDevice]:
+    """The devices the checks of a case of *kind* put on it: those a conclusive failed exposure check names (#7484).
+
+    One stays a device of the case once a later pass clears it, so the count does not drop as servers are fixed. A
+    host a check only ran on, or that an inconclusive check or a failed test names, is none. A case a version closes
+    has none. In the order the checks named them; a name alone is the asset of that name when a check holds one.
+    """
+    if str(kind or "") not in CHECK_KINDS:
+        return []
+    held: dict[str, tuple[str, set[str]]] = {}
+    alone: dict[str, str] = {}
+    for entry in validations or ():
+        if not isinstance(entry, Mapping) or not proves_exposure(entry):
+            continue
+        for asset_id, name, keys in _proven_names(entry):
+            if asset_id:
+                held.setdefault(asset_id, (name, set()))[1].update(keys)
+            else:
+                alone.setdefault(min(keys), name)
+    known = {key for _name, keys in held.values() for key in keys}
+    return [
+        *(ProvenDevice(name, asset_id, frozenset(keys)) for asset_id, (name, keys) in held.items()),
+        *(ProvenDevice(name, "", frozenset({key})) for key, name in alone.items() if key not in known),
+    ]
+
+
+def devices_named(issues: Iterable[Any]) -> dict[str, str]:
+    """The devices the ``SourceIssue`` of a case name: each folded name, aliases included, to its asset or ``""``."""
+    out: dict[str, str] = {}
+    for issue in issues:
+        known = {name_key(name): str(asset_id) for name, asset_id in issue.asset_ids}
+        others = {name_key(name): aliases for name, aliases in issue.asset_aliases}
+        for name in map(name_key, issue.assets):
+            for spelled in (name, *map(name_key, others.get(name, ()))):
+                out[spelled] = known.get(name) or out.get(spelled, "")
+    out.pop("", None)
+    return out
+
+
+def added_devices(validations: Any, kind: Any, devices: Mapping[str, str]) -> list[tuple[ProvenDevice, bool]]:
+    """The :func:`proven_devices` that no issue names, each with whether its newest check leaves it exposed (#7484).
+
+    *devices* are the ones the issues name: folded name, aliases included, to inventory asset or ``""``.
+    """
+    proven = proven_devices(validations, kind)
+    added = [d for d in proven if not d.is_one_of(devices)]
+    if not added:
+        return []
+    case_names = {*devices, *(n for d in proven for n in d.names)}
+    # The cases list asks this of every case: each check is read once, then a device reads the few that may speak for it.
+    checks = [entry for entry in validations if isinstance(entry, Mapping)]
+    whole: set[int] = set()
+    naming_it: dict[tuple[str, str], set[int]] = {}
+    for n, entry in enumerate(checks):
+        # A check of the whole case states how many devices it covered: at least the ones the checks proved.
+        if covers(entry, {}, total=len(proven), case_names=case_names):
+            whole.add(n)
+        ids, names = named(entry)
+        for key in (*(("id", i) for i in ids), *(("name", name) for name in names | read_names(entry))):
+            naming_it.setdefault(key, set()).add(n)
+    out: list[tuple[ProvenDevice, bool]] = []
+    for device in added:
+        row = {"name": device.name, "asset_id": device.asset_id, "aliases": sorted(device.names)}
+        keys = (("id", device.asset_id), *(("name", name) for name in _own_names(row)))
+        about = whole.union(*(naming_it.get(key, ()) for key in keys))
+        said = check_of([checks[n] for n in sorted(about)], row, kind=kind, total=len(proven), case_names=case_names)
+        out.append((device, said is None or said["result"] not in CLEARED))
+    return out
 
 
 def _reads_version(entry: Mapping[str, Any], names: set[str]) -> bool:

@@ -373,6 +373,30 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
     rule again, known exploited first, 25 per commit. One that loses its verdict goes to
     `to_validate`, never to a case by that loss. A signal already in a case is not moved: a
     case opened on such a match stays open until a person or its own checks close it.
+- Every affected range of a product (#7491, version rule 7491, `_Judge`): a CVE often states one
+  range per release branch (`< 6.2.9`, `>= 8.0.0, < 8.23.4`). An installed version is affected
+  when any reference of the product covers it, and not affected only when every one excludes
+  it. One it does not compare with, and none that covers it, leaves it unverified. The order
+  of the references changes nothing, and the hop's `reference` is the one that decided.
+  - `reach` and `judge_groups` read the same rule.
+  - The same product (`same_products`): one `software_family`; a CPE and a name without its
+    vendor are one when the CVE knows a single vendor for that name. The range of another
+    product says nothing.
+  - A Windows release is compared with the ranges and fixes of its own build when one is stated.
+    So is a release line the product name holds: `PowerShell 7.7` says nothing of 7.6.11 when
+    `PowerShell 7.6` is listed too.
+  - A listed version another one goes on from (`7.6` beside `7.6.1`) and a pre-release CPE
+    (`7.6:preview4`) name that build, never the whole 7.6 line.
+  - A range written in the name (`acme >= 8.0.0, < 8.23.2`) is no part of the product.
+  - The ranges of a joined package name (`mail-mcp-bridge`) are no short form of each other
+    (`_short_forms`), so they are compared too.
+  - Listed versions are looked up and each range is read once per installed version (#7318).
+  - The case (`fix_resolution.with_range_fixes`): when a product has several ranges, the end of
+    each joins the fix its source names, so 8.x is fixed in 8.23.4, never in 6.2.9. Such a case
+    is titled on the CVE, not on one version. `case_product_fixes` completes the cases already
+    open the same way, only on a product they hold a fix of. Operating systems keep their rules.
+  - Upgrade: the discards and the held signals of an older rule are decided again at the pace
+    of `recheck_lookup_failed`. A wrong discard can open a case, under the usual policy.
 - Named device and bare OS family (#6610): a device the evidence names is not
   `family_only` when the CVE's product is only `mac_os`, `Windows` or `Linux`:
   the source names the device, so its primary asset sets the scope criticality
@@ -492,8 +516,9 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    pass decides once more any one recorded under an older rule, so a change to
    the version check reaches the held backlog, 500 per pass, oldest first
    (`HELD_VERSION_RULE`: a rule that can only keep a discard open, as 7269, leaves
-   the held ones alone). So are the signals an older rule discarded
-   `version_not_affected` (#6750), except the ones a person or a rollback settled:
+   the held ones alone; 7491 can verify one, so it decides them again). So are the
+   signals an older rule discarded `version_not_affected` (#6750), except the ones a
+   person or a rollback settled:
    they are taken before the held ones, the known exploited CVEs first (#7269), and
    one chunk of each run stays for the held ones.
    **A version proven outside the CVE closes it** (#5238): when every asset an

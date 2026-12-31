@@ -11,7 +11,14 @@ from app.integrations.http import accepted_json, format_entity_list
 from app.services import chat_reply_guard
 from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, chat_conversation_key, record_teams_chat_post
 from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
-from app.tools.base import CallableToolExecutor, SendGuard, ToolDefinition, WriteCoalescing, WriteReadBack
+from app.tools.base import (
+    CallableToolExecutor,
+    FileContext,
+    SendGuard,
+    ToolDefinition,
+    WriteCoalescing,
+    WriteReadBack,
+)
 from app.tools.effects import Effects
 
 from ._cards import build_chat_message, card_note, card_schema, card_sent_note, nothing_to_post, parse_card
@@ -31,6 +38,7 @@ from ._mentions import (
     posted_note,
     sent_note,
 )
+from ._message_images import EDIT_IMAGE_HINT, IMAGE_HINT, images_note, keep_images
 from ._teams import (
     _chat_message_target,
     _format_chat_listing,
@@ -429,11 +437,13 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         content_type: str = "text",
         mentions: list | str | None = None,
         card: dict | str | None = None,
+        file_context: FileContext | None = None,
     ) -> str:
         """Send a message in a Microsoft Teams chat (1:1 or group).
 
         Use ``list_chats`` to find the ``chat_id``. ``mentions`` @mentions
         people or the whole chat; ``card`` posts an Adaptive Card below the text.
+        A Markdown image naming a platform file is embedded at its place.
         """
         if err := _validate_teams_chat_id(chat_id, "send_microsoft_chat_message"):
             return err
@@ -452,7 +462,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             return guard.refusal(edit_tool="update_microsoft_chat_message")
         async with _client() as client:
             payload, sent, err = await build_message(
-                ctx, client, message, content_type, requests, chat_id=chat_id.strip(), card=adaptive_card
+                ctx,
+                client,
+                message,
+                content_type,
+                requests,
+                chat_id=chat_id.strip(),
+                card=adaptive_card,
+                file_context=file_context,
             )
             if err:
                 await guard.release()
@@ -489,6 +506,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 f"Sent at: {msg.get('createdDateTime', '')}."
                 + posted_note(sent, msg, "list_microsoft_chat_messages")
                 + card_note(payload, msg, "list_microsoft_chat_messages")
+                + images_note(payload, msg, "list_microsoft_chat_messages")
                 + chat_reply_guard.answered_note(guard)
                 + (f" Quotes message {quoted.get('id')}: a newer message came in after it." if quoted else "")
                 + await ctx.sent_as_note(client)
@@ -533,12 +551,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         content_type: str = "text",
         mentions: list | str | None = None,
         card: dict | str | None = None,
+        file_context: FileContext | None = None,
     ) -> str:
         """Edit a previously sent Microsoft Teams chat message (1:1 or group).
 
         Sends the whole message again (its body, and its card when ``card``
         is given) for a message the signed-in user sent. A file the message
-        carries (sent by ``send_microsoft_chat_file``) is kept on it. Use the
+        carries (sent by ``send_microsoft_chat_file``) is kept on it, and so
+        are the images it shows when the edit embeds none. Use the
         ``message_id`` returned by ``send_microsoft_chat_message`` (or listed
         by ``list_microsoft_chat_messages``).
         """
@@ -556,14 +576,23 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             return err
         async with _client() as client:
             payload, sent, err = await build_message(
-                ctx, client, message, content_type, requests, chat_id=chat_id.strip(), card=adaptive_card
+                ctx,
+                client,
+                message,
+                content_type,
+                requests,
+                chat_id=chat_id.strip(),
+                card=adaptive_card,
+                file_context=file_context,
             )
             if err:
                 return err
             message_url = f"{_BASE_URL}/chats/{_teams_segment(chat_id)}/messages/{_teams_segment(message_id)}"
-            # Graph replaces the message whole: its file cards are sent back.
+            # Graph replaces the message whole: its images and file cards are sent back.
             current, read_err = await _throttled_request(client, "get", message_url, _PROVIDER, "read chat message")
-            files = file_attachments(current.json() if current is not None and not read_err else None)
+            before = current.json() if current is not None and not read_err else None
+            images = keep_images(payload, before)
+            files = file_attachments(before)
             keep_file_attachments(payload, files)
             resp, err = await _throttled_request(
                 client,
@@ -574,7 +603,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 json=payload,
             )
             if err:
-                return err
+                return err + images.refused_note()
             # Graph answers an edit with 204 No Content: there is no message to read.
             msg = resp.json() if resp is not None and resp.status_code != 204 else {}
             return (
@@ -582,6 +611,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 f"Last edited: {msg.get('lastModifiedDateTime', '')}."
                 + sent_note(sent)
                 + card_sent_note(payload)
+                + await images.note(client, _throttled_request, message_url)
                 + kept_files_note(files, read_err)
             )
 
@@ -921,7 +951,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "people, pass mentions - typing @name in the text notifies "
                 "nobody. To change a message already sent, use "
                 "update_microsoft_chat_message with the returned message ID "
-                "- do not post a follow-up. To post an Adaptive Card, pass card."
+                "- do not post a follow-up. To post an Adaptive Card, pass card." + IMAGE_HINT
             ),
             input_schema={
                 "type": "object",
@@ -978,7 +1008,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "send_microsoft_chat_message (or listed by "
                 "list_microsoft_chat_messages). Write the new body in "
                 "Markdown - the platform converts it to Teams HTML. The edit "
-                "sends the whole message: pass card again to keep a card."
+                "sends the whole message: pass card again to keep a card." + EDIT_IMAGE_HINT
             ),
             input_schema={
                 "type": "object",

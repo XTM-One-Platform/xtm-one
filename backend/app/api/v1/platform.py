@@ -3226,6 +3226,10 @@ async def purge_registration(
                 agent.integration_bindings = {k: v for k, v in cleaned.items() if v}
                 agents_cleaned += 1
 
+    # #7464: the triggers their signal sources hold there go first, while a token can still remove them.
+    from app.services.ctem.sources.platform_sources import release_integrations
+
+    await release_integrations(db, [integration.id for integration in integrations_to_delete])
     for integration in integrations_to_delete:
         await db.delete(integration)
 

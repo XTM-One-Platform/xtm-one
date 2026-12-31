@@ -13,7 +13,7 @@ never says which flaw is harmless; the agents judge that, with the entries as pr
 
 An entry of a case holds while the case is accepted: :func:`entries_in_force` reads the case's state, so a reopen by
 any path ends the hold at once, and :func:`settle` then writes the end on the entry. A demo case has no entry.
-The part of a case accepted while it stays open on the rest (#7465, :func:`part_of_case`) names its case and is an
+The part of a case accepted while it stays open on the rest (#7465, :func:`accepted_part`) names its case and is an
 entry of its own: it holds until its date, or until someone ends it, whatever the state of the case.
 The callers commit.
 """
@@ -333,13 +333,20 @@ async def decisions_on(db: AsyncSession, signal: Any, *, vertical: str, now: dat
 
 
 async def accepted_names(
-    db: AsyncSession, case: Any, names: Iterable[str], *, now: datetime, assets: Mapping[str, str] | None = None
+    db: AsyncSession,
+    case: Any,
+    names: Iterable[str],
+    *,
+    now: datetime,
+    assets: Mapping[str, str] | None = None,
+    own: bool = False,
 ) -> list[str]:
     """The *names* an open case lists that are devices already accepted for every flaw of it (#5935, #6703).
 
     An entry that did not weigh a fact the signals of *case* bring covers none of them. The inventory folds the names;
     when it cannot be read they are compared as written. *assets* are the names the case already settled on one asset: the
-    name it gives a device of a shared name, or a renamed one, is not the inventory's (#6688).
+    name it gives a device of a shared name, or a renamed one, is not the inventory's (#6688). *own*: the entry of the
+    case itself is read whole, for a case accepted whose devices its checks named too (#7484).
     """
     from app.models.ctem_signal import CtemSignal
 
@@ -347,7 +354,7 @@ async def accepted_names(
     entries = [e for e in await entries_in_force(db, case.organization_id, case.vertical, now=now) if e.items]
     # On its own case an acceptance says which devices are accepted only when it names each of them, or when it is the
     # accepted part of a case still open on the rest (#7465).
-    part = [e for e in entries if e.case_id == case.id and e.origin == ORIGIN_DIRECT]
+    part = [e for e in entries if e.case_id == case.id and (own or e.origin == ORIGIN_DIRECT)]
     entries = (
         [
             e
@@ -475,12 +482,6 @@ async def entry_of_case(db: AsyncSession, case_id: uuid.UUID) -> CtemAcceptedRis
     risk = CtemAcceptedRisk
     query = select(risk).where(risk.case_id == case_id, risk.ended_at.is_(None)).limit(1)
     return (await db.execute(query)).scalars().first()
-
-
-async def part_of_case(db: AsyncSession, case_id: uuid.UUID, *, now: datetime) -> CtemAcceptedRisk | None:
-    """The entry in force of the part of a case accepted while the case stayed open on the rest (#7465)."""
-    row = await entry_of_case(db, case_id)
-    return row if row is not None and row.origin == ORIGIN_DIRECT and status_of(row, now) == "active" else None
 
 
 def _parts_of(case_id: Any, item_id: Any) -> Any:

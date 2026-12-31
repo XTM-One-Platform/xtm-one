@@ -221,8 +221,9 @@ async def note_tracked_organizations(
 
     *organization_ids* are the XTM One organizations ``organization_events.annotate_payload``
     found in the delivery. The subject is the organization's name, so the scope gate
-    resolves it to the asset row that names it and, through a primary asset's asset names,
-    to the primary asset its services support; no dependency sends it to the watchlist.
+    resolves it to the primary assets linked to the organization (#7464) and to the asset row that
+    names it; no link sends it to the watchlist. An incident is delivered as its ``targets``
+    relationship to the organization: the signal is about the incident, once however often it is linked.
     No model call; never raises. How many signals were recorded. *session_factory* opens the
     session (the signal inbox drain passes the intake engine's, #2583 point 5); the web pool's by default.
     """
@@ -230,16 +231,15 @@ async def note_tracked_organizations(
 
     if not verified or settings.is_copilot_like or not organization_ids or not isinstance(payload, Mapping):
         return 0
-    from app.integrations.providers.opencti.deliveries import opencti_internal_id, stix_object
-
-    kind, data = stix_object(payload)
-    if kind not in ("report", "incident"):
+    read = deliveries.of("opencti").organization_event
+    event = read(payload) if read is not None else None
+    if event is None:
         return 0
+    kind, internal_id, title = event
     from app.core.database import async_session
     from app.services.organizations import get_organization, primary_for_signal
 
     recorded = 0
-    internal_id = opencti_internal_id(data)
     try:
         async with (session_factory or async_session)() as db:
             primary = await primary_for_signal(db, "an OpenCTI tracked-organization delivery")
@@ -261,7 +261,7 @@ async def note_tracked_organizations(
                 evidence: dict[str, Any] = {
                     "event": ctem_signal_listeners._text(payload.get("type")),
                     "stix_type": kind,
-                    "report": ctem_signal_listeners._text(data.get("name"))[:300],
+                    "report": title[:300],
                     "relationship": tracked.relationship or "",
                     "organization_criticality": tracked.criticality,
                     ctem_signals.SOURCE_KEY_EVIDENCE: "opencti:listener",
