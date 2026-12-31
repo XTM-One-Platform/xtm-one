@@ -406,6 +406,13 @@ class _Container:
             ),
         )
 
+    def runners(self) -> str:
+        """Each detached runner's exit code (``None``: alive) and what its run directory holds, for a failed assertion."""
+        return "; ".join(
+            f"runner {p.args[3]}: exit {p.poll()}, files {sorted(f.name for f in Path(p.args[3]).glob('*'))}"
+            for p in self.processes
+        )
+
     async def renew(self, timeout) -> None:
         self.renewals.append(timeout.total_seconds())
 
