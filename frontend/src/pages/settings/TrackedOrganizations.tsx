@@ -329,7 +329,7 @@ export function TrackedOrganizations({ readOnly = false, ...cardProps }: Tracked
       hideable: true,
       sortValue: (o) => CRITICALITY_RANK[o.criticality],
       firstSort: "desc",
-      cell: (o) => <Badge variant="outline">{t_i18n("Criticality: {criticality}", { criticality: t_i18n(CRITICALITY_LABELS[o.criticality]) })}</Badge>,
+      cell: (o) => <Badge variant="outline" className="whitespace-nowrap">{t_i18n("Criticality: {criticality}", { criticality: t_i18n(CRITICALITY_LABELS[o.criticality]) })}</Badge>,
     },
     {
       key: "opencti",

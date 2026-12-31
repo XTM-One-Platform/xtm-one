@@ -12,7 +12,7 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
 
 /** @i18n-keys */
 export const MONITORING_STATE_LABEL = {
-  off: "Monitoring off",
+  off: "Off",
   connected: "Connected",
   unavailable: "Not watched",
   error: "Error",
