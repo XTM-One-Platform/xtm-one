@@ -804,7 +804,9 @@ an old one stays:
 | `seen_elsewhere` | its source gave a finding or a signal on it since, or its device is live under another record |
 
 The records go through `delete_records` with origin `retention`, so cases and findings end as for an asset its source
-no longer returns and the outbound syncs withdraw what they pushed. A `stale_asset` case whose every asset went this
+no longer returns and the outbound syncs send the same withdrawal as for any asset that leaves the inventory. What the
+platform then does is its own rule: OpenCRQ keeps a withdrawn asset that carries tags XTM One pushed, until
+OpenCRQ-Platform/opencrq#1099. A `stale_asset` case whose every asset went this
 way closes by itself, its pending decision cancelled; a case with other devices stays open. One audit row
 (`retention_purge`, entity `asset`) carries the count, the records per source and up to 50 names; the change log
 holds every row (`origin = 'retention'`) and restores it.
