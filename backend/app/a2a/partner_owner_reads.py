@@ -11,13 +11,15 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""The owner's reads a partner task may make, behind its exposure's opt-in (#2638).
+"""The run-as identity's reads a partner task may make, behind its exposure's opt-in (#2638).
 
 Inside a partner task the builder acts as an anonymous caller
 (``partner_scope``): fleets are read only through the home-fleet opt-in of
 #2202 (``partner_fleet``) and runs only for the partner's own tasks
 (``partner_runs``). An exposure that carries ``partner_owner_reads`` lends
-the exposed agent's owner's READ scope back to the task:
+the READ scope of the exposure's run-as identity back to the task. That is the
+exposed agent's owner, or the user an administrator chose (``run_as``); "the
+owner" below and in the names is that identity:
 
 - ``list_fleets``, ``get_fleet`` and ``get_fleet_health``: every fleet the
   owner reads (``get_fleet_health`` never applies a fix);
@@ -25,7 +27,9 @@ the exposed agent's owner's READ scope back to the task:
   (``run_visible_filter``: own and company-managed, never ``scope=all``);
 - the running build, on ``list_fleets`` and ``list_runs``.
 
-The owner is the exposure's run-as identity (``A2AExposure.run_as_user_id``).
+A change of identity switches the opt-in off, and a task keeps the identity it
+started with: one started before the change never reads the runs of the person
+chosen since, even once the opt-in is on again (#7507).
 Every write stays refused: the fleet suite keeps its three reads alone and the
 builder stays anonymous. The opt-in is read at every call, never cached on the
 task, and every read it lends writes one audit row naming the partner task.
@@ -52,7 +56,7 @@ _LINE_CAP = 200
 
 
 async def partner_owner_id(partner: PartnerPrincipal) -> uuid.UUID | None:
-    """The owner whose read scope the partner borrows, ``None`` unless its live exposure opted in."""
+    """The identity whose read scope the partner borrows, ``None`` unless its live exposure opted in for it."""
     from app.core import database
     from app.models.a2a import A2AExposure
 
@@ -62,7 +66,10 @@ async def partner_owner_id(partner: PartnerPrincipal) -> uuid.UUID | None:
         A2AExposure.revoked_at.is_(None),
     )
     async with database.async_session() as db:
-        return (await db.execute(query)).scalar_one_or_none()
+        owner_id = (await db.execute(query)).scalar_one_or_none()
+    if partner.run_as_user_id is not None and partner.run_as_user_id != owner_id:
+        return None
+    return owner_id
 
 
 async def audit_partner_read(partner: PartnerPrincipal, owner_id: uuid.UUID, tool: str, target: str = "") -> None:

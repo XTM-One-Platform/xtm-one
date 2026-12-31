@@ -712,7 +712,9 @@ class TestExposureStatusProjection:
             card_token="tok-abc",
             run_as_user_id=uuid.uuid4(),
         )
-        status = await a2a_admin._status_of(None, _DB([]), exposure)
+        agent, member = SimpleNamespace(is_company_managed=True), SimpleNamespace(is_admin=False)
+        db: Any = _DB([])  # type: ignore[no-untyped-call]
+        status = await a2a_admin._status_of(cast(Any, None), db, exposure, cast(Any, agent), cast(Any, member))
         assert not hasattr(status, "client_id")
         assert status.token_url == "https://xtm.example/mcp/oauth/token"
         assert status.card_url.endswith("/a2a/tok-abc/.well-known/agent-card.json")
@@ -733,9 +735,9 @@ class TestExposureStatusProjection:
         monkeypatch.setattr(a2a_admin, "external_base", lambda _r: origin)
         exposure = A2AExposure(card_token="tok-abc", run_as_user_id=uuid.uuid4())
         db: Any = _DB([])  # type: ignore[no-untyped-call]
-        status = await a2a_admin._status_of(cast(Any, None), db, exposure)
         agent: Any = SimpleNamespace(
             id=uuid.uuid4(),
+            is_company_managed=True,
             name="A",
             description="",
             output_format="markdown",
@@ -746,6 +748,8 @@ class TestExposureStatusProjection:
             knowledge_base_ids=[],
             integration_bindings={},
         )
+        member: Any = SimpleNamespace(is_admin=False)
+        status = await a2a_admin._status_of(cast(Any, None), db, exposure, agent, member)
         card = build_agent_card(agent, exposure, base_url=origin, version="1.0", app_version="1")
         flows = card["securitySchemes"]["oauth2ClientCredentials"]["flows"]
         assert status.token_url == flows["clientCredentials"]["tokenUrl"]

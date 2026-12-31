@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +20,12 @@ logger = logging.getLogger(__name__)
 
 
 async def user_creds(
-    db: AsyncSession, user_id: str, provider: str, *, release: bool = True
+    db: AsyncSession,
+    user_id: str,
+    provider: str,
+    *,
+    release: bool = True,
+    integration_id: uuid.UUID | None = None,
 ) -> tuple[str, dict[str, str]] | None:
     """Resolve ``(base_url, auth_headers)`` for *provider*, scoped to *user_id*.
 
@@ -31,7 +37,8 @@ async def user_creds(
 
     *release* False keeps the caller's transaction open: a caller inside a
     savepoint (the CTEM scope gate, which decides a signal in ``begin_nested``)
-    must never have its session committed under it.
+    must never have its session committed under it. *integration_id* reads that
+    integration alone, when the caller knows the one it uses.
     """
     # Deterministic + non-fatal: there is no uniqueness constraint on
     # (provider, is_company_managed), so use order_by + limit(1) / first()
@@ -46,6 +53,7 @@ async def user_creds(
             # access_restricted: honoured - a restricted row serves its grantees only.
             Integration.is_company_managed.is_(True),
             await integration_visible_filter(db, user_id),
+            *([Integration.id == integration_id] if integration_id is not None else []),
         )
         # A registered (platform_managed) row is preferred: it mints the
         # user's own JWT. Without one, a company-managed row (a static key on

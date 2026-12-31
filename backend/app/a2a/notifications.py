@@ -21,15 +21,17 @@ introducing a new delivery channel: the point is that the affected user
 *learns* their reach went external (or stopped being), and a new notification
 transport was scope this feature deliberately declined.
 
-Only the event names live here. Both notices are written inline by the
-listeners in ``a2a.hooks`` — ``_notify_exposed`` and
+Only the event names live here. The exposed and revoked notices are written
+inline by the listeners in ``a2a.hooks`` — ``_notify_exposed`` and
 ``_revoke_live_exposures`` — because that listener runs in ``before_flush``,
 which is synchronous and cannot await a helper that adds to an
 ``AsyncSession``. Exposure follows an integration binding, so the hook is the
-only place either event can be raised from.
+only place either event can be raised from. The change of identity (#7507) is
+written by ``a2a.run_as``, on the administrator's request.
 """
 
 from __future__ import annotations
 
 ACTIVITY_EXPOSED = "a2a_agent_exposed"
 ACTIVITY_REVOKED = "a2a_exposure_revoked"
+ACTIVITY_RUN_AS_CHANGED = "a2a_run_as_changed"

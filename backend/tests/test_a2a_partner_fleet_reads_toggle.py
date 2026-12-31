@@ -45,7 +45,7 @@ class _DB:
 @pytest.fixture
 def wired(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"may": True, "exposure": None}
-    agent = SimpleNamespace(id=uuid.uuid4())
+    agent = SimpleNamespace(id=uuid.uuid4(), is_company_managed=True)
 
     async def _load(_db: Any, _agent_id: uuid.UUID) -> Any:
         return agent
@@ -69,7 +69,7 @@ async def _put(enabled: bool, db: _DB) -> a2a_admin.ExposureStatus:
         a2a_admin.PartnerFleetReadsUpdate(enabled=enabled),
         cast(Any, None),
         cast(Any, db),
-        cast(Any, None),
+        cast(Any, SimpleNamespace(is_admin=False)),
     )
     return status
 
@@ -78,8 +78,12 @@ async def _put(enabled: bool, db: _DB) -> a2a_admin.ExposureStatus:
 async def test_status_says_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(a2a_admin, "external_base", lambda _r: "https://xtm.example")
     exposure = A2AExposure(card_token="tok", run_as_user_id=uuid.uuid4())
-    status = await a2a_admin._status_of(cast(Any, None), cast(Any, _DB()), exposure)
+    agent, member = SimpleNamespace(is_company_managed=True), SimpleNamespace(is_admin=False)
+    status = await a2a_admin._status_of(
+        cast(Any, None), cast(Any, _DB()), exposure, cast(Any, agent), cast(Any, member)
+    )
     assert status.partner_fleet_reads is False
+    assert status.can_choose_run_as is False
 
 
 @pytest.mark.asyncio

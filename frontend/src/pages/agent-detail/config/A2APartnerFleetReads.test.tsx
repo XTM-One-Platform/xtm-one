@@ -83,7 +83,7 @@ describe("A2APartnerFleetReads", () => {
 
   it("shows the owner reads opt-in off by default, on when the exposure carries it", () => {
     const { unmount } = renderWithProviders(<A2APartnerFleetReads agentId={AGENT} exposure={{ exposed: true }} />);
-    const name = "Partners read fleets and runs as the owner";
+    const name = "Partners read fleets and runs as this user";
     expect(screen.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("false");
     unmount();
     renderWithProviders(
@@ -92,11 +92,18 @@ describe("A2APartnerFleetReads", () => {
     expect(screen.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("true");
   });
 
+  it("names whose runs the owner reads opt-in lends", () => {
+    renderWithProviders(
+      <A2APartnerFleetReads agentId={AGENT} exposure={{ exposed: true }} runner="Partner Reader (reader@example.com)" />,
+    );
+    expect(screen.getByText(/runs that Partner Reader \(reader@example\.com\) can read/)).toBeInTheDocument();
+  });
+
   it("switches the owner reads opt-in on its own route", async () => {
     put.mockResolvedValue({ exposed: true, partner_owner_reads: true });
     renderWithProviders(<A2APartnerFleetReads agentId={AGENT} exposure={{ exposed: true }} />);
 
-    fireEvent.click(screen.getByRole("switch", { name: "Partners read fleets and runs as the owner" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Partners read fleets and runs as this user" }));
 
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(`/agents/${AGENT}/a2a/partner-owner-reads`, { enabled: true }),
@@ -109,7 +116,7 @@ describe("A2APartnerFleetReads", () => {
       client: testQueryClient({ appMutationCache: true }),
     });
 
-    fireEvent.click(screen.getByRole("switch", { name: "Partners read fleets and runs as the owner" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Partners read fleets and runs as this user" }));
 
     expect(await screen.findAllByText("Could not change the partner owner reads")).toHaveLength(1);
     expect(screen.queryByText("Could not change the partner fleet reads")).toBeNull();

@@ -261,6 +261,7 @@ def test_expose_treats_an_unset_enabled_as_enabled(monkeypatch):
             added.append(obj)
 
     monkeypatch.setattr(hooks, "_run_as_or_none", lambda _agent: uuid.uuid4())
+    monkeypatch.setattr(hooks, "_lost_choice", lambda *_args: None)
     monkeypatch.setattr(hooks, "_queue_exposure_metric", lambda _s, action, reason: queued.append(action))
     agent = Agent(id=uuid.uuid4(), name="a", user_id=uuid.uuid4())
     agent.enabled = None
