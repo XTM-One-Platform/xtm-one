@@ -99,6 +99,22 @@ describe("CostCarrierField", () => {
     expect(outer).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["cut", 360, true],
+    ["whole", 200, false],
+  ])("shows a name in a tooltip only when the field cuts it: %s", async (_case, textWidth, shown) => {
+    view = { ...view, carrier: { ...ADA, since: SINCE, active: true, quota: false } };
+    renderWithProviders(<CostCarrierField scope="agent" entityId="a-1" entityName="Triage" />);
+    const field = await screen.findByDisplayValue("Ada Lovelace");
+    Object.defineProperty(field, "scrollWidth", { value: textWidth });
+    Object.defineProperty(field, "clientWidth", { value: 244 });
+    fireEvent.focus(field);
+    if (shown) expect((await screen.findByRole("tooltip")).textContent).toContain("Ada Lovelace");
+    else expect(screen.queryByRole("tooltip")).toBeNull();
+    // The field keeps its own hint, tooltip or not.
+    expect(field.getAttribute("aria-describedby")).toBeTruthy();
+  });
+
   it("moves the quota of the runs nobody starts only when chosen", async () => {
     renderWithProviders(<CostCarrierField scope="fleet" entityId="f-1" entityName="Finance Office" />);
     const dialog = await pickAda();

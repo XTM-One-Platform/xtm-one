@@ -21,6 +21,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SettingsField, settingsFieldHintId, settingsFieldLabelId, SettingsSwitchField } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useUserDirectory } from "@/hooks/api/useAuthApi";
 import { useCostCarrier, useSetCostCarrier } from "@/hooks/api/useInsightsApi";
 import { useFormatter } from "@/i18n";
@@ -43,6 +44,8 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
   const save = useSetCostCarrier();
   const carrier = view?.carrier ?? null;
   const changeRef = useRef<HTMLButtonElement>(null);
+  const valueRef = useRef<HTMLInputElement>(null);
+  const [tip, setTip] = useState(false);
 
   // Clear goes away with the choice it cleared: the focus stays on the field.
   useEffect(() => {
@@ -136,15 +139,27 @@ export function CostCarrierField({ scope, entityId, entityName }: { scope: Scope
       error={isError ? t_i18n("Who pays could not be read. Try again later.") : undefined}
     >
       <div className="flex min-w-0 items-center gap-2" data-testid={`cost-carrier.${scope}`}>
-        <Input
-          id={id}
-          readOnly
-          className="min-w-0 flex-1"
-          aria-labelledby={settingsFieldLabelId(id)}
-          aria-describedby={settingsFieldHintId(id)}
-          aria-invalid={isError || undefined}
-          value={isLoading ? t_i18n("Loading...") : value}
-        />
+        {/* A name longer than the field ends in an ellipsis and is whole in the tooltip. */}
+        <TooltipProvider delayDuration={300}>
+          <Tooltip
+            open={tip}
+            onOpenChange={(next) => setTip(next && valueRef.current !== null && valueRef.current.scrollWidth > valueRef.current.clientWidth)}
+          >
+            <TooltipTrigger asChild>
+              <Input
+                ref={valueRef}
+                id={id}
+                readOnly
+                className="min-w-0 flex-1 [&_input]:text-ellipsis"
+                aria-labelledby={settingsFieldLabelId(id)}
+                aria-describedby={settingsFieldHintId(id)}
+                aria-invalid={isError || undefined}
+                value={isLoading ? t_i18n("Loading...") : value}
+              />
+            </TooltipTrigger>
+            <TooltipContent>{value}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
         <Button
           ref={changeRef}
           type="button"
