@@ -25,6 +25,7 @@ post-job cleanup, encoded dumps omitted.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 #: Characters a summary may hold.
@@ -75,12 +76,21 @@ _CUE = re.compile(
 # A test runner's progress line about a test that did not fail: never worth a line of the summary.
 # pytest -v prints "path::test PASSED"; with xdist "[gw1] [ 31%] PASSED path::test" after a bare
 # "path::test" line. A test id's parameters often carry "error:" or "401", which are no failure.
+# RERUN is an attempt pytest-rerunfailures runs again: it writes FAILED for the last attempt only.
+_MARK = r"\[\s*\d+(?:%|/\d+)\]"  # "[ 31%]", or "[ 12/300]" with console_output_style=count
 _PROGRESS_OUTCOME = re.compile(
-    r"^(\[gw\d+\]\s+)?\[\s*\d+%\]\s+(PASSED|SKIPPED|XFAIL|XPASS)\b"
-    r"|::\S.*\s(PASSED|SKIPPED|XFAIL|XPASS)(\s+\[\s*\d+%\])?\s*$"
+    rf"^(?:\[gw\d+\]\s+(?:{_MARK}\s+)?|{_MARK}\s+)(?:PASSED|SKIPPED|XFAIL|XPASS|RERUN)\b"
+    rf"|::\S.*\s(?:PASSED|SKIPPED|XFAIL|XPASS|RERUN)(?:\s+{_MARK})?\s*$"
 )
 _TEST_ID_LINE = re.compile(r"^[\w./-]+\.py::\S")
-_FAILED_OUTCOME = re.compile(r"\b(FAILED|ERROR)\b")
+# The live line of a test that failed, printed long before the report: all a cancelled job has.
+# The outcome is read where pytest writes it, never inside the test id (its [parameters] hold any text).
+_LIVE_XDIST = re.compile(rf"^\[gw\d+\]\s+(?:{_MARK}\s+)?(FAILED|ERROR)\s+(\S+::.*)$")
+_LIVE_PLAIN = re.compile(rf"^([^\s:]+\.\w+::[^\s\[]+(?:\[.*\])?)(?: <- \S+)?\s+(FAILED|ERROR)(?:\s+{_MARK}|\s*$)")
+# "path::test <- other.py": pytest -vv names the file a test is inherited from; the short summary does not.
+_INHERITED_FROM = re.compile(r" <- [^\s\]]+$")
+# A test the short summary names: "FAILED path::test - reason", "ERROR at setup of path::test - reason".
+_SUMMARY_TEST = re.compile(r"^(FAILED|ERROR) (?:at \w+ of )?(\S.*)$")
 # The runner's own group opening a step: its lines up to the endgroup are the step's echo.
 _STEP_GROUP = re.compile(r"^Run ")
 # Where a job's post-job cleanup starts: the lines after it are no step's output.
@@ -92,7 +102,6 @@ _FINDING = re.compile(
     r"|^\s*\S+?:\d+:\d+ - error TS\d+"  # tsc --pretty
     r"|^\s*\S+?: line \d+, col \d+, (?:Error|Warning) - "  # eslint compact
     r"|^\s*\S+?:\d+:\d+: [A-Z]+\d{1,4}\b"  # ruff concise, flake8
-    r"|^[A-Z]{1,4}\d{3,4} (?:\[\*\] )?\S"  # ruff full: the rule line above its --> location
     r"|^\s*\S+?\.pyi?:\d+(?::\d+)?: error:"  # mypy
     r"|^\s*\S+?:\d+:\d+:? .*\[(?:Error|Warning)/\S+\]"  # oxlint unix
     r"|^\s*[×✗] \S"  # oxlint, vitest failed test
@@ -101,6 +110,10 @@ _FINDING = re.compile(
     r"|^\s*FAIL\s+\S+\.\w+"  # vitest, jest failed file
     r"|^\s*● (?!Console\b)\S"  # jest failed test, never its console capture
 )
+# ruff full: the rule line above its "-->" location. "SHA256 digest is ..." has the same start, so the
+# rule line counts only with its fix marker "[*]" or its location (see _is_ruff_rule).
+_RUFF_RULE = re.compile(r"^[A-Z]{1,4}\d{3,4} (\[\*\] )?\S")
+_RUFF_LOCATION = re.compile(r"^\s*-->\s*\S.*:\d+:\d+\s*$")
 # A location line under a finding: ruff's "-->", oxlint's "╭─[", vitest's "❯".
 _LOCATION = re.compile(r"^\s*(?:-->|╭─\[|,-\[|❯)\s*\S+:\d+:\d+")
 # eslint stylish: a file path alone on its line, then one indented "line:col  error  message  rule" per finding.
@@ -116,11 +129,72 @@ def _is_progress(line: str) -> bool:
     """Whether *line* reports a test that did not fail (or only names a test about to run)."""
     if _PROGRESS_OUTCOME.search(line):
         return True
-    return bool(_TEST_ID_LINE.match(line)) and not _FAILED_OUTCOME.search(line)
+    return bool(_TEST_ID_LINE.match(line)) and _live_failure(line) is None
+
+
+def _live_failure(line: str) -> tuple[str, str] | None:
+    """The outcome and test id of a ``pytest -v`` progress line about a test that failed, else ``None``."""
+    if ("FAILED" not in line and "ERROR" not in line) or _PROGRESS_OUTCOME.search(line):
+        return None
+    if match := _LIVE_XDIST.match(line):
+        return match.group(1), _INHERITED_FROM.sub("", match.group(2).rstrip())
+    if match := _LIVE_PLAIN.match(line):
+        return match.group(2), match.group(1)
+    return None
+
+
+def _is_test_line(line: str) -> bool:
+    """Whether *line* is a test runner's progress line, whatever the outcome: no cue, no context of one."""
+    return _is_progress(line) or _live_failure(line) is not None
+
+
+def _live_failures(lines: list[str], in_sections: set[str]) -> list[str]:
+    """The live lines of the tests that failed in one step, each test once, in log order.
+
+    A test the short summary names is left out: that line carries the reason.
+    A line a pytest section holds is captured output, not this run's progress.
+    """
+    live = [(line, failure) for line in lines if line not in in_sections and (failure := _live_failure(line))]
+    if not live:
+        return []
+    matches = (_SUMMARY_TEST.match(line) for line in lines)
+    named = sorted(f"{match.group(1)} {match.group(2).rstrip()}" for match in matches if match)
+
+    def is_named(test: str) -> bool:
+        at = bisect_left(named, test)
+        if at < len(named) and named[at] == test:
+            return True
+        at = bisect_left(named, f"{test} - ")
+        return at < len(named) and named[at].startswith(f"{test} - ")
+
+    kept: dict[tuple[str, str], str] = {}
+    for line, failure in live:
+        if failure not in kept and not is_named(" ".join(failure)):
+            kept[failure] = line.rstrip()
+    return list(kept.values())
 
 
 def _is_finding(line: str) -> bool:
     return bool(_FINDING.search(line))
+
+
+def _is_ruff_rule(lines: list[str], index: int, *, ruff_ran: bool) -> bool:
+    """Whether ``lines[index]`` is a rule line of ruff's full output, told by its fix marker or its location.
+
+    A log cut right after the rule line has no location left: the line counts
+    when *ruff_ran*, an earlier rule line of the step having been recognised.
+    """
+    match = _RUFF_RULE.match(lines[index])
+    if match is None:
+        return False
+    if match.group(1):
+        return True
+    index += 1
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    if index == len(lines) or lines[index].startswith("##["):
+        return ruff_ran
+    return bool(_RUFF_LOCATION.match(lines[index]))
 
 
 #: Non-blank lines a location line (``--> path:line:col``) may sit under its finding: alone it is a
@@ -140,7 +214,8 @@ def _findings(lines: list[str]) -> list[str]:
     path: str | None = None
     shown: dict[str, bool] = {"error": False, "warning": False}
     since = LOCATION_REACH + 1  # non-blank lines since the last finding
-    for line in lines:
+    ruff_ran = False
+    for index, line in enumerate(lines):
         if line.strip():
             since += 1
         if _LOCATION.match(line):
@@ -160,7 +235,9 @@ def _findings(lines: list[str]) -> list[str]:
             target.append(line)
             continue
         path = None
-        if line.strip() and not _is_progress(line) and _is_finding(line):
+        is_rule = _is_ruff_rule(lines, index, ruff_ran=ruff_ran)
+        ruff_ran = ruff_ran or is_rule
+        if is_rule or (line.strip() and not _is_test_line(line) and _is_finding(line)):
             since = 1
             if line not in seen:
                 seen.add(line)
@@ -221,6 +298,7 @@ class Summary:
     total_lines: int = 0
     kept_lines: int = 0
     #: The finding lines (file, line, rule) per step, in log order: shown before every block.
+    #: The live lines of the failed tests no short summary names come after them, per step too.
     findings: list[tuple[str, list[str]]] = field(default_factory=list)
     #: With no block: the step the job stopped in and its last lines before the post-job cleanup.
     stopped_step: str = ""
@@ -319,7 +397,7 @@ def _failure_blocks(lines: list[str]) -> list[list[str]]:
             # The runner's last word on a failed step: keep what the step printed
             # just before it, never a line an earlier block already shows.
             start = max(kept_until, i - LEADING_LINES)
-            before = [ln for ln in lines[start:i] if ln.strip() and not _is_progress(ln)]
+            before = [ln for ln in lines[start:i] if ln.strip() and not _is_test_line(ln)]
             block = [line]
             if before:
                 block.append(f"(the step's last {len(before)} line(s) before it:)")
@@ -346,13 +424,13 @@ def _failure_blocks(lines: list[str]) -> list[list[str]]:
             blocks.append(block)
             kept_until = i
             continue
-        if _RUNNER_ERROR.match(line) or (_CUE.search(line) and not _is_progress(line)):
+        if _RUNNER_ERROR.match(line) or (_CUE.search(line) and not _is_test_line(line)):
             block = [line]
             j = i + 1
             while j < n and j < i + 1 + TRAILING_LINES and not _SECTION.match(lines[j]):
                 if _EXIT_CODE_ERROR.match(lines[j]):
                     break  # its own block, with what precedes it
-                if not _is_progress(lines[j]):
+                if not _is_test_line(lines[j]):
                     block.append(lines[j])
                 j += 1
             blocks.append(block)
@@ -419,6 +497,7 @@ def summarize(text: str) -> Summary:
     out = Summary(total_lines=text.count("\n") + (1 if text and not text.endswith("\n") else 0))
     steps = split_steps(text)
     collected: list[tuple[str, list[str]]] = []
+    live_failures: list[tuple[str, list[str]]] = []
     for step in steps:
         blocks = _failure_blocks(step.lines)
         # A line a pytest section already shows (its short summary, its raise locations) is not repeated.
@@ -428,10 +507,16 @@ def summarize(text: str) -> Summary:
             out.findings.append((step.name, findings))
             out.kept_lines += len(findings)
             blocks = [b for b in (_without_findings(block, set(findings)) for block in blocks) if b]
-        if not blocks and not findings:
+        live = _live_failures(step.lines, in_sections)
+        if live:
+            live_failures.append((step.name, live))
+            out.kept_lines += len(live)
+        if not blocks and not findings and not live:
             continue
         out.steps_failed.append(step.name or "(no step marker)")
         collected.extend((step.name, block) for block in blocks)
+    # Last: a live line only names its test, so the cap never drops a finding that says what is wrong for it.
+    out.findings.extend(live_failures)
     out.blocks, out.repeated_blocks = _collapse_repeats(collected)
     out.kept_lines += sum(len(block) for _, block in out.blocks)
     if not out.blocks and not out.findings:
