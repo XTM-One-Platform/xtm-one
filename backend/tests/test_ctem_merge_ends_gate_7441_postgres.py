@@ -230,6 +230,36 @@ async def test_several_merged_cases_waiting_on_one_gate_end_in_one_merge(world: 
     assert [g for g, _ in await world.gates(survivor)].count("cancelled") == 4
 
 
+@pytest.mark.parametrize("own_card", [True, False])
+async def test_two_decommission_cases_of_one_computer_fold_to_the_survivors_own_wait(
+    world: World, own_card: bool
+) -> None:
+    """The sweep folds the cases of one computer (#7440) through ``fold_cases``: the merged one was waiting."""
+    survivor, merged = await world.case("analyzing"), await world.case("analyzing")
+    for case, spelling in ((survivor, "macbook pro"), (merged, "macbook-pro")):
+        case.remediation_kind, case.keys = "decommission", [f"decommission:asset/{spelling}"]
+    await world.reminder(survivor)
+    own_at = ASKED - timedelta(hours=1)
+    if own_card:
+        await world.card(survivor, created_at=own_at)
+        await world.asked(survivor, at=own_at)
+    card = await world.card(merged)
+    await world.asked(merged)
+    assert await case_fold.fold_cases(
+        world.session, world.org, "cyber", survivor, [merged], "the cases of one computer", NOW
+    )
+    await world.session.commit()
+    await world.session.refresh(card)
+    assert card.status == "cancelled"
+    wait = await world.waits_on(survivor)
+    if own_card:
+        assert (wait["kind"], wait["gate"], wait["at"]) == ("decision", GATE, own_at.isoformat())
+        assert survivor.state == "waiting_decision"
+    else:
+        assert wait == {"kind": "check", "at": CHECK.isoformat(), "facet": "time"}
+        assert survivor.state == "analyzing"
+
+
 async def test_a_wait_asked_twice_ends_whole(world: World) -> None:
     survivor = await world.case()
     await world.reminder(survivor)
