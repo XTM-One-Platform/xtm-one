@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import exposure_finding_issues as finding_issues
 from app.services.ctem.core import evidence_scores
 from app.services.exposure_finding_holds import DeviceActivity, settle_device
+from app.services.exposure_finding_page import sent_address
 from app.services.software_names import display_software
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,6 @@ _MAX = {
     "key": 300,
     "title": 300,
     "version": 200,
-    "link": 1000,
     "vendor": 200,
     "product": 300,
     "ecosystem": 50,
@@ -500,7 +500,7 @@ def from_signal_fields(
         cwes=cwe_ids(evidence.get("cwes")),
         title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
         description=_text(fields.get("description"), _MAX["description"]),
-        source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
+        source_link=sent_address(evidence),
         secret_fingerprint=secret,
         identity_keys=identity,
         trigger_path=trigger_path,
@@ -1032,6 +1032,7 @@ async def record(
     result = RecordResult()
     if not complete or not rows:
         return result
+    from sqlalchemy import case as sql_case
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     from app.models.exposure_finding import ExposureFinding
@@ -1102,6 +1103,17 @@ async def record(
                         | {
                             "last_seen_at": func.greatest(ExposureFinding.last_seen_at, stmt.excluded.last_seen_at),
                             "listed_at": func.coalesce(stmt.excluded.listed_at, ExposureFinding.listed_at),
+                            # #7485: a sighting without an address keeps the one stored, of the same record alone.
+                            "source_link": func.coalesce(
+                                stmt.excluded.source_link,
+                                sql_case(
+                                    (
+                                        ExposureFinding.external_id == stmt.excluded.external_id,
+                                        ExposureFinding.source_link,
+                                    ),
+                                    else_=None,
+                                ),
+                            ),
                         },
                     )
                     await db.execute(stmt)

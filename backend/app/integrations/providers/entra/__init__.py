@@ -43,7 +43,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import app_credentials
@@ -69,6 +69,7 @@ register_signal_sources(
     aliases=("aad",),
     order=160,
     scheduled_read=f"{__name__}.signals",
+    finding_page=NO_PAGE,
 )
 
 __all__ = [

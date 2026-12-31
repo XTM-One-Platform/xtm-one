@@ -62,7 +62,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.integrations.providers.crowdstrike import client as falcon
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
@@ -80,6 +80,7 @@ register_signal_sources(
     order=80,
     crypto_read=f"{__name__}.crypto",
     scanner_read=f"{__name__}.findings",
+    finding_page=NO_PAGE,
 )
 
 _PROVIDER = "CrowdStrike Falcon"

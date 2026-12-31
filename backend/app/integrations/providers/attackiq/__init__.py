@@ -42,7 +42,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
 from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
 from app.tools.effects import Effects
@@ -77,6 +77,7 @@ register_signal_sources(
         measures=False,
     ),
     scheduled_read=f"{__name__}.signals",
+    finding_page=NO_PAGE,
 )
 
 _PROVIDER = "AttackIQ"

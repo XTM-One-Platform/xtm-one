@@ -1914,6 +1914,7 @@ async def get_ctem_case_findings(
     """The exposure findings of one case (#5596): the findings whose signal joined it, each with the inventory
     asset it sits on; open first, newest sighting first. Read by the case's readers only (its page's 404 else)."""
     from app.services import exposure_findings
+    from app.services.exposure_finding_page import with_pages
 
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
@@ -1921,7 +1922,8 @@ async def get_ctem_case_findings(
     if shown is None or demo_hidden_from(shown[0][0], user):
         raise HTTPException(status_code=404, detail="Case not found")
     case = shown[0][0]
-    return await exposure_findings.findings_of_case(db, case.organization_id, case.id)
+    page = await exposure_findings.findings_of_case(db, case.organization_id, case.id)
+    return {**page, "findings": await with_pages(db, page["findings"])}
 
 
 async def _case_chat_target(db: AsyncSession, case_id: uuid.UUID, user: User) -> tuple[Any, CaseChatTarget]:

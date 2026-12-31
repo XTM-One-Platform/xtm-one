@@ -83,7 +83,7 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.integrations.public_media import fetch_public_media
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import DEVICE_PAGE, SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, tool_call_timeout
 from app.tools.effects import Effects
@@ -102,6 +102,7 @@ register_signal_sources(
     scanner_read=f"{__name__}.findings",
     control_members=f"{__name__}.control_members",
     sensor_activity=f"{__name__}.control_members",
+    finding_page=DEVICE_PAGE,
 )
 
 _PROVIDER = "Microsoft Defender"

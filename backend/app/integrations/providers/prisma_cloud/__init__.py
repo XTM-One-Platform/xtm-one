@@ -53,7 +53,7 @@ from app.integrations.http import (
     get_cached_app_token,
     set_cached_app_token,
 )
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
 
@@ -99,6 +99,7 @@ register_signal_sources(
     ),
     order=120,
     scheduled_read=f"{__name__}.signals",
+    finding_page=NO_PAGE,
 )
 
 _SOURCE = "integration:prisma_cloud"

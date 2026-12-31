@@ -98,7 +98,10 @@ def fold(rows: Iterable[FindingRow]) -> FindingRow:
     rows = list(rows)
     for row in rows:
         for issue in split(row):
-            issues.pop(issue.external_id, None)
+            before = issues.pop(issue.external_id, None)
+            if before is not None and before.source_link and not issue.source_link:
+                # #7485: a sighting without an address keeps the one known for the same issue.
+                issue = replace(issue, source_link=before.source_link)
             issues[issue.external_id] = issue
     rank = {name: len(SEVERITIES) - n for n, name in enumerate(SEVERITIES)}
     lead = max(reversed(issues.values()), key=lambda issue: rank.get(issue.severity, 0))

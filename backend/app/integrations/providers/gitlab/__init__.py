@@ -43,7 +43,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.integrations.signal_resync import SignalResync, register_signal_resync
-from app.integrations.signal_sources import register_signal_sources
+from app.integrations.signal_sources import SENT_PAGE, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
 
@@ -65,7 +65,7 @@ _ISSUE_STATES = ("opened", "closed", "all")
 _MR_STATES = ("opened", "closed", "merged", "locked", "all")
 
 # Its projects and their dependency findings are read on the schedule of the code hosts; no webhook, no trigger path.
-register_signal_sources("gitlab", code_host=f"{__name__}.code_host")
+register_signal_sources("gitlab", code_host=f"{__name__}.code_host", finding_page=SENT_PAGE)
 
 # A CTEM resync cannot replay the dependency findings: the asset sync records them.
 register_signal_resync(

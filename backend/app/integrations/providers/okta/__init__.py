@@ -47,7 +47,7 @@ from urllib.parse import quote
 
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, parse_compound_token, safe_request
-from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
 
@@ -63,6 +63,7 @@ register_signal_sources(
     ),
     order=115,
     scheduled_read=f"{__name__}.signals",
+    finding_page=NO_PAGE,
 )
 
 _PROVIDER = "Okta"

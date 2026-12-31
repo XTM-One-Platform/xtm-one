@@ -195,9 +195,19 @@ async def test_a_finding_carries_its_page_in_each_product(monkeypatch: pytest.Mo
     monkeypatch.setattr(exposure_findings, "get_finding", found)
     monkeypatch.setattr(exposure_finding_opencrq_link, "opencrq_finding_url", crq)
     monkeypatch.setattr(exposure_finding_openaev_link, "openaev_finding_url", aev)
+
+    async def bases(_db: Any) -> dict[str, str]:
+        return {}
+
+    monkeypatch.setattr("app.services.inventory.record_links.link_bases", bases)
     db: Any = None
     answer = await routes.get_exposure_finding(uuid.UUID(int=1), db, viewer)
-    assert answer == {"id": uuid.UUID(int=1), "opencrq": {"url": "https://crq.example/f"}, "openaev": None}
+    assert answer == {
+        "id": uuid.UUID(int=1),
+        "opencrq": {"url": "https://crq.example/f"},
+        "openaev": None,
+        "source_page": None,
+    }
     assert asked == [str(viewer.id)]
 
 

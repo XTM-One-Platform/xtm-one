@@ -134,6 +134,11 @@ async def test_the_route_adds_the_openaev_link_or_null(monkeypatch: pytest.Monke
     monkeypatch.setattr(findings_service, "get_finding", _finding)
     monkeypatch.setattr(crq_link, "opencrq_finding_url", _crq)
     monkeypatch.setattr(link, "openaev_finding_url", _aev)
+
+    async def _bases(_db: Any) -> dict[str, str]:
+        return {}
+
+    monkeypatch.setattr("app.services.inventory.record_links.link_bases", _bases)
     user = cast(Any, SimpleNamespace(id=USER))
     first = await api.get_exposure_finding(uuid.uuid4(), db=cast(AsyncSession, None), user=user)
     assert first["openaev"] == {"url": "https://aev.example/admin/findings/aev-1"}

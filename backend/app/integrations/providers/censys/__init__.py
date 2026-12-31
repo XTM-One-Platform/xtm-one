@@ -31,7 +31,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.integrations.providers.censys.crypto import censys_key, from_censys
-from app.integrations.signal_sources import attack_surface_sources, register_signal_sources
+from app.integrations.signal_sources import NO_PAGE, attack_surface_sources, register_signal_sources
 from app.services.ctem.surface.surface_crypto import obj
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
@@ -45,7 +45,9 @@ _MAX_HITS = 25
 _MAX_SERVICES = 30
 
 # The attack-surface pass reads it.
-register_signal_sources("censys", *attack_surface_sources(), order=140, surface_read=f"{__name__}.surface")
+register_signal_sources(
+    "censys", *attack_surface_sources(), order=140, surface_read=f"{__name__}.surface", finding_page=NO_PAGE
+)
 
 
 def parse_censys_token(token: str) -> tuple[str, str]:
