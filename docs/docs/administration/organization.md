@@ -213,7 +213,7 @@ To change several at once, tick them in the list and select **Turn on monitoring
 | **Not watched** | Monitoring is on, but a requirement is missing. The state names it |
 | **Error** | OpenCTI refused or did not answer. The state gives the reason, and XTM One tries again on its next check. If the trigger was deleted or changed in OpenCTI, turn monitoring off and save, then turn it on again |
 
-Monitoring needs OpenCTI connected, the OpenCTI live listener turned on in the signal sources, and the organization linked to an OpenCTI organization. The window names what is missing and links to the page that fixes it.
+Monitoring needs OpenCTI connected, the OpenCTI live listener turned on in the signal sources, and the organization linked to an OpenCTI organization. The window names what is missing and links to the page that fixes it. The listener can be turned on before any organization is monitored, with third-party events as the only OpenCTI events it reads: it then shows `No organization monitored` until you turn on the first one.
 
 Turning monitoring off, archiving the organization or removing its OpenCTI link stops the watch. The trigger is shared by every monitored organization and is removed from OpenCTI with the last one. Events already recorded are kept.
 
