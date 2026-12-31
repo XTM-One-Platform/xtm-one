@@ -102,6 +102,26 @@ def criticality_kept(criticality: str, min_level: str) -> bool:
     return criticality in LEVELS and LEVELS.index(criticality) >= LEVELS.index(min_level)
 
 
+def _is_xtm_one(source: Mapping[str, Any]) -> bool:
+    """Whether a source of a supporting asset is XTM One's own push: OpenCRQ keys it ``xtm_one:<asset id>``."""
+    return _text(source.get("origin")) == "xtm_one" or _text(source.get("sourceAssetId")).startswith("xtm_one:")
+
+
+def own_sightings(asset: Mapping[str, Any]) -> tuple[str, str]:
+    """When OpenCRQ's own sources first and last saw *asset*, ISO 8601, ``""`` when none says (#7460).
+
+    The asset's own dates also count what XTM One pushed: read back, that date would be a sighting nobody made and
+    keep a gone asset alive. So they are read from the sources other than XTM One's, and from the asset only when
+    the answer lists no source.
+    """
+    from app.services.inventory.asset_identity import seen_span
+
+    listed = [s for s in asset.get("sources") or [] if isinstance(s, Mapping)]
+    reports = [s for s in listed if not _is_xtm_one(s)] if listed else [asset]
+    first, last = seen_span((s.get("firstSeenAt"), s.get("lastSeenAt")) for s in reports)
+    return first.isoformat() if first else "", last.isoformat() if last else ""
+
+
 def supporting_asset_row(item: Mapping[str, Any], detail: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
     """One OpenCRQ supporting asset as an ``assets`` row (an ``AssetEntry`` payload); ``None`` when unnamed.
 
@@ -126,6 +146,7 @@ def supporting_asset_row(item: Mapping[str, Any], detail: Mapping[str, Any] | No
     owner = source.get("owner") if isinstance(source.get("owner"), Mapping) else {}
     raw_groups = source.get("groups")
     groups: list[Any] = raw_groups if isinstance(raw_groups, list) else []
+    first_seen, last_seen = own_sightings(source)
     row: dict[str, Any] = {
         "name": name,
         "category": category,
@@ -139,7 +160,8 @@ def supporting_asset_row(item: Mapping[str, Any], detail: Mapping[str, Any] | No
         )[:50],
         "source": "opencrq",
         "external_id": asset_id,
-        "last_seen": _text(source.get("lastSeenAt"), 40),
+        "first_seen": first_seen,
+        "last_seen": last_seen,
     }
     if is_derived:
         criterion, primary_assets = derived_origin(derived)

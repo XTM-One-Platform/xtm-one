@@ -28,6 +28,30 @@
         "required": ["name", "asset", "currency", "threshold_currency", "above_approval_threshold", "assumptions", "draft"],
         "additionalProperties": false
       }
+    },
+    "proposed_scenario": {
+      "type": ["object", "null"],
+      "description": "A scenario to create when no OpenCRQ scenario covers the exposure; null otherwise.",
+      "properties": {
+        "asset": {"type": "string", "description": "The primary asset or business service at risk."},
+        "threat": {"type": "string"},
+        "frequency": {"type": ["string", "null"], "description": "How often the event is expected, with its unit; null when no tool returned it."},
+        "magnitude": {"type": ["string", "null"], "description": "The loss of one event, with its currency; null when no tool returned it."},
+        "sources": {"type": "array", "items": {"type": "string"}, "description": "Where the frequency and the magnitude were read."}
+      },
+      "required": ["asset", "threat"],
+      "additionalProperties": false
+    },
+    "proposed_control_level": {
+      "type": ["object", "null"],
+      "description": "The level to record for a control OpenCRQ holds as not assessed; null otherwise.",
+      "properties": {
+        "control": {"type": "string", "description": "The control, as OpenCRQ names it."},
+        "level": {"type": "string", "description": "The level the source shows, never one no tool returned."},
+        "source": {"type": "string", "description": "What was read: an endpoint manager, an EDR, a validation result."}
+      },
+      "required": ["control", "level", "source"],
+      "additionalProperties": false
     }
   },
   "required": ["scenarios"],

@@ -695,10 +695,15 @@ async def list_canonical_assets(
     device_user: list[str] = Query(default_factory=list, max_length=50),
     source: list[str] = Query(default_factory=list, max_length=50),
     group: list[str] = Query(default_factory=list, max_length=50),
+    sort: Literal["name", "first_seen", "last_seen"] = Query("name"),
+    order: Literal["asc", "desc"] = Query("asc"),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> CanonicalAssetsPage:
-    """The canonical assets (one per real thing, its sources and software count), paginated by name.
+    """The canonical assets (one per real thing, its sources and software count), a page in the order asked.
+
+    ``sort`` is ``name`` (the default), ``first_seen`` or ``last_seen`` (#7460: the earliest and the latest date
+    the asset's sources give); an asset without the date comes last in both orders.
 
     Each filter (repeated for several values) keeps the assets holding one of its values; ``group``
     takes asset group ids and keeps the assets one of whose records is a member (#1556).
@@ -718,7 +723,9 @@ async def list_canonical_assets(
         "source": source,
         "group": group,
     }
-    page = await list_assets(db, org, q=q, offset=offset, limit=limit, filters=filters)
+    page = await list_assets(
+        db, org, q=q, offset=offset, limit=limit, filters=filters, sort=sort, descending=order == "desc"
+    )
     return CanonicalAssetsPage(**vars(page))
 
 
