@@ -43,6 +43,9 @@ export interface CanonicalAssetSummary {
   os_version: string | null;
   sources: string[];
   software_count: number;
+  /** The earliest first seen and the latest last seen its sources give (#7460), null when none does; absent on an older API. */
+  first_seen?: string | null;
+  last_seen?: string | null;
   merged_on: string[];
   /** The source records merged into it (what a merge names); absent on an older API. */
   records?: AssetRecordRef[];
@@ -77,6 +80,8 @@ export interface AssetSourceRecord {
   external_id: string;
   identifiers: Record<string, unknown>;
   fields: Record<string, unknown>;
+  /** When its source first saw it (#7460), null when the source does not say; absent on an older API. */
+  first_seen?: string | null;
   last_seen: string | null;
   /** The record's page in the product it came from (#4299), null when no reliable address is known; absent on an older API. */
   url?: string | null;
@@ -249,6 +254,9 @@ function pageQuery(params: Record<string, string | number | readonly string[] | 
 /** The asset fields the list filters on, the source of a record and the asset group by id (`GET /assets/facets`). */
 export type AssetFilterKey = "category" | "subcategory" | "criticality" | "internet_facing" | "source" | "group" | "asset_owner" | "device_user";
 
+/** What the asset list sorts on (organization_asset_store.ASSET_SORTS). */
+export type AssetSortKey = "name" | "first_seen" | "last_seen";
+
 /** One facet value with the assets it holds; a subcategory names its category, a group its name (`label`). */
 export interface AssetFacetValue {
   value: string;
@@ -269,10 +277,13 @@ export function useCanonicalAssets(
     offset: number;
     limit: number;
     filters?: Partial<Record<AssetFilterKey, readonly string[]>>;
+    /** The server sort (#7460): by name when absent; an asset without the date comes last. */
+    sort?: AssetSortKey;
+    order?: "asc" | "desc";
   },
   options?: { throwOnError?: boolean },
 ) {
-  const qs = pageQuery({ q: query.q?.trim(), offset: query.offset, limit: query.limit, ...query.filters });
+  const qs = pageQuery({ q: query.q?.trim(), offset: query.offset, limit: query.limit, sort: query.sort, order: query.order, ...query.filters });
   return useQuery<Page<CanonicalAssetSummary>>({
     queryKey: [...KEY, "list", qs],
     queryFn: () => api.get(`/inventory/assets?${qs}`),

@@ -67,7 +67,7 @@ _IN_CHUNK = 100
 
 
 def _sys_id(value: Any) -> str:
-    """A record's sys_id, read whole or from a ``sysparm_display_value=all`` pair."""
+    """A field's stored value (a sys_id, a UTC date), read whole or from a ``sysparm_display_value=all`` pair."""
     if isinstance(value, dict):
         return _text(value.get("value"), 64)
     return _text(value, 64)
@@ -123,7 +123,9 @@ def ci_row(ci: dict[str, Any], *, ci_class: str = "cmdb_ci_computer") -> dict[st
         "ip": ip_addresses(_display(ci.get("ip_address"))),
         "os_family": os_family(os_name),
         "os_version": _display(ci.get("os_version"))[:80],
-        "last_seen": _seen(_display(ci.get("last_discovered"))),
+        # The stored value (UTC), never the display one: that is in the reading user's time zone and date format (#7460).
+        "last_seen": _seen(_sys_id(ci.get("last_discovered"))),
+        "first_seen": _seen(_sys_id(ci.get("first_discovered"))),
     }
     owner = _display(ci.get("owned_by")) or _display(ci.get("managed_by"))
     if owner:
@@ -167,7 +169,7 @@ def service_group_row(service: dict[str, Any]) -> dict[str, Any]:
 
 CI_FIELDS = (
     "sys_id,name,sys_class_name,serial_number,host_name,fqdn,ip_address,mac_address,os,os_version,"
-    "owned_by,managed_by,environment,last_discovered"
+    "owned_by,managed_by,environment,first_discovered,last_discovered"
 )
 
 

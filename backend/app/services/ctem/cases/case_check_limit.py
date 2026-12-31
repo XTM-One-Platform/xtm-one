@@ -35,6 +35,7 @@ _CASE_ARGUMENTS = frozenset(
         "evidence",
         "state",
         "expected_state",
+        "signals_read",
         "resolution_kind",
     }
 )

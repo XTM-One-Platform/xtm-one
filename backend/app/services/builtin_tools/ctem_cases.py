@@ -1842,6 +1842,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     running = {**running, "history": version_history.history_of(events)}
                 # The fields both get_ctem_case handlers add (#2825): version match, catch-up, decisions.
                 extra = await case_read_extra(db, shown[0], shown[2], running, user_id=str(scope))
+                from app.services.ctem.cases import signals_read as reads
+
+                # #7456: what this read showed, given back with a write.
+                extra["signals_read"] = await reads.shown(shown[0].id, shown[1])
                 # One page under the answer budget (#2681), whatever the size of each row; head counts from the table.
                 rendered = case_answer(shown[2], issues_offset, limit=limit, fields=fields, extra=extra)
                 elapsed = time.perf_counter() - started
@@ -1937,6 +1941,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         cves: list[dict[str, Any]] | None = None,
         priority: str = "",
         check_result: dict[str, Any] | None = None,
+        signals_read: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services.ctem.cases import (
@@ -1959,6 +1964,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services.ctem.cases import cases as rules
         from app.services.ctem.cases import cases_store as store
         from app.services.ctem.cases import patch_case_title as case_title
+        from app.services.ctem.cases import signals_read as reads
         from app.services.ctem.cases import threat_package as ctem_threat_package
         from app.services.ctem.core import check_results
         from app.services.ctem.core.system_actor import SYSTEM_ACTOR
@@ -2069,6 +2075,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         raise rules.CaseRuleError(unmatched)
                     evidence_request = {**evidence_request, "what": answered_what}
                 known = {e.id for e in before}
+                state_before = case.state
+                # #7456: what joined since the read this write is based on, named in the answer.
+                joined = await reads.joined_since(db, case.id, signals_read, rows, shown[2])
+                person_closes = False
                 unchanged: list[str] = []
                 not_read_parts: list[str] = []
                 exposure_warning: str | None = None
@@ -2211,6 +2221,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         db, case, decision_item_id, not_relevant=not_relevant
                     )
                     applied_decision = str(decided.id)
+                    person_closes = bool(closer)
                     if closer and (in_words or resolving):
                         # #6601, #6646: an older close never survives a newer answer that declined it.
                         superseded = None
@@ -2269,6 +2280,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         level_by, close_held = level.by, level.refusal
                         if level_by and evidence.strip():
                             evidence = f"{evidence.strip()[:1700]} (closed without a re-test by {level_by})"
+                # A close without its re-test that ran under no level here is the one a person answered.
+                person_closes = person_closes or accepting or (unproven and not level_by and not close_held)
+                own_close = reads.is_close(state_before, target) and not person_closes
+                if own_close and joined is not None and (unseen := joined.refusal()):
+                    # #7456: an agent's own close never covers a signal it was not shown.
+                    raise rules.CaseRuleError(unseen)
                 if findings:
                     # #4994: recorded as signals at once, before a close this call asks for reads them.
                     outcomes: list[Any] = []
@@ -2570,6 +2587,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             **({"unchanged_why": unchanged_why} if unchanged_why else {}),
                             **({"fixes_not_stored": fixes_not_stored} if fixes_not_stored else {}),
                             **({"case_devices": title_devices} if title_devices else {}),
+                            # #7456: how many signals the case holds, what joined since the read, how wide a close is.
+                            "signal_count": shown[2].get("signal_count"),
+                            **(joined.answer() if joined else {}),
+                            **(
+                                {"closed_with": reads.closed_with(rows, shown[2])}
+                                if reads.is_close(state_before, case.state)
+                                else {}
+                            ),
                             "history_written": written,
                             # #6430: the request's asset parts not read as hosts, never dropped silently.
                             **({"evidence_assets_not_read": not_read_parts} if not_read_parts else {}),
@@ -2614,10 +2639,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         source_mode: str = "",
         observed_at: str = "",
         weakness: bool | None = None,
+        signals_read: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services.ctem.cases import case_publish, validation_record
         from app.services.ctem.cases import cases as rules
+        from app.services.ctem.cases import signals_read as reads
         from app.services.ctem.cases.pass_coverage import LEFT_OPEN, reopened_line
         from app.services.ctem.cases.pass_coverage import answer as pass_answer
         from app.services.ctem.core.check_results import BEFORE_REOPENING, PASSING_RESULTS
@@ -2781,6 +2808,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if history_before is None:
                     history_before = (await ctem_case_history.events_of(db, [case.id])).get(case.id, [])
                 known_ids: set[Any] = {e.id for e in history_before}
+                joined = await reads.joined_since(db, case.id, signals_read, shown[1], shown[2])
                 await validation_record.record_validation(
                     db,
                     shown[0],
@@ -2820,6 +2848,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     actor_kind="agent",
                     events=pending,
                 )
+                closes = reads.is_close(state_before, case.state)
+                if joined is not None and closes and (unseen := joined.refusal()):
+                    # #7456: this result would close signals the agent was not shown; nothing is committed.
+                    raise rules.CaseRuleError(unseen)
                 await db.commit()
                 committed = True
                 await case_publish.publish_pending(pending)
@@ -2830,6 +2862,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         db, case, state_before=state_before, known=known_ids, validation=recorded
                     )
                 }
+                answer.update(joined.answer() if joined else {})
+                if closes:
+                    answer["closed_with"] = reads.closed_with(shown[1], shown[2])
                 newest = recorded or {}
                 if left := newest.get(LEFT_OPEN):
                     # #7279: the devices still exposed that this pass does not name.
@@ -3495,7 +3530,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case ticket sync failed", exc_info=True)
             return "Error: the ticket could not be synced right now. Say so; the scheduled sync retries it."
 
-    async def _bulk_update(case_ids: list[str] | None = None, **change: Any) -> str:
+    async def _bulk_update(
+        case_ids: list[str] | None = None, signals_read: dict[str, str] | None = None, **change: Any
+    ) -> str:
         """One change on several cases (#1723): each case is checked and written as update_ctem_case does.
 
         ``resolution_kind`` (#4200) goes to each case's update: an unknown kind fails per case
@@ -3505,7 +3542,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         call (#4579): past :data:`_BULK_TIME_BUDGET_SECONDS` the cases not reached are answered in
         ``pending``, never started. A case already in the requested state is ``unchanged``: its
         update is refused before any write (no second close), and a retry after a cut reads clean.
+
+        ``signals_read`` (#7456) holds the value of each case by its id. ``signals`` answers, per case, what joined
+        since that read and how wide a close was.
         """
+        if signals_read is not None and not isinstance(signals_read, dict):
+            return "Refused: signals_read must be an object, case id to its value. Nothing was changed."
+        read_of = signals_read or {}
         ids = list(dict.fromkeys(case_ids or []))
         if not 1 <= len(ids) <= 200:
             return "case_ids must hold 1 to 200 case ids."
@@ -3517,19 +3560,31 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         failed: list[dict[str, str]] = []
         unchanged: list[str] = []
         pending: list[str] = []
+        signals: dict[str, dict[str, Any]] = {}
         started = _bulk_clock()
         for index, one in enumerate(ids):
             if _bulk_clock() - started >= _BULK_TIME_BUDGET_SECONDS:
                 pending = ids[index:]
                 break
-            answer = await _update(case_id=one, **change)
+            answer = await _update(case_id=one, signals_read=str(read_of.get(one) or ""), **change)
             if answer.startswith("{"):
                 updated.append(one)
+                wrote = json.loads(answer).get("updated") or {}
+                if said := {k: wrote[k] for k in ("joined_since_read", "closed_with") if k in wrote}:
+                    signals[one] = said
             elif already and answer.startswith(already):
                 unchanged.append(one)
             else:
                 failed.append({"id": one, "reason": answer})
-        return _dump({"updated": updated, "failed": failed, "unchanged": unchanged, "pending": pending})
+        return _dump(
+            {
+                "updated": updated,
+                "failed": failed,
+                "unchanged": unchanged,
+                "pending": pending,
+                **({"signals": signals} if signals else {}),
+            }
+        )
 
     async def _merge(target_id: str = "", case_ids: list[str] | None = None, reason: str = "") -> str:
         """Fold duplicate cases into *target_id* on the rules of POST /ctem-cases/merge (#2037).
@@ -3545,6 +3600,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.models.user import User
         from app.services.ctem.cases import case_merge
         from app.services.ctem.cases import cases as rules
+        from app.services.ctem.cases import signals_read as reads
 
         raw = [str(c) for c in case_ids or []]
         bad_id = case_id_shape_error(target_id, "target_id") or next(
@@ -3566,10 +3622,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if not resolved:
                     return why
                 target, sources = resolved[0], resolved[1:]
+                held: set[str] = set()
                 for one in [target, *sources]:
                     shown = await _shown(db, one, org_id, vertical)
                     if shown is None:
                         return await missing_case_answer(db, one, one, org_id)
+                    if one == target:
+                        held = reads.open_signals(shown[1])
                     refused = await _view_only(db, shown[1], vertical)
                     if refused:
                         return refused
@@ -3590,6 +3649,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 await db.commit()
                 shown = await _shown(db, target, org_id, vertical)
                 answer = {"merged": [str(s) for s in sources], "into": shown[2] if shown else {"id": str(target)}}
+                if shown:
+                    # #7456: the signals the merge brought, as a write names those that joined.
+                    brought = await reads.brought(target, held, shown[1], shown[2])
+                    answer.update(brought.answer())
                 if left:
                     answer["not_covered"] = {
                         "count": len(left),
@@ -5760,6 +5823,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "description": "Needs reason",
                     },
                     "expected_state": {"type": "string", "description": "Refused if state moved"},
+                    # #7456
+                    "signals_read": {"type": "string", "description": "As read; names what joined since"},
                     "title": {
                         "type": "string",
                         "description": "A final 'on 9 devices' is the whole case, auto-updated",
@@ -5832,6 +5897,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "observed_at": {"type": "string"},
                     "weakness": {"type": "boolean", "description": "false: check found no weakness; failed refused"},
+                    "signals_read": {"type": "string"},
                 },
                 "required": ["case_id", "provider", "ref", "result"],
             },
@@ -5969,7 +6035,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
-                    "resolution_kind": {"type": "string", "description": "As update_ctem_case."},
+                    "resolution_kind": {"type": "string"},
+                    "signals_read": {"type": "object", "description": "{case id: value}"},
                 },
                 "required": ["case_ids"],
             },
@@ -5985,8 +6052,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             input_schema={
                 "type": "object",
                 "properties": {
-                    "target_id": {"type": "string", "description": "Surviving case."},
-                    "case_ids": {"type": "array", "items": {"type": "string"}, "description": "Cases folded in."},
+                    "target_id": {"type": "string"},
+                    "case_ids": {"type": "array", "items": {"type": "string"}},
                     "reason": {"type": "string"},
                 },
                 "required": ["target_id", "case_ids"],

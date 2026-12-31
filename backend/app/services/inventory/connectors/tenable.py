@@ -136,6 +136,7 @@ def asset_row(asset: Mapping[str, Any]) -> dict[str, Any]:
         "os_version": os_name[:80],
         "cloud_resource_id": cloud_id,
         "last_seen": _seen(asset.get("last_seen")),
+        "first_seen": _seen(asset.get("first_seen")),
     }
 
 

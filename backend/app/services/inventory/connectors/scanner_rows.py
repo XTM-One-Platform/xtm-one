@@ -90,6 +90,7 @@ def scanner_row(
     groups: TagGroups,
     cloud_id: str,
     last_seen: str,
+    first_seen: str = "",
 ) -> dict[str, Any]:
     """One asset of a scanner's list as an asset row."""
     fqdn_or_host = next((n for n in names if "." in n and not _IPV4.match(n)), "") or next(iter(names), "")
@@ -112,6 +113,7 @@ def scanner_row(
         "os_version": os_name[:80],
         "cloud_resource_id": cloud_id,
         "last_seen": last_seen,
+        "first_seen": first_seen,
     }
 
 
