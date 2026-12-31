@@ -26198,5 +26198,6 @@
   "Primary asset: none linked": "Activo primario: ninguno vinculado",
   "Primary asset: {level} ≥ {minimum}": "Activo primario: {level} ≥ {minimum}",
   "Primary asset: {level} < {minimum}": "Activo primario: {level} < {minimum}",
-  "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, one {{shown} señal está en observación porque su criticidad no cumple su política de exposición.} other {{shown} señales están en observación porque su criticidad no cumple su política de exposición.}}"
+  "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, one {{shown} señal está en observación porque su criticidad no cumple su política de exposición.} other {{shown} señales están en observación porque su criticidad no cumple su política de exposición.}}",
+  "No source gives this date": "Ninguna fuente indica esta fecha"
 }
