@@ -175,16 +175,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "inventory reads only (source records, assets by name); reached past the depth since a merge's patch "
         "title counts distinct hosts (#5924, #6596); the case routes commit after the merge before answering"
     ),
-    r"depth limit at (assets_by_device|_renamed) in app\.services\.ctem\.assets\.signal_names\.signal_names": (
-        "#6688, #6773: the inventory asset of each device id the case's signals carry and of each name that leads to a "
-        "renamed computer, SELECTs inside begin_nested; a read only, nothing written through the session"
-    ),
-    r"depth limit at (matches_of_names|_record_names|_source_ids) in "
-    r"app\.services\.ctem\.assets\.case_assets\.(lookup_names|matches_of_names)": (
-        "SELECTs of the case's asset name lookup (the assets of a name, the assets behind a source record's name, the "
-        "source ids of an asset), inside begin_nested; past the depth since a patch case reads the gate's products on "
-        "its members (#6661, #6705); a read only, nothing written through the session"
-    ),
     r"depth limit at signal_names in app\.services\.ctem\.assets\.case_versions\.signal_member_issues": (
         "#6705: the names the case's signals give their devices, SELECTs only (the signals' assets, the inventory "
         "asset of a device id); past the depth since the case page settles a name several assets carry"
@@ -823,7 +813,7 @@ async def test_delete_integration_commits_before_answering(monkeypatch):
     monkeypatch.setattr(integrations_api, "dispatch_on_disconnect", _nothing)
     monkeypatch.setattr(integrations_api, "_forget_oauth_share_dismissal", _nothing)
     monkeypatch.setattr(integrations_api, "log_audit", _record_audit)
-    # No linked platform registration, no agent binding it, no signal source holding a trigger there.
+    # No linked platform registration, no agent binding it.
     session = _RecordingSession(_Result(None), _Result([]))
 
     await integrations_api.delete_integration(
@@ -834,4 +824,4 @@ async def test_delete_integration_commits_before_answering(monkeypatch):
     )
 
     # The integrations list refetched right after the 204 must not hold the row.
-    assert session.calls == ["audit", "execute", "execute", "execute", "delete", "commit"], session.calls
+    assert session.calls == ["audit", "execute", "execute", "delete", "commit"], session.calls
