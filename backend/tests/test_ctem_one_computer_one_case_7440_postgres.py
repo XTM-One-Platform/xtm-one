@@ -229,7 +229,9 @@ async def test_two_spellings_with_no_shared_identifier_name_each_other() -> None
         first, second = await world.cases()
         for one, two in ((first, second), (second, first)):
             (note,) = await world.events(one.id, "note")
-            assert str(two.id) in str(note.reason) and "Possible duplicate" in str(note.reason)
+            text, _, references = str(note.reason).partition("\n\n")
+            assert text.startswith("Possible duplicate of ") and str(two.id) not in text
+            assert references == f"References: case {two.id}"
 
 
 async def test_a_dock_two_laptops_share_joins_neither() -> None:

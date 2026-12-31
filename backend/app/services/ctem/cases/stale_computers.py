@@ -288,7 +288,7 @@ async def note_possible_duplicates(db: AsyncSession, case: CtemCase, computer: C
                     note = (
                         f'Possible duplicate of "{(two.title or "").strip()[:120]}", an open case about a computer with '
                         "the same name. The inventory does not prove they are one computer: check, and merge the two "
-                        f"cases if they are. Case {two.id}."
+                        f"cases if they are.\n\nReferences: case {two.id}"
                     )
                     db.add(case_events.case_event(one.id, SYSTEM_ACTOR, "note", now, reason=note))
     except Exception:
