@@ -78,6 +78,18 @@ class UploadReadError(RuntimeError):
     """A workspace file :func:`reconcile` could not read from the store, named with its cause."""
 
 
+#: The exit code of a helper command whose ``python`` the container's shell did not find.
+NO_PYTHON_EXIT = 127
+
+
+class HelperExitError(RuntimeError):
+    """The helper ended with *exit_code*; :data:`NO_PYTHON_EXIT` means the image has no python to run it."""
+
+    def __init__(self, message: str, exit_code: int) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
 class HelperOutputError(RuntimeError):
     """The helper left no JSON output; *exit_code* is its exit code (``None`` when it was ended)."""
 
@@ -570,8 +582,9 @@ async def _run(sandbox: Any, command: str, *, envs: dict[str, str] | None = None
 
     opts = RunCommandOpts(working_directory="/tmp", **({"envs": envs} if envs else {}))  # type: ignore[arg-type]  # noqa: S108
     result = await sandbox.commands.run(command, opts=opts)
-    if getattr(result, "exit_code", 0) not in (0, None):
-        raise RuntimeError(f"workspace helper failed ({command.split()[2]}): {_stderr_tail(result)}")
+    exit_code = getattr(result, "exit_code", 0)
+    if exit_code not in (0, None):
+        raise HelperExitError(f"workspace helper failed ({command.split()[2]}): {_stderr_tail(result)}", exit_code)
     return result
 
 

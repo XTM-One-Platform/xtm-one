@@ -280,10 +280,12 @@ class ResolvedCommand:
     #: The memory the check declares (``"8Gi"``, #6128), ``""`` for the image key's default: the container is
     #: created with it, or the run is refused up front when the key's Pool gives less (:func:`_memory_refusal`).
     memory: str = ""
-    #: The images asked next, in order, when the program (``argv[0]``) does not exist on :attr:`image`
-    #: (:func:`_run_where_found`); ``None`` for a command whose image is declared: its program is not looked up.
+    #: The images asked next, in order, when the program (``argv[0]``) does not exist on :attr:`image` or that
+    #: image has no python to receive the workspace (:func:`_run_where_found`); ``None`` for a command whose image
+    #: is declared: its program is not looked up.
     program_images: tuple[str, ...] | None = None
-    #: The answer line naming the image that runs an argv whose program its own image lacks.
+    #: The answer line naming the image that runs an argv its own image could not, and why each image asked before
+    #: it was passed over.
     image_note: str = ""
 
     @property
@@ -335,6 +337,9 @@ class CommandOutcome:
     repeated_loss: bool = False
     #: The program does not exist on the command's image: nothing was sent or run there (:func:`_lacks_program`).
     absent: bool = False
+    #: The command's image has no python to receive the workspace: the program was not looked up, nothing was sent
+    #: or run there (:class:`_UnusableImageError`).
+    unusable: bool = False
 
 
 #: pytest's names for a test file it could not collect: the section header and the short summary line.
@@ -1461,49 +1466,80 @@ def _install_passed(command: ResolvedCommand, outcome: CommandOutcome) -> bool:
     return not (outcome.command is not None and is_install(outcome.command))
 
 
+class _UnusableImageError(Exception):
+    """The container's image has no python: the workspace helper, hence any command, cannot run there."""
+
+
 async def _lacks_program(sandbox: Any, command: ResolvedCommand) -> bool:
     """Whether *command*'s program does not exist in the container, asked before anything is sent or run there.
 
     Asked of the container, never read from an exit code or an output: a command that ran and exited 127 by itself
     (``sh -c "x; missing"``) looks the same afterwards. A path of the workspace is the checkout's own file, the same
     on every image: not looked up. A lookup that fails says nothing: the command runs as asked.
+
+    Raises :class:`_UnusableImageError` when the image has no python to install the helper with (#7509). Read from
+    the install alone: the lookup itself runs with the command's own variables, whose PATH may hide a python that
+    is there.
     """
     from app.services.sandbox_workspace.registry_mirror import command_env
-    from app.services.sandbox_workspace.remote import REMOTE_WORKSPACE, has_program, install_tool
+    from app.services.sandbox_workspace.remote import (
+        NO_PYTHON_EXIT,
+        REMOTE_WORKSPACE,
+        HelperExitError,
+        has_program,
+        install_tool,
+    )
 
     program = command.argv[0]
+    try:
+        await install_tool(sandbox)
+    except Exception as exc:
+        if isinstance(exc, HelperExitError) and exc.exit_code == NO_PYTHON_EXIT:
+            raise _UnusableImageError from exc
+        logger.debug("program lookup failed for %s", command.label, exc_info=True)
+        return False
     if "/" in program and (not program.startswith("/") or program.startswith(f"{REMOTE_WORKSPACE}/")):
         return False
     try:
-        await install_tool(sandbox)
         return not await has_program(sandbox, program, {**command_env(), **SAFE_ENV, **dict(command.env)})
     except Exception:
         logger.debug("program lookup failed for %s", command.label, exc_info=True)
         return False
 
 
+def _unusable_words(images: list[str]) -> str:
+    return f"{', '.join(images)} could not be used: no python in the image"
+
+
 async def _run_where_found(command: ResolvedCommand, **call: Any) -> CommandOutcome:
-    """*command* on its own image or, when its program does not exist there, on the first of its
-    ``program_images`` that has it; the answer (this one or a poll's) then names the image that runs it."""
+    """*command* on its own image or, when its program does not exist there or that image has no python, on the
+    first of its ``program_images`` that has it; the answer (this one or a poll's) then names the image that runs
+    it, and apart the images without the program and those it could not be looked up on."""
     import dataclasses
 
     program = command.argv[0]
     lacking: list[str] = []
+    unusable: list[str] = []
     for image in (command.image, *(command.program_images or ())):
-        note = f"Runs on the image {image!r}: {program} does not exist on {', '.join(lacking)}." if lacking else ""
+        passed = [f"{program} does not exist on {', '.join(lacking)}"] if lacking else []
+        if unusable:
+            passed.append(_unusable_words(unusable))
+        passed_words = "; ".join(passed)
+        note = f"Runs on the image {image!r}: {passed_words}." if passed else ""
         outcome = await run_command(dataclasses.replace(command, image=image, image_note=note), **call)
-        if not outcome.absent:
+        if not (outcome.absent or outcome.unusable):
             if note and (outcome.starting or outcome.refused or outcome.busy):
-                outcome.text = (
-                    f"{program} does not exist on {', '.join(lacking)}; asked {image!r} next.\n{outcome.text}"
-                )
+                outcome.text = f"{passed_words}; asked {image!r} next.\n{outcome.text}"
             return outcome
-        lacking.append(image)
+        (lacking if outcome.absent else unusable).append(image)
+    reasons = []
+    if lacking:
+        scope = "images that could be asked" if unusable else "images configured for commands"
+        reasons.append(f"{program} exists on none of the {scope} ({', '.join(lacking)})")
+    if unusable:
+        reasons.append(_unusable_words(unusable))
     return CommandOutcome(
-        text=(
-            f"{command.label}: nothing ran, {program} exists on none of the images configured for commands "
-            f"({', '.join(lacking)})."
-        ),
+        text=f"{command.label}: nothing ran, {'; '.join(reasons)}.",
         exit_code=127,
         command=command,
     )
@@ -2119,15 +2155,26 @@ async def _run_claimed(
         )
 
     held_run = await _held_run(workspace, command.image) if status == "reused" else None
-    if command.program_images is not None and await _lacks_program(sandbox, command):
+    absent = unusable = False
+    if command.program_images is not None:
+        try:
+            absent = await _lacks_program(sandbox, command)
+        except _UnusableImageError:
+            unusable = True
+    if absent or unusable:
         if held_run is None:
             await _release_to_idle(sandbox, command)
         with contextlib.suppress(Exception):
             await sandbox.close()
         return CommandOutcome(
-            text=f"{command.argv[0]} does not exist on the image {command.image!r}: nothing ran.",
+            text=(
+                f"{command.argv[0]} does not exist on the image {command.image!r}: nothing ran."
+                if absent
+                else f"{_unusable_words([command.image])}: nothing ran."
+            ),
             exit_code=127,
-            absent=True,
+            absent=absent,
+            unusable=unusable,
             container=status,
             command=command,
         )
