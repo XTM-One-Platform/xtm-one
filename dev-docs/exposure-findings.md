@@ -185,6 +185,9 @@ device its last proven sensor data (`active_at`), its last contact of any kind
 - **Repair**: a `fixed` finding last listed after the device's last contact is
   held again at the next read. This is how rows closed on silence before this
   rule come back; it is idempotent and has no script.
+- **A proven fix outlives a later silence** (#7453): a `fixed` finding whose device
+  spoke after it was last listed stays fixed when the device goes quiet later
+  (`silent_since_listed`, the one test of that date).
 
 An active status is dated by the check-in, so it proves nothing for a device that
 was silent (#7319). For a device the inventory stores silent, or one with a held
@@ -200,7 +203,11 @@ device keeps the date of the read.
   reported active for `attack_surface.stale_after_days` (`claimed_at`).
 
 `code_findings.record_findings` closes no case member of a held finding
-(`held_ids` reads the layer's own answer, so the two never disagree). Only
+(`held_ids` reads the layer's own answer, so the two never disagree). An id with no
+finding of its own (one row stands for a CVE two products of a device share) is judged
+on the date its signal was last seen: by the rule of a `fixed` finding once its source
+closed it on every case (`source_closed.closed_keys`, #7453), else by the rule of an
+open one. An issue open again since a person reopened its case is judged as open. Only
 Defender gives an activity today; a reader that gives none keeps the plain rule.
 
 ### A record its EDR replaced (#6688)
