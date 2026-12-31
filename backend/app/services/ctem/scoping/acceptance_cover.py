@@ -222,8 +222,6 @@ async def offer_of(
         "keys": sorted(keys),
         "on_any_device": sorted(list(s) for s in held.on_any_device & named),
     }
-    if left:
-        offer[NOT_COVERED] = [one.name for one in left]
     return {**offer, **({"accepted_already": True} if row is not None else {})}, held
 
 
