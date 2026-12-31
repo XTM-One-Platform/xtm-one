@@ -1689,6 +1689,19 @@ def dedup_key(event_id: str, assignment_id: object) -> str:
     return f"platform_event:{event_id}:{assignment_id}"
 
 
+def standing_dedup_key(context: Mapping[str, Any] | None) -> str | None:
+    """The dedupe key the engine checks again under its assignment lock (#7536), ``None`` for any other run.
+
+    A one-off watch has none: its row lock and its fired mark already make it start once.
+    """
+    from app.services.event_run_dedup import DEDUP_KEY_CONTEXT
+
+    if not isinstance(context, Mapping) or context.get("type") != CONTEXT_TYPE or context.get(ONCE_KEY) is True:
+        return None
+    key = context.get(DEDUP_KEY_CONTEXT)
+    return key if isinstance(key, str) and key else None
+
+
 def trigger_context(
     name: str, payload: Mapping[str, Any], assignment_id: object, *, once: bool = False
 ) -> dict[str, Any]:
@@ -1961,7 +1974,8 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
     from app.services.work_item import stored_partner_scope, withdraw_revoked_partner_item
 
     async with async_session() as db:
-        # Dedupe first: an event a run already took is never noted or run again.
+        # Dedupe first: an event a run already took is never noted or run again. Read without a
+        # lock, so ``trigger_or_queue_assignment`` asks again under the assignment's (#7536).
         original = await duplicate_event_run(
             db,
             sub.agent_id,
@@ -2008,6 +2022,8 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
 
         await record_drop(sub.assignment_id, name, payload)
         return f"dropped: {QUEUE_FULL_OUTCOME}"
+    if result.status == "duplicate":
+        return f"duplicate of run {result.run_id}"
     return f"{result.status} run {result.run_id}"
 
 

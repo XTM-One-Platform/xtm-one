@@ -67,12 +67,14 @@ async def note_event(
         await note_finding_state(event, ctem_openaev_events.delivered(payload).get("resource_id", ""), integration_id)
     # #6698: a held signal has no case, so a finished scan is noted on it apart from the cases below.
     await exposure_settle.note_finished_scan(event, payload, integration_id=integration_id)
+    claims: list[str] = []
+    all_raised = False
     try:
         now = datetime.now(UTC)
         demo_ids: set[str] = set()
         async with async_session() as db:
             pending = await ctem_openaev_events.route(
-                db, event, payload, now=now, demo_ids=demo_ids, integration_id=integration_id
+                db, event, payload, now=now, demo_ids=demo_ids, integration_id=integration_id, claims=claims
             )
             if not pending:
                 return 0
@@ -86,7 +88,14 @@ async def note_event(
         for name, data, eid in pending:
             if await publish(name, data, event_id=eid):
                 raised += 1
+        all_raised = raised == len(pending)
         return raised
     except Exception:
         logger.warning("CTEM cases not moved by an OpenAEV %s delivery", event, exc_info=True)
         return 0
+    finally:
+        # #7536: a delivery cut or failed before its events were raised keeps no claim, so its retry
+        # (or OpenAEV's next update) moves the case. Reached on a cancellation too.
+        if not all_raised:
+            for claim in claims:
+                await ctem_openaev_events.release_occurrence(claim)

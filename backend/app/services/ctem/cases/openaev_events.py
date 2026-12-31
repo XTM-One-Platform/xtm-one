@@ -816,8 +816,9 @@ def references(case: CtemCase, issues: list[CtemCaseIssue], resource_id: str, sc
 def event_id(case: CtemCase, event: str, facts: Mapping[str, str]) -> str:
     """One platform event per case, OpenAEV object and occurrence (its message tells two updates apart).
 
-    #4879: a delivery that knows its occurrence (an atomic test's end date) is keyed by it instead of
-    its message, so the webhook and the platform's own read of the same run raise one event.
+    #4879: a delivery that knows its occurrence (the end date of an atomic test, or of a simulation
+    since #7536) is keyed by it instead of its message, so two reports of the same run raise one
+    event and a relaunch, which ends at another date, raises its own.
     """
     occurrence = facts.get("occurrence") or facts.get("message", "")
     marker = "\n".join((event, facts.get("resource_id", ""), occurrence))
@@ -842,21 +843,27 @@ async def read_atomic_test(integration_id: str, inject_id: str) -> Any:
         return None
 
 
+def move_key(case_id: Any, resource_id: str, occurrence: str) -> str:
+    """The claim of one case moved by one run (*occurrence*) of an OpenAEV object."""
+    marker = "\n".join((str(case_id), resource_id, occurrence))
+    return f"ctem:atomic-test-moved:{hashlib.sha256(marker.encode()).hexdigest()[:32]}"
+
+
 async def first_move(case_id: Any, resource_id: str, occurrence: str) -> bool:
     """#4879: claim the move of *case_id* by one run (*occurrence*) of *resource_id*; ``False`` when already moved.
 
     The webhook and the platform's own read (``ctem_atomic_test_watch``) both claim it, so the
-    second of the two writes no second history entry and raises no second event. Fails open.
+    second of the two writes no second history entry and raises no second event. #7536: so do the
+    deliveries OpenAEV repeats for one finished simulation. Fails open.
     """
-    marker = "\n".join((str(case_id), resource_id, occurrence))
-    key = f"ctem:atomic-test-moved:{hashlib.sha256(marker.encode()).hexdigest()[:32]}"
+    key = move_key(case_id, resource_id, occurrence)
     try:
         from app.core.redis import redis_client
 
         redis = await redis_client()
         return bool(await redis.set(key, "1", nx=True, ex=MOVED_TTL_SECONDS))
     except Exception:
-        logger.warning("OpenAEV atomic test move of case %s not claimed (moved)", case_id, exc_info=True)
+        logger.warning("OpenAEV move of case %s by %s not claimed (moved)", case_id, resource_id, exc_info=True)
         return True
 
 
@@ -897,22 +904,34 @@ async def matching_cases(db: AsyncSession, resource_id: str, scenario_id: str | 
     return [c for c in cases if references(c, by_case.get(c.id, []), resource_id, scenario_id)]
 
 
-async def simulation_scenario(integration_id: str | None, simulation_id: str) -> str | None:
-    """The scenario a simulation (exercise) belongs to (#4301), ``None`` when unread. Never raises."""
+async def simulation_facts(integration_id: str | None, simulation_id: str) -> tuple[str | None, str | None]:
+    """``(scenario id, end date)`` of a simulation, from one read; each ``None`` when unread. Never raises.
+
+    The scenario it belongs to (#4301), and the end date that tells one run of it from the next (#7536).
+    """
     if not integration_id or not simulation_id:
-        return None
+        return None, None
 
     try:
         body = await _read_object(integration_id, paths.simulation(simulation_id))
     except Exception:
-        logger.warning("OpenAEV simulation %s not read for its scenario", simulation_id, exc_info=True)
-        return None
+        logger.warning("OpenAEV simulation %s not read for its scenario and end date", simulation_id, exc_info=True)
+        return None, None
     if not isinstance(body, dict):
-        return None
+        return None, None
     scenario = body.get("exercise_scenario")
     if isinstance(scenario, Mapping):
         scenario = scenario.get("scenario_id")
-    return str(scenario).strip() or None if scenario else None
+    end = openaev_injects.body_field(body, ONCE_PER_OCCURRENCE["simulation_finished"][1])
+    return (
+        str(scenario).strip() or None if scenario else None,
+        end.strip() or None if isinstance(end, str) else None,
+    )
+
+
+async def simulation_scenario(integration_id: str | None, simulation_id: str) -> str | None:
+    """The scenario a simulation (exercise) belongs to (#4301), ``None`` when unread. Never raises."""
+    return (await simulation_facts(integration_id, simulation_id))[0]
 
 
 async def route(
@@ -923,13 +942,16 @@ async def route(
     now: datetime | None = None,
     demo_ids: set[str] | None = None,
     integration_id: str | None = None,
+    claims: list[str] | None = None,
 ) -> list[tuple[str, dict[str, Any], str]]:
     """Write the history entries of a delivery; the platform events to raise after the commit.
 
     ``demo_ids`` collects the ids of the live demo copies (#3528) the delivery moved: their
     frames go to administrators alone, as the copies themselves. ``integration_id`` (#4301):
     the delivering OpenAEV integration, read for the scenario of a finished simulation so the
-    cases planned on that scenario (``scenario:<id>``) move on each of its runs.
+    cases planned on that scenario (``scenario:<id>``) move on each of its runs. ``claims`` (#7536)
+    collects the case moves claimed: the caller gives them back (:func:`release_occurrence`) when
+    the events were not all raised, so a later delivery of the same run still moves the case.
     """
     if event not in CASE_EVENT_KEYS:
         return []
@@ -942,16 +964,25 @@ async def route(
     # #3620: the window its launch declared, so the listener closes what it opened.
     window = await read_window(resource_id) if event == "simulation_finished" else None
     closed = finish_data(window, now) if window else {}
-    scenario_id = await simulation_scenario(integration_id, resource_id) if event == "simulation_finished" else None
+    scenario_id = None
+    if event == "simulation_finished":
+        # #7536: OpenAEV notifies each later update of a finished simulation; its end date names the run.
+        scenario_id, end = await simulation_facts(integration_id, resource_id)
+        if end:
+            facts["occurrence"] = end
     if event == "atomic_test_finished" and not facts.get("occurrence") and integration_id:
         # #4879: the run's end date keys the event, so the webhook and the platform's read raise one.
         _status, end = openaev_injects.atomic_test_end(await read_atomic_test(integration_id, resource_id))
         if end:
             facts["occurrence"] = end
-    occurrence = facts.get("occurrence") if event == "atomic_test_finished" else None
-    for case in await matching_cases(db, resource_id, scenario_id):
-        if occurrence and not await first_move(case.id, resource_id, occurrence):
-            continue
+    occurrence = facts.get("occurrence") if event in ONCE_PER_OCCURRENCE else None
+    cases = await matching_cases(db, resource_id, scenario_id)
+    for case in cases:
+        if occurrence:
+            if not await first_move(case.id, resource_id, occurrence):
+                continue
+            if claims is not None:
+                claims.append(move_key(case.id, resource_id, occurrence))
         if demo_ids is not None and getattr(case, "demo", False):
             demo_ids.add(str(case.id))
         db.add(
@@ -974,8 +1005,9 @@ async def route(
         }
         data = {**pending_events.case_data(case), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
         out.append((CASE_VALIDATION_FINISHED, data, event_id(case, event, facts)))
-    if window and not out:
-        # A caseless launch (#3620) declared its window: its close is raised too.
+    if window and not cases:
+        # A caseless launch (#3620) declared its window: its close is raised too. A repeat whose
+        # cases already moved is not caseless.
         openaev = {"event": event, "resource_type": facts.get("resource_type"), "resource_id": resource_id}
         data = {**caseless_data(window), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
         out.append((CASE_VALIDATION_FINISHED, data, f"ctem-window-{resource_id}-finished"))
