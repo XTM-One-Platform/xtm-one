@@ -61,6 +61,8 @@ _SPAN = re.compile(r"(v?\d+(?:\.\w+)+)\s*-\s*(v?\d+(?:\.\w+)+)", re.IGNORECASE)
 _ANY_LAST = re.compile(r"(?:\.(?:x|\*))+$", re.IGNORECASE)
 #: ``1.5.4 Build 260428``: a version, then words and whole numbers. Another dotted number or a sign is no such end.
 _WORDED = re.compile(r"(<=?)\s*(v?\d+(?:\.\d+)+)(\s+(?=[^\s\d.<>=*]*[a-z(])[^.<>=*]*)", re.IGNORECASE)
+#: A name closed by its own range, outside a bracket: ``acme >= 8.0.0, < 8.23.2``.
+_INLINE = re.compile(r"([^<>=(]*[^<>=(\s])\s*((?:<=|<|>=|>|==|=)\s*v?\d.*)", re.IGNORECASE)
 #: The bracket that closes a reported version, its build tag: ``27.0.1 (26A434)``.
 _BRACKET = re.compile(r"\s*\([^()]*\)\s*$")
 #: A commit identifier in the place of a version: it orders nothing.
@@ -237,6 +239,9 @@ def stated_ranges(name: str, version: str) -> tuple[str, list[str]]:
 @lru_cache(maxsize=65536)
 def _stated_ranges(name: str, version: str) -> tuple[str, list[str]]:
     name, version = _visible(name), _visible(version)
+    if (inline := _INLINE.fullmatch(name)) and (read := bounds_of(inline[2])):
+        # #7491: the name holds its whole range (``acme >= 8.0.0, < 8.23.2``): no part of it is the product.
+        return inline[1], [", ".join(f"{o} {v}" for o, v in read)]
     product, _, low = name.rpartition(" ")
     low = _ANY_LAST.sub("", low)
     if not product or parse_version(low) is None:

@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from app.services.ctem.assets import fixed_version, signal_facts
+from app.services.ctem.assets.fixed_version import fixes_of_product
 from app.services.ctem.risks import case_events
 from app.services.ctem.scoping import case_fix, fix_resolution
 
@@ -61,6 +62,14 @@ def case_product_fixes(
             case_fix.CaseFix(key="", kind="patch", title=""), {"fixes": entries}, runs
         ).fixed_versions
         fixes = merged_product_fixes(fixes, offered, runs)
+    # #7491: a product fixed on one branch gets the fix of each other branch its CVE states a range of.
+    for signal in signals if fixes else ():
+        named = {"fixes": [{"product": p, "fixed_version": v} for p, vs in fixes.items() for v in fixes_of_product(vs)]}
+        if (stated := fix_resolution.with_range_fixes(signal, named, add=False)) is not named:
+            offered = fix_resolution.with_product_fixes(
+                case_fix.CaseFix(key="", kind="patch", title=""), stated, runs
+            ).fixed_versions
+            fixes = merged_product_fixes(fixes, offered, runs)
     return fixes
 
 

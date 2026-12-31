@@ -3475,19 +3475,15 @@ def signal_running_versions(
 def stated_ranges(signals: Iterable[Any]) -> tuple[tuple[str, str], ...]:
     """#6750: the affected ranges the *signals* of a case state, ``()`` when one of its CVEs states none (pure).
 
-    Those the scope gate decided on, else the evidence's. A version past the ranges of one flaw may still be affected
-    by another, so a flaw without a range leaves the case on its fixes alone.
+    :func:`signal_facts.signal_ranges` of each. A version past the ranges of one flaw may still be affected by
+    another, so a flaw without a range leaves the case on its fixes alone.
     """
     per_cve: dict[str, dict[tuple[str, str], None]] = {}
     for signal in signals:
         cve = signal_facts.signal_cve(signal)
         if not cve:
             continue
-        decision = signal.decision if isinstance(signal.decision, Mapping) else {}
-        kept = (decision.get("reconcile") or {}).get("affected_ranges") or ()
-        found = [(str(p[0]), str(p[1])) for p in kept if isinstance(p, (list, tuple)) and len(p) == 2]
-        evidence = dict(signal.evidence) if isinstance(signal.evidence, Mapping) else {}
-        per_cve.setdefault(cve, {}).update(dict.fromkeys(found or signal_facts.evidence_ranges(evidence)))
+        per_cve.setdefault(cve, {}).update(dict.fromkeys(signal_facts.signal_ranges(signal)))
     if not per_cve or not all(per_cve.values()):
         return ()
     return tuple(dict.fromkeys(pair for pairs in per_cve.values() for pair in pairs))

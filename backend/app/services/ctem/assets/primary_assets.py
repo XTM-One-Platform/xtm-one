@@ -1785,7 +1785,7 @@ class PrimaryAssetIndex:
             named = family = ""
             fits = compatible.get(reacher.os_family)
             if fits is None:
-                fits = [platform_compatible(ref, reacher.os_family) for ref, _is_family in refs]
+                fits = [_fits_platform(ref, reacher.os_family) for ref, _is_family in refs]
                 compatible[reacher.os_family] = fits
             for n in runs.get(i, ()):
                 ref, is_family = refs[n]
@@ -1822,6 +1822,13 @@ class PrimaryAssetIndex:
             if matched or i in by_name:
                 out.append((reacher, matched))
         return out
+
+    def may_run(self, reacher: Reacher, ref: str, *, os_only: bool = False, titles_by_word: bool = True) -> bool:
+        """Whether *ref* names a product *reacher* runs, on its platform, as :meth:`_matching` asks (#7491)."""
+        if not _fits_platform(ref, reacher.os_family):
+            return False
+        label = self._label(reacher, ref, titles_by_word=titles_by_word)
+        return bool(label) and not (reacher.repository and (os_only or not repository_reach_allowed(ref, label)))
 
     def reach(
         self,
@@ -1864,16 +1871,16 @@ class PrimaryAssetIndex:
         Workspace``) gives no version verdict, neither way, on another product's label (:func:`longer_names`).
         #7389: *on_hop* is given each asset with its own hop, before the assets of a chain are folded into one.
         #7466: nor does an installed row *fixed_version* holds as another product's (:attr:`FlawVersions.other_rows`).
+        #7491: a product the CVE states several ranges of is judged on all of them (:class:`_Judge`), and ``reference`` is
+        the one that covers the installed version.
         """
         if not self.reachers:
             return []
 
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
-        generic = generic_refs(software)
-        # #7110: a one-word reference that ends a longer product of the flaw is compared on that product's labels only.
         flaw = flaw_versions(fixed_version)
-        longer, whole = longer_names(software, flaw), longer_names(software, flaw, packages=True)
-        others = _other_products(software, flaw, longer)
+        judge = _Judge(self, software, flaw, titles_by_word=titles_by_word)
+        generic = judge.generic
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -1892,12 +1899,9 @@ class PrimaryAssetIndex:
             # The #5700 endpoint-finding basis on the same CVE and asset still may verify the hop.
             # #6609: a system named beside its CPE is one reference: the OS version decides both.
             versionable = own_os or matched not in generic
-            full = (whole if reacher.repository else longer).get(matched, ())
-            basis, proven = (
-                proven_rows(reacher, matched, fixed_version=fixes, longer=full)
-                if versionable and matched not in others
-                else ("", [])
-            )
+            # #7491: every reference of the product decides, and the hop cites the one that did.
+            said = judge.verdict(reacher, matched) if versionable else VersionVerdict("", [], matched, False)
+            basis, proven, matched = said.basis, said.rows, said.reference
             if family:
                 label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
             else:
@@ -1914,14 +1918,7 @@ class PrimaryAssetIndex:
                 label = matched
             # #5238: the asset's versions of the named product are all proven outside the CVE (at or above
             # its fix, outside its range): not affected, apart from an unknown version.
-            not_affected = not verified and (
-                (fixed_os and not named)
-                if own_os
-                else not family
-                and matched not in generic
-                and matched not in others
-                and running_version_not_affected(reacher, matched, fixed_version=fixes, longer=full)
-            )
+            not_affected = not verified and ((fixed_os and not named) if own_os else not family and said.not_affected)
             # #4282: a family reference the device's OS build verified below the fix is a running product.
             # #6610: nor is a device the evidence names reached by the family word: the source names it, so its link to
             # a primary asset stands, version unproven. Not when its own OS is at or above the fix (``fixed_build``),
@@ -2112,6 +2109,37 @@ def generic_refs(software: list[str]) -> frozenset[str]:
                 out.add(ref)
                 break
     return frozenset(out)
+
+
+def _short_forms(refs: list[str]) -> frozenset[str]:
+    """:func:`generic_refs`, less the versions and ranges listed for one product by its whole name (#7491).
+
+    A joined package name or a long title is compared by its name alone, so each range of ``mail-mcp-bridge`` named
+    every other and none was ever read. A range is no short form of another. One that a longer name of the list names
+    stays, as does a listed version another one goes on from (``1.0`` beside ``1.0.2``) and an operating system.
+    """
+    generic = generic_refs(refs)
+    stated = {
+        ref: _name_words(ref)[0]
+        for ref in generic
+        if _named_whole(ref) and reference_versions(ref) is not None and not is_operating_system(ref)
+    }
+    if not stated:
+        return generic
+    first = {words: ref for ref, words in stated.items()}
+    rest = [r for r in refs if r not in stated and (r.lower().startswith("cpe:") or _name_words(r)[0] not in first)]
+    shorter = generic_refs([*rest, *first.values()])
+    begun: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
+    listed: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
+    for ref, words in stated.items():
+        bounds = reference_versions(ref) or ()
+        if len(bounds) == 1 and bounds[0][0] in {"=", "=="}:
+            tokens = tuple(_release_tokens(bounds[0][1]))
+            listed[ref] = (words, tokens)
+            begun.update((words, tokens[:size]) for size in range(1, len(tokens)))
+    return generic - {
+        ref for ref, words in stated.items() if first[words] not in shorter and listed.get(ref) not in begun
+    }
 
 
 def _full_name_words(name: str) -> tuple[str, ...]:
@@ -2428,6 +2456,238 @@ def finding_version_basis(
     return ""
 
 
+def _own_rows(reacher: Reacher, ref: str, flaw: FlawVersions) -> dict[str, set[str] | None]:
+    """The labels *reacher* runs that *ref* names, each with its versions, those known to be another product's left out."""
+    own = {
+        str(label): flaw.own_versions(ref, str(label), reacher)
+        for label in reacher.products.values()
+        if product_matches(str(label), ref) or product_matches(ref, str(label), ref_exact=False)
+    }
+    return {label: versions for label, versions in own.items() if versions is None or versions}
+
+
+class SameProduct:
+    """The references a flaw lists for one product, often one affected range per release branch (#7491).
+
+    An installed version is affected when any of them covers it, and not affected only when every one excludes it. The
+    listed versions are looked up, never scanned: a CVE can list thousands of one product (#7318).
+    """
+
+    def __init__(self, refs: Iterable[str]) -> None:
+        self.refs = list(refs)
+        self.system = any(is_operating_system(ref) for ref in self.refs)
+        self.ranges: list[tuple[str, tuple[tuple[str, str], ...]]] = []
+        #: One reference with no range per way of writing the product and per release line it names (``PowerShell 7.6``):
+        #: all of one line read the same fixes and ranges.
+        self.unranged: dict[tuple[str, str], str] = {}
+        self._listed: dict[tuple[str, ...], list[str]] = {}
+        self._covering: dict[str, tuple[str, ...]] = {}
+        self._unread: dict[str, tuple[str, ...]] = {}
+        self._lines: dict[tuple[int, ...], SameProduct] = {}
+        self._releases: dict[tuple[str, ...], SameProduct] = {}
+        #: The release line each reference names in its product: ``PowerShell 7.6 7.6.0`` is of 7.6.
+        self._release_of = {ref: line for ref in self.refs if (line := _named_release(ref))}
+        unranged: list[str] = []
+        for ref in self.refs:
+            bounds = reference_versions(ref)
+            if bounds is not None and any(op not in {"=", "=="} for op, _ in bounds):
+                self.ranges.append((ref, bounds))
+                continue
+            unranged.append(ref)
+            if bounds is not None and len(bounds) == 1 and (tokens := tuple(_release_tokens(bounds[0][1]))):
+                self._listed.setdefault(tokens, []).append(ref)
+        #: The versions another listed one goes on from: beside ``7.6.1``, ``7.6`` is that version, never its line.
+        self._begun = {tokens[:size] for tokens in self._listed for size in range(1, len(tokens))}
+        self.short = {ref for tokens in self._begun for ref in self._listed.get(tokens, ())}
+        for ref in sorted(unranged, key=self.short.__contains__):
+            self.unranged.setdefault((_family(ref), _stated_product(ref)), ref)
+
+    def covering(self, version: str) -> tuple[str, ...]:
+        """The references that list *version* or state a range that holds it, read once per version."""
+        held = self._covering.get(version)
+        if held is None:
+            have = tuple(_release_tokens(version))
+            named = [
+                have[:size]
+                for size in range(len(have), 0, -1)
+                if have[:size] not in self._begun or not any(t.strip("0") for t in have[size:])
+            ]
+            listed = [ref for tokens in named for ref in self._listed.get(tokens, ())]
+            stated = (ref for ref, bounds in self.ranges if _in_range(version, bounds))
+            held = self._covering[version] = (*listed, *stated)
+        return held
+
+    def unread(self, version: str) -> tuple[str, ...]:
+        """The references whose range *version* does not compare with, read once per version."""
+        held = self._unread.get(version)
+        if held is None:
+            held = tuple(ref for ref, bounds in self.ranges if not _comparable(version, bounds))
+            self._unread[version] = held
+        return held
+
+    def on_release_of(self, versions: Iterable[str]) -> SameProduct:
+        """Without the references of the other release lines, when one names the line of every one of *versions*.
+
+        ``PowerShell 7.7`` below 7.7.0 says nothing of an installed 7.6.11 when ``PowerShell 7.6`` is listed too.
+        """
+        have = [tuple(_release_tokens(v)) for v in versions]
+        own = {line for line in set(self._release_of.values()) if have and all(v[: len(line)] == line for v in have)}
+        if not own:
+            return self
+        line = max(own, key=len)
+        held = self._releases.get(line)
+        if held is None:
+            kept = [ref for ref in self.refs if self._release_of.get(ref, line) in own]
+            held = self._releases[line] = SameProduct(kept) if len(kept) < len(self.refs) else self
+        return held
+
+    def on_line_of(self, versions: Iterable[str]) -> SameProduct:
+        """For an operating system whose releases are builds side by side: without the ranges of the other builds.
+
+        ``Windows 10 1809 (<10.0.17763.9487)`` says nothing of a device on 10.0.14393 when a range of that build is
+        stated. With none for the device's build, every range is kept.
+        """
+        lines = {versions_of.build_line(v) for v in versions} if self.system else set()
+        line = lines.pop() if len(lines) == 1 else None
+        if line is None:
+            return self
+        held = self._lines.get(line)
+        if held is None:
+            others = {r for r, bounds in self.ranges if all(versions_of.build_line(v) != line for _op, v in bounds)}
+            own = [ref for ref in self.refs if ref not in others]
+            held = self._lines[line] = SameProduct(own) if others and len(others) < len(self.ranges) else self
+        return held
+
+
+@lru_cache(maxsize=65536)
+def _stated_product(ref: str) -> str:
+    """The product *ref* names, a release line in it kept; ``""`` for a CPE, whose fields tell them apart."""
+    return "" if ref.lower().startswith("cpe:") else versions_of.stated_ranges(ref, "*")[0].lower()
+
+
+def _named_release(ref: str) -> tuple[str, ...]:
+    """The dotted release line that closes the product of *ref* (``7.6`` of ``PowerShell 7.6 7.6.0``), else ``()``."""
+    last = _stated_product(ref).rpartition(" ")[2]
+    return tuple(_release_tokens(last)) if _DOTTED_RELEASE.fullmatch(last) else ()
+
+
+_DOTTED_RELEASE = re.compile(r"v?\d+(?:\.\d+)+")
+
+
+@lru_cache(maxsize=65536)
+def _fits_platform(ref: str, os_family: str) -> bool:
+    """:func:`platform_compatible`, kept: the match and the verdict ask it of the same references (#7318, #7491)."""
+    return platform_compatible(ref, os_family)
+
+
+@lru_cache(maxsize=65536)
+def _family(ref: str) -> str:
+    """:func:`software_family`, kept: every version of a product asks it on each resolve (#7318)."""
+    return " ".join(software_family(ref).replace("\\", "").split())
+
+
+def same_products(refs: Iterable[str], flaw: FlawVersions) -> dict[str, SameProduct]:
+    """Per reference of *refs*, the references of its product, itself included; none for one alone (#7491, pure).
+
+    One product is one :func:`software_family`. A CPE and a name written without the vendor are one product too, when
+    the flaw knows a single vendor for that name.
+    """
+    listed = list(dict.fromkeys(refs))
+    vendors: dict[str, set[str]] = {}
+    pairs = [pair for ref in listed if (pair := cpe_vendor_product(ref))]
+    pairs += [cpe_vendor_product(s.cpe) or (s.vendor, s.name) for s in flaw.products]
+    for vendor, product in pairs:
+        if vendor not in {"", "*", "-"}:
+            vendors.setdefault(_plain_words(product), set()).add(_plain_words(vendor))
+    groups: dict[str, list[str]] = {}
+    for ref in listed:
+        family = _family(ref)
+        if len(known := vendors.get(family, ())) == 1:
+            family = " ".join([*known, family])
+        if family:
+            groups.setdefault(family, []).append(ref)
+    return {ref: same for own in groups.values() if len(own) > 1 for same in (SameProduct(own),) for ref in own}
+
+
+def _plain_words(text: str) -> str:
+    return " ".join(text.lower().replace("\\", "").replace("_", " ").split())
+
+
+class VersionVerdict(NamedTuple):
+    """How an asset stands on the product a reference names, and the reference and installed rows that say it."""
+
+    basis: str
+    rows: list[str]
+    reference: str
+    not_affected: bool
+
+
+class _Judge:
+    """The one rule of an installed version against the references of a flaw (#7491).
+
+    :meth:`PrimaryAssetIndex.reach` and :func:`judge_groups` both read it, so a device linked to a primary asset and
+    one that is not get the same answer.
+    """
+
+    def __init__(
+        self, index: PrimaryAssetIndex, refs: list[str], flaw: FlawVersions, *, titles_by_word: bool = True
+    ) -> None:
+        self.index, self.flaw, self.titles_by_word = index, flaw, titles_by_word
+        self.generic = _short_forms(refs)
+        # #7110: a one-word reference that ends a longer product of the flaw is compared on that product's labels only.
+        self.longer, self.whole = longer_names(refs, flaw), longer_names(refs, flaw, packages=True)
+        self.others = _other_products(refs, flaw, self.longer)
+        self.silent = self.generic | self.others
+        self.os_only = os_only_refs(refs)
+        spoken = (r for r in refs if r and r not in self.silent and not is_family_word(r) and not is_generic_word(r))
+        self.products = same_products(spoken, flaw)
+
+    def _runs(self, reacher: Reacher, matched: str, ref: str) -> bool:
+        """Whether *reacher* may run *ref*; *matched*, the one the index matched, is known to."""
+        return ref == matched or self.index.may_run(
+            reacher, ref, os_only=self.os_only, titles_by_word=self.titles_by_word
+        )
+
+    def _full(self, reacher: Reacher, ref: str) -> tuple[frozenset[str], ...]:
+        return (self.whole if reacher.repository else self.longer).get(ref, ())
+
+    def _proven(self, reacher: Reacher, ref: str) -> tuple[str, list[str]]:
+        return proven_rows(reacher, ref, fixed_version=self.flaw, longer=self._full(reacher, ref))
+
+    def _excluded(self, reacher: Reacher, ref: str) -> bool:
+        return running_version_not_affected(reacher, ref, fixed_version=self.flaw, longer=self._full(reacher, ref))
+
+    def verdict(self, reacher: Reacher, ref: str) -> VersionVerdict:
+        """*reacher* on every reference of the product *ref* names; the order of the references never changes it."""
+        if ref in self.others:
+            return VersionVerdict("", [], ref, False)
+        same = self.products.get(ref)
+        if same is None or _own_system(ref, reacher.os_builds):
+            basis, rows = self._proven(reacher, ref)
+            return VersionVerdict(basis, rows, ref, not basis and self._excluded(reacher, ref))
+        installed = sorted({v for own in _own_rows(reacher, ref, self.flaw).values() for v in own or ()})
+        same = same.on_release_of(installed).on_line_of(installed)
+        runs = partial(self._runs, reacher, ref)
+        covering = [r for r in dict.fromkeys(r for v in installed for r in same.covering(v)) if runs(r)]
+        unranged = [r for r in same.unranged.values() if runs(r)]
+        if ref not in same.refs or ref in same.short:
+            ref = next((r for r in (*(r for r, _bounds in same.ranges), *same.unranged.values()) if runs(r)), ref)
+        best = VersionVerdict("", [], ref, False)
+        for one in dict.fromkeys([*covering, ref, *unranged]):
+            basis, rows = self._proven(reacher, one)
+            if basis and (not best.basis or _BASIS_RANK[basis] < _BASIS_RANK[best.basis]):
+                best = VersionVerdict(basis, rows, one, False)
+                if basis in {"exact", "range"}:
+                    # The listed versions are read before the ranges, and nothing else is as strong.
+                    return best
+        if best.basis or covering or any(runs(r) for v in installed for r in same.unread(v)):
+            return best
+        # A reference with no range proves something only where a fix or a range is known for it.
+        stated = [next((r for r, _bounds in same.ranges if runs(r)), ""), *filter(self.flaw.known, unranged)]
+        proving = [r for r in stated if r]
+        return best._replace(not_affected=bool(proving) and all(self._excluded(reacher, r) for r in proving))
+
+
 def running_version_not_affected(
     reacher: Reacher, ref: str, *, fixed_version: Fixes = None, longer: Sequence[frozenset[str]] = ()
 ) -> bool:
@@ -2446,21 +2706,13 @@ def running_version_not_affected(
         return os_at_fix(reacher, ref, fixed_version=fixed_version)
     if not ref or is_family_word(ref) or is_generic_word(ref):
         return False
-    labels = [
-        str(label)
-        for label in reacher.products.values()
-        if product_matches(str(label), ref) or product_matches(ref, str(label), ref_exact=False)
-    ]
-    flaw = flaw_versions(fixed_version)
-    own = {label: flaw.own_versions(ref, label, reacher) for label in labels}
-    labels = [label for label in labels if own[label] is None or own[label]]
-    if not labels:
+    own = _own_rows(reacher, ref, flaw_versions(fixed_version))
+    if not own:
         return False
-    for label in labels:
+    for label, installed in own.items():
         if not names_product(ref, label) or not _same_name(label, longer, package=reacher.repository):
             # #5309: a label named by one shared word proves nothing about the product's version.
             return False
-        installed = own[label]
         if label not in reacher.versioned or not installed:
             return False
         if version_basis(label, installed, ref, fixed_version=fixed_version):
@@ -2486,15 +2738,7 @@ def versions_not_affected(installed: Iterable[str], ref: str, *, fixed_version: 
         return _own_os_basis(versions, ref, flaw) == BUILD_FIXED
     bounds = reference_versions(ref)
     if bounds is not None and not all(op in {"=", "=="} for op, _ in bounds):
-        for v in versions:
-            if any(
-                ctem_fixed_version.compare_versions(v, version) is None or versions_of.other_scale(v, version)
-                for _op, version in bounds
-            ):
-                return False
-            if all(_satisfies(v, op, version) for op, version in bounds):
-                return False
-        return True
+        return all(_comparable(v, bounds) and not _in_range(v, bounds) for v in versions)
     if not flaw.known(ref):
         return False
     # An exact affected version the asset runs is affected, whatever the fix says.
@@ -2514,7 +2758,11 @@ def reference_versions(ref: str) -> tuple[tuple[str, str], ...] | None:
         parts = text.lower().split(":")
         index = 5 if text.lower().startswith("cpe:2.3:") else 4
         version = parts[index] if len(parts) > index else ""
-        return (("=", version),) if version not in {"", "*", "-"} else None
+        if version in {"", "*", "-"}:
+            return None
+        update = parts[index + 1] if len(parts) > index + 1 else ""
+        # #7491: ``7.6:preview4`` is a build before 7.6, never the 7.6 line.
+        return (("=", f"{version}-{update}" if _PRE_RELEASE.fullmatch(update) else version),)
     rest = text[len(_name_part(text)) :]
     bounds = tuple((op, version.rstrip(",;")) for op, version in _RANGE_BOUND.findall(rest.lower()))
     if bounds:
@@ -2528,6 +2776,8 @@ def reference_versions(ref: str) -> tuple[tuple[str, str], ...] | None:
     return None
 
 
+#: The update field of a CPE that names a build before the release.
+_PRE_RELEASE = re.compile(r"(?:dev|alpha|beta|preview|pre|rc)[0-9._-]*")
 #: A closing version span ``1.3.0-1.3.3`` (both sides dotted, so ``1.0.0-1`` stays one version).
 _VERSION_SPAN = re.compile(r"(v?\d+(?:\.[0-9a-z]+)+)-(v?\d+(?:\.[0-9a-z]+)+)")
 
@@ -2568,6 +2818,19 @@ def version_in_reference(label: str, installed: Iterable[str] | None, ref: str, 
 VERSION_BASES: tuple[str, ...] = ("exact", "range", "below_fix", "release_named", "unread")
 
 
+def _in_range(version: str, bounds: Iterable[tuple[str, str]]) -> bool:
+    """Whether *version* is in the range *bounds* state, on one numbering only."""
+    return all(_satisfies(version, op, bound) and not versions_of.other_scale(version, bound) for op, bound in bounds)
+
+
+def _comparable(version: str, bounds: Iterable[tuple[str, str]]) -> bool:
+    """Whether *version* compares with each of *bounds*: only then does being outside them prove anything."""
+    return all(
+        ctem_fixed_version.compare_versions(version, bound) is not None and not versions_of.other_scale(version, bound)
+        for _op, bound in bounds
+    )
+
+
 def version_basis(label: str, installed: Iterable[str] | None, ref: str, *, fixed_version: Fixes = None) -> str:
     """How one *installed* version of *label* is the version or in the range *ref* names (#2711 reopened, #3162).
 
@@ -2588,11 +2851,10 @@ def version_basis(label: str, installed: Iterable[str] | None, ref: str, *, fixe
         return "unread"
     versions = [str(v) for v in installed]
     named = bounds is not None and any(op not in {"=", "=="} for op, _ in bounds)
-    runs = [v for v in versions if bounds and all(_satisfies(v, op, version) for op, version in bounds)]
     if named:
         # A range the reference itself states decides, on one numbering only.
-        same = [v for v in runs if not any(versions_of.other_scale(v, version) for _op, version in bounds or ())]
-        return "range" if same else ""
+        return "range" if any(_in_range(v, bounds or ()) for v in versions) else ""
+    runs = [v for v in versions if bounds and all(_satisfies(v, op, version) for op, version in bounds)]
     if known:
         # #6750: the version a reference or a label names is a release, not a patch level: the comparison decides.
         if _own_system(ref, versions):
@@ -3316,17 +3578,19 @@ def judge_groups(
     first = {int(hop["through"]): hop for hop in index.reach(refs, fixed_version=flaw)}
     below = {n for n, hop in first.items() if hop["version_verified"]}
     if len(by_ref) > 1:
-        read, os_only = flaw_versions(flaw), os_only_refs(refs)
-        longer, whole = longer_names(refs, read), longer_names(refs, read, packages=True)
-        silent = generic_refs(refs) | _other_products(refs, read, longer)
-        # One reference per set of inventory names: the others name the same installed rows.
-        for ref in {labels: ref for ref, labels in reversed(list(by_ref.items())) if ref not in silent}.values():
-            for reacher, _matched in index._matching([ref], None):
+        judge = _Judge(index, refs, flaw_versions(flaw))
+        # #7491: one reading per product and set of inventory names, on every reference of the product.
+        products: dict[tuple[frozenset[str], int | str], list[str]] = {}
+        for ref, labels in by_ref.items():
+            if ref not in judge.silent:
+                same = judge.products.get(ref)
+                products.setdefault((labels, id(same) if same else ref), []).append(ref)
+        for named in products.values():
+            for reacher, matched in index._matching(named, None):
                 n = int(reacher.name)
-                if n in below or (os_only and reacher.repository):
+                if n in below or not matched or (judge.os_only and reacher.repository):
                     continue
-                full = (whole if reacher.repository else longer).get(ref, ())
-                if proven_rows(reacher, ref, fixed_version=read, longer=full)[0]:
+                if judge.verdict(reacher, matched).basis:
                     below.add(n)
     fixed = {n for n, hop in first.items() if n not in below and hop["version_not_affected"]}
     return (

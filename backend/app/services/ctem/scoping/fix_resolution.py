@@ -10,7 +10,13 @@ from typing import Any
 
 from app.models.ctem_case import REMEDIATION_KINDS
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.assets import finding_reference, signal_facts
+from app.services.ctem.assets import (
+    finding_reference,
+    fixed_version,
+    primary_assets,
+    signal_facts,
+    version_verdict,
+)
 from app.services.ctem.assets.signal_facts import PRODUCT_KEYS
 from app.services.ctem.core.folded_text import fold
 from app.services.ctem.risks import case_events, case_keys
@@ -223,7 +229,7 @@ def fix_of(signal: CtemSignal) -> case_fix.CaseFix:
             case_fix.CaseFix(
                 key=canonical, kind=kind, title=f"Patch {shown}"[: case_events.COLUMN_MAX], aliases=aliases
             ),
-            evidence,
+            with_range_fixes(signal, evidence),
         )
     control = control_signals.control_fix_of(signal)
     if control is not None:
@@ -297,11 +303,51 @@ def _update_of_flaw(signal: Any) -> case_fix.CaseFix | None:
     """The one update a vulnerability signal names (:func:`device_fix_of`, #7356, pure), ``None`` when none.
 
     A signal about several products, or that lists several fixes, speaks of the flaw, not of one update of it.
+    #7491: nor does one version when the flaw has an affected range per release branch: it fixes one branch only.
     """
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     if len(signal_facts.evidence_values(evidence, PRODUCT_KEYS)) > 1 or len(signal_facts.signal_fixes_of(evidence)) > 1:
         return None
+    update = case_fix.plain_fix(evidence.get("recommended_update")) or case_fix.plain_fix(evidence.get("fixed_version"))
+    if fixed_version.parse_version(update) is not None and (
+        len(signal_facts.signal_fixes_of(with_range_fixes(signal, evidence))) > 1
+    ):
+        return None
     return device_fix_of(signal)
+
+
+def with_range_fixes(signal: Any, evidence: dict[str, Any], *, add: bool = True) -> dict[str, Any]:
+    """*evidence* whose ``fixes`` hold the fix of every release branch *signal*'s CVE states a range of (#7491, pure).
+
+    A source often names the fix of one branch (6.2.9) and one affected range per branch: a device on 8.x is fixed in
+    8.23.4, the end of its own range, never in 6.2.9. A product with a single range keeps the fix its source names, and
+    so does an operating system, whose releases have their own rules. *add*: also the products *evidence* names no fix
+    of.
+    """
+    ranges = signal_facts.signal_ranges(signal)
+    if len(ranges) < 2:
+        return evidence
+    fixes = signal_facts.signal_fixes_of(evidence)
+    flaw = primary_assets.FlawVersions(ranges=tuple(ranges))
+    stated: dict[str, list[str]] = {}
+    for name, version in ranges:
+        product, texts = version_verdict.stated_ranges(name, version)
+        stated.setdefault(product, []).extend(texts)
+    ends: dict[str, list[str]] = {}
+    for product in dict.fromkeys(str(f["product"]) for f in fixes):
+        own = flaw.of(product)[1]
+        ends[product] = version_verdict.range_ends(own)
+        for named in own:
+            stated.pop(named, None)
+    if add:
+        ends.update({p: version_verdict.range_ends({p: texts}) for p, texts in stated.items() if p})
+    more = [
+        {"product": product, "fixed_version": end}
+        for product, own_ends in ends.items()
+        if len(own_ends) > 1 and not primary_assets.is_operating_system(product)
+        for end in own_ends
+    ]
+    return {**evidence, "fixes": [*fixes, *more]} if more else evidence
 
 
 def source_fix_of(evidence: dict[str, Any]) -> case_fix.CaseFix | None:
