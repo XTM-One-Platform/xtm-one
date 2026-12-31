@@ -31,8 +31,8 @@ pytestmark = pytest.mark.integration
 
 OLD, NEW = "m1", "m2"
 #: The old record's last contact, the last read that listed its finding, and the read of the tests.
-CONTACT = datetime.now(UTC).replace(microsecond=0) - timedelta(days=26)
-LISTED = CONTACT + 20 * DAY
+CONTACT = datetime.now(UTC).replace(microsecond=0) - timedelta(days=42)
+LISTED = CONTACT + 36 * DAY
 TODAY = LISTED + DAY
 OTHER = _record(7, NEW)
 FIX = {"macOS": "26.7.3"}

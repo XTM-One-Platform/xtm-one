@@ -169,7 +169,7 @@ async def test_the_page_and_the_close_pass_judge_an_old_reading_alike() -> None:
         assert rows["lap-gone"]["reading_at"][:10] == _at(45).date().isoformat()
         # #6724: the two the close waits for are not on the case, so the line counts them apart.
         assert table["closing"]["closable"] is False and table["closing"]["added_holding"] == 2
-        assert table["closing"]["old_reading"] == {"holding": 0, "released": 1, "stale_after_days": 14}
+        assert table["closing"]["old_reading"] == {"holding": 0, "released": 1, "stale_after_days": 30}
         assert (table["total"], table["added"]["total"]) == (1, 3)
         assert await _settle(session, case, NOW) is False and case.state == "waiting_decision"
 
@@ -183,7 +183,7 @@ async def test_the_page_and_the_close_pass_judge_an_old_reading_alike() -> None:
         )
         table = await _table(session, case, "ws-1")
         assert table["closing"]["closable"] is True
-        assert table["closing"]["old_reading"] == {"holding": 0, "released": 1, "stale_after_days": 14}
+        assert table["closing"]["old_reading"] == {"holding": 0, "released": 1, "stale_after_days": 30}
         assert await _settle(session, case, NOW) is True and case.resolution_kind == close.RESOLUTION
 
 
@@ -211,7 +211,7 @@ async def test_a_build_at_the_fix_read_since_an_older_check_is_fixed() -> None:
         assert row["reading_at"][:10] == _at(0.1).date().isoformat()
 
 
-@pytest.mark.parametrize(("seen", "state"), [(0.1, "exposed"), (20, "old_reading")])
+@pytest.mark.parametrize(("seen", "state"), [(0.1, "exposed"), (35, "old_reading")])
 async def test_a_build_below_the_fix_read_since_its_finding_closed_is_never_fixed(seen: float, state: str) -> None:
     """An undated build is never newer than a dated source: the closed finding made the row read fixed."""
     async with _organization() as (sessions, org), sessions() as session:
