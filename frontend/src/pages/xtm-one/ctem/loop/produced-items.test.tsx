@@ -1,4 +1,5 @@
 // #7468: a source says what it produces, one tile and one icon per item, each with its own count.
+import { ICON_NAMES } from "@filigran/design-system";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -49,6 +50,8 @@ describe("what a signal source produces (#7468)", () => {
     }
     const icons = Object.keys(PRODUCED_ITEM_LABEL).map(producedItemIcon);
     expect(new Set(icons).size).toBe(icons.length);
+    // The design system throws on a name it does not hold, which takes the whole page down.
+    expect(icons.filter((name) => !(ICON_NAMES as readonly string[]).includes(name))).toEqual([]);
     expect(producedItemIcon("threat")).toBe(PATH_ICON.relevant_threat);
     // One a newer API names reads as itself.
     expect(producedItemLabel("other")).toBe("other");
@@ -84,6 +87,12 @@ describe("what a signal source produces (#7468)", () => {
     expect(tile("threat").textContent).not.toContain("0");
     fireEvent.click(within(screen.getByTestId("ctem-signal-source-unread")).getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("draws every item there is", () => {
+    const items = Object.keys(PRODUCED_ITEM_LABEL).map((item) => ({ item, on: true }));
+    renderWithProviders(<ProducedIcons items={items} />);
+    expect(screen.getAllByRole("img")).toHaveLength(items.length);
   });
 
   it("names each icon of the list, the ones that are off included", () => {

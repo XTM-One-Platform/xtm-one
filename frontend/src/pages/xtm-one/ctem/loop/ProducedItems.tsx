@@ -52,7 +52,7 @@ export function ProducedIcons({ items, className }: { items: readonly { item: st
         return (
           <Tip key={item} content={name}>
             <span role="img" aria-label={name} className="inline-flex shrink-0" data-item={item} data-on={on}>
-              <Icon name={producedItemIcon(item)} size={16} className={on ? "text-accent" : "text-disabled"} aria-hidden />
+              <Icon name={producedItemIcon(item)} size={16} className={on ? "text-accent" : "text-default-disabled"} aria-hidden />
             </span>
           </Tip>
         );
@@ -66,12 +66,12 @@ function ProducedTile({ item, on, href, children }: { item: string; on: boolean;
   const { t_i18n } = useFormatter();
   const content = (
     <>
-      <Icon name={producedItemIcon(item)} size={20} className={cn("shrink-0", on ? "text-accent" : "text-disabled")} aria-hidden />
+      <Icon name={producedItemIcon(item)} size={20} className={cn("shrink-0", on ? "text-accent" : "text-default-disabled")} aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={cn("content-base break-words", !on && "text-default-secondary")}>{t_i18n(producedItemLabel(item))}</span>
         {!on && <span className="content-caption text-default-secondary">{t_i18n("Off")}</span>}
       </span>
-      {children}
+      {children && <span className={cn("shrink-0", !on && "text-default-secondary")}>{children}</span>}
     </>
   );
   const shared = { "data-testid": "ctem-produced-tile", "data-item": item, "data-on": on };

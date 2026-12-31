@@ -243,9 +243,9 @@ function SourcesTab() {
     {
       key: "kinds",
       header: "Produces",
-      // #7468: the icons of its page's tiles, each named on hover. Capped at 9rem, so the free width goes to Source
-      // (B1, B4 on #4736; #5598).
-      cell: (r) => (r.kinds?.length ? <ProducedIcons items={itemsOfSource(r)} className="max-w-[9rem]" /> : "-"),
+      // #7468: the icons of its page's tiles, each named on hover, on one line: the column shrinks to its header, so
+      // wrapped icons would stack on three lines. The free width goes to Source (B1, B4 on #4736; #5598).
+      cell: (r) => (r.kinds?.length ? <ProducedIcons items={itemsOfSource(r)} className="flex-nowrap" /> : "-"),
       interactive: true,
       sortValue: (r) => kindsText(r),
       csv: (r) => kindsText(r),

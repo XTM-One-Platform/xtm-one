@@ -40,7 +40,7 @@ export const PRODUCED_ITEM_LABEL = { ...SIGNAL_ITEM_LABEL, ...INVENTORY_ITEM_LAB
 type ProducedItem = keyof typeof PRODUCED_ITEM_LABEL;
 
 /** The icon of its trigger path; one of its own only for an item that is no path. */
-const ITEM_ICON: Record<ProducedItem, string> = {
+const ITEM_ICON: Record<ProducedItem, IconName> = {
   vulnerability: PATH_ICON.new_vulnerability,
   threat: PATH_ICON.relevant_threat,
   code_flaw: PATH_ICON.code_flaw,
@@ -56,7 +56,7 @@ const ITEM_ICON: Record<ProducedItem, string> = {
   coverage_gap: PATH_ICON.blind_spot,
   third_party_event: PATH_ICON.third_party_event,
   assets: "server",
-  software: "package",
+  software: "box",
   cryptography: "lock",
 };
 
@@ -66,7 +66,7 @@ export function producedItemLabel(item: string): string {
 }
 
 export function producedItemIcon(item: string): IconName {
-  return ((ITEM_ICON as Record<string, string>)[item] ?? "activity") as IconName;
+  return (ITEM_ICON as Record<string, IconName>)[item] ?? "activity";
 }
 
 /** Every item of a source with whether it is on, signals first. */
