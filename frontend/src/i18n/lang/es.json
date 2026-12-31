@@ -22273,7 +22273,7 @@
   "The trigger was deleted in OpenCTI.": "El disparador se eliminó en OpenCTI.",
   "The trigger in OpenCTI no longer watches this organization.": "El disparador de OpenCTI ya no vigila esta organización.",
   "OpenCTI did not answer in time.": "OpenCTI no respondió a tiempo.",
-  "No organization monitored": "Ninguna organización supervisada",
+  "No organization monitored": "Sin organización supervisada",
   "Open tracked organizations": "Abrir las organizaciones seguidas",
   "The source is on, but no tracked organization is monitored yet: it has nothing to watch.": "La fuente está activada, pero aún no se supervisa ninguna organización seguida: no tiene nada que vigilar.",
   "Turn on the monitoring of a tracked organization.": "Active la supervisión de una organización seguida.",
