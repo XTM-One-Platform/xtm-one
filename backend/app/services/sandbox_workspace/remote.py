@@ -533,6 +533,9 @@ if __name__ == "__main__":
                 os.remove(path)
             except OSError:
                 pass
+    elif action == "install":
+        # This script, written beside the installed one, takes its place in one step.
+        os.replace(sys.argv[0], sys.argv[2])
     elif action == "exec":
         _exec(sys.argv[2], sys.argv[3], sys.argv[4])
     elif action == "which":
@@ -604,10 +607,22 @@ async def _read_helper_json(sandbox: Any, path: str, *, action: str, result: Any
 
 
 async def install_tool(sandbox: Any) -> None:
+    """Put the helper at :data:`TOOL_PATH`, never rewriting it in place.
+
+    A command the container holds may be starting from that file: read while it is empty, Python exits 0 and the
+    run has no output and no end marker (#7505). The same script is left alone; another one is written beside it
+    and renamed by the helper itself, since the sandbox server refuses to move a file onto an existing one.
+    """
     from opensandbox.models.filesystem import WriteEntry
 
+    source = TOOL_SRC.encode("utf-8")
+    with contextlib.suppress(Exception):
+        if await sandbox.files.read_bytes(TOOL_PATH) == source:
+            return
     await sandbox.files.create_directories([WriteEntry(path=TOOL_DIR, mode=700)])
-    await sandbox.files.write_file(TOOL_PATH, TOOL_SRC.encode("utf-8"))
+    staged = f"{TOOL_DIR}/ws_tool-{uuid.uuid4().hex}.py"
+    await sandbox.files.write_file(staged, source)
+    await _run(sandbox, f"python {staged} install {TOOL_PATH}")
 
 
 async def probe_files(sandbox: Any, root: str, paths: list[str]) -> set[str]:

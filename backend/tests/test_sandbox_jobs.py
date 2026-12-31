@@ -403,7 +403,8 @@ async def test_a_held_run_whose_files_cannot_be_compared(api, monkeypatch):
         with monkeypatch.context() as longer:
             longer.setattr(commands, "wait_budget", lambda *_a: 30.0)
             repeat = await commands.run_command(command, workspace=workspace, sandbox_api=api)
-        assert repeat.exit_code == 0, repeat.text
+        runners = "\n".join(container.runners() for container in api.containers.values())
+        assert repeat.exit_code == 0, f"{repeat.text}\n{runners}"
         assert (repeat.run_id == cut.run_id) is free
         assert _launched(api) - before == (1 if free else 2)
         assert ("could not be compared" in repeat.text) is free

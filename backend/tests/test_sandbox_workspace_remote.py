@@ -105,6 +105,22 @@ async def test_the_container_gets_the_manifest_and_gives_back_what_changed(conta
     assert data == b"v2 longer"
 
 
+async def test_the_helper_is_never_rewritten_under_a_run_that_starts_from_it(container, monkeypatch) -> None:
+    """#7505: a runner reading the script while it was rewritten in place exited 0 and left no end marker."""
+    await remote.install_tool(container)
+    tool = container.local(remote.TOOL_PATH)
+    first = remote.TOOL_SRC.encode()
+    inode = tool.stat().st_ino
+    with tool.open("rb") as starting:
+        await remote.install_tool(container)
+        assert tool.stat().st_ino == inode, "the same script was written again"
+        monkeypatch.setattr(remote, "TOOL_SRC", remote.TOOL_SRC + "\n# a later build\n")
+        await remote.install_tool(container)
+        assert starting.read() == first
+    assert tool.read_bytes() == remote.TOOL_SRC.encode()
+    assert [p.name for p in tool.parent.iterdir()] == [tool.name]
+
+
 async def test_reconcile_removes_what_the_manifest_no_longer_lists(container):
     store = MemoryWorkspaceStore()
     workspace = _session(store)
