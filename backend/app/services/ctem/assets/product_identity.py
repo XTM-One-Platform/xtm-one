@@ -30,14 +30,22 @@ Software OpenCTI knows by its name alone (no purl and no CPE), since the
 package carries an identity the name cannot confirm; an entry with no
 identity of its own keeps the bare-name match. Pure functions over plain
 data; the version, priority and SLA logic are elsewhere.
+
+A version verdict (#7466) asks a narrower question of a match already made: is the
+installed row another product that shares the name? ``conflict(..., verdict=True)``
+reads the same fields and only what both sides say: an unknown field, a Software
+known by its name alone included, never removes a verdict.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from typing import Any
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from functools import lru_cache
+from typing import Any, NamedTuple
 
 from app.services.ctem.assets import fixed_version as fixed_versions
+from app.services.ctem.assets import version_verdict
 from app.services.ctem.core.package_urls import purl_parts
 
 #: Language package ecosystems (purl type) and the CPE ``target_sw`` words that name them.
@@ -70,6 +78,14 @@ DISTRIBUTION_PREFIXES: dict[str, frozenset[str]] = {
     "generic": frozenset({"lib"}),
 }
 _UNSET = frozenset({"", "*", "-"})
+_WORDS = re.compile(r"[a-z0-9]+")
+#: The words of a vendor's name that name no vendor: its company form, and what many of them call themselves.
+_VENDOR_FORMS: frozenset[str] = frozenset(
+    _WORDS.findall(
+        "ab ag as bv co company corp corporation gmbh inc incorporated kk limited llc ltd nv oy plc pty sa sas srl "
+        "and the of com net org io dev www team group foundation project software systems technologies technology labs"
+    )
+)
 
 
 def _word(value: Any) -> str:
@@ -152,18 +168,134 @@ def platform_of(cpe: str | None) -> str | None:
     return fixed_versions.platform_of_software(None, None, cpe) if (cpe or "").lower().startswith("cpe:2.3:") else None
 
 
+class Software(NamedTuple):
+    """What identifies one Software a flaw is in (#7466): its name without a version, and what OpenCTI says of it."""
+
+    name: str
+    vendor: str = ""
+    cpe: str = ""
+    purl: str = ""
+
+
+class InstalledRow(NamedTuple):
+    """One installed product of the inventory that a source identifies by more than its name (#7466)."""
+
+    product_key: str
+    version: str
+    vendor: str = ""
+    cpe: str = ""
+    purl: str = ""
+
+
+@lru_cache(maxsize=65536)
+def name_key(text: str) -> str:
+    """The words of the product a Software or a reference names, its version and range left out."""
+    name = re.split(r"[<>=]", str(text or ""), maxsplit=1)[0].strip()
+    return " ".join(_WORDS.findall(version_verdict.stated_ranges(name, "*")[0].lower()))
+
+
+def identity_of(node: Mapping[str, Any]) -> Software | None:
+    """The :class:`Software` of an OpenCTI node, its versions left out; ``None`` when only its name is known."""
+    vendor = " ".join(str(node.get("vendor") or "").split())[:200]
+    fields = cpe_fields(str(node.get("cpe") or ""))
+    cpe = ""
+    if fields and fields["product"]:
+        named = [fields["part"], fields["vendor"], fields["product"], "", "", "", "", ""]
+        cpe = ":".join(["cpe:2.3", *(f or "*" for f in (*named, fields["target_sw"], fields["target_hw"], ""))])
+    purl = purl_parts(str(node.get("x_opencti_purl") or node.get("purl") or ""))[0] or ""
+    name = name_key(str(node.get("name") or ""))[:200]
+    return Software(name, vendor, cpe, purl) if name and (vendor or cpe or purl) else None
+
+
+def software_named(ref: str, products: Iterable[Software], cpes: Iterable[str] = ()) -> tuple[Software, ...]:
+    """The Software *ref* stands for among *products* (what OpenCTI identifies) and *cpes* (the signal's own CPEs)."""
+    if own := cpe_fields(ref):
+        pair = (own["vendor"], own["product"])
+        said = [p for p in products if (f := cpe_fields(p.cpe)) and (f["vendor"], f["product"]) == pair]
+        return tuple(said) or tuple(s for s in (identity_of({"name": own["product"], "cpe": ref}),) if s)
+    key = name_key(ref)
+    stated = (identity_of({"name": (cpe_fields(c) or {}).get("product", ""), "cpe": c}) for c in cpes)
+    return tuple(dict.fromkeys(p for p in (*products, *(s for s in stated if s)) if key and p.name == key))
+
+
+def rows_of_other_products(
+    rows: Iterable[InstalledRow], keys_of: Mapping[str, Iterable[str]], named: Mapping[str, Sequence[Software]]
+) -> tuple[tuple[str, str, str], ...]:
+    """The ``(reference, product key, version)`` whose installed rows are another product than the reference's.
+
+    *keys_of*: the installed product keys each reference names; *named*: the Software it stands for. A version of a
+    product is one thing whoever reports it: it is another product when no source and no Software agree on it.
+    """
+    held: dict[str, dict[str, list[InstalledRow]]] = {}
+    for row in rows:
+        if row.vendor or row.cpe or row.purl:
+            held.setdefault(row.product_key, {}).setdefault(row.version, []).append(row)
+    out: set[tuple[str, str, str]] = set()
+    for ref, keys in keys_of.items():
+        nodes = [{"name": s.name, "vendor": s.vendor, "cpe": s.cpe, "purl": s.purl} for s in named.get(ref, ())]
+        if not nodes:
+            continue
+        for key in keys:
+            for version, same in held.get(key, {}).items():
+                entries = [{"product": r.product_key, "vendor": r.vendor, "cpe": r.cpe, "purl": r.purl} for r in same]
+                if all(conflict(entry, node, verdict=True) for entry in entries for node in nodes):
+                    out.add((ref, key, version))
+    return tuple(sorted(out))
+
+
+def _vendor_words(vendor: str) -> set[str]:
+    return set(_WORDS.findall(vendor.lower())) - _VENDOR_FORMS
+
+
+def _other_vendor(entry_vendor: str, product: str, node_vendor: str, name: str) -> bool:
+    """Whether two vendors, as an inventory and a CVE record write them, are two vendors.
+
+    ``Mozilla Corporation`` is ``mozilla``, ``Node.js Foundation`` is ``nodejs``. A vendor written in the other side's
+    product name is its vendor too: ``7-Zip`` published by a person, ``Citrix Workspace`` by Citrix's owner.
+    """
+    own, other = _vendor_words(entry_vendor), _vendor_words(node_vendor)
+    if not own or not other or own & other:
+        return False
+    if other <= set(_WORDS.findall(product.lower())) or own <= set(_WORDS.findall(name.lower())):
+        return False
+    short, long = sorted((_token(entry_vendor), _token(node_vendor)), key=len)
+    return len(short) < 3 or short not in long
+
+
+def _other_package(kind: str, path: str, node_vendor: str, name: str) -> bool:
+    """Whether a language package is not the product *name* of *node_vendor*: its name is whole, never a part of one.
+
+    ``relay-runtime`` is not ``Relay``. The words its namespace (``org.apache.logging.log4j``), its ecosystem
+    (``node-forge``) or the vendor (``apache-airflow``) explain add nothing.
+    """
+    if not node_vendor:
+        return False
+    namespace, _, own = path.rpartition("/")
+    product, vendor = set(_WORDS.findall(name)), _vendor_words(node_vendor)
+    added = set(_WORDS.findall(own)) - product - vendor - {"js"} - DISTRIBUTION_PREFIXES.get(kind, frozenset())
+    around = set(_WORDS.findall(namespace))
+    return bool(added) and not (product <= around or vendor & around)
+
+
 def _vendor(vendor: Any, cpe: str | None) -> str:
     fields = cpe_fields(cpe)
     return _token(vendor) or _token(fields["vendor"] if fields else "")
 
 
-def conflict(entry: Mapping[str, Any], node: Mapping[str, Any]) -> str | None:
+def conflict(entry: Mapping[str, Any], node: Mapping[str, Any], *, verdict: bool = False) -> str | None:
     """Why *node* (an OpenCTI Software) is not *entry*'s product, or ``None`` when nothing known contradicts.
 
     *entry* holds ``vendor``, ``cpe``, and optionally ``purl`` and ``os_families``
     (the OS families of every asset running it; empty when one is not known).
     *node* holds ``vendor``, ``cpe`` and optionally ``x_opencti_purl``.
+
+    *verdict* (#7466): the match is made and a version is about to be compared, so only what both sides say counts.
+    *entry* then holds its ``product`` and *node* its ``name``. The vendors are read as two sources write them, a
+    package is told by its purl and its whole name, never by a vendor its registry does not know, and a Software with
+    neither purl nor CPE is no other ecosystem.
     """
+    if verdict:
+        return _verdict_conflict(entry, node)
     entry_cpe, node_cpe = str(entry.get("cpe") or ""), str(node.get("cpe") or "")
     entry_vendor, node_vendor = _vendor(entry.get("vendor"), entry_cpe), _vendor(node.get("vendor"), node_cpe)
     if entry_vendor and node_vendor and entry_vendor != node_vendor:
@@ -201,6 +333,26 @@ def conflict(entry: Mapping[str, Any], node: Mapping[str, Any]) -> str | None:
     if platform and families and _word(platform) not in families:
         return "platform"
     return None
+
+
+def _verdict_conflict(entry: Mapping[str, Any], node: Mapping[str, Any]) -> str | None:
+    node_cpe, name = str(node.get("cpe") or ""), str(node.get("name") or "")
+    node_fields = cpe_fields(node_cpe) or {}
+    node_vendor = str(node.get("vendor") or "") or node_fields.get("vendor", "").replace("_", " ")
+    purl = purl_fields(str(entry.get("purl") or ""))
+    if purl and purl[0] in ECOSYSTEM_TARGETS:
+        if node_purl := purl_fields(str(node.get("x_opencti_purl") or node.get("purl") or "")):
+            return "ecosystem" if node_purl != purl else None
+        target = node_fields.get("target_sw")
+        if node_fields.get("part") in {"o", "h"} or (target and target not in ECOSYSTEM_TARGETS[purl[0]]):
+            return "ecosystem"
+        return "package" if _other_package(purl[0], purl[1], node_vendor, name) else None
+    entry_fields = cpe_fields(str(entry.get("cpe") or "")) or {}
+    entry_vendor = str(entry.get("vendor") or "") or entry_fields.get("vendor", "").replace("_", " ")
+    if _other_vendor(entry_vendor, str(entry.get("product") or ""), node_vendor, name):
+        return "vendor"
+    products = {entry_fields.get("product"), node_fields.get("product")}
+    return "cpe" if len(products) == 2 and all(products) else None
 
 
 def os_families(values: Iterable[Any]) -> list[str]:

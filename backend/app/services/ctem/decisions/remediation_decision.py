@@ -1052,4 +1052,34 @@ def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
     return "\n".join(lines)[:2000]
 
 
+def _card_options(ask: Any) -> list[dict[str, str]]:
+    offered = ask.get("options") if isinstance(ask, dict) else None
+    return [{"key": str(o.get("key") or ""), "label": str(o.get("label") or "")} for o in offered or []]
+
+
+def open_card_note(ask: Any) -> str:
+    """The case note of a decision already open: the options its card shows, by label (no figure, as above). Pure."""
+    return "\n".join([f"{OUTCOME_WAITS_HEAD}**", "", *(f"- **{o['label']}**" for o in _card_options(ask))])[:2000]
+
+
+def already_open(item: dict[str, Any]) -> dict[str, Any]:
+    """The tool answer when the case's decision *item* is already open: nothing was filed or changed (#7462). Pure."""
+    options = _card_options(item.get("ask"))
+    waits = bool(item.get("needs_human") and options)
+    what = (
+        "The person reads the options below, not the ones of this call. To correct the card, call update_work_item "
+        "on it with a new ask that keeps its question. When the question itself changes, cancel it before anyone "
+        "answers, then call this tool again."
+        if waits
+        else "It asks a person nothing now (answered, or taken back): finish that work item before filing another."
+    )
+    return {
+        "decided": False,
+        "filed": False,
+        "reason": f"The remediation decision of this case is already open and was not changed. {what}",
+        "decision_item_id": item.get("id"),
+        "open_card_options": options,
+    }
+
+
 OUTCOME_WAITS_HEAD = "**Remediation decision waits for a person"

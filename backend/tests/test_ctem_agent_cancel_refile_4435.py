@@ -77,7 +77,8 @@ async def test_a_persons_cancel_still_holds() -> None:
     cancelled_at = NOW - timedelta(minutes=5)
     session = _HeldSession(("cancelled", cancelled_at))
     key = f"ctem:remediation:{case.id}"
-    assert await risk_facts.held_decision(cast("AsyncSession", session), case, key, []) == ("cancelled", cancelled_at)
+    held = await risk_facts.held_decision(cast("AsyncSession", session), case, key, [])
+    assert held is not None and (held.status, held.completed_at) == ("cancelled", cancelled_at)
 
 
 def test_the_stall_clause_leaves_out_a_cancel_of_a_flagged_decision() -> None:
