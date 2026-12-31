@@ -180,7 +180,7 @@ async def list_exposure_intake(
         for s in sources:
             paths.setdefault(s.provider, set()).add(path)
             if path in findings.PATH_KINDS:
-                kinds.setdefault(s.provider, set()).add(findings.PATH_KINDS[path])
+                kinds.setdefault(s.provider, set()).add(findings.stored_kind(s.provider, path))
     rows = (
         await db.execute(
             select(Integration.id, Integration.provider, Integration.name, Integration.status).where(

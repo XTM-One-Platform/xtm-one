@@ -604,6 +604,102 @@ async def test_a_hidden_value_is_never_written_back() -> None:
     assert "a hidden value changed" in result.content and "n3wsecret99" not in result.content
 
 
+_KEY = "sk-ant-api03-" + "a1B2" * 20
+_CODE = "\n".join(
+    [f"// step {n}: " + "x" * 30 for n in range(20)]
+    + ["const accessToken = process.env.TOKEN_OF_APP;", f"const key = '{_KEY}';", 'const FORMS = ["form-1"];', "run();"]
+    + [f"// after {n}" for n in range(20)]
+    + ["run();"]
+)
+
+
+def _code_flow(code: str = _CODE) -> dict[str, Any]:
+    action = {
+        "actionId": "1",
+        "type": "CUSTOM_CODE",
+        "runtime": "NODE20X",
+        "secretNames": ["API_KEY"],
+        "sourceCode": code,
+    }
+    return _flow(startActionId="1", actions=[action])
+
+
+def _replacing(find: str, new: str, **more: Any) -> list[dict[str, Any]]:
+    return [{"op": "replace_text", "action_id": "1", "path": "sourceCode", "find": find, "replace": new, **more}]
+
+
+async def test_a_text_found_once_is_replaced_in_the_stored_script_and_the_hidden_value_stays() -> None:
+    portal, persist = _Portal(_code_flow()), RecordingPersist()
+    operations = _replacing('["form-1"]', '["form-1", "form-2"]')
+    arguments = {"workflow_id": "77", "operations": operations}
+    preview = await _run(portal, "update_hubspot_workflow", persist, **arguments, preview=True)
+    assert not preview.is_error and not portal.writes and not persist.calls
+    done = await _run(portal, "update_hubspot_workflow", persist, **arguments)
+    [(_, _, body)] = portal.writes
+    assert body["actions"][0]["sourceCode"] == _CODE.replace('["form-1"]', '["form-1", "form-2"]')
+    assert json.loads(persist.calls[0][1]) == _code_flow()
+    for answer in (preview.content, done.content):
+        assert '- const FORMS = ["form-1"];' in answer and '+ const FORMS = ["form-1", "form-2"];' in answer
+        assert "line 21:" in answer and "process.env.TOKEN_OF_APP" in answer and "<redacted-" in answer
+        assert "step 3" not in answer and _KEY not in answer
+    assert "stored this differently" not in done.content
+
+
+async def test_a_text_there_several_times_needs_all() -> None:
+    portal = _Portal(_code_flow())
+    refused = await _run(
+        portal, "update_hubspot_workflow", workflow_id="77", operations=_replacing("run();", "await run();")
+    )
+    assert refused.is_error and "is there 2 times" in refused.content and not portal.writes
+    done = await _run(
+        portal, "update_hubspot_workflow", workflow_id="77", operations=_replacing("run();", "await run();", all=True)
+    )
+    assert not done.is_error, done.content
+    assert portal.flows["77"]["actions"][0]["sourceCode"] == _CODE.replace("run();", "await run();")
+
+
+@pytest.mark.parametrize(
+    ("find", "new", "problem"),
+    [
+        ("nowhere", "x", "is not in 'sourceCode'"),
+        (_KEY[:20], "x", "is not in 'sourceCode'"),
+        ("<redacted-token>", "x", "never matched"),
+        ("const FORMS", "const accessToken = [REDACTED:generic_password]", "stands for a hidden value"),
+        ("const FORMS", "const k = '<redacted-token>'; const FORMS", "stands for a hidden value"),
+        ("const key = '", "const key = 'x_", "would be shown"),
+        ("", "x", "pass find"),
+    ],
+)
+async def test_a_replacement_that_cannot_be_made_writes_and_uncovers_nothing(find: str, new: str, problem: str) -> None:
+    portal = _Portal(_code_flow(_CODE.replace(_KEY, "sk-aaaabbbbccccddddeeee")) if new.endswith("x_") else _code_flow())
+    result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=_replacing(find, new))
+    assert result.is_error and problem in result.content and "Nothing was changed" in result.content
+    assert not portal.writes and _KEY not in result.content and "sk-aaaa" not in result.content
+
+
+async def test_all_leaves_the_hidden_values_as_they_are() -> None:
+    portal = _Portal(_code_flow(f"let a1B2 = 1;\nconst key = '{_KEY}';\nlog(a1B2);"))
+    operations = _replacing("a1B2", "count", all=True)
+    result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=operations)
+    assert not result.is_error, result.content
+    stored = portal.flows["77"]["actions"][0]["sourceCode"]
+    assert stored == f"let count = 1;\nconst key = '{_KEY}';\nlog(count);"
+
+
+async def test_a_credential_is_not_shown_by_changing_the_name_beside_it() -> None:
+    portal = _Portal(_flow())
+    path = "queryParams/0/name"
+    for operation in (
+        {"op": "change_action", "action_id": "4", "set": {path: "Plain"}},
+        {"op": "replace_text", "action_id": "4", "path": path, "find": "Authorization", "replace": "Plain"},
+        {"op": "replace_text", "action_id": "4", "path": "webhookUrl", "find": "token=", "replace": "page="},
+        {"op": "change_action", "action_id": "4", "set": {"webhookUrl": "https://hooks.example.com/s3cr3tvalue12345"}},
+    ):
+        result = await _run(portal, "update_hubspot_workflow", workflow_id="77", operations=[operation], preview=True)
+        assert result.is_error, result.content
+        assert "Bearer abcdef" not in result.content and "s3cr3tvalue12345" not in result.content
+
+
 async def test_a_workflow_is_switched_on_and_off() -> None:
     portal = _Portal(_flow())
     on = await _run(portal, "set_hubspot_workflow_status", workflow_id="77", enabled=True)
@@ -799,6 +895,13 @@ def test_a_new_branching_action_says_where_the_rest_goes() -> None:
         ({"op": "change_action", "action_id": "1", "set": {"connection/nextActionId": "3"}}, "move_action"),
         ({"op": "change_action", "action_id": "1", "unset": ["fields/nothing"]}, "there is no 'nothing'"),
         ({"op": "change_action", "action_id": "1"}, "pass set"),
+        ({"op": "replace_text", "action_id": "1", "path": "fields", "find": "3", "replace": "4"}, "is not a text"),
+        (
+            {"op": "replace_text", "action_id": "1", "path": "fields/no", "find": "3", "replace": "4"},
+            "there is no 'no'",
+        ),
+        ({"op": "replace_text", "action_id": "1", "path": "connection/nextActionId"}, "move_action"),
+        ({"op": "replace_text", "action_id": "1", "find": "3", "replace": "4"}, "is not a path"),
         ({"op": "add_action", "after": "2", "action": {"actionTypeId": "0-4"}}, "pass branch"),
         ({"op": "add_action", "action": {"actionTypeId": "0-4"}}, "pass after"),
         ({"op": "add_action", "after": "1", "action": {}}, "pass action"),

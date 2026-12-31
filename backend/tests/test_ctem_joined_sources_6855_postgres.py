@@ -62,8 +62,10 @@ async def _pass(session: AsyncSession, org: uuid.UUID, saw: list[str], host: str
 
 
 async def _rows(session: AsyncSession, org: uuid.UUID, sources: list[tuple[str, str]]) -> dict[Any, dict[str, Any]]:
-    activity = await signals.activity_by_integration(session, organization_id=org, recorded_by=None, since=SINCE)
-    return signals.attribute_signals(sources, activity)
+    activity = await signals.activity_by_path(session, organization_id=org, recorded_by=None, since=SINCE)
+    # One path under test, so its rows are the rows of the source.
+    (seen,) = activity.values()
+    return signals.attribute_signals(sources, seen)
 
 
 async def test_each_row_equals_the_source_facet_over_the_same_window() -> None:

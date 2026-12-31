@@ -15,7 +15,8 @@ guard (``providers/github/scope.py``):
   else;
 * a deal's line items go with the deal type;
 * the generic tools that name object types - associations (both ends),
-  ``delete_hubspot_record`` and the record attachment tools - and the
+  ``delete_hubspot_record``, ``update_hubspot_property_options`` and the
+  record attachment tools - and the
   ``associations`` argument of the record reads are refused before any
   request when a type is outside the selection (or not named), naming the
   allowed types. ``contacts``, ``contact`` and ``0-1`` are the same type
@@ -35,7 +36,7 @@ guard (``providers/github/scope.py``):
 * forms and their submissions, sequences and the inbound report are contact
   data and go with the contact type.
 
-Owners, teams, pipeline and property definitions stay available: they
+Owners, teams, pipeline and property definitions stay readable: they
 describe the account, not the records of any object type. A selection with no
 usable type allows nothing.
 """
@@ -142,6 +143,7 @@ _TYPE_ARGUMENTS = {
     "search_hubspot_engagements": ("associated_object_type",),
     "batch_get_hubspot_records": ("object_type",),
     "batch_get_hubspot_associations": ("object_type", "to_object_type"),
+    "update_hubspot_property_options": ("object_type",),
 }
 
 #: Arguments that may name an engagement type: the activity of the record the

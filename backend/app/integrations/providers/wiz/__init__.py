@@ -116,6 +116,8 @@ register_signal_sources(
         "A Wiz automation rule reports a cloud configuration finding",
         name="configuration",
         default_on=False,
+        produces="misconfiguration",
+        finding_kind="misconfiguration",
     ),
     SignalSource(
         "new_exposure",

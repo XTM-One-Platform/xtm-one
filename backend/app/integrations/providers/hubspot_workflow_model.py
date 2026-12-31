@@ -20,14 +20,18 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, NamedTuple
 
-from app.core.redaction import redact_secrets
+from app.core.redaction import redact_secrets, secret_spans
 from app.core.utils import redact_secret_text
 from app.integrations.providers.hubspot_definition import (
     DefinitionChangeError,
     apply_changes,
+    clipped,
     diff,
+    exact_texts,
     run_operations,
+    segments,
     shown_value,
+    text_at,
 )
 
 Flow = dict[str, Any]
@@ -59,6 +63,11 @@ _PROTECTED = {
     "startActionId": "use move_action or add_action with after='start'",
     "dataSources": "HubSpot derives it from the actions",
 }
+_ACTION_PROTECTED = {
+    "actionId": "an action keeps its id",
+    "connection": "use connect or move_action",
+    "defaultBranch": "use connect",
+}
 #: Fields that move by themselves at every write.
 _MOVING = frozenset({"revisionId", "updatedAt", "createdAt"})
 
@@ -74,7 +83,8 @@ _SECRET_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 _HIDDEN = "***"
-_HIDDEN_RE = re.compile(r"\*{3}|<redacted-[a-z-]+>")
+#: What stands for a hidden value here, and in the output of code run on a kept definition.
+_HIDDEN_RE = re.compile(r"\*{3}|<redacted-[a-z-]+>|\[REDACTED:\w+\]")
 
 
 class Slot(NamedTuple):
@@ -359,13 +369,47 @@ def _op_add_action(flow: Flow, op: Mapping[str, Any]) -> None:
 
 
 def _op_change_action(flow: Flow, op: Mapping[str, Any]) -> None:
-    action = _action(flow, op.get("action_id"))
-    protected = {
-        "actionId": "an action keeps its id",
-        "connection": "use connect or move_action",
-        "defaultBranch": "use connect",
-    }
-    apply_changes(action, op, protected)
+    apply_changes(_action(flow, op.get("action_id")), op, _ACTION_PROTECTED)
+
+
+def _op_replace_text(flow: Flow, op: Mapping[str, Any]) -> None:
+    """Replace an exact text inside one value of an action, never inside a part :func:`mask_flow` hides."""
+    action, path = _action(flow, op.get("action_id")), op.get("path")
+    reason = _ACTION_PROTECTED.get(segments(path)[0])
+    if reason:
+        raise DefinitionChangeError(f"'{path}' is not changed this way: {reason}")
+    find, new = exact_texts(op)
+    holder, key, value = text_at(action, path)
+    if set(_HIDDEN_RE.findall(new)) - set(_HIDDEN_RE.findall(find)):
+        raise DefinitionChangeError(
+            "replace holds the mark that stands for a hidden value: leave that value out of find and replace, it stays "
+            "as it is"
+        )
+    hidden: list[tuple[int, int]] = []
+    if text_at(mask_flow(action), path)[2] != value:
+        if key != "sourceCode":
+            raise DefinitionChangeError(f"'{path}' holds a hidden value: set it whole with change_action")
+        hidden = secret_spans(value)
+    places, at = [], value.find(find)
+    while at >= 0:
+        end = at + len(find)
+        free = all(end <= start or stop <= at for start, stop in hidden)
+        if free:
+            places.append(at)
+        at = value.find(find, end if free else at + 1)
+    if not places:
+        unseen = " The parts hidden when the workflow is shown are never matched." if hidden else ""
+        raise DefinitionChangeError(
+            f"'{clipped(find, 200)}' is not in '{path}' of action {action.get('actionId')}. It must be the exact text, "
+            f"spaces and line breaks included: get_hubspot_workflow with definition=true gives it.{unseen}".rstrip(".")
+        )
+    if len(places) > 1 and not op.get("all"):
+        raise DefinitionChangeError(
+            f"'{clipped(find, 200)}' is there {len(places)} times in '{path}' of action {action.get('actionId')}: give a "
+            "longer text that is there once, or all=true"
+        )
+    kept = [value[start:end] for start, end in zip([0, *(p + len(find) for p in places)], [*places, None], strict=True)]
+    holder[key] = new.join(kept)
 
 
 def _op_remove_action(flow: Flow, op: Mapping[str, Any]) -> None:
@@ -468,6 +512,7 @@ OPERATIONS: dict[str, Callable[[Flow, Mapping[str, Any]], None]] = {
     "change_settings": _op_change_settings,
     "add_action": _op_add_action,
     "change_action": _op_change_action,
+    "replace_text": _op_replace_text,
     "move_action": _op_move_action,
     "remove_action": _op_remove_action,
     "add_branch": _op_add_branch,
@@ -675,4 +720,39 @@ def refuse_hidden(before: Mapping[str, Any], after: Mapping[str, Any]) -> None:
         raise DefinitionChangeError(
             f"{', '.join(new)} holds a value these tools hide when they show a workflow: write the real one, or leave "
             "the field out of the change and it stays as it is"
+        )
+
+
+def _texts(value: Any) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping | list):
+        for item in value.values() if isinstance(value, Mapping) else value:
+            yield from _texts(item)
+
+
+def _hidden_parts(value: str, shown: str) -> list[str]:
+    """The parts of *value* that *shown*, what stands for it, leaves out."""
+    if shown == _HIDDEN:
+        return [value]
+    if "://" in value and not any(c.isspace() for c in value.strip()):
+        return [part for part in re.split(r"[/?&=@:#]", value) if part and part not in shown]
+    return [value[start:end] for start, end in secret_spans(value)]
+
+
+def refuse_uncovered(before: Mapping[str, Any], after: Mapping[str, Any]) -> None:
+    """Refuse a change after which a value hidden in *before* would be shown.
+
+    A value is known as a credential by its shape or by the name beside it: a
+    change next to it can take that away.
+    """
+    parts = {part for value, shown in hidden_values(before).items() for part in _hidden_parts(value, shown)}
+    if not parts:
+        return
+    known = set(_texts(mask_flow(before)))
+    new = [text for text in _texts(mask_flow(after)) if text not in known]
+    if any(any(part in text for text in new) and not any(part in text for text in known) for part in parts):
+        raise DefinitionChangeError(
+            "after this change a value these tools hide would be shown: make it without touching the text beside that "
+            "value, or in HubSpot"
         )

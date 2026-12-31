@@ -56,6 +56,7 @@ from app.integrations.providers.hubspot_workflow_model import (
     new_flow,
     refuse_hidden,
     refuse_new,
+    refuse_uncovered,
     update_body,
 )
 from app.integrations.providers.hubspot_workflow_text import (
@@ -576,6 +577,7 @@ class HubSpotWorkflows:
             try:
                 changed = apply_operations(before, given(operations, list, "operations"))
                 refuse_hidden(before, changed)
+                refuse_uncovered(before, changed)
             except DefinitionChangeError as exc:
                 return refuse(f"Error: {_without_hidden(str(exc), before)}. Nothing was changed.")
             title = f"workflow {before['id']} '{changed.get('name') or ''}'"
@@ -701,6 +703,7 @@ class HubSpotWorkflows:
                     flow = apply_operations(flow, changes)
                 refuse_new([], flow_problems(flow))
                 refuse_hidden({}, flow)
+                refuse_uncovered(base, flow)
             except DefinitionChangeError as exc:
                 return refuse(f"Error: {exc}. Nothing was created.")
             state = "switched ON" if enabled else "switched off"
@@ -819,10 +822,12 @@ _OPERATIONS: dict[str, Any] = {
     "description": (
         "Changes, applied in order. rename {name}; change_settings {set, unset}, e.g. enrollmentCriteria/shouldReEnroll, "
         "suppressionListIds, timeWindows; add_action {action, after, branch}; change_action {action_id, set, unset}, "
-        "e.g. set {'fields/delta': '5'}; move_action {action_id, after, branch}; remove_action {action_id}; "
-        "add_branch {action_id, definition, position}; change_branch {action_id, branch, set, unset}; move_branch "
-        "{action_id, branch, position}; remove_branch {action_id, branch}; connect {action_id, branch, to}. What "
-        "followed the place an action is added to, or an action removed, stays connected."
+        "e.g. set {'fields/delta': '5'}; replace_text {action_id, path, find, replace, all}: exact text inside a long "
+        "value such as sourceCode, there once unless all; the hidden parts are never matched and stay; move_action "
+        "{action_id, after, branch}; remove_action {action_id}; add_branch {action_id, definition, position}; "
+        "change_branch {action_id, branch, set, unset}; move_branch {action_id, branch, position}; remove_branch "
+        "{action_id, branch}; connect {action_id, branch, to}. What followed the place an action is added to, or an "
+        "action removed, stays connected."
     ),
     "items": {
         "type": "object",
@@ -838,6 +843,10 @@ _OPERATIONS: dict[str, Any] = {
             "to": {"type": "string", "description": "Action id, empty to end there"},
             "set": {"type": "object", "description": "Path (keys and list positions from 0, joined by /) to value"},
             "unset": {"type": "array", "items": {"type": "string"}, "description": "Paths to remove"},
+            "path": {"type": "string", "description": "replace_text: path of the text, e.g. sourceCode"},
+            "find": {"type": "string"},
+            "replace": {"type": "string"},
+            "all": {"type": "boolean", "description": "Replace every occurrence"},
             "keep_branch": {"type": "string", "description": "remove_action of a branching one: branch that stays"},
             "rest_to": {"type": "string", "description": "add_action of a branching one: branch the rest goes to"},
             "remove_actions": {"type": "boolean", "description": "Also remove the actions left without a way in"},
@@ -936,9 +945,9 @@ def workflow_definitions(source: str) -> list[ToolDefinition]:
             source,
             "update_hubspot_workflow",
             Effects.CHANGES,
-            "Change a HubSpot workflow by operations: name, trigger, filters, re-enrolment, actions and branches. The "
-            "rest stays as it is. The previous definition is kept as a file and the difference is returned. Preview "
-            "first when the workflow is on.",
+            "Change a HubSpot workflow by operations: name, trigger, filters, re-enrolment, actions, branches, or an "
+            "exact text inside a value (replace_text). The rest stays as it is. The previous definition is kept as a "
+            "file and the difference is returned. Preview first when the workflow is on.",
             {"workflow_id": _ID, "operations": _OPERATIONS, "revision_id": _REVISION, "preview": preview},
             ["workflow_id", "operations"],
         ),
