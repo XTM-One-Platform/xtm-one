@@ -1314,13 +1314,12 @@ _DRAFT_CHECK_PAGE = 500
 _DRAFT_CONTENT_ENTITIES_QUERY = (
     "query DraftContentEntities($id: String!, $first: Int, $after: ID) {"
     " draftWorkspaceEntities(draftId: $id, first: $first, after: $after) { " + "pageInfo { hasNextPage endCursor }"
-    " edges { node { id entity_type ... on StixObject { representative { main } }"
-    " ... on StixCoreObject { objectMarking { definition definition_type } } } } } }"
+    " edges { node { id entity_type ... on StixObject { representative { main } } } } } }"
 )
 _DRAFT_CONTENT_RELATIONSHIPS_QUERY = (
     "query DraftContentRelationships($id: String!, $first: Int, $after: ID) {"
     " draftWorkspaceRelationships(draftId: $id, first: $first, after: $after) { " + "pageInfo { hasNextPage endCursor }"
-    " edges { node { id ... on StixCoreRelationship { objectMarking { definition definition_type } } } } } }"
+    " edges { node { id } } } }"
 )
 _DRAFT_CHECK_MAX_OBJECTS = 20_000
 _DRAFT_CHECK_DEADLINE_S = 150.0
@@ -1670,8 +1669,8 @@ def register_knowledge(
     ``draft_gate_keys`` (#6167) is the ``(low, high)`` pair of the run's fleet
     draft validation gates (the PIR desk's ``pir.draft_validation`` rows), and
     ``waiting_gates`` the fleet's gate keys that wait at its level, pins
-    included: ``apply_opencti_draft`` derives the key from the draft's own
-    markings and rules, and refuses a draft whose derived key waits until a
+    included: ``apply_opencti_draft`` derives the key from the rules
+    the draft holds, never its TLP level (#7532), and refuses a draft whose derived key waits until a
     person answered its approval card.
     """
     _draft_id = draft_id
@@ -7693,7 +7692,7 @@ def register_knowledge(
         return summarize(parts["entities"], parts["relationships"]), None
 
     async def _draft_nodes(did: str) -> tuple[dict[str, list[dict[str, Any]]] | None, str | None]:
-        """Every entity and relationship node of draft *did* with its markings, or why not (#6073, #6167)."""
+        """Every entity and relationship node of draft *did*, or why not (#6073, #6167)."""
         dh = with_draft(headers, did)
         parts: dict[str, list[dict[str, Any]]] = {}
         async with _client(dh, timeout=60) as client:
@@ -7727,7 +7726,7 @@ def register_knowledge(
 
         Without ``draft_gate_keys`` (a fleet with no PIR draft gate) nothing is
         derived: ``("", None)``. Otherwise the draft is read whole and its key
-        derived from its markings and rules, never from the agent's claim; a
+        derived from the rules it holds, never from the agent's claim; a
         key that waits at the fleet's level (pins included) applies only once
         a person answered the draft's approval card. Fails closed: a draft not
         read whole is not validated.
@@ -7743,7 +7742,7 @@ def register_knowledge(
                 "Nothing was changed."
             )
         low, high = draft_gate_keys
-        key, why = derived_gate(parts["entities"], parts["relationships"], low, high)
+        key, why = derived_gate(parts["entities"], low, high)
         waits = key in waiting_gates
         answered = waits and draft_card_fn is not None and await draft_card_fn(did) is not None
         if waits and not answered:

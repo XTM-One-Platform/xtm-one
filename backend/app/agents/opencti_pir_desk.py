@@ -587,14 +587,15 @@ _DRAFT_UNDER_DECISION = (
 
 #: #4971: the draft validation is a fleet gate, so the level and the pins decide it like any
 #: catalog gate (``builtin_fleet_docs.PIR_DRAFT_GATE_KEYS``): low for a filing into the standing
-#: case, high when the draft holds a detection, a hunt rule or a marking above TLP:GREEN.
+#: case, high when the draft holds a detection, an indicator pattern or a hunt rule, whatever
+#: its TLP level (#7532).
 #: #6167: the platform derives the key from the draft itself at apply_opencti_draft, never
 #: from the agent's choice, and refuses a draft whose derived key waits.
 _DRAFT_GATE = (
-    f" The validation of a draft is the fleet gate {PIR_DRAFT_VALIDATION_GATE} (nothing marked "
-    f"above TLP:GREEN, no detection, no hunt rule) or {PIR_DRAFT_VALIDATION_HIGH_GATE} (the draft "
-    "holds a detection, an indicator pattern, a hunt rule or content marked above TLP:GREEN). "
-    "The platform derives the key from the draft's own markings and rules when you call "
+    f" The validation of a draft is the fleet gate {PIR_DRAFT_VALIDATION_GATE} (no detection, "
+    f"no indicator pattern, no hunt rule) or {PIR_DRAFT_VALIDATION_HIGH_GATE} (the draft "
+    "holds one of them), whatever the TLP level of its content. "
+    "The platform derives the key from the draft's own content when you call "
     "apply_opencti_draft, never from your choice, and its answer names the derived key. Once the "
     "marking check says no downgrade, call apply_opencti_draft: when the derived gate runs without "
     "approval it validates the draft, then record it on the case with the gate key the answer "

@@ -535,9 +535,9 @@ CTEM_VALIDATION_GATE = "ctem.validation.non_readonly"
 #: #4971: the PIR desk's draft validation, decided by the fleet's level and pins
 #: like any catalog gate, never by a prompt rule that always asks. Two rows, so
 #: the level reads the draft's content: a filing into the standing case (low)
-#: runs alone from Medium; a draft holding a detection, a hunt rule or anything
-#: marked above TLP:GREEN (high) waits until Low. Not CTEM case gates: a draft
-#: is not a case phase (``CTEM_GATE_KEYS`` stays the case catalog).
+#: runs alone from Medium; a draft holding a detection, an indicator pattern or a
+#: hunt rule (high) waits until Low. The TLP level never picks the row (#7532).
+#: Not CTEM case gates: a draft is not a case phase (``CTEM_GATE_KEYS`` stays the case catalog).
 PIR_DRAFT_VALIDATION_GATE = "pir.draft_validation"
 PIR_DRAFT_VALIDATION_HIGH_GATE = "pir.draft_validation.high"
 PIR_DRAFT_GATE_KEYS: tuple[str, ...] = (PIR_DRAFT_VALIDATION_GATE, PIR_DRAFT_VALIDATION_HIGH_GATE)
@@ -568,7 +568,7 @@ def _pir_draft_gates() -> list[dict[str, Any]]:
         ),
         gate(
             PIR_DRAFT_VALIDATION_HIGH_GATE,
-            "Validate a PIR desk draft holding a detection, a hunt rule or content marked above TLP:GREEN",
+            "Validate a PIR desk draft holding a detection, an indicator pattern or a hunt rule",
             "high",
         ),
         gate(

@@ -6,7 +6,7 @@ standing case. Pinned here without a database:
 
 - the PIR desk and the generic CTEM loop declare ``pir.draft_validation`` (impact low: a
   filing into the standing case) and ``pir.draft_validation.high`` (impact high: a
-  detection, a hunt rule or content above TLP:GREEN), both offering ``apply_opencti_draft``;
+  detection, an indicator pattern or a hunt rule), both offering ``apply_opencti_draft``;
 - at Medium the low row runs alone and the high row waits; a ``wait`` pin files a card at
   Autonomous, a ``run`` pin applies alone at Full human gates;
 - the staging prompts read the gate instead of always asking, select the stored draft with
@@ -109,9 +109,10 @@ def test_a_staging_run_reads_the_gate_instead_of_always_asking(name: str) -> Non
     assert gate < item
     assert PIR_DRAFT_VALIDATION_HIGH_GATE in flat
     # #6167: the platform derives the key from the draft, the agent never picks it.
-    assert "The platform derives the key from the draft's own markings and rules" in flat
+    assert "The platform derives the key from the draft's own content" in flat
     assert "never from your choice" in flat
-    assert "above TLP:GREEN), read in the Fleet autonomy level block of this run" not in flat
+    # #7532: the TLP level never picks the gate.
+    assert "whatever the TLP level of its content" in flat and "TLP:GREEN" not in flat
     # The marking check stays first; runs alone: applied, recorded with the derived key, counted, no card.
     assert "Once the marking check says no downgrade, call apply_opencti_draft" in flat
     assert "record it on the case with the gate key the answer names, count it in drafts_applied" in flat
@@ -148,7 +149,8 @@ def test_the_persona_states_the_gate_and_the_rolling_draft() -> None:
     text = (SEED_DATA_DIR / "agent_persona" / f"{pir.ORCHESTRATOR}.md").read_text(encoding="utf-8")
     assert "`pir.draft_validation`" in text and "`pir.draft_validation.high`" in text
     # #6167: the key is derived by the platform, never stated as the agent's own choice.
-    assert "The platform derives which one from the draft's own markings and rules" in text
+    assert "The platform derives which one from the draft's own content" in text
+    assert "whatever the TLP level of its content" in text and "above TLP:GREEN" not in text
     assert "as the Fleet autonomy level block states it" not in text
     assert "**One rolling draft per standing case**" in text
     assert "only when a person validates the draft" not in text
