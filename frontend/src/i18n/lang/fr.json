@@ -25428,6 +25428,7 @@
   "Decision needed: {decision}": "Décision requise : {decision}",
   "{source} could not be read: its findings are missing from the rows": "{source} n’a pas pu être lu : ses constats manquent dans les lignes",
   "Open in {source}": "Ouvrir dans {source}",
+  "Open the device in {source}": "Ouvrir l'appareil dans {source}",
   "Open the finding page": "Ouvrir la page du constat",
   "Finding on this device": "Constat sur cet appareil",
   "Open the device page": "Ouvrir la page de l’appareil",
