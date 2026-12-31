@@ -5,7 +5,7 @@
 - **Step** (:func:`steps`): ``exposure`` (the check says whether the weakness is there) or ``retest`` (it was made after
   the fix), from what the check proves and its date, never from ``kind`` alone. ``earlier`` marks a check older than the
   last reopening of the case.
-- **Access** (:func:`readable_sources`, :func:`shown`, :func:`shown_events`): a viewer who cannot read the platform of a
+- **Access** (:func:`readable_sources`, :func:`shown`, :func:`shown_events`, :func:`without_records`): a viewer who cannot read the platform of a
   check gets no id, reference or link of it, in the API answer itself, history included.
 - **Links** (:func:`with_links`): the page of the record the check was read on, else the page of its one device, else the
   agent run that read it.
@@ -200,6 +200,33 @@ def served_checks(validations: Any, events: Iterable[Any], view: Any) -> list[di
     checks = [v for v in validations or () if isinstance(v, Mapping)]
     marks = steps(checks, events)
     return [{**shown(check, view), **mark} for check, mark in zip(checks, marks, strict=True)]
+
+
+def without_records(answer: dict[str, Any], case: Any, rendered: Mapping[str, Any]) -> dict[str, Any]:
+    """*answer* without the references of the checks *rendered* serves as restricted, wherever a read copied one (pure).
+
+    The device table, the running versions and the version match each name a check by its provider and reference.
+    Returns a copy when something is hidden: a kept device list is never changed in place.
+    """
+    checks = [v for v in getattr(case, "validations", None) or () if isinstance(v, Mapping)]
+    hidden = {
+        (str(c.get("provider") or "").strip().lower(), str(c.get("ref")).strip())
+        for c, served in zip(checks, rendered.get("validations") or (), strict=False)
+        if served.get("restricted") and c.get("ref")
+    }
+    if not hidden:
+        return answer
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            out = {k: clean(v) for k, v in value.items()}
+            ref = value.get("ref")
+            if ref and (str(value.get("provider") or "").strip().lower(), str(ref).strip()) in hidden:
+                out["ref"] = ""
+            return out
+        return [clean(v) for v in value] if isinstance(value, list | tuple) else value
+
+    return {k: clean(v) for k, v in answer.items()}
 
 
 async def readable_sources(db: AsyncSession, user_id: str, case: Any, view: Any) -> Any:

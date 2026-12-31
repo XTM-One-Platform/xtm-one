@@ -1854,7 +1854,8 @@ async def get_ctem_case(
     # #6303: the same phases in the logs, as the list writes its own: a slow open names its phase, and what the
     # phase sent to the database.
     logger.info("CTEM cases: case page of %s: %s; database: %s", case.id, timing, view_of.database_text(phases))
-    return body
+    # #7475: the device table and the versions name the checks they read; the ones this viewer cannot read are not named.
+    return validation_steps.without_records(body, case, rendered)
 
 
 async def _assembled(

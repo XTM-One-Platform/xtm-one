@@ -1857,7 +1857,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     logger.info(
                         "CTEM case read of %s took %.1f s (%d issues)", wanted, elapsed, rendered["issues_total"]
                     )
-                return _dump(rendered)
+                from app.services.ctem.reporting import validation_steps
+
+                return _dump(validation_steps.without_records(rendered, shown[0], shown[2]))
         except Exception as exc:
             return case_read_failed(exc, "CTEM case read failed", CASE_READ_FAILED)
 

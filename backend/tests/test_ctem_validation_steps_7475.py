@@ -109,6 +109,26 @@ def test_a_viewer_who_cannot_read_the_platform_gets_nothing_that_names_its_recor
     assert steps_of.shown_events(served, [check], events, _viewer()) == served
 
 
+def test_the_device_table_and_the_versions_do_not_name_a_check_the_viewer_cannot_read() -> None:
+    case = SimpleNamespace(validations=[_check(1), _check(2, provider="manual", ref="change-42")])
+    row: dict[str, Any] = {"asset": "srv-a", "check": {"provider": "openaev", "ref": SIMULATION, "result": "failed"}}
+    answer: dict[str, Any] = {
+        "asset_table": {"rows": [row]},
+        "running_versions": {
+            "validated": [{"provider": "openaev", "ref": SIMULATION}, {"provider": "manual", "ref": "change-42"}]
+        },
+    }
+    rendered = {"validations": steps_of.served_checks(case.validations, [], _viewer(openaev=False))}
+    hidden = steps_of.without_records(answer, case, rendered)
+    assert SIMULATION not in json.dumps(hidden)
+    assert hidden["asset_table"]["rows"][0]["check"] == {"provider": "openaev", "ref": "", "result": "failed"}
+    assert hidden["running_versions"]["validated"][1]["ref"] == "change-42"
+    # A kept device list is shared by later reads: it is never changed in place.
+    assert row["check"]["ref"] == SIMULATION
+    readable = {"validations": steps_of.served_checks(case.validations, [], _viewer())}
+    assert steps_of.without_records(answer, case, readable) is answer
+
+
 def test_another_source_is_read_with_an_integration_of_it() -> None:
     check = _check(1, provider="defender", ref="machine-0001")
     assert steps_of.shown(check, _viewer())["ref"] == ""
