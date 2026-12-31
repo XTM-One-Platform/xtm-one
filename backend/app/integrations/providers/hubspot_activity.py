@@ -276,6 +276,13 @@ TOOL_SCOPES: dict[str, tuple[str, ...]] = {
     "list_hubspot_form_submissions": ("forms", "crm.objects.contacts.read"),
     "get_hubspot_contact_form_submissions": ("crm.objects.contacts.read", "forms"),
     "list_hubspot_properties": _SCHEMA_SCOPES,
+    "update_hubspot_property_options": (
+        *_SCHEMA_SCOPES,
+        "crm.schemas.contacts.write",
+        "crm.schemas.companies.write",
+        "crm.schemas.deals.write",
+        "tickets",
+    ),
     "batch_get_hubspot_records": (*_RECORD_READ_SCOPES, *_ALL_ENGAGEMENT_SCOPES, "crm.objects.owners.read"),
     "batch_get_hubspot_associations": (*_RECORD_READ_SCOPES, *_ALL_ENGAGEMENT_SCOPES),
     "list_hubspot_teams": ("settings.users.teams.read", "crm.objects.owners.read"),
@@ -323,6 +330,7 @@ PER_OBJECT_TYPE_SCOPES = frozenset(
         "search_hubspot_engagements",
         "get_hubspot_record_timeline",
         "list_hubspot_properties",
+        "update_hubspot_property_options",
         "batch_get_hubspot_records",
         "batch_get_hubspot_associations",
     }
@@ -563,6 +571,11 @@ class HubSpotActivity:
         self._all_properties[object_type] = defs
         self._property_defs[object_type].update({d["name"]: d for d in defs})
         return defs, None
+
+    def forget_properties(self, object_type: str) -> None:
+        """Read *object_type*'s property definitions again at the next use: one was changed."""
+        self._all_properties.pop(object_type, None)
+        self._property_defs.pop(object_type, None)
 
     async def property_definitions(
         self, client: httpx.AsyncClient, object_type: str, names: Iterable[str]

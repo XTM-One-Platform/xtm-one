@@ -13,7 +13,14 @@ import re
 from collections.abc import Iterator, Mapping, MutableMapping, MutableSequence
 from typing import Any, NamedTuple
 
-from app.integrations.providers.hubspot_definition import DefinitionChangeError, apply_changes, diff, run_operations
+from app.integrations.providers.hubspot_definition import (
+    DefinitionChangeError,
+    apply_changes,
+    around,
+    diff,
+    exact_texts,
+    run_operations,
+)
 from app.integrations.providers.hubspot_records import html_to_text
 
 Email = dict[str, Any]
@@ -124,9 +131,7 @@ def tokens(email: Mapping[str, Any]) -> dict[str, list[str]]:
 
 
 def _replace(email: Email, op: Mapping[str, Any]) -> None:
-    find, new = op.get("find"), op.get("replace")
-    if not isinstance(find, str) or not find or not isinstance(new, str):
-        raise DefinitionChangeError("pass find, the exact text to replace, and replace")
+    find, new = exact_texts(op)
     where = str(op.get("in") or "")
     if where and where not in _WHERE:
         raise DefinitionChangeError(f"in is one of {', '.join(_WHERE)}, or empty for all of them")
@@ -185,28 +190,13 @@ def update_body(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str
 # ── In words ────────────────────────────────────────────────────────────────
 
 
-def _around(old: str, new: str) -> tuple[str, str]:
-    """The part of two texts that differs, with a few words around it."""
-    if max(len(old), len(new)) <= 200:
-        return old, new
-    start = 0
-    while start < min(len(old), len(new)) and old[start] == new[start]:
-        start += 1
-    end = 0
-    while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
-        end += 1
-    left, right = max(0, start - 40), max(0, end - 40)
-    cut = [f"{'...' if left else ''}{t[left : len(t) - right]}{'...' if right else ''}" for t in (old, new)]
-    return cut[0], cut[1]
-
-
 def differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
     """What differs in what can be changed, a long text shown around the place that changed."""
     out: list[str] = []
     old, new = ({t.path: t.value for t in texts(e)} for e in (before, after))
     for path in dict.fromkeys([*old, *new]):
         if old.get(path) != new.get(path):
-            was, now = _around(old.get(path, ""), new.get(path, ""))
+            was, now = around(old.get(path, ""), new.get(path, ""))
             out.append(f"- {path}: '{was}' -> '{now}'")
     rest: list[str] = []
     settings = [{k: v for k, v in e.items() if k in EDITABLE} for e in (before, after)]

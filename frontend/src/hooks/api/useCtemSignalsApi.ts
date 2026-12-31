@@ -961,6 +961,8 @@ export interface CtemCatalogProvider {
   /** false: the provider is added without an integration (a platform pass). */
   needs_integration: boolean;
   kinds: string[];
+  /** #7468: every item it can produce, signals then inventory (`produced-items.ts`). */
+  produces?: string[];
   paths: string[];
   sources: CtemCatalogSource[];
 }
@@ -1115,6 +1117,18 @@ export function useExposureSourceFindings(query: ExposureSourceFindingsQuery, en
   });
 }
 
+/** #7468: one signal item a source produces, with the signals of this source alone. */
+export interface CtemProducedSignal {
+  item: string;
+  /** The trigger paths it is read on. */
+  paths: string[];
+  /** false: the source can produce it and feeds none of its paths today. */
+  on: boolean;
+  /** null: not read, never zero. */
+  signals_30d: number | null;
+  last_signal_at: string | null;
+}
+
 /** One signal source a person added (`GET /ctem-signals/added-sources`, #4686). */
 export interface CtemAddedSource {
   provider: string;
@@ -1130,13 +1144,21 @@ export interface CtemAddedSource {
    * `pass_not_set_up`: fed only by a scheduled pass that does not run on its integration).
    */
   state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
-  /** The kinds of finding its provider produces (`vulnerability`, `code_flaw`...). */
+  /** The keys of `produces` then `inventory`: what the Produces filter matches. */
   kinds: string[];
+  /** #7468: the signal items it produces, each on or off with its own count. */
+  produces?: CtemProducedSignal[];
+  /** #7468: the inventory items it can feed; `on`: fed today. */
+  inventory?: { item: string; on: boolean }[];
+  /** #7468: its own signals per trigger path; a path with none is absent. */
+  signals_by_path?: Record<string, { signals_30d: number; last_signal_at: string | null }>;
+  /** #7468: true when its signals could not be read in time: every count of them is null. */
+  signals_unread?: boolean;
   /**
    * #5598: the signals it delivered recorded in the last 30 days (the Overview's window and definition), absent from
    * an older API; 0 when the caller reads no signal.
    */
-  signals_30d?: number;
+  signals_30d?: number | null;
   /** #5598: its newest signal's last sighting, null when none in 30 days. */
   last_signal_at?: string | null;
   /** Its open findings seen in the last 30 days. */

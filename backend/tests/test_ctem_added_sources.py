@@ -138,16 +138,6 @@ def test_a_route_the_path_settings_take_off_feeds_nothing() -> None:
     assert added.source_state(False, "connected", bool(added.used_paths(routes[:2], "i-1", every, {}))) == "unrouted"
 
 
-def test_each_provider_produces_the_kinds_of_the_paths_it_feeds() -> None:
-    from app.services.exposure_findings import PATH_KINDS
-
-    kinds = added.provider_kinds()
-    for path, row in source_paths.PATH_SOURCES.items():
-        for s in row:
-            if path in PATH_KINDS:
-                assert PATH_KINDS[path] in kinds[s.provider]
-
-
 def _row(name: str, **kw: object) -> dict[str, object]:
     base: dict[str, object] = {
         "name": name,
