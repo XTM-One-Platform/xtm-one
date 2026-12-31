@@ -832,10 +832,16 @@ async def _organization_scope(gql: Gql, spec: dict[str, Any]) -> tuple[list[str]
 
 
 async def _find_by_name(gql: Gql, root: str, name: str) -> str | None:
-    """The id of the object named exactly *name* (a state lost by a save is adopted, never duplicated)."""
+    """The id of the object named exactly *name* (a state lost by a save is adopted, never duplicated).
+
+    A filter, not ``search`` (#7464): OpenCTI's full-text search writes a clause per word and per field, and a
+    name of a dozen words goes past the 1024 clauses a search engine allows by default.
+    """
+    exact = {"key": ["name"], "values": [name], "operator": "eq", "mode": "or"}
     data, err = await gql(
-        f"query XtmFind($search: String) {{ {root}(first: 50, search: $search) {{ edges {{ node {{ id name }} }} }} }}",
-        {"search": name},
+        f"query XtmFind($filters: FilterGroup) {{ {root}(first: 50, filters: $filters) "
+        "{ edges { node { id name } } } }",
+        {"filters": {"mode": "and", "filters": [exact], "filterGroups": []}},
     )
     if err:
         raise RuntimeError(err)

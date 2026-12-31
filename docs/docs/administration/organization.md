@@ -198,7 +198,7 @@ A tracked organization is a provider, customer, partner or subsidiary your organ
 
 ### Monitor a tracked organization
 
-Monitoring watches in OpenCTI the reports that contain the organization and the incidents that target it. Each one becomes an exposure event in [Signals](../ctem/signals.md).
+Monitoring watches in OpenCTI the reports that contain the organization and the incidents that target it. Each one becomes an exposure event in [Signals](../usage/ctem-signals.md).
 
 1. Open the organization and choose its **OpenCTI organization**.
 2. Read the volume under **Monitoring**: how many reports and incidents named it in the last 30 days.
