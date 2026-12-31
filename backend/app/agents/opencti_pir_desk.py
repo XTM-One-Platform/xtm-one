@@ -99,6 +99,13 @@ CASE_TOOLS: tuple[str, ...] = ("record_ctem_signal", "get_ctem_case")
 #: #5222: the same functions per tile: the signal write is the ``signals`` tile's, the case read the ``ctem`` tile's.
 CASE_TOOLS_BY_TILE: dict[str, list[str]] = {"signals": ["record_ctem_signal"], "ctem": ["get_ctem_case"]}
 
+#: #7471: the desk reads its own finished runs, the lasting record of an entity it scored and did not
+#: file. The two run reads alone, nothing that manages an agent.
+RUN_HISTORY_TOOLS: dict[str, list[str]] = {"platform": ["list_runs", "get_run"]}
+#: The trace reads the ``agent_builder`` functions bring along from another group, which the list above
+#: does not narrow (``agent_chat._turn_trace_tool_ids``): the desk needs none of them.
+_TRACE_READS: tuple[str, ...] = ("inspect_my_traces", "inspect_agent_traces", "get_trace_payload")
+
 #: #5379, #7052: the inventory reads the triage analyst and the landscape reporter check product
 #: exposure with, no write.
 #: The same grant the CTEM stage analysts hold (#5331): get_organization answers the PIRs,
@@ -188,7 +195,16 @@ _RUN_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "summary": {"type": "string"},
-        "triaged": {"type": "array", "items": {"type": "string"}},
+        # #7471: the record a later run finds by the entity's id (list_runs search).
+        "triaged": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "One entry per entity, filed or not: its full OpenCTI id, per PIR the score and the minimum, "
+                "filed or not filed, and the reason; with an earlier decision, its score, date and run id and "
+                "what changed."
+            ),
+        },
         "cases_updated": {"type": "array", "items": {"type": "string"}},
         "hunt_packages": {"type": "array", "items": {"type": "string"}},
         "detections": {"type": "array", "items": {"type": "string"}},
@@ -262,10 +278,12 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
         "tags": ["builtin", "opencti", "cti", "fleet", "pir-desk"],
         "platform_targets": _TARGETS,
         # #4968: record a top threat's hunt package and hits (signals tile), read the case (ctem tile, #5222).
+        # #7471: find its earlier decision on an entity in its own runs.
         **seed_selection(
             sub_suites=("work_items", "shared_state", "generate_file"),
-            allowed={tile: list(fns) for tile, fns in CASE_TOOLS_BY_TILE.items()},
+            allowed={tile: list(fns) for tile, fns in {**CASE_TOOLS_BY_TILE, **RUN_HISTORY_TOOLS}.items()},
         ),
+        "tool_deny_list": list(_TRACE_READS),
         "integration_template_bindings": ["opencti"],
         "handover_agent_slugs": [*_DELEGATES, *_CONSULTS],
         "handover_type_slugs": {**{s: "delegate" for s in _DELEGATES}, **{s: "consult" for s in _CONSULTS}},
@@ -706,6 +724,12 @@ _CASE_CHECK = (
     + FULL_ID_RULE
 )
 
+#: #7471: the standing case only holds what was filed; an entity scored and not filed is in the desk's runs.
+_EARLIER_DECISION = (
+    "Before the scoring, look for your own earlier decision on this entity as your loop's step 1 says: "
+    "when you did not file it and there is no new fact since, that decision stands.\n"
+)
+
 _COMMON = {
     "agent_slug": ORCHESTRATOR,
     **SEEDED_FLEET_OPT_IN,
@@ -746,7 +770,10 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "An OpenCTI {{trigger.entity_type}} was created: {{trigger.entity_name}} ({{trigger.entity_id}}). "
             "A new relationship links it to an entity flagged in at least one of the organization's PIRs.\n"
             "Triage each STIX id once: when the standing case of its PIR already holds this entity, "
-            "add nothing and answer that it was filed before.\n" + _CASE_CHECK + "Run one triage of the PIR "
+            "add nothing and answer that it was filed before.\n"
+            + _EARLIER_DECISION
+            + _CASE_CHECK
+            + "Run one triage of the PIR "
             "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
             "detections built."
@@ -787,7 +814,10 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "An OpenCTI report was created or updated: {{trigger.entity_name}} ({{trigger.entity_id}}). "
             "It contains at least one entity flagged in the organization's PIRs.\n"
             "Triage each STIX id once: when the standing case of its PIR already holds this report, "
-            "add nothing and answer that it was filed before.\n" + _CASE_CHECK + "Run one triage of the PIR "
+            "add nothing and answer that it was filed before.\n"
+            + _EARLIER_DECISION
+            + _CASE_CHECK
+            + "Run one triage of the PIR "
             "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
             "detections built."
