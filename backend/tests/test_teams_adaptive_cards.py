@@ -242,7 +242,7 @@ async def test_editing_a_chat_message_replaces_its_card(graph):
     method, url, payload = _only_write(graph)
     assert (method, url) == ("patch", f"{GRAPH}/chats/{GROUP_CHAT}/messages/{MESSAGE_ID}")
     assert _sent_card(payload)[1] == CARD
-    assert result.content == f"Chat message updated. Message ID: {MESSAGE_ID}. Last edited: . Adaptive Card sent."
+    assert result.content == f"Chat message updated. Message ID: {MESSAGE_ID}. Adaptive Card sent."
 
 
 async def test_editing_a_chat_message_sends_its_card_and_mentions_together(graph):
@@ -310,7 +310,7 @@ async def test_an_edit_answered_with_204_is_a_success(graph, tool, arguments):
     result = await _call(tool, message="Fixed", **arguments)
 
     assert not result.is_error, result.content
-    assert result.content.endswith(f"Message ID: {MESSAGE_ID}. Last edited: .")
+    assert result.content.endswith(f"Message ID: {MESSAGE_ID}.")
 
 
 async def test_a_message_without_card_is_sent_as_before(graph):

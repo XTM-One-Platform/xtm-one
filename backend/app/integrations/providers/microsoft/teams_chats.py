@@ -21,7 +21,7 @@ from app.tools.base import (
 )
 from app.tools.effects import Effects
 
-from ._cards import build_chat_message, card_note, card_schema, card_sent_note, nothing_to_post, parse_card
+from ._cards import build_chat_message, card_note, card_schema, nothing_to_post, parse_card
 from ._common import (
     _BASE_URL,
     _PROVIDER,
@@ -29,16 +29,15 @@ from ._common import (
     _coerce_int,
     _parse_graph_timestamp,
 )
-from ._kept_files import file_attachments, keep_file_attachments, kept_files_note
 from ._mentions import (
     CHAT_MENTION_TYPES,
     build_message,
     mentions_schema,
     parse_mentions,
     posted_note,
-    sent_note,
 )
-from ._message_images import EDIT_IMAGE_HINT, IMAGE_HINT, images_note, keep_images
+from ._message_edit import edit_message
+from ._message_images import EDIT_IMAGE_HINT, IMAGE_HINT, images_note
 from ._teams import (
     _chat_message_target,
     _format_chat_listing,
@@ -551,16 +550,17 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         content_type: str = "text",
         mentions: list | str | None = None,
         card: dict | str | None = None,
-        file_context: FileContext | None = None,
     ) -> str:
         """Edit a previously sent Microsoft Teams chat message (1:1 or group).
 
         Sends the whole message again (its body, and its card when ``card``
         is given) for a message the signed-in user sent. A file the message
         carries (sent by ``send_microsoft_chat_file``) is kept on it, and so
-        are the images it shows when the edit embeds none. Use the
-        ``message_id`` returned by ``send_microsoft_chat_message`` (or listed
-        by ``list_microsoft_chat_messages``).
+        are the images it shows. An edit that embeds an image is refused, and
+        nothing is changed: Teams would show neither that image nor the old
+        ones. Use the ``message_id`` returned by
+        ``send_microsoft_chat_message`` (or listed by
+        ``list_microsoft_chat_messages``).
         """
         if err := _validate_teams_chat_id(chat_id, "update_microsoft_chat_message"):
             return err
@@ -583,36 +583,13 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 requests,
                 chat_id=chat_id.strip(),
                 card=adaptive_card,
-                file_context=file_context,
+                edit=True,
             )
-            if err:
-                return err
+            if err or payload is None:
+                return err or "Error: the message could not be built. Nothing was changed."
             message_url = f"{_BASE_URL}/chats/{_teams_segment(chat_id)}/messages/{_teams_segment(message_id)}"
-            # Graph replaces the message whole: its images and file cards are sent back.
-            current, read_err = await _throttled_request(client, "get", message_url, _PROVIDER, "read chat message")
-            before = current.json() if current is not None and not read_err else None
-            images = keep_images(payload, before)
-            files = file_attachments(before)
-            keep_file_attachments(payload, files)
-            resp, err = await _throttled_request(
-                client,
-                "patch",
-                message_url,
-                _PROVIDER,
-                "update chat message",
-                json=payload,
-            )
-            if err:
-                return err + images.refused_note()
-            # Graph answers an edit with 204 No Content: there is no message to read.
-            msg = resp.json() if resp is not None and resp.status_code != 204 else {}
-            return (
-                f"Chat message updated. Message ID: {msg.get('id', message_id)}. "
-                f"Last edited: {msg.get('lastModifiedDateTime', '')}."
-                + sent_note(sent)
-                + card_sent_note(payload)
-                + await images.note(client, _throttled_request, message_url)
-                + kept_files_note(files, read_err)
+            return await edit_message(
+                ctx, client, message_url, payload, sent, message_id=message_id, what="chat message"
             )
 
     async def delete_microsoft_chat_message(chat_id: str, message_id: str) -> str:
