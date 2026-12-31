@@ -222,7 +222,7 @@ async def test_every_read_gives_the_same_three_servers(world: World, name: str) 
     )
     assert len(names) == 3
     proven = await proven_devices.of_case(world.session, case) or []
-    offer, _held = await acceptance_cover.offer_of(world.session, case, proven=proven, now=NOW + 2 * HOUR)
+    offer, _held = await acceptance_cover.offer_of(world.session, case, proven=proven)
     assert len(offer["items"]) == 3, "the card names each server once"
 
 

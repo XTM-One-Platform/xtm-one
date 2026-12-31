@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -183,7 +182,7 @@ async def with_accept_covers(
             proven = await proven_devices.of_case(db, case) if case.state != "accepted_risk" else []
             if proven is None:
                 raise LookupError(proven_devices.UNREAD)
-            offer, held = await offer_of(db, case, proven=proven, now=datetime.now(UTC))
+            offer, held = await offer_of(db, case, proven=proven)
             items = [item_of(raw) for raw in offer["items"]]
             devices = sorted(await distinct_names(db, case.organization_id, [item.devices for item in items]), key=fold)
     except Exception:

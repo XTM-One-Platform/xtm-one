@@ -13,7 +13,7 @@ never says which flaw is harmless; the agents judge that, with the entries as pr
 
 An entry of a case holds while the case is accepted: :func:`entries_in_force` reads the case's state, so a reopen by
 any path ends the hold at once, and :func:`settle` then writes the end on the entry. A demo case has no entry.
-The part of a case accepted while it stays open on the rest (#7465, :func:`part_of_case`) names its case and is an
+The part of a case accepted while it stays open on the rest (#7465, :func:`accepted_part`) names its case and is an
 entry of its own: it holds until its date, or until someone ends it, whatever the state of the case.
 The callers commit.
 """
@@ -482,12 +482,6 @@ async def entry_of_case(db: AsyncSession, case_id: uuid.UUID) -> CtemAcceptedRis
     risk = CtemAcceptedRisk
     query = select(risk).where(risk.case_id == case_id, risk.ended_at.is_(None)).limit(1)
     return (await db.execute(query)).scalars().first()
-
-
-async def part_of_case(db: AsyncSession, case_id: uuid.UUID, *, now: datetime) -> CtemAcceptedRisk | None:
-    """The entry in force of the part of a case accepted while the case stayed open on the rest (#7465)."""
-    row = await entry_of_case(db, case_id)
-    return row if row is not None and row.origin == ORIGIN_DIRECT and status_of(row, now) == "active" else None
 
 
 def _parts_of(case_id: Any, item_id: Any) -> Any:

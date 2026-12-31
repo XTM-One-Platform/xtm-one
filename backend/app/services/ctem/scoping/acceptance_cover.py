@@ -198,9 +198,7 @@ async def left_out(
     return [one for one in rest if not any(covered.get(name) for name in one.names)]
 
 
-async def offer_of(
-    db: AsyncSession, case: Any, *, proven: Sequence[Proven] = (), now: datetime
-) -> tuple[dict[str, Any], Held]:
+async def offer_of(db: AsyncSession, case: Any, *, proven: Sequence[Proven] = ()) -> tuple[dict[str, Any], Held]:
     """What accepting *case* now would cover, as its decision card stores it, and what the case holds (#7282).
 
     On a case accepted already an accept corrects the reason, the date and the owner of its entry, never what it
