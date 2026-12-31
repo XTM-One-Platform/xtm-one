@@ -285,10 +285,11 @@ async def test_a_threshold_longer_than_the_lookback_never_leaves_out_a_device_on
         (_Defender({}, status=429), "HTTP 429"),
         (_Defender({"mac-0": _ago(days=1)}, delay=5), "took too long"),
         (_Defender({}, body={}), "failed (KeyError)"),
+        (_Defender({"mac-0": "yesterday"}), "an unreadable time"),
     ],
-    ids=["refused", "throttled", "slow", "unreadable"],
+    ids=["refused", "throttled", "slow", "unreadable", "unreadable-time"],
 )
-async def test_an_activity_query_that_does_not_answer_keeps_every_device(
+async def test_an_activity_query_that_does_not_answer_judges_no_device(
     monkeypatch: pytest.MonkeyPatch, http: _Defender, why: str
 ) -> None:
     monkeypatch.setattr(source_control_reads, "READ_TIMEOUT_SECONDS", control_members.ACTIVITY_MARGIN_SECONDS + 0.2)
@@ -297,7 +298,8 @@ async def test_an_activity_query_that_does_not_answer_keeps_every_device(
     assert why in answer.telemetry_error
     text = ctem_control_members.source_read_text(NO_DATA_KEY, answer)
     # The history row shows the first sentence alone: the reason is in it.
-    assert "none left out" in text.split(". ")[0] and why in text
+    assert "3 not judged" in text.split(". ")[0] and why in text
+    assert source_control_reads.silence_not_read(answer, NO_DATA_KEY)
     facts = ctem_control_members.control_device_facts(
         {"health_status": "nosensordata"}, answer.details["mac-0"], now=NOW
     )
@@ -316,6 +318,46 @@ async def test_a_device_in_impaired_communication_stays_whatever_it_sent() -> No
         _Db(signals, issues), _case(IMPAIRED_KEY), IMPAIRED_KEY, answer, now=NOW
     )  # type: ignore[arg-type]
     assert _open(signals, issues) == NAMES
+
+
+async def test_a_refused_query_changes_nothing_for_impaired_communication() -> None:
+    answer = await _read(_Defender({}, status=429), "impairedcommunication")
+    assert not source_control_reads.silence_not_read(answer, IMPAIRED_KEY)
+    signals, issues = _members("mac-0", state="impairedcommunication")
+    left = f"{ctem_control_members.SENSOR_MEMBER_LEFT}: earlier"
+    db = _Db(signals, issues, [(f"{SIGNAL_SOURCE}:{signals[0].id}", left)])
+    await ctem_control_members._reconcile_control_members(db, _case(IMPAIRED_KEY), IMPAIRED_KEY, answer, now=NOW)  # type: ignore[arg-type]
+    assert _open(signals, issues) == NAMES
+
+
+async def test_a_refused_query_reopens_no_inactive_device() -> None:
+    answer = await _read(_Defender({}, status=429), "inactive")
+    signals, issues = _members("mac-0", state="inactive")
+    left = f"{ctem_control_members.SENSOR_MEMBER_LEFT}: earlier"
+    db = _Db(signals, issues, [(f"{SIGNAL_SOURCE}:{signals[0].id}", left)])
+    await ctem_control_members._reconcile_control_members(db, _case(INACTIVE_KEY), INACTIVE_KEY, answer, now=NOW)  # type: ignore[arg-type]
+    assert _open(signals, issues) == ["mac-1", "mac-2"] and db.added == []
+
+
+@pytest.mark.parametrize(("refused", "kept"), [(True, 600.0), (False, 1800.0)], ids=["refused", "read"])
+async def test_an_answer_without_the_activity_is_read_again_sooner(
+    monkeypatch: pytest.MonkeyPatch, refused: bool, kept: float
+) -> None:
+    reads = 0
+
+    async def bearers(_db: Any) -> list[str]:
+        return ["t"]
+
+    async def read_all(_bearers: Any, _found: Any) -> source_control_reads.SourceRead:
+        nonlocal reads
+        reads += 1
+        return await _read(_Defender({}, status=429 if refused else 200))
+
+    monkeypatch.setattr(source_control_reads, "_bearers", bearers)
+    monkeypatch.setattr(source_control_reads, "_read_all", read_all)
+    for clock, expected in ((0.0, 1), (kept - 1, 1), (kept + 1, 2)):
+        await source_control_reads.read_source(None, NO_DATA_KEY, now=clock)  # type: ignore[arg-type]
+        assert reads == expected
 
 
 async def test_an_inactive_device_follows_the_threshold() -> None:

@@ -87,7 +87,8 @@ class SourceRead:
     lookback_days: int = 0
     #: #6852: the silence threshold applied to ``devices`` and ``left_out``, ``0`` when none was.
     threshold_days: int = 0
-    #: #5987: why the sensor activity was not read, ``""`` when it was (the devices are then kept).
+    #: #5987: why the sensor activity was not read, ``""`` when it was (``devices`` then holds every device listed,
+    #: silent or not, :func:`silence_not_read`).
     telemetry_error: str = ""
 
     @property
@@ -207,6 +208,15 @@ def within_threshold(answer: SourceRead, key: str, stale_days: int, *, now: date
     return replace(answer, devices=silent, left_out=left_out, threshold_days=stale_days)
 
 
+def silence_not_read(answer: SourceRead, key: str) -> bool:
+    """Whether *answer* lists devices for a silent state without the activity that tells who is silent (#7531, pure).
+
+    Such a list proves no silence: it brings no device into a case and takes none out.
+    """
+    found = source_control(key)
+    return answer.read and bool(answer.telemetry_error) and found is not None and found[1] in SILENT_STATES
+
+
 async def stored_tokens(db: AsyncSession, provider: str) -> list[tuple[str, str]]:
     """``(integration id, its owner's token)`` per connected integration of *provider*, for a read only.
 
@@ -251,7 +261,8 @@ async def read_source(
 
     ``None`` for a key with no source read. A read that failed answers its error in plain words (no
     connected Defender integration, the permission refused, a timeout) and is tried again after
-    :data:`RETRY_SECONDS`; a read kept :data:`CACHE_SECONDS`.
+    :data:`RETRY_SECONDS`, and so is one whose sensor activity was not read (#7531); any other is kept
+    :data:`CACHE_SECONDS`.
 
     *fresh* (a check a person asked for, #7377) starts a read of its own, past the kept answer and any read
     already running, and waits for it to end; its answer is kept as any other.
@@ -289,7 +300,7 @@ async def read_source(
         logger.warning("CTEM control %s: failing devices not read from the source: %s", key, answer.error)
         _CACHE[key] = (clock + RETRY_SECONDS, answer)
         return answer
-    _CACHE[key] = (clock + CACHE_SECONDS, answer)
+    _CACHE[key] = (clock + (RETRY_SECONDS if answer.telemetry_error else CACHE_SECONDS), answer)
     return answer
 
 
