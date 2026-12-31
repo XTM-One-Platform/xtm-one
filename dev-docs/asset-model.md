@@ -293,6 +293,16 @@ counts, failed with its reason and Retry). A job whose run lock lapsed (a worker
 The person who started it gets a bell notification at the end. The Microsoft pager ends a read whose next
 page link repeats a page already read, instead of reading it forever.
 
+### First and last seen (#7460)
+
+`asset_identity.seen_span` is the one rule: first seen is the earliest `first_seen` of the asset's records, last seen the
+latest `last_seen`, both the source's own dates. No source date means none (`null`, said on the asset page): the import
+date never stands in. `GET /inventory/assets` answers both per asset and sorts on them (`sort`, `order`; no date last).
+The sources that give a first seen date: Defender (`firstSeen`), CrowdStrike (`first_seen`), Tanium (`eidFirstSeen`),
+ServiceNow (`first_discovered`), runZero (`first_seen`), Tenable (`first_seen`), Qualys (`FIRST_FOUND_DATE`) and OpenCRQ.
+An enrolment, registration or creation date (Intune, SentinelOne, a repository, a cloud resource) is not a sighting and
+is not read as one.
+
 ### Outbound to OpenCRQ (#4230)
 
 An outbound `assets` sync to `opencrq` (`backend/app/services/inventory/outbound_opencrq.py`)
@@ -304,6 +314,11 @@ endpoint URL). The OS name and version (`operatingSystem`, `osVersion`) go with 
 declares the fields in its push input (`served_features`, OpenCRQ #1044), each the value the field precedence below
 picks among the non-OpenCRQ records; without the declaration, or without a known version, they are left out. The
 findings push sends the same two values: OpenCRQ writes the block whole, so omitting them would erase the version.
+`firstSeenAt` and `lastSeenAt` (#7460, OpenCRQ #1097) follow the same rule in both pushes: sent only when declared, the
+earliest first seen and the latest last seen of the non-OpenCRQ records (`asset_identity.seen_span`), ISO 8601 with its
+zone; an unreadable date is left out, since OpenCRQ refuses the whole batch on it. Read back, a supporting asset takes its
+dates from OpenCRQ's other sources only (`supporting_assets.own_sightings`), never from the source keyed `xtm_one:<id>`:
+a date XTM One pushed is no new sighting and never keeps a gone asset alive.
 A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
 
 Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
@@ -769,39 +784,6 @@ only the changed rows logged and re-matched. The sync result says `rows_written`
 one-off import (`POST /organization-context/import/apply`) and the agent's import tool answer `applied`
 without a version. The other sections keep the profile plan.
 
-Assets nobody sees any more (#7459). `attack_surface.stale_after_days` (30 by default) is the one threshold: past
-it an asset is stale, in the list (`stale`, its filter and facet on `GET /inventory/assets`), the agent reads and the
-path 6 signals alike. `asset_retention` (`enabled` true, `remove_after_days` 90) then removes it. Both are set in
-CTEM > Inventory > Configuration, and the profile refuses a removal age not above the stale one. The migration
-`a7459removal1` turns a stored 14, the former default every save wrote, into 30.
-
-`services/ctem/assets/asset_removal.py` runs at the start of the daily inventory evaluation, asset by asset in batches
-of 200 under the inventory lock, each committed, resumed from a cursor in Redis when the deadline cuts it. The age is
-the newest `last_seen_at` of all the asset's records, and an asset no source dates is never read. `why_kept` names why
-an old one stays:
-
-| Reason | The asset stays because |
-|---|---|
-| `typed` | a person, a CSV or an agent wrote one of its records |
-| `listed` | a source that lists what exists (classes `cmdb`, `cspm`, `idp`, `scm`) still answers it: a quiet repository is not a gone one |
-| `undated` | a source, a Filigran platform apart, answers it with no date |
-| `not_looked` | the sync of a record failed, paused, is off or has not run since (`source_looks.withheld`) |
-| `seen_elsewhere` | its source gave a finding or a signal on it since, or its device is live under another record |
-
-The records go through `delete_records` with origin `retention`, so cases and findings end as for an asset its source
-no longer returns and the outbound syncs withdraw what they pushed. A `stale_asset` case whose every asset went this
-way closes by itself, its pending decision cancelled; a case with other devices stays open. One audit row
-(`retention_purge`, entity `asset`) carries the count, the records per source and up to 50 names; the change log
-holds every row (`origin = 'retention'`) and restores it.
-
-`organization_asset_removals` (`services/inventory/asset_retention.py`) keeps each removed record out while its source
-still lists it: `upsert_records` writes it again only with a last seen date newer than the asset's at its removal. No
-date is not a newer one, so the copy OpenCRQ, OpenCTI or OpenAEV holds of the asset never brings it back, the copy an
-outbound sync pushed and no read answered yet included. On the return the owner, groups, primary asset links and
-local fields people had set are given back. A row with nothing kept goes once a complete read of its own sync no longer
-lists the record; one with something kept lasts 365 days more. A new id at the source is a new asset. Raising the
-age, or turning removal off, lets what the setting no longer removes come back at the next sync.
-
 ### 9.3 Software of the organization
 
 The software the assets run is read as Software entities (`organization_software_store`, #1495): one
@@ -1051,7 +1033,7 @@ repository): an inventory asset, never a primary asset.
   `organization_context_sync.SECTION_SCOPES` (and `organization_context_sources.FIELD_SCOPES`), so
   `GET /organization-context/syncs?scope=inventory` and `/sources?scope=inventory` list the OpenCRQ primary-asset
   sync next to the asset sources, on the same scheduler (no second one). Nothing is pre-provisioned (Sam,
-  24 Nov 2026): an administrator adds the OpenCRQ primary-asset source from Inventory > Configuration like any other
+  24 Nov 2026): an administrator adds the OpenCRQ primary-asset source from Inventory > Sources like any other
   source, and the Primary assets card names no source. Migration `n1883nodefsync01` deleted the daily source
   older builds saved by themselves (create audit `details.default`) when no person had edited it since; the rows
   it had imported stayed, as an administrator's delete in its default `leave` mode keeps them. Manual rows and

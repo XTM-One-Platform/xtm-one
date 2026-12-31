@@ -35,14 +35,14 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from itertools import islice
 from typing import Any
 
-from sqlalchemy import String, and_, cast, func, insert, or_, select, tuple_
+from sqlalchemy import DateTime, String, and_, case, cast, func, insert, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -1363,8 +1363,10 @@ def _summary(
     sources: list[str],
     software_count: int,
     records: list[dict[str, str]] | None = None,
+    seen: Iterable[tuple[Any, Any]] = (),
 ) -> dict[str, Any]:
     fields = asset.fields or {}
+    first_seen, last_seen = identity.seen_span(seen)
 
     def value(name: str) -> Any:
         entry = fields.get(name)
@@ -1384,6 +1386,9 @@ def _summary(
         "os_version": value("os_version"),
         "sources": sources,
         "software_count": software_count,
+        # The earliest first seen and the latest last seen its sources give (#7460), None when none does.
+        "first_seen": first_seen.isoformat() if first_seen else None,
+        "last_seen": last_seen.isoformat() if last_seen else None,
         "merged_on": asset.merged_on or [],
         # The source records merged into it, by address: what a merge of assets names (#1178).
         "records": records or [],
@@ -1497,28 +1502,12 @@ async def holds_name(db: AsyncSession, organization_id: uuid.UUID, name: str) ->
     return (await db.execute(query.limit(1))).first() is not None
 
 
-#: The filter that keeps the stale assets, or with ``false`` the others (#7459).
-STALE = "stale"
-
-
-def _stale_assets(organization_id: uuid.UUID, since: datetime) -> Any:
-    """The assets whose newest last seen date is before *since*, as a subquery; one with no date is not stale."""
-    src = OrganizationAssetSource
-    return (
-        select(src.asset_id)
-        .where(src.organization_id == organization_id)
-        .group_by(src.asset_id)
-        .having(func.max(src.last_seen_at) < since)
-    )
-
-
 def _asset_where(
     organization_id: uuid.UUID,
     *,
     q: str = "",
     filters: Mapping[str, Sequence[str]] | None = None,
     skip: str | None = None,
-    stale_since: datetime | None = None,
 ) -> list[Any]:
     """The clauses of the asset list: a text, then each filter but *skip* (OR within, AND across).
 
@@ -1541,12 +1530,7 @@ def _asset_where(
         wanted = [str(v) for v in values if str(v).strip()]
         if not wanted or name == skip:
             continue
-        if name == STALE:
-            asked = {v.strip().lower() == "true" for v in wanted}
-            if stale_since is not None and len(asked) == 1:
-                stale = OrganizationAsset.id.in_(_stale_assets(organization_id, stale_since))
-                where.append(stale if asked == {True} else ~stale)
-        elif name == "group":
+        if name == "group":
             # A group filter of ids none of which parses keeps no asset, never every asset.
             where.append(OrganizationAsset.id.in_(assets_in_groups(organization_id, _group_ids(wanted))))
         elif name == "source":
@@ -1600,7 +1584,6 @@ async def asset_facets(
     *,
     q: str = "",
     filters: Mapping[str, Sequence[str]] | None = None,
-    stale_since: datetime | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Each filter's values with their asset count, for the faceted sidebar of the asset list (#1501).
 
@@ -1610,8 +1593,7 @@ async def asset_facets(
     facets: dict[str, list[dict[str, Any]]] = {}
     for name in FILTER_FIELDS:
         column = _field_value(name)
-        kept_by = _asset_where(organization_id, q=q, filters=filters, skip=name, stale_since=stale_since)
-        where = [*kept_by, column.is_not(None), column != ""]
+        where = [*_asset_where(organization_id, q=q, filters=filters, skip=name), column.is_not(None), column != ""]
         if name == "subcategory":
             parent = _field_value("category")
             rows = (
@@ -1640,15 +1622,7 @@ async def asset_facets(
             )
         ).all()
         facets[name] = [{"value": str(value), "count": int(count)} for value, count in rows]
-    if stale_since is not None:
-        kept_by = _asset_where(
-            organization_id, q=q, filters={**(filters or {}), STALE: ["true"]}, stale_since=stale_since
-        )
-        stale = (await db.execute(select(func.count()).select_from(OrganizationAsset).where(*kept_by))).scalar() or 0
-        facets[STALE] = [{"value": "true", "count": int(stale)}] if stale else []
-    kept = select(OrganizationAsset.id).where(
-        *_asset_where(organization_id, q=q, filters=filters, skip="source", stale_since=stale_since)
-    )
+    kept = select(OrganizationAsset.id).where(*_asset_where(organization_id, q=q, filters=filters, skip="source"))
     sources = (
         await db.execute(
             select(OrganizationAssetSource.source, func.count(func.distinct(OrganizationAssetSource.asset_id)))
@@ -1663,9 +1637,7 @@ async def asset_facets(
     ).all()
     facets["source"] = [{"value": str(value), "count": int(count)} for value, count in sources]
     # The asset groups (#1556): each group's id as the value, its name as the label, its kept assets counted once.
-    kept = select(OrganizationAsset.id).where(
-        *_asset_where(organization_id, q=q, filters=filters, skip="group", stale_since=stale_since)
-    )
+    kept = select(OrganizationAsset.id).where(*_asset_where(organization_id, q=q, filters=filters, skip="group"))
     rec, member, grp = OrganizationAssetRecord, OrganizationAssetGroupMember, OrganizationAssetGroup
     groups = (
         await db.execute(
@@ -1682,6 +1654,27 @@ async def asset_facets(
     return facets
 
 
+#: What the asset list sorts on (#7460); a value outside it is refused by the API.
+ASSET_SORTS: tuple[str, ...] = ("name", "first_seen", "last_seen")
+
+
+def _asset_order(sort: str, descending: bool) -> list[Any]:
+    """The ORDER BY of the asset list; the merged dates are those of :func:`identity.seen_span`, no date last."""
+    ties = [OrganizationAsset.name_key, OrganizationAsset.canonical_key]
+    if sort not in ("first_seen", "last_seen"):
+        return [t.desc() for t in ties] if descending else ties
+    src = aliased(OrganizationAssetSource)
+    if sort == "last_seen":
+        merged: Any = func.max(src.last_seen_at)
+    else:
+        # Kept as the text the source sent: one PostgreSQL cannot read counts as no date, never as an error.
+        text = src.fields["first_seen"].astext
+        readable = and_(text.op("~")(r"^\d{4}-\d{2}-\d{2}"), func.pg_input_is_valid(text, "timestamptz"))
+        merged = func.min(case((readable, cast(text, DateTime(timezone=True)))))
+    date = select(merged).where(src.asset_id == OrganizationAsset.id).correlate(OrganizationAsset).scalar_subquery()
+    return [(date.desc() if descending else date.asc()).nulls_last(), *ties]
+
+
 async def list_assets(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -1690,25 +1683,26 @@ async def list_assets(
     offset: int = 0,
     limit: int = 50,
     filters: Mapping[str, Sequence[str]] | None = None,
-    stale_since: datetime | None = None,
+    sort: str = "name",
+    descending: bool = False,
 ) -> Page:
-    """The canonical assets of *organization_id*, by name, filtered on a text *q* (name, OS, owner).
+    """The canonical assets of *organization_id*, by *sort* (:data:`ASSET_SORTS`), filtered on a text *q*.
 
-    With *stale_since*, each item says whether no source has seen it since (``stale``), and *filters* takes it.
+    *q* is searched in the name, the OS and the owner.
 
     *filters* keeps the assets whose field (``FILTER_FIELDS``) holds one of the
     values given, and with ``source`` the assets one of whose records comes from
     one of the sources given; an empty list filters nothing.
     """
     limit, offset = _limit(limit), max(0, int(offset or 0))
-    where = _asset_where(organization_id, q=q, filters=filters, stale_since=stale_since)
+    where = _asset_where(organization_id, q=q, filters=filters)
     total = (await db.execute(select(func.count()).select_from(OrganizationAsset).where(*where))).scalar() or 0
     assets = (
         (
             await db.execute(
                 select(OrganizationAsset)
                 .where(*where)
-                .order_by(OrganizationAsset.name_key, OrganizationAsset.canonical_key)
+                .order_by(*_asset_order(sort, descending))
                 .offset(offset)
                 .limit(limit)
             )
@@ -1717,21 +1711,25 @@ async def list_assets(
         .all()
     )
     ids = [a.id for a in assets]
+    seen: dict[uuid.UUID, list[tuple[Any, Any]]] = {}
     sources: dict[uuid.UUID, list[str]] = {}
     refs: dict[uuid.UUID, list[dict[str, str]]] = {}
     counts: dict[uuid.UUID, int] = {}
     if ids:
-        for asset_id, source, external_id in (
+        for asset_id, source, external_id, first_seen, last_seen in (
             await db.execute(
                 select(
                     OrganizationAssetSource.asset_id,
                     OrganizationAssetSource.source,
                     OrganizationAssetSource.external_id,
+                    OrganizationAssetSource.fields["first_seen"].astext,
+                    OrganizationAssetSource.last_seen_at,
                 )
                 .where(OrganizationAssetSource.asset_id.in_(ids))
                 .order_by(OrganizationAssetSource.source, OrganizationAssetSource.external_id)
             )
         ).all():
+            seen.setdefault(asset_id, []).append((first_seen, last_seen))
             names = sources.setdefault(asset_id, [])
             if source not in names:
                 names.append(source)
@@ -1745,14 +1743,11 @@ async def list_assets(
             )
         ).all():
             counts[asset_id] = int(count)
-    items = [_summary(a, sources.get(a.id, []), int(counts.get(a.id, 0)), refs.get(a.id, [])) for a in assets]
-    if stale_since is not None and ids:
-        stale = _stale_assets(organization_id, stale_since).where(OrganizationAssetSource.asset_id.in_(ids))
-        unseen = {str(asset_id) for asset_id in (await db.execute(stale)).scalars()}
-        for item in items:
-            item[STALE] = item["id"] in unseen
     return Page(
-        items=items,
+        items=[
+            _summary(a, sources.get(a.id, []), int(counts.get(a.id, 0)), refs.get(a.id, []), seen.get(a.id, []))
+            for a in assets
+        ],
         total=int(total),
         offset=offset,
         limit=limit,
@@ -1791,11 +1786,8 @@ async def get_asset(
     software_offset: int = 0,
     software_limit: int = 100,
     software_q: str = "",
-    stale_since: datetime | None = None,
 ) -> dict[str, Any] | None:
     """One asset with its fields and their origins, its source records and a page of its software.
-
-    With *stale_since*, ``stale`` says whether no source has seen it since (#7459).
 
     ``software_q`` (#4040): a case-insensitive substring on vendor, product, version or purl narrows the
     software page, and ``software.total`` counts the matches.
@@ -1879,10 +1871,10 @@ async def get_asset(
     names = list(dict.fromkeys(r.source for r in records))
     detail_refs = {asset.id: [{"source": r.source, "external_id": r.external_id} for r in records]}
     await _attach_record_ids(db, organization_id, [asset.id], detail_refs)
-    dates = [r.last_seen_at for r in records if r.last_seen_at is not None]
+    seen = [((r.fields or {}).get("first_seen"), r.last_seen_at) for r in records]
+    firsts = [identity.seen_span([dates])[0] for dates in seen]
     return {
-        **_summary(asset, names, int(soft_total)),
-        **({STALE: bool(dates) and max(dates) < stale_since} if stale_since is not None else {}),
+        **_summary(asset, names, int(soft_total), seen=seen),
         "groups": await asset_groups(db, organization_id, asset.id),
         # #1591 S3: the primary assets the asset supports (directly or through a group), with role and source.
         "primary_assets": await _asset_primary_assets(db, organization_id, asset.id),
@@ -1896,9 +1888,10 @@ async def get_asset(
                 **ref,
                 "identifiers": r.identifiers or {},
                 "fields": r.fields or {},
+                "first_seen": first.isoformat() if first else None,
                 "last_seen": r.last_seen_at.isoformat() if r.last_seen_at else None,
             }
-            for r, ref in zip(records, detail_refs[asset.id], strict=True)
+            for r, ref, first in zip(records, detail_refs[asset.id], firsts, strict=True)
         ],
         "software": {
             "items": [
