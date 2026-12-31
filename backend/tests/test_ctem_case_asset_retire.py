@@ -293,6 +293,40 @@ async def test_a_removed_asset_with_a_waiting_gate_proposes_the_close_and_never_
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("path", "state"), [("stale_asset", "resolved"), ("control_decay", "waiting_decision")])
+async def test_an_asset_removed_as_unseen_ends_its_decommission_case_alone_7459(path: str, state: str) -> None:
+    """#7459: the inventory did what the case asks; a case on another matter still waits for its person."""
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _org(session)
+            session.add(
+                OrganizationAssetChange(
+                    organization_id=org,
+                    entity="record",
+                    entity_id=uuid.uuid4(),
+                    op="delete",
+                    origin="retention",
+                    before={"name": "old-ci", "source": "defender"},
+                    after=None,
+                )
+            )
+            case, _ = await _case_on(session, org, "old-ci", path=path, kind="decommission")
+            gate = _gate(case.id)
+            session.add(gate)
+            await session.commit()
+            ids = (case.id, gate.id)
+        async with sessions() as session:
+            assert await retire.close_retired_asset_cases(session, now=NOW) == int(state == "resolved")
+            await session.commit()
+        async with sessions() as session:
+            assert (await session.get(CtemCase, ids[0])).state == state
+            item = await session.get(WorkItem, ids[1])
+            assert item.status == ("cancelled" if state == "resolved" else "open")
+            if state == "resolved":
+                assert retire.UNSEEN_CLOSE in item.result
+
+
+@pytest.mark.integration
 async def test_an_archived_asset_with_a_waiting_gate_resolves_and_cancels_it_4381() -> None:
     """#4381: the archive tag is the source's fact: the case resolves through the held gate (fail closed here)."""
     async with _database() as sessions:

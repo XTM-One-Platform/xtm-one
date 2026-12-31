@@ -70,6 +70,16 @@ _ACTION_PROTECTED = {
 }
 #: Fields that move by themselves at every write.
 _MOVING = frozenset({"revisionId", "updatedAt", "createdAt"})
+#: The lists whose order means nothing: HubSpot gives the first two back in another order from one read to the
+#: next, at one revision, and any one of the triggers enrols a record. Each with the key that says what kind of
+#: item an item is (several can be of one kind), "" when none does.
+_ANY_ORDER: dict[tuple[str, ...], str] = {
+    ("dataSources",): "name",
+    ("enrollmentCriteria", "eventFilterBranches"): "eventTypeId",
+    ("enrollmentCriteria", "listMembershipFilterBranches"): "",
+}
+#: The longest trigger or setting shown whole when it is added or removed.
+_WHOLE_MAX = 1500
 
 #: A header, parameter or input whose value is a credential.
 _SECRET_NAME_RE = re.compile(
@@ -555,6 +565,125 @@ def refuse_new(before: Iterable[str], after: Iterable[str]) -> None:
         raise DefinitionChangeError("; ".join(new))
 
 
+# ── Lists without an order ──────────────────────────────────────────────────
+
+
+def _holder_of(flow: Mapping[str, Any], place: tuple[str, ...]) -> dict[str, Any] | None:
+    """What holds the list at *place*, ``None`` when there is no list there."""
+    holder: Any = flow
+    for key in place[:-1]:
+        holder = holder.get(key) if isinstance(holder, dict) else None
+    return holder if isinstance(holder, dict) and isinstance(holder.get(place[-1]), list) else None
+
+
+def in_stable_order(flow: Mapping[str, Any]) -> Flow:
+    """A copy of *flow* whose lists without an order are sorted by content.
+
+    A position in one of them then names the same item at every read of one revision.
+    """
+    ordered = copy.deepcopy(dict(flow))
+    for place in _ANY_ORDER:
+        holder = _holder_of(ordered, place)
+        if holder is not None:
+            holder[place[-1]].sort(key=lambda item: json.dumps(item, sort_keys=True))
+    return ordered
+
+
+def position_needing_revision(operations: Iterable[Mapping[str, Any]]) -> str:
+    """The first path of *operations* that names an item of such a list by position, else ``""``.
+
+    Another revision can hold another item there.
+    """
+    for op in operations:
+        if op.get("op") != "change_settings":
+            continue
+        for path in [*(op.get("set") or {}), *(op.get("unset") or [])]:
+            parts = tuple(segments(path))
+            if any(parts[: len(p)] == p and parts[len(p) :] not in ((), ("-",)) for p in _ANY_ORDER):
+                return str(path)
+    return ""
+
+
+def matched(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[Flow, Flow]:
+    """Copies of two definitions, to compare them: in the lists without an order, an item of
+    *before* and what it became in *after* have the same name, and what did not change is left out."""
+    old, new = copy.deepcopy(dict(before)), copy.deepcopy(dict(after))
+    for place, identity in _ANY_ORDER.items():
+        was, now = _holder_of(old, place), _holder_of(new, place)
+        if was is not None and now is not None:
+            key = place[-1]
+            was[key], now[key] = _named_items(was[key], now[key], identity)
+    return old, new
+
+
+def _named_items(old: list[Any], new: list[Any], identity: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The items that differ, each under its position in its list and its *identity*.
+
+    An item is compared with the closest one of the same identity and takes the
+    position it had; the others were removed or added.
+    """
+
+    def name(position: int, item: Any) -> str:
+        known = _identity(item, identity)
+        return f"{position} ({identity} {known})" if known else str(position)
+
+    left, right = [], list(range(len(new)))
+    for i, item in enumerate(old):
+        same = next((j for j in right if new[j] == item), None)
+        if same is None:
+            left.append(i)
+        else:
+            right.remove(same)
+    candidates = sorted(
+        (_distance(old[i], new[j]), i, j)
+        for i in left
+        for j in right
+        if _identity(old[i], identity) == _identity(new[j], identity)
+    )
+    became: dict[int, int] = {}
+    for _, i, j in candidates:
+        if i not in became and j in right:
+            became[i] = j
+            right.remove(j)
+    was: dict[str, Any] = {}
+    now: dict[str, Any] = {}
+    for i in left:
+        here = name(i, old[i])
+        if i in became:
+            was[here], now[here] = _item_by_item(old[i], new[became[i]])
+        else:
+            was[here] = old[i]
+    for j in right:
+        here = name(j, new[j])
+        # Its position can be the one an item that changed had.
+        now[f"{here}, new" if here in now else here] = new[j]
+    return was, now
+
+
+def _identity(item: Any, key: str) -> str:
+    return str(item.get(key) or "") if isinstance(item, Mapping) else ""
+
+
+def _distance(old: Any, new: Any) -> int:
+    found: list[str] = []
+    diff(old, new, "", found)
+    return len(found)
+
+
+def _item_by_item(old: Any, new: Any) -> tuple[Any, Any]:
+    """*old* and *new* with the lists that grew or shrank inside them named item by item,
+    so that what was added or removed is shown and not the two whole lists."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        both = {k: _item_by_item(old[k], new[k]) for k in old if k in new}
+        return old | {k: v[0] for k, v in both.items()}, new | {k: v[1] for k, v in both.items()}
+    if isinstance(old, list) and isinstance(new, list):
+        if len(old) != len(new):
+            return _named_items(old, new, "property")
+        pairs = [_item_by_item(a, b) for a, b in zip(old, new, strict=True)]
+        return [a for a, _ in pairs], [b for _, b in pairs]
+    return old, new
+
+
 # ── What is sent ────────────────────────────────────────────────────────────
 
 
@@ -626,7 +755,10 @@ def _number_actions(flow: Flow) -> None:
 
 
 def flow_differences(before: Mapping[str, Any], after: Mapping[str, Any], title: Callable[[Action], str]) -> list[str]:
-    """What differs between two definitions, action by action (their order in the list means nothing)."""
+    """What differs between two definitions, action by action (their order in the list means nothing).
+
+    The definitions come from :func:`matched`.
+    """
     out: list[str] = []
     ignored = _MOVING | {"actions", "nextAvailableActionId"}
     diff(
@@ -634,6 +766,7 @@ def flow_differences(before: Mapping[str, Any], after: Mapping[str, Any], title:
         {k: v for k, v in after.items() if k not in ignored},
         "",
         out,
+        whole=_WHOLE_MAX,
     )
     old, new = actions_by_id(before), actions_by_id(after)
     for action_id in dict.fromkeys([*old, *new]):

@@ -68,12 +68,12 @@ _PAGE = {
 }
 _LIST = {"type": "array", "items": {"type": "string"}}
 _ASSET_FILTERS = {
-    "category": {**_LIST, "description": "host, application, network_device, cloud_resource... (any of)."},
-    "criticality": {**_LIST, "description": "critical, high, medium, low, unknown (any of)."},
+    "category": {**_LIST, "description": "host, application, network_device, cloud_resource..."},
+    "criticality": {**_LIST, "description": "critical, high, medium, low, unknown."},
     "internet_facing": {**_LIST, "description": "yes, no, unknown."},
-    "os_family": {**_LIST, "description": "windows, linux, macos... (any of)."},
-    "source": {**_LIST, "description": "Sources that report the asset (any of)."},
-    "group": {**_LIST, "description": "Asset group ids (any of)."},
+    "os_family": {**_LIST, "description": "windows, linux, macos..."},
+    "source": {**_LIST, "description": "Sources that report the asset."},
+    "group": {**_LIST, "description": "Asset group ids."},
 }
 
 
@@ -120,13 +120,15 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
 
         return _answer
 
-    async def _search_assets(query: str = "", offset: int = 0, limit: int = 0, **filters: Any) -> str:
+    async def _search_assets(
+        query: str = "", offset: int = 0, limit: int = 0, stale: bool | None = None, **filters: Any
+    ) -> str:
         from app.services.inventory import query as q
 
         known = {k: v for k, v in filters.items() if k in _ASSET_FILTERS}
         return await _run(
             "Assets",
-            lambda db, org: q.search_assets(db, org, query=query, offset=offset, limit=limit, **known),
+            lambda db, org: q.search_assets(db, org, query=query, offset=offset, limit=limit, stale=stale, **known),
         )()
 
     async def _get_asset(asset: str = "", software_offset: int = 0, software_limit: int = 0) -> str:
@@ -264,9 +266,14 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         (
             SEARCH_ASSETS,
             _search_assets,
-            "Search the organization's assets: text on name, OS, owner or id prefix, plus filters; one page with "
-            "the total. An empty category carries coverage: 0 there means not inventoried.",
-            {"query": {"type": "string", "description": "Text to match."}, **_ASSET_FILTERS, **_PAGE},
+            "Search the organization's assets: text on name, OS, owner or id prefix, plus filters (any of the values); "
+            "one page with the total. An empty category carries coverage: 0 there means not inventoried.",
+            {
+                "query": {"type": "string", "description": "Text to match."},
+                **_ASSET_FILTERS,
+                "stale": {"type": "boolean", "description": "Stale only, or not."},
+                **_PAGE,
+            },
             [],
         ),
         (

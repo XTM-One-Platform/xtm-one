@@ -442,6 +442,8 @@ async def _run_discord_gateway(token: str) -> bool:
             channel_thread_id=channel_id,
             channel_message_id=str(message.id),
             file_attachments=discord_file_attachments,
+            # Received on the bot's own authenticated gateway session.
+            sender_verified=True,
             metadata={
                 "username": user_name,
                 "guild_name": guild_name,

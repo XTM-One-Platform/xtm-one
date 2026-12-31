@@ -787,6 +787,7 @@ def _queue_item(inbound: Any, file_ids: list[str] | None = None) -> str:
                 if value is None or isinstance(value, str | int | float | bool)
             },
             "file_ids": list(file_ids or []),
+            "sender_verified": inbound.sender_verified is True,
             "queued_at": datetime.now(UTC).isoformat(),
         }
     )
@@ -833,6 +834,7 @@ def _inbound_from_queue(items: list[dict]) -> Any:
         channel_message_id=last.get("channel_message_id"),
         agent_id=first.get("agent_id"),
         metadata=dict(first.get("metadata") or {}),
+        sender_verified=all(item.get("sender_verified") is True for item in items),
     )
 
 

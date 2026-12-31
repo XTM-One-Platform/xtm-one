@@ -75,7 +75,6 @@ interface Draft {
   address_ranges: string[];
   attack_surface: AttackSurfacePass;
   cadence: string;
-  stale: string;
 }
 
 interface OrganizationOutsideLensCardProps {
@@ -116,12 +115,10 @@ export function OrganizationOutsideLensCard({ id: anchorId, fold }: Organization
       address_ranges: [...ranges],
       attack_surface: withIntegrationIds(pass, passIds),
       cadence: String(pass.cadence_hours),
-      stale: String(pass.stale_after_days),
     });
 
   const badRanges = draft ? invalidAddressRanges(draft.address_ranges) : [];
   const cadence = draft ? boundedInteger(draft.cadence, ATTACK_SURFACE_BOUNDS.cadence_hours) : null;
-  const stale = draft ? boundedInteger(draft.stale, ATTACK_SURFACE_BOUNDS.stale_after_days) : null;
   const draftIds = draft ? passIntegrationIds(draft.attack_surface) : [];
   const providerMissing = Boolean(draft?.attack_surface.enabled && !candidates.some((i) => draftIds.includes(i.id)));
   // A chosen integration no longer connected stays listed, so it can be seen and removed, never dropped silently.
@@ -141,11 +138,11 @@ export function OrganizationOutsideLensCard({ id: anchorId, fold }: Organization
     setDraft({ ...draft, attack_surface: withIntegrationIds(draft.attack_surface, ids) });
   };
   const next =
-    draft && cadence !== null && stale !== null
+    draft && cadence !== null
       ? {
           owned_domains: cleanDomains(draft.owned_domains),
           address_ranges: cleanRanges(draft.address_ranges),
-          attack_surface: { ...draft.attack_surface, cadence_hours: cadence, stale_after_days: stale },
+          attack_surface: { ...draft.attack_surface, cadence_hours: cadence },
         }
       : null;
   const dirty =
@@ -248,10 +245,6 @@ export function OrganizationOutsideLensCard({ id: anchorId, fold }: Organization
             label={t_i18n("Pass cadence")}
             value={t_i18n("{count, plural, one {Every hour} other {Every # hours}}", { count: pass.cadence_hours })}
           />
-          <SettingsReadField
-            label={t_i18n("Stale after")}
-            value={t_i18n("{count, plural, one {# day unseen} other {# days unseen}}", { count: pass.stale_after_days })}
-          />
         </SettingsReadGrid>
       ) : (
         <div className="space-y-4">
@@ -346,22 +339,6 @@ export function OrganizationOutsideLensCard({ id: anchorId, fold }: Organization
                 aria-invalid={cadence === null ? true : undefined}
                 value={draft.cadence}
                 onChange={(e) => setDraft({ ...draft, cadence: e.target.value })}
-              />
-            </SettingsField>
-            <SettingsField
-              id={`${id}-stale`}
-              label={t_i18n("Stale after (days)")}
-              helper={t_i18n("A host unseen this long is a stale asset, 1 to 365. Default 14.")}
-              error={stale === null ? t_i18n("A whole number from {min} to {max}.", ATTACK_SURFACE_BOUNDS.stale_after_days) : undefined}
-            >
-              <Input
-                id={`${id}-stale`}
-                inputMode="numeric"
-                aria-labelledby={settingsFieldLabelId(`${id}-stale`)}
-                aria-describedby={settingsFieldHintId(`${id}-stale`)}
-                aria-invalid={stale === null ? true : undefined}
-                value={draft.stale}
-                onChange={(e) => setDraft({ ...draft, stale: e.target.value })}
               />
             </SettingsField>
           </SettingsFieldGrid>

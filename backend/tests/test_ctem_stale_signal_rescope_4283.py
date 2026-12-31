@@ -101,7 +101,7 @@ def test_threshold_changed_reads_the_two_versions() -> None:
     assert caseless.threshold_changed(profile(30), profile(30)) is None
     assert caseless.threshold_changed(None, profile(30)) is None
     # An unset threshold is the default one.
-    assert caseless.threshold_changed(profile(None), profile(14)) is None
+    assert caseless.threshold_changed(profile(None), profile(30)) is None
 
 
 # ── the run, over a fake session ────────────────────────────────────────

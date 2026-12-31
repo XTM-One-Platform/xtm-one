@@ -6,7 +6,7 @@
  * the API; the CSV export reads the whole filtered set). An empty section is one line, never an empty table.
  */
 import { useSearchParams } from "react-router-dom";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { DataTable, rowLinesOf, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
@@ -23,6 +23,7 @@ import { type AssetFinding, readEveryAssetFinding, useAssetFindings } from "@/ho
 import { useFormatter } from "@/i18n";
 import { type DataTableDefaults, type DataTableState, readTableState, sameFilterValues } from "@/lib/data-table-state";
 import { AssetSection } from "./AssetOverview";
+import { CHECK_RESULT_LABEL } from "./case-asset-rows";
 import { CASE_STATE_LABEL, CasePriorityChip, CaseStateChip } from "./cases-shared";
 import { severityLabelKey } from "./ctem-viz";
 import { findingSoftwareColumn } from "./finding-software";
@@ -67,6 +68,24 @@ const CASE_SORTS: Record<string, string> = { title: "fix", state: "state", prior
 /** The severities a finding carries, most severe first (the filter's order, as on a source's findings table). */
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 
+/** The result of a check that settles nothing, beside the ones of the case's asset table. @i18n-keys */
+const UNSETTLED_LABEL = { inconclusive: "Inconclusive" } as const satisfies Record<string, string>;
+
+/**
+ * Why a case none of whose issues names the asset is listed (#7472): a check of the case ran on it, with its result, so
+ * a passed check never reads as an exposure. The result comes before the name: a long name is what gets cut. A check of
+ * the whole case that failed without naming the asset says so in its own sentence, never as a failure on the asset. Null
+ * on a case an issue names it on.
+ */
+function listedByCheck(t_i18n: ReturnType<typeof useFormatter>["t_i18n"], c: CtemCaseSummary): string | null {
+  const check = c.listed_by_check;
+  if (!check) return null;
+  if (check.result === "pending") return t_i18n("Check pending on {asset}", { asset: check.asset });
+  if (check.result === "unnamed") return t_i18n("Check of the whole case failed, {asset} not named", { asset: check.asset });
+  const labels: Record<string, string> = { ...CHECK_RESULT_LABEL, ...UNSETTLED_LABEL };
+  return t_i18n("Check result: {result}, on {asset}", { asset: check.asset, result: t_i18n(labelOf(labels, check.result)) });
+}
+
 /** Whether the filter `key` still holds the values its table opens with. */
 const opensOn = (state: DataTableState, defaults: DataTableDefaults, key: string) =>
   sameFilterValues(state.filters[key] ?? [], defaults.filters?.[key] ?? []);
@@ -106,11 +125,20 @@ export function ScopedCasesSection({
   const all = Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0);
   const searched = state.search.trim() !== "";
   const date = (value: string | null) => (value ? intl.formatDate(value, { dateStyle: "medium" }) : "");
+  const rows = cases.data?.cases ?? [];
   const columns: DataTableColumn<CtemCaseSummary>[] = [
     {
       key: "title",
       header: "Case",
-      cell: (c) => <TruncatedText text={c.title} className="max-w-[24rem] font-medium" />,
+      cell: (c) => {
+        const why = listedByCheck(t_i18n, c);
+        return (
+          <div className="min-w-0">
+            <TruncatedText text={c.title} className="max-w-[24rem] font-medium" />
+            {why && <TruncatedText text={why} className="content-caption max-w-[24rem] text-default-secondary" />}
+          </div>
+        );
+      },
       csv: (c) => c.title,
       sortValue: (c) => c.title.toLowerCase(),
     },
@@ -128,7 +156,8 @@ export function ScopedCasesSection({
       emptyLabel={emptyLabel}
     >
       <DataTable<CtemCaseSummary>
-        rows={cases.data?.cases ?? []}
+        rows={rows}
+        rowLines={rowLinesOf(rows, (c) => listedByCheck(t_i18n, c) !== null)}
         columns={columns}
         rowKey={(c) => c.id}
         rowHref={(c) => `/ctem/cases/${c.id}`}
