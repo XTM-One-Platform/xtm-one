@@ -22452,6 +22452,7 @@
   "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource": "La lecture des alertes Prisma Cloud trouve une alerte de politique réseau ouverte sur une ressource cloud",
   "The Prisma Cloud alerts read finds an open workload vulnerability alert on a cloud resource": "La lecture des alertes Prisma Cloud trouve une alerte de vulnérabilité de charge de travail ouverte sur une ressource cloud",
   "The Snyk issues read finds an open dependency vulnerability or code issue": "La lecture des problèmes Snyk trouve une vulnérabilité de dépendance ou un problème de code non résolu",
+  "The GitLab findings read finds a vulnerable dependency in one of your projects": "La lecture des constats GitLab trouve une dépendance vulnérable dans l'un de vos projets",
   "NodeZero tripwire alert": "Alerte de tripwire NodeZero",
   "NodeZero tripwire event, test or not unknown": "Événement de tripwire NodeZero, test ou non inconnu",
   "NodeZero tripwire test": "Test de tripwire NodeZero",
