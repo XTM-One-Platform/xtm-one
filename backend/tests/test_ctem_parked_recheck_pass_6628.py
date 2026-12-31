@@ -261,8 +261,9 @@ async def test_an_owners_step_that_never_ends_still_lets_every_other_step_run(
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", stuck)
     first = await _cancelled({})
     assert first == {"step": "owners", "steps_done": case_sweep.SWEEP_STEPS.index("owners")}
-    # Cut inside it, the step runs last at the next sweep: the eleven others are done before it.
-    assert await _cancelled({}) == {"step": "owners", "steps_done": len(case_sweep.SWEEP_STEPS) - 1}
+    # Cut inside it, the step runs last at the next sweep: the others are done before it, but the opening, which the
+    # first sweep did (#7486).
+    assert await _cancelled({}) == {"step": "owners", "steps_done": len(case_sweep.SWEEP_STEPS) - 2}
 
 
 async def test_a_sweep_cancelled_in_the_control_fold_counts_no_step(

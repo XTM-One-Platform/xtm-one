@@ -110,7 +110,8 @@ async def test_over_one_call_per_step_every_sweep_step_runs(world: dict[str, Any
     # two calls ("merge first") and the labels step two (#4213: "repair"): one step per call over the steps.
     assert {ran.get(name, name) for name in world["ran"]} == set(case_sweep.SWEEP_STEPS) - {"sla"}
     assert len(world["ran"]) == len(case_sweep.SWEEP_STEPS) + 1
-    assert world["released"] == len(case_sweep.SWEEP_STEPS)
+    # #7486: the call that ran the last step completed the round, and kept the slot.
+    assert world["released"] == len(case_sweep.SWEEP_STEPS) - 1
 
 
 async def test_a_sweep_given_min_steps_runs_them_past_its_deadline(
@@ -167,6 +168,7 @@ async def test_a_forced_step_reads_a_short_floor_past_the_deadline_and_an_unforc
     assert case_sweep.FORCED_STEP_SECONDS < pass_budget.PASS_GRACE_SECONDS
     # Within the budget the step reads the sweep's own deadline.
     seen.clear()
+    redis.kv.clear()
     await case_sweep._write_sweep_step(case_sweep.SWEEP_STEPS.index("declared"), "next")
     future = time.monotonic() + 60
     await case_sweep.sweep(_Db(), events=pending_events.PendingEvents(), deadline=future, min_steps=1)  # type: ignore[arg-type]

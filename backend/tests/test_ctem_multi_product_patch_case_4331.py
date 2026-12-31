@@ -276,7 +276,7 @@ def pass_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(product_fix_repair, "_product_fix_cursor", no_cursor)
     monkeypatch.setattr(product_fix_repair, "_write_product_fix_cursor", keep)
     monkeypatch.setattr(product_fix_repair, "_opencti_product_fixes", opencti)
-    monkeypatch.setattr(product_fix_repair, "_record_set_apart", no_set_apart)
+    monkeypatch.setattr(product_fix_repair, "_record_all_set_apart", no_set_apart)
 
 
 @pytest.mark.asyncio
