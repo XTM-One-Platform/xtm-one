@@ -35,7 +35,7 @@ from app.services import opencti_trigger_provisioning as prov
 from app.services import organizations as orgs
 from app.services.ctem.cases import signal_admission, signal_record, source_events
 from app.services.ctem.scoping import changed_recheck
-from app.services.ctem.signals import signal_filter_keys, signal_inbox, signals, source_status
+from app.services.ctem.signals import signal_filter_keys, signal_inbox, signal_sources, signals, source_status
 from app.services.ctem.sources import platform_sources
 from app.services.organization import monitoring
 from app.services.organization import profile as org_context
@@ -249,7 +249,7 @@ async def test_monitoring_works_with_third_party_events_as_the_only_opencti_even
     async def only_third_party(*_a: Any) -> dict[str, set[tuple[str, ...]]]:
         return excluded
 
-    monkeypatch.setattr(platform_sources.signal_sources, "excluded_sources", only_third_party)
+    monkeypatch.setattr(signal_sources, "excluded_sources", only_third_party)
     acme = await world.track("Acme Vault")
 
     async def source() -> tuple[str, str | None]:

@@ -51,7 +51,8 @@ def only_third_party(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> 
         for field, reason in refused.items():
             if field in query:
                 return {}, reason
-        return await client(query, variables)
+        answered: tuple[dict[str, Any], str | None] = await client(query, variables)
+        return answered
 
     async def connection(_db: Any, integration_id: Any, _user_id: Any) -> tuple[Any, str, str]:
         return answer, str(integration_id), "s3cret"
