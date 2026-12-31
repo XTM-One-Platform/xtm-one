@@ -173,6 +173,12 @@ async def _with_rechecks(
     answer.criticality_recheck = await criticality_recheck(db, getattr(row, "organization_id", None), before, saved)
     change = caseless.threshold_changed(before, saved)
     organization_id = getattr(row, "organization_id", None)
+    ages = "asset_retention"
+    if organization_id is not None and (change is not None or (before or {}).get(ages) != saved.get(ages)):
+        # #7459: the two ages apply at the next evaluation: it runs now instead of within a day.
+        from app.services.ctem.cases.inventory_staleness import release_pass_slot
+
+        await release_pass_slot()
     if change is None or organization_id is None or settings.is_copilot_like:
         return answer
     answer.stale_threshold_rescope = await caseless.threshold_preview(organization_id, change)
@@ -300,6 +306,9 @@ async def _checked_profile(
     run_as_problem = await _evidence_health_run_as_problem(db, profile, stored)
     if run_as_problem:
         raise HTTPException(status_code=422, detail=run_as_problem)
+    retention_problem = org_context.retention_problem(stored, profile)
+    if retention_problem:
+        raise HTTPException(status_code=422, detail=retention_problem)
     return await name_saved_pirs(db, user_id=admin.id, profile=profile)
 
 
@@ -509,6 +518,9 @@ async def save_organization_context(
     # #5151: the Decision fallback too (set from the Response tab card alone).
     if "case_decision_fallback" not in submitted:
         kept.append("case_decision_fallback")
+    # #7459: the removal of unseen assets too (set from the Inventory configuration card alone).
+    if "asset_retention" not in submitted:
+        kept.append("asset_retention")
     if kept:
         current = await org_context.current_version(db)
         stored_json = org_context.profile_json(current)
@@ -695,14 +707,18 @@ async def list_canonical_assets(
     device_user: list[str] = Query(default_factory=list, max_length=50),
     source: list[str] = Query(default_factory=list, max_length=50),
     group: list[str] = Query(default_factory=list, max_length=50),
+    stale: list[str] = Query(default_factory=list, max_length=2),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> CanonicalAssetsPage:
     """The canonical assets (one per real thing, its sources and software count), paginated by name.
 
+    Each says whether it is ``stale``: no source has seen it for ``attack_surface.stale_after_days`` (#7459).
+
     Each filter (repeated for several values) keeps the assets holding one of its values; ``group``
     takes asset group ids and keeps the assets one of whose records is a member (#1556).
     """
+    from app.services.ctem.assets.live_devices import stale_since
     from app.services.inventory.asset_store import list_assets
 
     org = await _built_store(db)
@@ -717,8 +733,10 @@ async def list_canonical_assets(
         "device_user": device_user,
         "source": source,
         "group": group,
+        "stale": stale,
     }
-    page = await list_assets(db, org, q=q, offset=offset, limit=limit, filters=filters)
+    since = await stale_since(db, org)
+    page = await list_assets(db, org, q=q, offset=offset, limit=limit, filters=filters, stale_since=since)
     return CanonicalAssetsPage(**vars(page))
 
 
@@ -733,15 +751,17 @@ async def read_asset_facets(
     device_user: list[str] = Query(default_factory=list, max_length=50),
     source: list[str] = Query(default_factory=list, max_length=50),
     group: list[str] = Query(default_factory=list, max_length=50),
+    stale: list[str] = Query(default_factory=list, max_length=2),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(get_current_user),
 ) -> dict[str, list[dict[str, Any]]]:
     """Each value the asset list filters on with its asset count, given the search and the other filters picked."""
+    from app.services.ctem.assets.live_devices import stale_since
     from app.services.inventory.asset_store import FILTER_FIELDS, asset_facets
 
     org = await _built_store(db)
     if org is None:
-        return {name: [] for name in (*FILTER_FIELDS, "source", "group")}
+        return {name: [] for name in (*FILTER_FIELDS, "stale", "source", "group")}
     filters = {
         "category": category,
         "subcategory": subcategory,
@@ -751,8 +771,42 @@ async def read_asset_facets(
         "device_user": device_user,
         "source": source,
         "group": group,
+        "stale": stale,
     }
-    return await asset_facets(db, org, q=q, filters=filters)
+    return await asset_facets(db, org, q=q, filters=filters, stale_since=await stale_since(db, org))
+
+
+class AssetRetentionPreview(BaseModel):
+    """What two ages would do to the inventory as it stands (#7459)."""
+
+    #: The assets no source has seen for ``stale_after_days``.
+    stale: int = 0
+    #: Those a run would remove, and why the others unseen for as long stay (reason -> assets).
+    to_remove: int = 0
+    kept: dict[str, int] = Field(default_factory=dict)
+    #: ``False``: the count was stopped, ``to_remove`` is a lower bound.
+    complete: bool = True
+    #: The last whole run: when, the age it used and the assets it removed.
+    last_run: dict[str, Any] | None = None
+
+
+@router.get("/assets/retention", response_model=AssetRetentionPreview)
+async def preview_asset_retention(
+    stale_after_days: int = Query(..., ge=1, le=365),
+    remove_after_days: int = Query(..., ge=2, le=3650),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> AssetRetentionPreview:
+    """The stale assets and the ones the next run would remove with these two ages; nothing is written."""
+    from app.services.ctem.assets import asset_removal
+
+    org = await _built_store(db)
+    if org is None:
+        return AssetRetentionPreview()
+    counts = await asset_removal.preview(
+        db, org, stale_after_days=stale_after_days, remove_after_days=remove_after_days
+    )
+    return AssetRetentionPreview(**counts, last_run=await asset_removal.last_run())
 
 
 @router.get("/assets/identity")
@@ -2397,6 +2451,7 @@ async def get_canonical_asset(
     identity of the same name when one exists (free text otherwise). Informational: the CTEM owner
     (``/asset-owners``) is what routes a case.
     """
+    from app.services.ctem.assets.live_devices import stale_since
     from app.services.ctem.surface.crypto_store import components_for_asset
     from app.services.inventory.asset_links import record_bases, with_record_urls
     from app.services.inventory.asset_people import linked_people
@@ -2411,6 +2466,7 @@ async def get_canonical_asset(
             software_offset=software_offset,
             software_limit=software_limit,
             software_q=software_q,
+            stale_since=await stale_since(db, org),
         )
         if org is not None
         else None

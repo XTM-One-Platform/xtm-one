@@ -1497,12 +1497,28 @@ async def holds_name(db: AsyncSession, organization_id: uuid.UUID, name: str) ->
     return (await db.execute(query.limit(1))).first() is not None
 
 
+#: The filter that keeps the stale assets, or with ``false`` the others (#7459).
+STALE = "stale"
+
+
+def _stale_assets(organization_id: uuid.UUID, since: datetime) -> Any:
+    """The assets whose newest last seen date is before *since*, as a subquery; one with no date is not stale."""
+    src = OrganizationAssetSource
+    return (
+        select(src.asset_id)
+        .where(src.organization_id == organization_id)
+        .group_by(src.asset_id)
+        .having(func.max(src.last_seen_at) < since)
+    )
+
+
 def _asset_where(
     organization_id: uuid.UUID,
     *,
     q: str = "",
     filters: Mapping[str, Sequence[str]] | None = None,
     skip: str | None = None,
+    stale_since: datetime | None = None,
 ) -> list[Any]:
     """The clauses of the asset list: a text, then each filter but *skip* (OR within, AND across).
 
@@ -1525,7 +1541,12 @@ def _asset_where(
         wanted = [str(v) for v in values if str(v).strip()]
         if not wanted or name == skip:
             continue
-        if name == "group":
+        if name == STALE:
+            asked = {v.strip().lower() == "true" for v in wanted}
+            if stale_since is not None and len(asked) == 1:
+                stale = OrganizationAsset.id.in_(_stale_assets(organization_id, stale_since))
+                where.append(stale if asked == {True} else ~stale)
+        elif name == "group":
             # A group filter of ids none of which parses keeps no asset, never every asset.
             where.append(OrganizationAsset.id.in_(assets_in_groups(organization_id, _group_ids(wanted))))
         elif name == "source":
@@ -1579,6 +1600,7 @@ async def asset_facets(
     *,
     q: str = "",
     filters: Mapping[str, Sequence[str]] | None = None,
+    stale_since: datetime | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Each filter's values with their asset count, for the faceted sidebar of the asset list (#1501).
 
@@ -1588,7 +1610,8 @@ async def asset_facets(
     facets: dict[str, list[dict[str, Any]]] = {}
     for name in FILTER_FIELDS:
         column = _field_value(name)
-        where = [*_asset_where(organization_id, q=q, filters=filters, skip=name), column.is_not(None), column != ""]
+        kept_by = _asset_where(organization_id, q=q, filters=filters, skip=name, stale_since=stale_since)
+        where = [*kept_by, column.is_not(None), column != ""]
         if name == "subcategory":
             parent = _field_value("category")
             rows = (
@@ -1617,7 +1640,15 @@ async def asset_facets(
             )
         ).all()
         facets[name] = [{"value": str(value), "count": int(count)} for value, count in rows]
-    kept = select(OrganizationAsset.id).where(*_asset_where(organization_id, q=q, filters=filters, skip="source"))
+    if stale_since is not None:
+        kept_by = _asset_where(
+            organization_id, q=q, filters={**(filters or {}), STALE: ["true"]}, stale_since=stale_since
+        )
+        stale = (await db.execute(select(func.count()).select_from(OrganizationAsset).where(*kept_by))).scalar() or 0
+        facets[STALE] = [{"value": "true", "count": int(stale)}] if stale else []
+    kept = select(OrganizationAsset.id).where(
+        *_asset_where(organization_id, q=q, filters=filters, skip="source", stale_since=stale_since)
+    )
     sources = (
         await db.execute(
             select(OrganizationAssetSource.source, func.count(func.distinct(OrganizationAssetSource.asset_id)))
@@ -1632,7 +1663,9 @@ async def asset_facets(
     ).all()
     facets["source"] = [{"value": str(value), "count": int(count)} for value, count in sources]
     # The asset groups (#1556): each group's id as the value, its name as the label, its kept assets counted once.
-    kept = select(OrganizationAsset.id).where(*_asset_where(organization_id, q=q, filters=filters, skip="group"))
+    kept = select(OrganizationAsset.id).where(
+        *_asset_where(organization_id, q=q, filters=filters, skip="group", stale_since=stale_since)
+    )
     rec, member, grp = OrganizationAssetRecord, OrganizationAssetGroupMember, OrganizationAssetGroup
     groups = (
         await db.execute(
@@ -1657,15 +1690,18 @@ async def list_assets(
     offset: int = 0,
     limit: int = 50,
     filters: Mapping[str, Sequence[str]] | None = None,
+    stale_since: datetime | None = None,
 ) -> Page:
     """The canonical assets of *organization_id*, by name, filtered on a text *q* (name, OS, owner).
+
+    With *stale_since*, each item says whether no source has seen it since (``stale``), and *filters* takes it.
 
     *filters* keeps the assets whose field (``FILTER_FIELDS``) holds one of the
     values given, and with ``source`` the assets one of whose records comes from
     one of the sources given; an empty list filters nothing.
     """
     limit, offset = _limit(limit), max(0, int(offset or 0))
-    where = _asset_where(organization_id, q=q, filters=filters)
+    where = _asset_where(organization_id, q=q, filters=filters, stale_since=stale_since)
     total = (await db.execute(select(func.count()).select_from(OrganizationAsset).where(*where))).scalar() or 0
     assets = (
         (
@@ -1709,8 +1745,14 @@ async def list_assets(
             )
         ).all():
             counts[asset_id] = int(count)
+    items = [_summary(a, sources.get(a.id, []), int(counts.get(a.id, 0)), refs.get(a.id, [])) for a in assets]
+    if stale_since is not None and ids:
+        stale = _stale_assets(organization_id, stale_since).where(OrganizationAssetSource.asset_id.in_(ids))
+        unseen = {str(asset_id) for asset_id in (await db.execute(stale)).scalars()}
+        for item in items:
+            item[STALE] = item["id"] in unseen
     return Page(
-        items=[_summary(a, sources.get(a.id, []), int(counts.get(a.id, 0)), refs.get(a.id, [])) for a in assets],
+        items=items,
         total=int(total),
         offset=offset,
         limit=limit,
@@ -1749,8 +1791,11 @@ async def get_asset(
     software_offset: int = 0,
     software_limit: int = 100,
     software_q: str = "",
+    stale_since: datetime | None = None,
 ) -> dict[str, Any] | None:
     """One asset with its fields and their origins, its source records and a page of its software.
+
+    With *stale_since*, ``stale`` says whether no source has seen it since (#7459).
 
     ``software_q`` (#4040): a case-insensitive substring on vendor, product, version or purl narrows the
     software page, and ``software.total`` counts the matches.
@@ -1834,8 +1879,10 @@ async def get_asset(
     names = list(dict.fromkeys(r.source for r in records))
     detail_refs = {asset.id: [{"source": r.source, "external_id": r.external_id} for r in records]}
     await _attach_record_ids(db, organization_id, [asset.id], detail_refs)
+    dates = [r.last_seen_at for r in records if r.last_seen_at is not None]
     return {
         **_summary(asset, names, int(soft_total)),
+        **({STALE: bool(dates) and max(dates) < stale_since} if stale_since is not None else {}),
         "groups": await asset_groups(db, organization_id, asset.id),
         # #1591 S3: the primary assets the asset supports (directly or through a group), with role and source.
         "primary_assets": await _asset_primary_assets(db, organization_id, asset.id),

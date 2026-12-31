@@ -73,6 +73,7 @@ _ASSET_FILTERS = {
     "internet_facing": {**_LIST, "description": "yes, no, unknown."},
     "os_family": {**_LIST, "description": "windows, linux, macos... (any of)."},
     "source": {**_LIST, "description": "Sources that report the asset (any of)."},
+    "stale": {"type": "boolean", "description": "Only stale assets (true) or the others (false)."},
     "group": {**_LIST, "description": "Asset group ids (any of)."},
 }
 

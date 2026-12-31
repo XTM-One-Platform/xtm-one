@@ -8,7 +8,7 @@ import logging
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
 
 
-#: The default age past which an asset unseen by its source is stale (the attack-surface default).
-DEFAULT_STALE_DAYS = 14
+#: The default age past which an asset unseen by its source is stale (``attack_surface.stale_after_days``, #7459).
+DEFAULT_STALE_DAYS = 30
 
 
 async def stale_after_days(db: AsyncSession, organization_id: uuid.UUID) -> int:
@@ -32,6 +32,11 @@ async def stale_after_days(db: AsyncSession, organization_id: uuid.UUID) -> int:
     except Exception:  # a profile that cannot be read keeps the default
         logger.info("CTEM staleness threshold: profile unavailable", exc_info=True)
         return DEFAULT_STALE_DAYS
+
+
+async def stale_since(db: AsyncSession, organization_id: uuid.UUID) -> datetime:
+    """The date before which an asset no source has seen is stale today (#7459)."""
+    return datetime.now(UTC) - timedelta(days=await stale_after_days(db, organization_id))
 
 
 @dataclass(frozen=True)

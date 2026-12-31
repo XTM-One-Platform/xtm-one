@@ -11,7 +11,7 @@ This pass reads the inventory records of the primary organization once per day,
 and once at the resync step of a purge (``signal_resync.resync_passes``):
 
 - ``unseen``: a record whose ``last_seen_at`` is older than the profile's
-  ``attack_surface.stale_after_days`` (14 by default), when its sync looked for it since
+  ``attack_surface.stale_after_days`` (30 by default), when its sync looked for it since
   (#7327, ``assets/source_looks.py``): it repeats, is on, and its last good run is recent for its
   frequency and started after the record was last seen. A record whose sync failed its last run, runs
   once, is off or is late is withheld and counted apart per reason: its age is the sync's, not the
@@ -46,8 +46,8 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.assets import asset_removal, source_looks
 from app.services.ctem.assets import live_devices as ctem_live_devices
-from app.services.ctem.assets import source_looks
 from app.services.ctem.assets.live_devices import DEFAULT_STALE_DAYS, LiveRecord
 from app.services.ctem.cases import (
     case_publish,
@@ -591,8 +591,15 @@ async def run_due_pass(
     ``run_ctem_pass``) the evaluation starts from the first record and runs to the end.
     """
     completed = False
+    before = await last_outcome()
+    removal: dict[str, Any] | None = None
     try:
         resume = await _load_cursor() if deadline is not None else None
+        if resume is None:
+            # #7459: the assets that leave the inventory go first, so none of them gets a decommission case.
+            removal = await asset_removal.run(db, organization_id, profile, deadline=deadline)
+            if removal and not removal["complete"]:
+                return {"assets_removed": removal["removed"], "complete": False, "deferred": True}
         result = await evaluate(db, organization_id=organization_id, profile=profile, deadline=deadline, resume=resume)
         await db.commit()
         if result.get("complete", True):
@@ -610,6 +617,11 @@ async def run_due_pass(
         db, organization_id=organization_id, deadline=deadline
     )
     result["withdrawn"] = await withdraw_unlooked(db, organization_id=organization_id, deadline=deadline)
+    raised_from = int((before or {}).get("stale_after_days") or 0)
+    if raised_from and raised_from < int(result.get("stale_after_days") or 0):
+        result["rescoped"] = await rescope_after_raise(db, organization_id=organization_id, deadline=deadline)
+    if removal:
+        result["assets_removed"] = removal["removed"]
     await _keep(result)
     return result
 
@@ -646,6 +658,30 @@ async def withdraw_unlooked(
     own rules. Only those two reasons are applied: any other change waits for an explicit re-scope. A failure is
     logged, never raised into the pass, and the next pass goes on.
     """
+    signals = await _withdraw_signals(db, organization_id, deadline, only=rules.UNLOOKED)
+    cases = await _close_cases(
+        db, organization_id, deadline, reason="its source did not look for the asset (#7327)", only=rules.UNLOOKED
+    )
+    return {"signals": signals, "cases": cases}
+
+
+async def rescope_after_raise(
+    db: AsyncSession, *, organization_id: uuid.UUID, deadline: float | None = None
+) -> dict[str, int]:
+    """#7459: the stale threshold was raised since the last run: what is no longer stale is taken back.
+
+    The re-scope an administrator runs by hand, applied whole: the signals with no case are discarded, the cases
+    whose every member no longer holds close.
+    """
+    signals = await _withdraw_signals(db, organization_id, deadline)
+    cases = await _close_cases(db, organization_id, deadline, reason="no longer stale: the threshold was raised")
+    return {"signals": signals, "cases": cases}
+
+
+async def _withdraw_signals(
+    db: AsyncSession, organization_id: uuid.UUID, deadline: float | None, *, only: frozenset[str] = frozenset()
+) -> int:
+    """Discard the case-less ``stale_asset`` signals that no longer hold (*only*: for one of those reasons)."""
     signals = 0
     cursor: str | None = None
     try:
@@ -656,7 +692,7 @@ async def withdraw_unlooked(
                 dry_run=False,
                 cursor=cursor,
                 seconds=None if deadline is None else max(1.0, deadline - time.monotonic()),
-                only=rules.UNLOOKED,
+                only=only,
             )
             await db.commit()
             signals += int(out.get("withdrawn") or 0)
@@ -665,11 +701,8 @@ async def withdraw_unlooked(
                 break
     except Exception as exc:
         await db.rollback()
-        logger.warning("CTEM stale_asset signals nobody looked for not withdrawn: %s", type(exc).__name__)
-    cases = await _close_cases(
-        db, organization_id, deadline, reason="its source did not look for the asset (#7327)", only=rules.UNLOOKED
-    )
-    return {"signals": signals, "cases": cases}
+        logger.warning("CTEM stale_asset signals that no longer hold not withdrawn: %s", type(exc).__name__)
+    return signals
 
 
 async def _close_cases(

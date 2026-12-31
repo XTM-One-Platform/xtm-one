@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services import sensor_activity
-from app.services.inventory import person_values
+from app.services.inventory import asset_retention, person_values
 from app.services.inventory.connectors.reading import FilterOptions as FilterOptions
 from app.services.inventory.connectors.reading import ReadResult as ReadResult
 from app.services.inventory.connectors.reading import SourceStatus as SourceStatus
@@ -134,6 +134,11 @@ class ImportPlan:
     left_out: dict[str, str] = field(default_factory=dict)
     #: #6609: the OS families (``macOS``) of the devices whose ``os_version`` this plan writes or changes.
     os_changed: set[str] = field(default_factory=set)
+    #: #7459: the rows of assets removed as unseen that their source still lists with no newer date: left out.
+    still_unseen: list[str] = field(default_factory=list)
+    #: The removed records a complete read listed again, and those it no longer lists, by external id.
+    removals_listed: list[str] = field(default_factory=list)
+    removals_unlisted: list[str] = field(default_factory=list)
 
     @property
     def on_records(self) -> bool:
@@ -142,7 +147,8 @@ class ImportPlan:
     @property
     def has_writes(self) -> bool:
         """A record plan that writes, marks or removes at least one row, or re-reads group memberships."""
-        return bool(self.writes or self.remove_refs or self.members or self.missing or self.returned)
+        noted = self.removals_listed or self.removals_unlisted
+        return bool(self.writes or self.remove_refs or self.members or self.missing or self.returned or noted)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -499,6 +505,7 @@ def plan_record_import(
     organization_id: uuid.UUID,
     marked: Collection[str] = (),
     precedence: Mapping[str, Sequence[str]] | None = None,
+    removals: Mapping[str, Any] | None = None,
 ) -> ImportPlan:
     """What importing *read* into the asset or group records does (no I/O, #1543).
 
@@ -513,6 +520,9 @@ def plan_record_import(
 
     #6723: *marked* holds the external ids of the records already marked as no longer returned. A complete read of a
     sync marks the asset records it wrote itself and keeps; any read that returns a marked record clears it.
+
+    #7459: *removals* holds the records of *source* removed as unseen, by external id. One listed with no newer date
+    is left out (``still_unseen``); a complete read says which ones the source no longer lists.
     """
     from app.services.inventory.rows import name_key
 
@@ -570,6 +580,10 @@ def plan_record_import(
                 plan.updated.append(name)
                 _note_os_change(plan, merged, before)
             continue
+        removal = (removals or {}).get(external_id)
+        if removal is not None and removal.blocks and not asset_retention.is_newer(value.get("last_seen"), removal):
+            plan.still_unseen.append(name)
+            continue
         if name_key(name) in taken and not (section in MULTI_SOURCE_SECTIONS and external_id):
             # #5617: an asset row of a source carries its own id: two machines of one source named
             # alike (same model, OS-derived name) are two records, never one skipped. Groups keep one per name.
@@ -598,6 +612,12 @@ def plan_record_import(
             owned_ids = {r.external_id for r in owned}
             plan.gone_kept = [r.name for r in gone if r.external_id not in owned_ids]
             dropped |= owned_ids
+        for external_id, removal in sorted((removals or {}).items()):
+            if external_id in read_ids:
+                if removal.gone_at is not None:
+                    plan.removals_listed.append(external_id)
+            elif removal.sync_id in ("", plan.sync_id) and (removal.gone_at is None or not removal.kept):
+                plan.removals_unlisted.append(external_id)
     plan.remove_refs = [(source, e) for e in sorted(dropped)]
     if not plan.error:
         plan.returned = sorted((read_ids & set(marked)) - dropped)
@@ -796,6 +816,9 @@ async def _plan_on_records(
         organization_id=org,
         marked=await records.missing_refs(db, org, source) if section == "assets" and not read.error else (),
         precedence=await records.person_precedence(db, org, stored.values()),
+        removals=(
+            await asset_retention.source_removals(db, org, source) if section == "assets" and not read.error else None
+        ),
     )
 
 
@@ -947,6 +970,14 @@ async def apply_record_import(db: AsyncSession, plan: ImportPlan, *, actor: str)
             missing=plan.missing,
             returned=plan.returned,
         )
+        if plan.removals_listed or plan.removals_unlisted:
+            await asset_retention.note_read(
+                db,
+                plan.organization_id,
+                plan.source,
+                listed=plan.removals_listed,
+                unlisted=plan.removals_unlisted,
+            )
     if plan.section in RECORD_SECTIONS and plan.members and plan.members_source:
         # #1556: the source's memberships, after its group rows exist; a hand membership is never touched.
         # #4028: an assets import carries them too, written after its records exist, so a record the

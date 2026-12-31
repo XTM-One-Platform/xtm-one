@@ -56,8 +56,8 @@ from app.models.organization_asset_record import (
     OrganizationPrimaryAssetLink,
 )
 from app.services.inventory import asset_identity as identity
+from app.services.inventory import asset_retention, person_values
 from app.services.inventory import asset_store as store
-from app.services.inventory import person_values
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +115,8 @@ class WriteResult:
     updated: list[uuid.UUID] = field(default_factory=list)
     removed: list[uuid.UUID] = field(default_factory=list)
     unchanged: int = 0
+    #: Rows left out because their asset was removed as unseen and was not seen since (#7459).
+    still_unseen: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -1027,7 +1029,7 @@ async def primary_asset_link_coverage(db: AsyncSession, organization_id: uuid.UU
 
 def _is_hand(origin: str) -> bool:
     """A person's write (the form, the API): a sync, an import or an agent writing its source's rows owns them."""
-    return not origin.startswith(("sync:", "agent:")) and origin not in ("import", "profile")
+    return not origin.startswith(("sync:", "agent:")) and origin not in ("import", "profile", "retention")
 
 
 def _is_synced_row(source: str | None, external_id: str | None) -> bool:
@@ -1475,12 +1477,17 @@ async def upsert_records(
         if ref not in seen:
             seen.add(ref)
             unique.append(v)
-    fresh = unique
+    # #7459: an asset removed because nobody saw it stays out until its source gives a newer date.
+    fresh, back, result.still_unseen = await asset_retention.returning(
+        db, organization_id, unique, restoring=origin == "restore"
+    )
     await db.flush()
     if changed:
         await _write_identifiers(db, organization_id, changed)
         await _write_memberships(db, organization_id, changed)
-    for record in await _insert_records(db, organization_id, fresh, actor=actor):
+    inserted = await _insert_records(db, organization_id, [validate_asset(v) if back else v for v in fresh], actor=actor)
+    await asset_retention.give_back(db, organization_id, inserted, back)
+    for record in inserted:
         _log(
             db,
             organization_id,
@@ -1497,6 +1504,7 @@ async def upsert_records(
     touched = [*result.created, *result.updated]
     if touched:
         await refresh_clusters(db, organization_id, touched)
+        await asset_retention.give_back_owners(db, organization_id, inserted, back)
         await _suggest_owners(db, organization_id, touched)
     return result
 
