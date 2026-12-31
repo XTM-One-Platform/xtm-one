@@ -118,8 +118,11 @@ class FakeGitHub:
         return httpx.Response(200, json=body), None
 
 
+Serve = Callable[[FakeGitHub], FakeGitHub]
+
+
 @pytest.fixture
-def serve(monkeypatch: pytest.MonkeyPatch) -> Callable[[FakeGitHub], FakeGitHub]:
+def serve(monkeypatch: pytest.MonkeyPatch) -> Serve:
     @contextlib.asynccontextmanager
     async def client(**_kwargs: object) -> AsyncIterator[object]:
         yield object()
@@ -153,14 +156,15 @@ async def _head_checks() -> dict[str, Any]:
         "check_suite": {"id": 1, "head_sha": SHA, "updated_at": "2024-12-01T10:00:00Z"},
     }
     facts = await event_enrichment.fetch("check_suite.completed", payload, "token", facets=FACETS)
-    return facts["head"]["checks"]
+    head: dict[str, Any] = facts["head"]["checks"]
+    return head
 
 
 # get_github_ci_status
 
 
 @pytest.mark.asyncio
-async def test_a_failed_status_on_page_two_is_a_failure_and_is_named(serve) -> None:
+async def test_a_failed_status_on_page_two_is_a_failure_and_is_named(serve: Serve) -> None:
     github = serve(FakeGitHub(_statuses(102, "failure")))
     text = await _tool("get_github_ci_status", repo=REPO, ref=SHA)
     assert "FAILURE" in text and "SUCCESS" not in text
@@ -169,7 +173,7 @@ async def test_a_failed_status_on_page_two_is_a_failure_and_is_named(serve) -> N
 
 
 @pytest.mark.asyncio
-async def test_a_pending_status_on_page_two_is_pending(serve) -> None:
+async def test_a_pending_status_on_page_two_is_pending(serve: Serve) -> None:
     serve(FakeGitHub(_statuses(102, "pending")))
     text = await _tool("get_github_ci_status", repo=REPO, ref=SHA)
     assert "PENDING" in text and "Pending (1): ci/job-101" in text
@@ -177,14 +181,14 @@ async def test_a_pending_status_on_page_two_is_pending(serve) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("count", [0, 1, 100])
-async def test_a_hundred_statuses_or_fewer_are_one_request(serve, count: int) -> None:
+async def test_a_hundred_statuses_or_fewer_are_one_request(serve: Serve, count: int) -> None:
     github = serve(FakeGitHub(_statuses(count) if count else []))
     assert "SUCCESS - all passed" in await _tool("get_github_ci_status", repo=REPO, ref=SHA)
     assert github.asked("status") == [1]
 
 
 @pytest.mark.asyncio
-async def test_a_partial_read_is_said_and_is_not_a_success(serve, two_pages) -> None:
+async def test_a_partial_read_is_said_and_is_not_a_success(serve: Serve, two_pages: None) -> None:
     serve(FakeGitHub(_statuses(250, "failure")))
     text = await _tool("get_github_ci_status", repo=REPO, ref=SHA)
     assert "INCOMPLETE" in text and "SUCCESS" not in text and "GREEN" not in text
@@ -193,7 +197,9 @@ async def test_a_partial_read_is_said_and_is_not_a_success(serve, two_pages) -> 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("state", "verdict"), [("failure", "FAILURE"), ("pending", "PENDING")])
-async def test_a_known_failure_or_pending_wins_over_a_partial_read(serve, two_pages, state: str, verdict: str) -> None:
+async def test_a_known_failure_or_pending_wins_over_a_partial_read(
+    serve: Serve, two_pages: None, state: str, verdict: str
+) -> None:
     serve(FakeGitHub([*_statuses(1, state), *[{**s, "context": f"x/{s['context']}"} for s in _statuses(249)]]))
     text = await _tool("get_github_ci_status", repo=REPO, ref=SHA)
     assert verdict in text and "INCOMPLETE" not in text
@@ -201,28 +207,28 @@ async def test_a_known_failure_or_pending_wins_over_a_partial_read(serve, two_pa
 
 
 @pytest.mark.asyncio
-async def test_a_running_workflow_wins_over_a_partial_read(serve, two_pages) -> None:
+async def test_a_running_workflow_wins_over_a_partial_read(serve: Serve, two_pages: None) -> None:
     serve(FakeGitHub(_statuses(250), workflows=[{"name": "E2E", "status": "queued"}]))
     text = await _tool("get_github_ci_status", repo=REPO, ref=SHA)
     assert "PENDING" in text and "E2E" in text
 
 
 @pytest.mark.asyncio
-async def test_more_check_runs_than_the_bound_are_not_a_success(serve, two_pages) -> None:
+async def test_more_check_runs_than_the_bound_are_not_a_success(serve: Serve, two_pages: None) -> None:
     serve(FakeGitHub([], _runs(250)))
     text = await _tool("get_github_ci_status", repo=REPO, ref=SHA)
     assert "INCOMPLETE" in text and "200 of 250 check runs" in text
 
 
 @pytest.mark.asyncio
-async def test_an_error_on_page_two_is_answered_as_the_error(serve) -> None:
+async def test_an_error_on_page_two_is_answered_as_the_error(serve: Serve) -> None:
     serve(FakeGitHub(_statuses(102), failing_page=2))
     assert await _tool("get_github_ci_status", repo=REPO, ref=SHA) == "Error: 502 Bad Gateway"
     assert await _tool("get_github_commit_status", repo=REPO, ref=SHA) == "Error: 502 Bad Gateway"
 
 
 @pytest.mark.asyncio
-async def test_a_status_missed_while_the_pages_shifted_is_a_partial_read(serve) -> None:
+async def test_a_status_missed_while_the_pages_shifted_is_a_partial_read(serve: Serve) -> None:
     # A status created between the two reads pushes the last of page 1 to page 2:
     # it is read twice and the new one never.
     statuses = _statuses(102)
@@ -249,7 +255,7 @@ def test_the_order_of_the_verdicts_on_a_partial_read() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_combined_status_lists_every_status(serve) -> None:
+async def test_the_combined_status_lists_every_status(serve: Serve) -> None:
     github = serve(FakeGitHub(_statuses(102, "failure"), state="failure"))
     text = await _tool("get_github_commit_status", repo=REPO, ref=SHA)
     assert "FAILURE" in text and "Individual statuses (102):" in text
@@ -258,7 +264,7 @@ async def test_the_combined_status_lists_every_status(serve) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_partial_combined_status_is_said_and_is_not_a_success(serve, two_pages) -> None:
+async def test_a_partial_combined_status_is_said_and_is_not_a_success(serve: Serve, two_pages: None) -> None:
     serve(FakeGitHub(_statuses(250)))
     text = await _tool("get_github_commit_status", repo=REPO, ref=SHA)
     assert "INCOMPLETE" in text and "SUCCESS" not in text and "200 of 250 commit statuses" in text
@@ -268,7 +274,7 @@ async def test_a_partial_combined_status_is_said_and_is_not_a_success(serve, two
 
 
 @pytest.mark.asyncio
-async def test_the_pull_request_line_is_not_a_success_on_a_partial_read(serve, two_pages) -> None:
+async def test_the_pull_request_line_is_not_a_success_on_a_partial_read(serve: Serve, two_pages: None) -> None:
     serve(FakeGitHub(_statuses(250)))
     text = await _tool("get_github_pr", repo=REPO, number=7)
     assert "Checks on head: incomplete" in text and "200 of 250 commit statuses" in text
@@ -300,7 +306,9 @@ def _graphql(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_pr_states_never_answers_success_on_a_partial_reread(serve, two_pages, monkeypatch) -> None:
+async def test_pr_states_never_answers_success_on_a_partial_reread(
+    serve: Serve, two_pages: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     serve(FakeGitHub(_statuses(250, "failure")))
     _graphql(monkeypatch, "FAILURE")
     text = await _tool("list_github_pr_states", repo=REPO, numbers=[7])
@@ -308,14 +316,18 @@ async def test_pr_states_never_answers_success_on_a_partial_reread(serve, two_pa
 
 
 @pytest.mark.asyncio
-async def test_pr_states_reads_the_running_workflows_of_a_partial_reread(serve, two_pages, monkeypatch) -> None:
+async def test_pr_states_reads_the_running_workflows_of_a_partial_reread(
+    serve: Serve, two_pages: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     serve(FakeGitHub(_statuses(250, "failure"), workflows=[{"name": "E2E", "status": "queued"}]))
     _graphql(monkeypatch, "FAILURE")
     assert "checks pending (" in await _tool("list_github_pr_states", repo=REPO, numbers=[7])
 
 
 @pytest.mark.asyncio
-async def test_pr_states_keeps_a_known_failure_on_a_partial_reread(serve, two_pages, monkeypatch) -> None:
+async def test_pr_states_keeps_a_known_failure_on_a_partial_reread(
+    serve: Serve, two_pages: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     serve(FakeGitHub([*reversed(_statuses(250, "failure"))]))
     _graphql(monkeypatch, "FAILURE")
     text = await _tool("list_github_pr_states", repo=REPO, numbers=[7])
@@ -323,7 +335,9 @@ async def test_pr_states_keeps_a_known_failure_on_a_partial_reread(serve, two_pa
 
 
 @pytest.mark.asyncio
-async def test_pr_states_never_reads_stale_optional_green_on_a_partial_reread(serve, two_pages, monkeypatch) -> None:
+async def test_pr_states_never_reads_stale_optional_green_on_a_partial_reread(
+    serve: Serve, two_pages: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # The required check passed and one optional status is pending for a month.
     statuses = [*reversed(_statuses(250, "pending"))]
     _graphql(monkeypatch, "PENDING")
@@ -346,7 +360,7 @@ def test_the_pr_line_says_a_partial_reread() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("state", ["failure", "pending"])
-async def test_an_event_head_is_not_green_on_a_status_of_page_two(serve, state: str) -> None:
+async def test_an_event_head_is_not_green_on_a_status_of_page_two(serve: Serve, state: str) -> None:
     github = serve(FakeGitHub(_statuses(102, state)))
     head = await _head_checks()
     assert head["all_green"] is False
@@ -355,13 +369,13 @@ async def test_an_event_head_is_not_green_on_a_status_of_page_two(serve, state: 
 
 
 @pytest.mark.asyncio
-async def test_an_event_head_with_every_status_passed_is_green(serve) -> None:
+async def test_an_event_head_with_every_status_passed_is_green(serve: Serve) -> None:
     serve(FakeGitHub(_statuses(102)))
     assert (await _head_checks())["all_green"] is True
 
 
 @pytest.mark.asyncio
-async def test_an_event_read_fails_rather_than_answer_a_partial_state(serve, two_pages) -> None:
+async def test_an_event_read_fails_rather_than_answer_a_partial_state(serve: Serve, two_pages: None) -> None:
     serve(FakeGitHub(_statuses(250)))
     with pytest.raises(PermanentEnrichmentError, match="200 of 250 commit statuses"):
         await _head_checks()
@@ -371,7 +385,7 @@ async def test_an_event_read_fails_rather_than_answer_a_partial_state(serve, two
 
 
 @pytest.mark.asyncio
-async def test_statuses_that_moved_between_two_pages_are_read_again_later(serve) -> None:
+async def test_statuses_that_moved_between_two_pages_are_read_again_later(serve: Serve) -> None:
     statuses = _statuses(102)
     serve(FakeGitHub([*statuses[:100], statuses[99], statuses[100]]))
     with pytest.raises(EnrichmentError) as raised:
@@ -384,14 +398,14 @@ async def test_statuses_that_moved_between_two_pages_are_read_again_later(serve)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("state", "conclusion"), [("success", "success"), ("failure", "failure"), ("pending", None)])
-async def test_a_required_status_on_page_two_decides(serve, state: str, conclusion: str | None) -> None:
+async def test_a_required_status_on_page_two_decides(serve: Serve, state: str, conclusion: str | None) -> None:
     serve(FakeGitHub(_statuses(102, state), required=["check-0", "ci/job-101"]))
     read = await rs.read_pull_request_ci(REPO, 7, "token")
     assert read is not None and read["conclusion"] == conclusion
 
 
 @pytest.mark.asyncio
-async def test_a_red_check_run_on_page_two_fails_the_head(serve) -> None:
+async def test_a_red_check_run_on_page_two_fails_the_head(serve: Serve) -> None:
     github = serve(FakeGitHub([], _runs(102, "failure")))
     read = await rs.read_pull_request_ci(REPO, 7, "token")
     assert read is not None and read["conclusion"] == "failure"
@@ -399,14 +413,14 @@ async def test_a_red_check_run_on_page_two_fails_the_head(serve) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_required_red_check_run_on_page_two_fails_the_head(serve) -> None:
+async def test_a_required_red_check_run_on_page_two_fails_the_head(serve: Serve) -> None:
     serve(FakeGitHub(_statuses(5), _runs(102, "failure"), required=["check-0", "check-101"]))
     read = await rs.read_pull_request_ci(REPO, 7, "token")
     assert read is not None and read["conclusion"] == "failure"
 
 
 @pytest.mark.asyncio
-async def test_a_running_check_run_on_page_two_holds_the_head(serve) -> None:
+async def test_a_running_check_run_on_page_two_holds_the_head(serve: Serve) -> None:
     # Read as one page, 100 check runs and 5 statuses counted as the head's 102 checks: it read green.
     runs = _runs(102)
     runs[-1].update(status="in_progress", conclusion=None, started_at="2099-01-01T00:00:00Z")
@@ -416,7 +430,7 @@ async def test_a_running_check_run_on_page_two_holds_the_head(serve) -> None:
 
 
 @pytest.mark.asyncio
-async def test_statuses_never_fill_the_gap_of_unread_check_runs(serve, two_pages) -> None:
+async def test_statuses_never_fill_the_gap_of_unread_check_runs(serve: Serve, two_pages: None) -> None:
     # 200 of 203 check runs and 5 statuses: more entries than check runs, still a partial read.
     runs = _runs(203)
     runs[-1].update(status="in_progress", conclusion=None, started_at="2099-01-01T00:00:00Z")
@@ -427,14 +441,16 @@ async def test_statuses_never_fill_the_gap_of_unread_check_runs(serve, two_pages
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failing_page", [None, 2])
-async def test_a_partial_status_read_leaves_the_head_undecided(serve, two_pages, failing_page: int | None) -> None:
+async def test_a_partial_status_read_leaves_the_head_undecided(
+    serve: Serve, two_pages: None, failing_page: int | None
+) -> None:
     serve(FakeGitHub(_statuses(250, "pending"), required=["check-0"], failing_page=failing_page))
     read = await rs.read_pull_request_ci(REPO, 7, "token")
     assert read is not None and read["conclusion"] is None
 
 
 @pytest.mark.asyncio
-async def test_unreadable_statuses_keep_the_verdict_of_the_required_check_runs(serve) -> None:
+async def test_unreadable_statuses_keep_the_verdict_of_the_required_check_runs(serve: Serve) -> None:
     serve(FakeGitHub(_statuses(3), required=["check-0"], failing_page=1))
     read = await rs.read_pull_request_ci(REPO, 7, "token")
     assert read is not None and read["conclusion"] == "success"

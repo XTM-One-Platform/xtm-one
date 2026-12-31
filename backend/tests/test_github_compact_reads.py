@@ -450,12 +450,14 @@ async def test_a_failing_commit_status_on_a_second_page_reads_as_failure():
     assert "Checks on head: failure, 100 passed, 1 failed" in out and "failed: s100" in out
     assert "commit statuses only" not in out
 
-    # A context rerun to success (newest first) with its old
-    # failure on a later page counts once, as its newest state.
+    # GitHub lists each context once: one read again on a later page moved there
+    # while the pages were read. It counts once, as first read, and the status that
+    # pushed it was not read: 100 of 101 passed is not a success (#7516).
     pages[2] = [status(0, "failure")]
     with patch(_SAFE_REQUEST, new=Statuses(_pr())), patch(_GH_GRAPHQL, new=_threads):
         out = await _tool("get_github_pr")(repo="o/r", number=7)
-    assert "Checks on head: success, 100 passed, 0 failed" in out
+    assert "Checks on head: incomplete, 100 passed, 0 failed" in out
+    assert "100 of 101 commit statuses read" in out
 
 
 @pytest.mark.asyncio
