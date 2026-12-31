@@ -1093,8 +1093,11 @@ The Signals page reads one page at a time; it never downloads every signal.
   the same window. The rows can add up to more than the signals tile, which counts
   each signal once. A signal the attack-surface pass records again (a port that
   closed and reopened) gains the provider that saw it this time in its
-  `source_provider` (`SignalInput.joins_sources`); any other re-sighting leaves
-  the stored source as it is.
+  `source_provider` (`SignalInput.joins_sources`). A signal an agent tool recorded
+  under a source that feeds nothing on its path takes the one connected integration
+  the same recorder names when it records it again (`corrected_source`, #7522); a
+  signal with a source object id, a `blind_spot` and a `stale_asset` never do. Any
+  other re-sighting leaves the stored source as it is.
 - **Several providers (#4013).** A source several providers saw in one pass
   (the attack-surface pass stores `shodan+censys`) is read as its providers:
   `provider_keys` splits it, the API adds `source.providers` (`["shodan",
