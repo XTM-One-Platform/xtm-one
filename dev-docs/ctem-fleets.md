@@ -2252,6 +2252,19 @@ reporter checks it before it ranks, in the weekly answer and in the half-year
 landscape. Both are product mechanics, so a stored agent receives them at the
 first boot of the release and keeps its customer layer (#914).
 
+Earlier decisions (#7471): an entity the desk scored and did not file is in no
+standing case, and `triage_runs` is bounded, so the desk's finished runs are the
+record. The orchestrator holds two functions of the `platform` group and no
+other (`RUN_HISTORY_TOOLS`: `list_runs`, `get_run`); the trace reads those bring
+along are on its deny list. Before a scoring it searches its own runs once per
+entity (its agent id, the entity's OpenCTI id, completed, 10 rows) and reads at
+most two of them with the same search. This is guidance in the persona (step 1)
+and the two triage prompts, not a refusal in code: with no new fact a decision
+not to file stands, with one the desk scores again and says what changed. Runs
+are deleted after `ASSIGNMENT_RUN_RETENTION_DAYS`, so an empty search is written
+"no earlier run found", never "never scored". Each entity gets one `triaged`
+entry with its id, filed or not, which is what a later run finds.
+
 Automations (all opt-in, off): `PIR match created` (provisioned OpenCTI
 trigger: create of Report or Vulnerability with
 `organization_context: ["pir_ids"]`, so only entities flagged in one of the

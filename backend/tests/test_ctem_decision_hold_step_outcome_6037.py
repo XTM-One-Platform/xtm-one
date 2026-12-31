@@ -107,7 +107,8 @@ async def test_a_preparatory_answer_then_a_priced_risk_lets_the_follow_up_decisi
     answered_at = NOW - timedelta(hours=3)
     db = cast("AsyncSession", _HeldSession(("done", answered_at)))
     # The answer holds while the loop has not recorded the step's outcome.
-    assert await risk_facts.held_decision(db, case, key, _history(case)) == ("done", answered_at)
+    held = await risk_facts.held_decision(db, case, key, _history(case))
+    assert held is not None and held[:2] == ("done", answered_at)
     # The loop creates and prices the scenario the answer asked for: the follow-up decision passes.
     priced = [*_history(case), _risk_event(case, "scenario-finance-devices", "priced", NOW - timedelta(hours=1))]
     assert risk_facts.last_fact_change(priced) == NOW - timedelta(hours=1)
@@ -121,7 +122,8 @@ async def test_a_risk_at_a_new_stage_of_a_known_scenario_is_a_fact_change() -> N
     answered_at = NOW - timedelta(hours=3)
     db = cast("AsyncSession", _HeldSession(("done", answered_at)))
     before = [*_history(case), _risk_event(case, "scenario-a", "priced", NOW - timedelta(days=1))]
-    assert await risk_facts.held_decision(db, case, key, before) == ("done", answered_at)
+    held = await risk_facts.held_decision(db, case, key, before)
+    assert held is not None and held[:2] == ("done", answered_at)
     planned = [*before, _risk_event(case, "scenario-a", "planned", NOW - timedelta(hours=1))]
     assert await risk_facts.held_decision(db, case, key, planned) is None
 
@@ -162,7 +164,8 @@ async def test_a_cancel_or_final_answer_with_no_new_fact_still_holds() -> None:
             _event(case, "note", NOW - timedelta(minutes=20)),
             _event(case, "gate", NOW - timedelta(minutes=10)),
         ]
-        assert await risk_facts.held_decision(db, case, key, quiet) == (status, finished)
+        held = await risk_facts.held_decision(db, case, key, quiet)
+        assert held is not None and held[:2] == (status, finished)
 
 
 def _compiled(clause: object) -> str:

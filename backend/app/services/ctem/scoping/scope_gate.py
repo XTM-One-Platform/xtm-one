@@ -62,6 +62,7 @@ from app.services.ctem.assets.primary_assets import (
     reference_names,
     version_basis,
 )
+from app.services.ctem.assets.product_identity import Software
 from app.services.ctem.core import declared_signals, evidence_scores
 from app.services.ctem.scoping import criticality_rule, exposure_codes, exposure_read
 from app.services.ctem.scoping import same_finding as finding_marks
@@ -136,9 +137,10 @@ SAME_VULNERABILITY_CODE = "same_vulnerability"
 #: not affected, on another product's label.
 #: 7269: a CVE is discarded only when every device of the inventory running its products is fixed, linked to a primary
 #: asset or not, and no device the signal names is missing from it.
-VERSION_RULE = 7269
-#: The newest rule that can change a signal held ``version_not_verified``: 7269 only keeps a discard open, so raising it
-#: does not decide the held signals again.
+#: 7466: an installed product known to be another one that shares the CVE product's name gives no version verdict.
+VERSION_RULE = 7466
+#: The newest rule that can change a signal held ``version_not_verified``: 7269 and 7466 only take a verdict away, so
+#: raising them does not decide the held signals again.
 HELD_VERSION_RULE = 7110
 #: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
 VERSION_NOT_AFFECTED_CODE = "version_not_affected"
@@ -243,6 +245,13 @@ class SignalFacts:
     cve_product_fixes: tuple[tuple[str, str], ...] = ()
     #: #6750: the ``(name, version)`` of each affected Software that states a range (``OpenSSL 3.0.0``, ``<3.0.21``).
     cve_ranges: tuple[tuple[str, str], ...] = ()
+    #: #7466: the vendor, CPE and purl of the affected Software, as OpenCTI identifies it; with the ranges.
+    cve_products: tuple[Software, ...] = ()
+    #: #7466: how a read taken for those alone went (the fixes were known): ``LOOKUP_NOT_READ`` when it did not answer,
+    #: ``""`` when none was taken.
+    product_lookup: str = ""
+    #: #7466: the ``(reference, product key, version)`` of the inventory that are another product than the reference's.
+    other_rows: tuple[tuple[str, str, str], ...] = ()
     #: #2829: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     fix_lookup: str = ""
     #: #7333: how the OpenCTI read of a vulnerability another catalogue than CVE names went, the ``LOOKUP_*`` of the
@@ -1048,6 +1057,19 @@ def closes_not_affected(facts: SignalFacts, resolution: Resolution) -> bool:
     )
 
 
+def rests_on_installed_version(facts: SignalFacts, resolution: Resolution) -> bool:
+    """Whether an installed version alone proves the signal: without it nobody verified the version (#7466, pure)."""
+    if not any(hop.get("version_verified") for hop in resolution.primary_assets):
+        return False
+    unproven = {"version_verified": False, "version_not_affected": False}
+    without = replace(
+        resolution,
+        primary_assets=[{**hop, **unproven} for hop in resolution.primary_assets],
+        asset_hops=[(reacher, {**hop, **unproven}) for reacher, hop in resolution.asset_hops],
+    )
+    return bool(version_not_verified(facts, without))
+
+
 def device_names(facts: SignalFacts) -> tuple[list[str], list[str]]:
     """The hosts a signal names and the identifiers it gives of a device, each once, as written (#7269, pure).
 
@@ -1414,7 +1436,14 @@ def flaw_versions(facts: SignalFacts, software: list[str]) -> FlawVersions:
     fixes, source = signal_fixes(facts)
     named = _evidence_product_fixes(facts.evidence) if source == FIX_SOURCE_EVIDENCE else list(facts.cve_product_fixes)
     ranges = facts.cve_ranges or tuple(signal_facts.evidence_ranges(facts.evidence))
-    return FlawVersions(tuple(fixes), tuple(named), ranges, tuple(software))
+    return FlawVersions(
+        tuple(fixes),
+        tuple(named),
+        ranges,
+        tuple(software),
+        products=facts.cve_products,
+        other_rows=frozenset(facts.other_rows),
+    )
 
 
 def _range_fixes(facts: SignalFacts, resolution: Resolution) -> list[str]:
@@ -2906,6 +2935,9 @@ def decide(
         # verified (no asset key; #2777: a typed software row proves presence only) is a candidate, never a case.
         # #2829: when the OpenCTI fix read failed, the store retries it (``recheck_lookup_failed``).
         if facts.fix_lookup and facts.fix_lookup not in LOOKUP_SETTLED:
+            record["incomplete"] = True
+        if facts.product_lookup == LOOKUP_NOT_READ and closes_not_affected(facts, resolution):
+            # #7466: nothing says the product found is the CVE's: the signal is never closed on it.
             record["incomplete"] = True
         if stated_versions.version_inferred(facts.evidence):
             # #4876: the recorder said the version was inferred, and no installed row reads it.

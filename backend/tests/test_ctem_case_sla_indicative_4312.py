@@ -167,7 +167,8 @@ async def test_a_cancelled_decision_holds_until_a_new_validation_result() -> Non
         _event("sla_breached", NOW - timedelta(minutes=30)),
         _event("stalled", NOW - timedelta(minutes=10)),
     ]
-    assert await risk_facts.held_decision(session, case, key, quiet) == ("cancelled", cancelled_at)
+    held = await risk_facts.held_decision(session, case, key, quiet)
+    assert held is not None and held[:2] == ("cancelled", cancelled_at)
     # A validation result after the cancel: the facts changed, it may be filed again.
     fresh = [*quiet, _event("validation", NOW - timedelta(minutes=5))]
     assert await risk_facts.held_decision(session, case, key, fresh) is None
@@ -179,7 +180,8 @@ async def test_an_answered_decision_holds_and_a_reopen_releases_it() -> None:
     answered_at = NOW - timedelta(hours=2)
     session = cast("AsyncSession", _HeldSession(("done", answered_at)))
     key = f"ctem:remediation:{case.id}"
-    assert await risk_facts.held_decision(session, case, key, []) == ("done", answered_at)
+    held = await risk_facts.held_decision(session, case, key, [])
+    assert held is not None and held[:2] == ("done", answered_at)
     reopened = [_event("state", NOW - timedelta(hours=1), from_value="resolved", to_value="new")]
     assert await risk_facts.held_decision(session, case, key, reopened) is None
 
