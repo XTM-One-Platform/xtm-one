@@ -396,6 +396,8 @@ def head_ci_decision(
     A Codecov red read while another check of the head runs
     (:func:`~.checks.coverage_pending`) is provisional and never fails the head
     by itself: the coverage uploads may still turn it green (#12050).
+    A read that did not get every check of the head (``partial`` in *data*, or a
+    ``total_count`` above the runs listed) can fail it, never pass it.
     The url is the failing run's, else the last completed one's.
     """
     from .checks import coverage_pending, is_coverage_grade, stale_checks
@@ -406,7 +408,7 @@ def head_ci_decision(
         return None, None, None
     provisional = coverage_pending(list(latest.values()))
     total = data.get("total_count") if isinstance(data, dict) else None
-    partial_page = isinstance(total, int) and total > len(runs or [])
+    partial_page = bool(data.get("partial")) or (isinstance(total, int) and total > len(runs or []))
     if required:
         decision = _required_decision(latest, required, provisional)
         running = [r for r in latest.values() if r.get("status") != "completed"]
@@ -593,34 +595,33 @@ async def _required_checks(owner: str, name: str, branch: str, token: str) -> fr
         return frozenset()
 
 
-async def _commit_statuses(owner: str, name: str, sha: str, token: str) -> list[dict[str, Any]]:
-    """The commit statuses of *sha* as check runs (:func:`status_runs`); empty when they cannot be read."""
+async def _commit_statuses(owner: str, name: str, sha: str, token: str) -> tuple[list[dict[str, Any]], bool]:
+    """The commit statuses of *sha* as check runs (:func:`status_runs`), and whether only a part was read.
+
+    Empty and not partial when the first page cannot be read (a token without the
+    permission): a required status is then missing, which leaves the head undecided.
+    """
+    from .checks import read_commit_statuses
+
     async with egress_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-        resp, err = await _common.safe_request(
+        read = await read_commit_statuses(
             client,
-            "get",
-            f"{_BASE_URL}/repos/{owner}/{name}/commits/{sha}/status",
-            "GitHub",
+            _headers(token),
+            f"{_BASE_URL}/repos/{owner}/{name}/commits/{sha}",
             f"read the commit statuses of {sha[:12]} in {owner}/{name}",
-            headers=_headers(token),
-            params={"per_page": "100"},
             max_total_seconds=MAX_TOTAL_SECONDS,
         )
-    if err or resp is None:
-        return []
-    try:
-        return status_runs(resp.json())
-    except ValueError:
-        return []
+    return status_runs({"statuses": read.items}), bool(read.items) and not read.complete
 
 
 async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | None:
     """The head of an open pull request and its CI verdict (``PullRequestCiReader``).
 
     Two reads: ``GET /repos/{repo}/pulls/{n}`` for the head, then
-    ``GET /repos/{repo}/commits/{head}/check-runs`` (one page of 100) for the verdict;
+    ``GET /repos/{repo}/commits/{head}/check-runs`` (every page) for the verdict;
     then ``GET /repos/{repo}/rules/branches/{base}`` and the head's commit
-    statuses on a head that reads decided: a head whose required checks have not
+    statuses (every page) on a head that reads decided. A read that did not get
+    them all never reads ``success``. A head whose required checks have not
     reported stays undecided, and a red the base does not require decides
     nothing (#11766). A head that reads ``success`` is also read for its
     workflow runs (``GET /repos/{repo}/actions/runs?head_sha=``): it stays
@@ -630,6 +631,8 @@ async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | Non
     conflicts with its base (``mergeable`` false or ``mergeable_state`` dirty),
     which no CI event reports.
     """
+    from .checks import coverage_pending, is_conflict, read_check_runs
+
     owner, name, err = parse_repo(repo)
     if err or number <= 0:
         return None
@@ -655,21 +658,17 @@ async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | Non
         sha = _commitish(str(head.get("sha") or ""))
         if sha is None:
             return None
-        resp, err = await _common.safe_request(
+        read = await read_check_runs(
             client,
-            "get",
-            f"{_BASE_URL}/repos/{owner}/{name}/commits/{sha}/check-runs?per_page=100",
-            "GitHub",
+            _headers(token),
+            f"{_BASE_URL}/repos/{owner}/{name}/commits/{sha}",
             f"read the checks of {repo}#{number} at {sha[:12]}",
-            headers=_headers(token),
             max_total_seconds=MAX_TOTAL_SECONDS,
         )
-    if err or resp is None:
+    if read.error:
         return None
-    try:
-        checks = resp.json()
-    except ValueError:
-        return None
+    listed = read.items
+    checks: dict[str, Any] = {"check_runs": listed, "partial": not read.complete}
     required: frozenset[str] = frozenset()
     base = pull.get("base") if isinstance(pull.get("base"), dict) else {}
     base_ref = _text(base.get("ref"))
@@ -679,12 +678,11 @@ async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | Non
         and (head_ci_verdict(checks)[0] in ("success", "failure") or held_by_stale_only(checks))
     ):
         required = await _required_checks(owner, name, base_ref, token)
-        if required and isinstance(checks, dict) and isinstance(checks.get("check_runs"), list):
-            statuses = await _commit_statuses(owner, name, sha, token)
-            known = {r.get("name") for r in checks["check_runs"] if isinstance(r, dict)}
-            extra = [r for r in statuses if r["name"] not in known]
-            if extra:
-                checks = {**checks, "check_runs": [*checks["check_runs"], *extra]}
+        if required:
+            statuses, statuses_partial = await _commit_statuses(owner, name, sha, token)
+            known = {r.get("name") for r in listed}
+            listed = [*listed, *(r for r in statuses if r["name"] not in known)]
+            checks = {"check_runs": listed, "partial": checks["partial"] or statuses_partial}
     conclusion, url, decider = head_ci_decision(checks, required)
     if conclusion == "success":
         # Every check reported so far passed, but they may all be advisory: the
@@ -694,9 +692,6 @@ async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | Non
         if suites is not None and not own_ci_passed(checks, suites):
             conclusion, url, decider = None, None, None
     draft = pull.get("draft")
-    from .checks import coverage_pending, is_conflict
-
-    listed = checks.get("check_runs") if isinstance(checks, dict) else None
     full_ci = None
     merge_queue = False
     review_decision = None
@@ -714,9 +709,7 @@ async def read_pull_request_ci(repo: str, number: int, token: str) -> dict | Non
         # A conflict with the base sends no CI event: this read is its only wake.
         "conflict": is_conflict(pull.get("mergeable"), pull.get("mergeable_state")),
         # A Codecov grade read before its uploads: its red is provisional (#12050).
-        "coverage_pending": coverage_pending(
-            latest_runs_by_name([r for r in listed if isinstance(r, dict)] if isinstance(listed, list) else [])
-        ),
+        "coverage_pending": coverage_pending(latest_runs_by_name(listed)),
         **(decider or {}),
         **({"full_ci": full_ci} if full_ci else {}),
         # In the base's merge queue: its merge (or its removal) is a wake still to come (#404).

@@ -45,7 +45,16 @@ from ._common import (
     parse_repo,
     window_args_error,
 )
-from .checks import _CI_MAX_PAGES, _CI_PAGE_SIZE, ci_verdict, classify_ci, is_conflict, running_note, running_workflows
+from .checks import (
+    ci_verdict,
+    classify_ci,
+    is_conflict,
+    partial_note,
+    read_check_runs,
+    read_commit_statuses,
+    running_note,
+    running_workflows,
+)
 from .contents import _json_object
 from .landed import pull_key, pull_probe
 from .merge import conflict_answer, merge_commit_line, outcome_line, post_merge
@@ -505,69 +514,22 @@ def register(
             if not head_sha:
                 return None
 
-            async def all_runs() -> tuple[list[dict[str, Any]], int, bool] | None:
-                # Every page, as get_github_ci_status reads them.
-                runs: list[dict[str, Any]] = []
-                total = 0
-                for page in range(1, _CI_MAX_PAGES + 1):
-                    resp, err = await _common.safe_request(
-                        client,
-                        "get",
-                        f"{_BASE_URL}/repos/{owner}/{name}/commits/{head_sha}/check-runs",
-                        _PROVIDER,
-                        f"get check runs for PR #{number}",
-                        headers=headers,
-                        params={"per_page": _CI_PAGE_SIZE, "page": page},
-                    )
-                    if err or resp is None:
-                        return None
-                    data = resp.json() or {}
-                    batch = data.get("check_runs") or []
-                    runs.extend(batch)
-                    total = _coerce_int(data.get("total_count")) or 0
-                    if len(batch) < _CI_PAGE_SIZE or len(runs) >= total:
-                        return runs, total, False
-                return runs, total, True
-
-            async def all_statuses() -> tuple[list[dict[str, Any]], bool] | None:
-                # The combined status pages too: a failing
-                # context past the first 100 must not read as green.
-                statuses: list[dict[str, Any]] = []
-                for page in range(1, _CI_MAX_PAGES + 1):
-                    resp, err = await _common.safe_request(
-                        client,
-                        "get",
-                        f"{_BASE_URL}/repos/{owner}/{name}/commits/{head_sha}/status",
-                        _PROVIDER,
-                        f"get commit status for PR #{number}",
-                        headers=headers,
-                        params={"per_page": _CI_PAGE_SIZE, "page": page},
-                    )
-                    if err or resp is None:
-                        return None
-                    data = resp.json() or {}
-                    batch = data.get("statuses") or []
-                    statuses.extend(batch)
-                    count = _coerce_int(data.get("total_count")) or 0
-                    if len(batch) < _CI_PAGE_SIZE or len(statuses) >= count:
-                        return statuses, False
-                return statuses, True
-
-            got, got_statuses = await asyncio.gather(all_runs(), all_statuses())
-            if got is None or got_statuses is None:
+            # Every page of both, read as get_github_ci_status reads them.
+            commit_url = f"{_BASE_URL}/repos/{owner}/{name}/commits/{head_sha}"
+            runs, statuses = await asyncio.gather(
+                read_check_runs(client, headers, commit_url, f"get check runs for PR #{number}"),
+                read_commit_statuses(client, headers, commit_url, f"get commit status for PR #{number}"),
+            )
+            if runs.error or statuses.error:
                 return None
-            runs, total, truncated = got
-            statuses, statuses_truncated = got_statuses
-            # One status per context, the first seen (GitHub lists the newest
-            # first): a rerun context is not counted twice.
-            latest_statuses: dict[str, dict[str, Any]] = {}
-            for status in statuses:
-                latest_statuses.setdefault(str(status.get("context") or "?"), status)
-            buckets = classify_ci(runs, list(latest_statuses.values()))
+            partial = partial_note(runs, statuses)
+            buckets = classify_ci(runs.items, statuses.items)
             failed, pending = buckets["failed"], buckets["pending"]
             # Every reported check passed: a queued workflow run may not have reported yet.
             running = None if failed or pending else await running_workflows(client, headers, owner, name, head_sha)
-            verdict = ci_verdict({k: len(v) for k, v in buckets.items()}, conflict=conflict, running=running)
+            verdict = ci_verdict(
+                {k: len(v) for k, v in buckets.items()}, conflict=conflict, running=running, partial=bool(partial)
+            )
             line = (
                 f"Checks on head: {verdict}, {len(buckets['passed'])} passed, {len(failed)} failed, "
                 f"{len(pending)} pending, {len(buckets['skipped'])} skipped"
@@ -578,13 +540,8 @@ def register(
                     line += f" (+{len(failed) - 10} more)"
             if running and not conflict:
                 line += "; " + running_note(running)
-            cap = _CI_MAX_PAGES * _CI_PAGE_SIZE
-            if truncated:
-                line += (
-                    f" (first {len(runs)} of {total} check runs; get_github_ci_status uses the same {cap:,}-run cap)"
-                )
-            if statuses_truncated:
-                line += f" (first {len(statuses)} commit statuses only)"
+            if partial:
+                line += f" (partial read: {partial})"
             return line
 
         async def threads() -> str | None:
