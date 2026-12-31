@@ -4,7 +4,7 @@
 
 - **Step** (:func:`steps`): ``exposure`` (the check says whether the weakness is there) or ``retest`` (it was made after
   the fix), from what the check proves and its date, never from ``kind`` alone. ``earlier`` marks a check older than the
-  last reopening of the case.
+  last reopening of the case, except the proof of the exposure that still stands (:func:`_standing_proof`).
 - **Access** (:func:`readable_sources`, :func:`shown`, :func:`shown_events`, :func:`without_records`): a viewer who cannot read the platform of a
   check gets no id, reference or link of it, in the API answer itself, history included.
 - **Links** (:func:`with_links`): the page of the record the check was read on, else the page of its one device, else the
@@ -31,6 +31,7 @@ from app.services.ctem.assets.asset_keys import asset_key
 from app.services.ctem.cases import check_source
 from app.services.ctem.cases.case_drift_declared import _newest_conclusive, _shows_exposed
 from app.services.ctem.cases.validation_record import REMEDIATION_EVIDENCE
+from app.services.ctem.core.check_results import BEFORE_REOPENING
 from app.services.ctem.scoping import exposed_service
 from app.services.ctem.scoping.exposure_rescan import PLAN_NOTE
 from app.services.ctem.signals.signals import BUILT_IN_SOURCES
@@ -81,13 +82,27 @@ def is_earlier(check: Mapping[str, Any], reopened: datetime | None, closed: date
     return not (_shows_exposed(dict(check)) and closed is not None and at >= closed)
 
 
+def _standing_proof(checks: list[Mapping[str, Any]]) -> int | None:
+    """The position of the newest conclusive check (#7451) when it proves the exposure, else ``None``.
+
+    No newer check takes it back, so a close and a reopening after it leave it current. A pass counts here even when a
+    reopening overruled it (#7343): the proof before it is not the last word on the exposure.
+    """
+    unmarked = [{k: v for k, v in check.items() if k != BEFORE_REOPENING} for check in checks]
+    newest = _newest_conclusive(unmarked, None)
+    if newest is None or not _shows_exposed(newest[1]):
+        return None
+    return next(i for i, check in enumerate(unmarked) if check is newest[1])
+
+
 def steps(validations: Iterable[Any], events: Iterable[Any]) -> list[dict[str, Any]]:
     """Per check, in the stored order, its ``step`` and ``earlier`` (pure)."""
     events = list(events)
     reopened, closed = last_reopening(events)
     fixes = [at for e in events if e.kind == "applied_change" and (at := _at(e.at)) is not None]
     checks = [v for v in validations or () if isinstance(v, Mapping)]
-    marks = [is_earlier(v, reopened, closed) for v in checks]
+    standing = _standing_proof(checks)
+    marks = [i != standing and is_earlier(v, reopened, closed) for i, v in enumerate(checks)]
     proofs = [
         (at, earlier)
         for v, earlier in zip(checks, marks, strict=True)

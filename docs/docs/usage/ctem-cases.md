@@ -31,7 +31,7 @@ The `Validation` section shows the checks in numbered steps. A step with nothing
 2. **Validation decision**: what a person or the fleet decided. When a newer check proves the exposure, the decision is marked `No longer current`, with the date of that check.
 3. **Re-test**: the checks made after the exposure was proven, or after a fix was applied. A check here does not mean that a fix is in place.
 
-Checks made before the case was last reopened are under `Earlier checks`.
+Checks made before the case was last reopened are under `Earlier checks`. A check that proves the exposure stays in step 1 as long as no newer check settles it.
 
 A check can have a button that opens where its result comes from:
 
