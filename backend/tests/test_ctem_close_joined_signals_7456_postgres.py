@@ -275,8 +275,11 @@ async def test_a_signal_never_lands_on_a_case_that_closes_while_it_joins() -> No
             assert not join.done()
             await closing.commit()
             joined = await asyncio.wait_for(join, 20)
+            assert joined is None and signal.case_id is None
+            # Still confirmed, it is taken by the next pass: here, a case of its own.
+            taken = await case_open.open_from_signal(joining, signal, events=pending_events.PendingEvents(), now=NOW)
+            assert taken is not None and taken.id != world.case
             await joining.commit()
-            assert joined is None or joined.id != world.case
         assert len(await world.open_members()) == 1
 
 
