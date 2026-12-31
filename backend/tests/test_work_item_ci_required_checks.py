@@ -201,3 +201,67 @@ def test_a_recorded_red_the_live_read_calls_green_is_voided():
     # A live failure on the same head leaves the red as it stands.
     _, voided = wipr.void_stale_reds(payload, {("owner/name", 12): {"head_sha": SHA, "conclusion": "failure"}})
     assert voided == []
+
+
+def test_a_required_commit_status_on_page_two_counts_and_truncation_suppresses_success():
+    import asyncio
+    from unittest.mock import patch
+
+    import httpx
+
+    from app.integrations.providers.github import reference_state
+
+    statuses = [{"context": f"ci/job-{i}", "state": "success", "target_url": ""} for i in range(101)]
+    statuses.append({"context": "ci/circleci: deploy", "state": "success", "target_url": "https://ci/req"})
+    pull = {
+        "state": "open",
+        "draft": False,
+        "head": {"sha": SHA, "ref": "feat"},
+        "base": {"ref": "main"},
+        "mergeable": True,
+        "mergeable_state": "clean",
+    }
+    rules = [
+        {
+            "type": "required_status_checks",
+            "parameters": {"required_status_checks": [{"context": "CI verdict"}, {"context": "ci/circleci: deploy"}]},
+        }
+    ]
+
+    async def fake_page2(client, method, url, provider, action, **kwargs):
+        params = kwargs.get("params") or {}
+        if url.endswith("/status"):
+            page = int(params.get("page", 1))
+            per_page = int(params.get("per_page", 100))
+            start = (page - 1) * per_page
+            batch = statuses[start : start + per_page]
+            return httpx.Response(200, json={"state": "success", "total_count": len(statuses), "statuses": batch}), None
+        raise AssertionError(f"unexpected url: {url}")
+
+    with patch("app.integrations.providers.github._common.safe_request", new=fake_page2):
+        runs_s, truncated = asyncio.run(reference_state._commit_statuses("o", "r", SHA, "tok"))
+
+    assert not truncated and len(runs_s) == 102
+    data = {"check_runs": [_run("CI verdict"), *runs_s]}
+    assert head_ci_verdict(data, frozenset({"CI verdict", "ci/circleci: deploy"}))[0] == "success"
+
+    async def fake_truncated(client, method, url, provider, action, **kwargs):
+        params = kwargs.get("params") or {}
+        if url.endswith(f"/pulls/7"):
+            return httpx.Response(200, json=pull), None
+        if url.split("?", 1)[0].endswith("/check-runs"):
+            return httpx.Response(200, json={"total_count": 1, "check_runs": [_run("CI verdict")]}), None
+        if "/rules/branches/" in url:
+            return httpx.Response(200, json=rules), None
+        if url.endswith("/status"):
+            page = int(params.get("page", 1))
+            batch = [{"context": f"p{page}-j{i}", "state": "success", "target_url": ""} for i in range(100)]
+            return httpx.Response(200, json={"state": "success", "total_count": 1050, "statuses": batch}), None
+        if url.endswith("/actions/runs"):
+            return httpx.Response(200, json={"workflow_runs": []}), None
+        raise AssertionError(f"unexpected url: {url}")
+
+    with patch("app.integrations.providers.github._common.safe_request", new=fake_truncated):
+        result = asyncio.run(reference_state.read_pull_request_ci("o/r", 7, "tok"))
+
+    assert result is not None and result["conclusion"] != "success"

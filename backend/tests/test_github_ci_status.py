@@ -70,7 +70,14 @@ class _GitHub:
             batch = self.check_runs[start : start + per_page]
             return httpx.Response(200, json={"total_count": len(self.check_runs), "check_runs": batch}), None
         if url.endswith("/status"):
-            return httpx.Response(200, json={"state": "success", "statuses": self.statuses}), None
+            page = params.get("page", 1)
+            per_page = params.get("per_page", 30)
+            start = (page - 1) * per_page
+            batch = self.statuses[start : start + per_page]
+            return (
+                httpx.Response(200, json={"state": "success", "total_count": len(self.statuses), "statuses": batch}),
+                None,
+            )
         if "/rules/branches/" in url:
             if self.rules is None:
                 return None, "Error: 403 forbidden"
@@ -380,3 +387,68 @@ def test_format_caps_the_pending_names():
 
     assert "Pending (45)" in text
     assert "(+5 more)" in text
+
+
+@pytest.mark.asyncio
+async def test_failed_status_on_page_two_reports_failure():
+    statuses = [{"context": f"ci/job-{i}", "state": "success", "target_url": ""} for i in range(101)]
+    statuses.append({"context": "ci/circleci: deploy_testing", "state": "failure", "target_url": "https://ci/2"})
+    github = _GitHub([_run(1, "Lint")], statuses=statuses)
+
+    result = await _call(github, repo="o/r", ref="abc123")
+
+    status_pages = [p.get("page") for u, p in github.calls if u.endswith("/status")]
+    assert status_pages == [1, 2]
+    assert "FAILURE" in result
+    assert "ci/circleci: deploy_testing" in result
+
+
+@pytest.mark.asyncio
+async def test_pending_status_on_page_two_reports_pending():
+    statuses = [{"context": f"ci/job-{i}", "state": "success", "target_url": ""} for i in range(101)]
+    statuses.append({"context": "ci/slow-deploy", "state": "pending", "target_url": ""})
+    github = _GitHub([_run(1, "Lint")], statuses=statuses)
+
+    result = await _call(github, repo="o/r", ref="abc123")
+
+    assert "PENDING" in result
+    assert "ci/slow-deploy" in result
+
+
+@pytest.mark.asyncio
+async def test_hundred_or_fewer_statuses_take_one_request():
+    statuses = [{"context": f"ci/job-{i}", "state": "success", "target_url": ""} for i in range(100)]
+    github = _GitHub([_run(1, "Lint")], statuses=statuses)
+
+    result = await _call(github, repo="o/r", ref="abc123")
+
+    status_pages = [p.get("page") for u, p in github.calls if u.endswith("/status")]
+    assert status_pages == [1]
+    assert "SUCCESS - all passed" in result
+
+
+@pytest.mark.asyncio
+async def test_get_github_commit_status_pages_past_default_30_and_100():
+    statuses = [{"context": f"ci/job-{i}", "state": "success", "description": "ok"} for i in range(102)]
+    github = _GitHub([], statuses=statuses)
+    fns, _ = _tools()
+    with patch(_SAFE_REQUEST, new=github):
+        result = await fns["get_github_commit_status"](repo="o/r", ref="abc123")
+
+    status_pages = [p.get("page") for u, p in github.calls if u.endswith("/status")]
+    assert status_pages == [1, 2]
+    assert "Individual statuses (102):" in result
+    assert "ci/job-101: ok" in result
+
+
+def test_truncated_format_never_answers_success():
+    buckets = {
+        "failed": [],
+        "pending": [],
+        "skipped": [],
+        "passed": [{"name": "Lint", "state": "success", "url": "", "app": "github-actions", "id": 1}],
+    }
+    text = format_ci_status("o/r@x", buckets, truncated=True)
+    assert "SUCCESS" not in text
+    assert "INCOMPLETE (truncated)" in text
+    assert "truncated" in text

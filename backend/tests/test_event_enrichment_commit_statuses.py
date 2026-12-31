@@ -102,3 +102,34 @@ def test_a_red_status_is_not_held_as_settling() -> None:
     statuses = [{"context": "snyk", "state": "failure", "updated_at": "2026-11-20T09:29:23Z"}]
     red = gh_enrichment.with_commit_statuses(facts, statuses, now=datetime(2026, 11, 20, 9, 29, 33, tzinfo=UTC))
     assert red["failed_names"] == ["status:snyk"] and red["pending"] == 0 and red["all_completed"]
+
+
+def test_statuses_helper_pages_past_first_100() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    import httpx
+
+    all_items = [_status(f"ci/job-{i}", "success") for i in range(101)]
+    all_items.append(_status("ci/page2-red", "failure"))
+    seen_pages: list[int] = []
+
+    async def fake_request(client, method, url, provider, action, **kwargs):
+        params = kwargs.get("params") or {}
+        page = params.get("page", 1)
+        per_page = params.get("per_page", 100)
+        seen_pages.append(page)
+        start = (page - 1) * per_page
+        batch = all_items[start : start + per_page]
+        return httpx.Response(200, json={"state": "failure", "total_count": len(all_items), "statuses": batch}), None
+
+    with patch("app.integrations.providers.github._common.safe_request", new=fake_request):
+        got = asyncio.run(
+            gh_enrichment._statuses(None, "https://api.github.com/repos/o/r/commits/abc123", "tok")
+        )
+
+    assert seen_pages == [1, 2]
+    assert len(got) == 102
+    facts = gh_enrichment.with_commit_statuses(gh_enrichment.check_facts(_runs()), got)
+    assert not facts["all_green"]
+    assert "status:ci/page2-red" in facts["failed_names"]
