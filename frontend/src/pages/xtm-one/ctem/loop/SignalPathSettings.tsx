@@ -143,9 +143,10 @@ function useReasonLines(row: SourceTableRow, platformSources: readonly CtemPlatf
   const formatTime = (iso: string) => intl.formatDate(iso, { dateStyle: "medium", timeStyle: "short" });
   const own = ownLines(row.source, platformSources);
   const names = integrationNamesById(row.source, own);
-  if (row.source.last_error) return [row.source.last_error];
+  // An error first: refused calls (#7523) are newer than what the last accepted one left.
   const fromPath = row.state === "error" ? sourceErrorLines(row.source, names, t_i18n, formatTime) : [];
   if (fromPath.length > 0) return fromPath;
+  if (row.source.last_error) return [row.source.last_error];
   return own.map((s) => sourceReasonLine(s, s.integration_name, t_i18n)).filter(Boolean);
 }
 

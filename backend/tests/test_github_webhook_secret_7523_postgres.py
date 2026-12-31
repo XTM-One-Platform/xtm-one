@@ -197,6 +197,17 @@ async def test_the_same_secret_and_another_setting_ask_github_nothing(world: _Wo
     assert all("secret_state" not in h for h in (await world.hooks()).values())
 
 
+async def test_an_older_page_does_not_take_back_the_results(world: _World) -> None:
+    older = list((await world.hooks()).values())
+    await world.save(webhook_secret=NEW)
+    world.requests.clear()
+
+    await world.save(site="acme", managed_webhooks=older)
+
+    assert world.requests == [] and (await world.stored())["site"] == "acme"
+    assert {h["secret_state"] for h in (await world.hooks()).values()} == {"sent"}
+
+
 async def test_a_cleared_secret_is_not_sent(world: _World) -> None:
     await world.save(webhook_secret=None)
 

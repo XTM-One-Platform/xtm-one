@@ -804,13 +804,21 @@ async def _follow_secret(db: AsyncSession, integration: Integration, update: Int
     """``on_update``: a new webhook secret is sent to the managed webhooks once the edit is committed.
 
     Read as stored: the mask sent back or the same reference changes nothing and asks GitHub nothing. A cleared secret
-    is no rotation: GitHub is left as it is, and nothing is pending any more.
+    is no rotation: GitHub is left as it is, and nothing is pending any more. The list of webhooks is this module's:
+    the copy an edit form sends back may be older than the result of the last send, so the stored one stays.
     """
     if update.previous_extra_config is None:
         return
     cfg = _get_extra_config(integration)
+    kept = update.previous_extra_config.get(_MANAGED_KEY)
+    stale = kept is not None and cfg.get(_MANAGED_KEY) != kept
+    if stale:
+        cfg[_MANAGED_KEY] = kept
     secret = str(cfg.get("webhook_secret") or "")
     if secret == str(update.previous_extra_config.get("webhook_secret") or ""):
+        if stale:
+            _save_extra_config(integration, cfg)
+            await db.flush()
         return
     if not secret:
         for hook in _managed(cfg):

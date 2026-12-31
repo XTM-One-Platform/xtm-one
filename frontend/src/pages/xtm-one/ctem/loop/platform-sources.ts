@@ -56,6 +56,8 @@ export const PLATFORM_SOURCE_REASON = {
   read_failed: "Last read failed: {error}",
   read_failed_ask: "Last read failed: {error}",
   read_failed_untold: "Last read failed",
+  calls_refused: "Its calls have been refused since {since}: their signature does not match the webhook secret.",
+  calls_refused_ask: "Its calls have been refused since {since}: their signature does not match the webhook secret.",
   provider_error: "The source platform refused: {detail}",
 } as const satisfies Record<CtemPlatformSourceReasonCode, string>;
 
@@ -79,6 +81,8 @@ export const PLATFORM_SOURCE_FIX = {
   read_failed: "Check the integration's connection and permissions. The next successful read clears this error.",
   read_failed_ask: "Ask an administrator to check the integration's connection and permissions.",
   read_failed_untold: "Ask an administrator to check the integration's connection and permissions.",
+  calls_refused: "Set the same webhook secret here and at the sender. The next accepted call clears this error.",
+  calls_refused_ask: "Ask an administrator to set the same webhook secret here and at the sender.",
   provider_error: "Check the integration's connection and the run-as user's rights in the source platform.",
 } as const satisfies Record<CtemPlatformSourceReasonCode, string>;
 
@@ -115,10 +119,11 @@ function fieldNames(paths: string, t_i18n: Translate): string {
     .join(", ");
 }
 
-/** A reason in the reader's language; `null` when there is none. */
+/** A reason in the reader's language; `null` when there is none. `formatTime` words the date a reason carries (#7523). */
 export function platformSourceReason(
   source: Pick<CtemPlatformSource, "reason_code" | "reason_params">,
   t_i18n: Translate,
+  formatTime: (iso: string) => string = (iso) => iso,
 ): string | null {
   if (!source.reason_code) return null;
   const params = source.reason_params ?? {};
@@ -127,6 +132,7 @@ export function platformSourceReason(
     detail: "",
     ...params,
     fields: fieldNames(params.fields ?? "", t_i18n),
+    since: params.since ? formatTime(params.since) : "",
   });
 }
 
@@ -139,8 +145,9 @@ export function sourceReasonLine(
   integration: string | null | undefined,
   t_i18n: Translate,
   when?: string | null,
+  formatTime?: (iso: string) => string,
 ): string {
-  const reason = sentence(platformSourceReason(entry, t_i18n) ?? "");
+  const reason = sentence(platformSourceReason(entry, t_i18n, formatTime) ?? "");
   if (!reason) return "";
   const fix = sentence(platformSourceFix(entry, t_i18n) ?? "");
   const text = [reason, fix && fix !== reason && !reason.includes(fix) ? fix : "", when ?? ""].filter(Boolean).join(" ");
@@ -169,7 +176,7 @@ export function sourceErrorLines(
   return (source.errors ?? [])
     .map((e) => {
       const when = e.last_attempt_at ? t_i18n("Last attempt {time}.", { time: formatTime(e.last_attempt_at) }) : "";
-      return sourceReasonLine(e, names.get(e.integration_id), t_i18n, when);
+      return sourceReasonLine(e, names.get(e.integration_id), t_i18n, when, formatTime);
     })
     .filter(Boolean);
 }

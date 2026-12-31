@@ -227,16 +227,17 @@ async def refused(db: AsyncSession, rows: list[CtemWebhookSource]) -> dict[str, 
 
 
 def path_sources_of(
-    rows: list[CtemWebhookSource], refused: Mapping[str, dict[str, str]] | None = None
+    rows: list[CtemWebhookSource], refused: Mapping[str, dict[str, str]] | None = None, *, manages: bool = True
 ) -> dict[str, list[dict[str, Any]]]:
     """Per trigger path, its webhook sources in the shape of ``signal_sources.path_sources``.
 
-    *refused*: the ones whose calls are refused (:func:`refused`), in error.
+    *refused*: the ones whose calls are refused (:func:`refused`), in error. *manages*: the reader can fix them.
     """
     out: dict[str, list[dict[str, Any]]] = {}
+    route = "/ctem/signals" if manages else None
     for row in rows:
         calls = (refused or {}).get(str(row.id))
-        errors = [source_status.refused_calls_detail(str(row.id), calls, route="/ctem/signals")] if calls else []
+        errors = [source_status.refused_calls_detail(str(row.id), calls, route=route)] if calls else []
         out.setdefault(row.trigger_path, []).append(
             {
                 "provider": PROVIDER,

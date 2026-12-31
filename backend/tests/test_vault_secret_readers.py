@@ -35,6 +35,9 @@ STORED_READS: dict[str, str] = {
     "api/v1/integrations.py:_build_bundle_integration_instance_payload": (
         "the integration export carries the stored secrets as written: a reference stays a reference"
     ),
+    "api/v1/integrations.py:stored_extra_config": (
+        "compared with the edit (a required key dropped, a webhook secret changed), a reference as its text; never used"
+    ),
     "api/v1/settings.py:_gateway_url": (
         "shows the URL half of a gateway credential as written: a reference is not a URL, so it shows nothing"
     ),
@@ -152,7 +155,6 @@ OTHER_COLUMN_READS: dict[str, str] = {
     # Shows the Notion verification token the receiver stored (#2185) to a manager.
     "api/v1/integration_notion_webhook.py:get_notion_webhook_setup": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:masked_stored_extra_config": _PENDING_EXTRA_CONFIG,
-    "api/v1/integrations.py:required_extra_refusal": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:start_oauth": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:update_integration": _PENDING_EXTRA_CONFIG,
     "api/v1/nova_rules.py:update_nova_models": _PENDING_EXTRA_CONFIG,

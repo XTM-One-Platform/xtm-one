@@ -215,9 +215,9 @@ function ownLines(source: CtemSignalPathSource, platform: readonly CtemPlatformS
   return platform.filter((s) => s.provider === source.provider && s.kind === source.kind);
 }
 
-/** A failed read its reader cannot fix (#7331): an administrator does. */
+/** An error its reader cannot fix, a failed read (#7331) or refused calls (#7523): an administrator does. */
 function asksAdministrator(error: NonNullable<CtemSignalPathSource["errors"]>[number]): boolean {
-  return error.reason_code === "read_failed_ask" || error.reason_code === "read_failed_untold";
+  return error.reason_code === "read_failed_ask" || error.reason_code === "read_failed_untold" || error.reason_code === "calls_refused_ask";
 }
 
 /**
@@ -226,7 +226,8 @@ function asksAdministrator(error: NonNullable<CtemSignalPathSource["errors"]>[nu
  * fixes (#7331) says so, with no link.
  */
 function SourceFixLinks({ source, platformSources }: { source: CtemSignalPathSource; platformSources: readonly CtemPlatformSource[] }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
+  const formatTime = (iso: string) => formatShortDateTimeIntl(intl, iso);
   const names = integrationNamesById(source, ownLines(source, platformSources));
   const fixes = (source.errors ?? [])
     .map((e) => ({ e, route: platformSourceFixRoute(e) }))
@@ -236,7 +237,7 @@ function SourceFixLinks({ source, platformSources }: { source: CtemSignalPathSou
     <ul className="flex flex-col gap-1" data-testid="ctem-path-source-fixes">
       {fixes.map(({ e, route }) => (
         <li key={e.integration_id} className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 text-default-secondary">{sourceReasonLine(e, names.get(e.integration_id), t_i18n)}</span>
+          <span className="min-w-0 text-default-secondary">{sourceReasonLine(e, names.get(e.integration_id), t_i18n, null, formatTime)}</span>
           {route && (
             <Button asChild variant="secondary" size="sm" className="shrink-0">
               <Link to={route} data-testid="ctem-path-source-fix">
@@ -425,7 +426,8 @@ export function SourceConfig({
         {/* The event is on the row already (#2822): a webhook listener's header says what it does now, in its state's words. */}
         {source.event && !webhookListener && <p>{t_i18n(source.event)}</p>}
         {/* With no integration connected, the section below says so: no second line (#6998). */}
-        {webhookListener && state !== "not_connected" && (
+        {/* In error, its reason and its fix say what happens (SourceFixLinks): never "Off" beside them (#7523). */}
+        {webhookListener && state !== "not_connected" && state !== "error" && (
           <p className="text-default-secondary" data-testid="ctem-path-source-honest-state">
             {state === "excluded"
               ? t_i18n("Not used on this path: it records nothing here.")

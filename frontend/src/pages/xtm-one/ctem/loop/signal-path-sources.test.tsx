@@ -27,6 +27,7 @@ vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   useAuthConfig: () => ({ data: { base_url: "https://one.example" } }),
 }));
 vi.mock("@/hooks/api/useIntegrationApi", () => ({
+  useSendGitHubWebhookSecret: () => ({ mutateAsync: () => Promise.resolve({}) }),
   useGitHubWebhooks: () => ({ data: { webhooks: [] } }),
   useGitHubWebhooksOf: (ids: string[]) => Object.fromEntries(ids.map((id) => [id, state.hooksOf[id]])),
   useCreateGitHubWebhook: () => ({ isPending: false, mutate: (body: unknown) => state.created.push(body) }),

@@ -30,6 +30,7 @@ import { useFormatter } from "@/i18n";
 import type { Integration, ProviderCatalogItem, IntegrationElement } from "@/types";
 import { ManagedWebhookRow, managedWebhookMeta } from "@/components/integrations/ManagedWebhookRow";
 import { ManagedWebhookAssignment } from "@/components/integrations/ManagedWebhookAssignment";
+import { ManagedWebhookSecretNotice, webhooksWithoutSecret } from "@/components/integrations/ManagedWebhookSecretNotice";
 import { CopyableUrl } from "./CopyableUrl";
 import { showsAnyWebhooksBlock, webhooksCardBlocks } from "./webhooks-card-blocks";
 import { Spinner } from "@filigran/design-system";
@@ -297,6 +298,12 @@ function GitHubWebhookManager({
         {t_i18n("Automatically create webhooks on GitHub repositories. {platform} will register webhooks via the GitHub API so events flow to your agents without manual configuration.", { platform: platformName })}
       </p>
 
+      <p className="content-caption text-default-secondary leading-relaxed" data-testid="managed-webhook-secret-rule">
+        {t_i18n("A new webhook secret saved on this integration is sent to these webhooks. The webhooks made by hand on GitHub are not updated: change their secret there. Removing the secret here leaves GitHub as it is: its calls are no longer verified and raise no signal.")}
+      </p>
+
+      <ManagedWebhookSecretNotice integrationId={integration.id} hooks={webhooks} />
+
       {/* Existing webhooks */}
       {isLoading ? (
         <div className="flex items-center gap-2 py-2 content-compact text-default-secondary">
@@ -310,6 +317,7 @@ function GitHubWebhookManager({
               key={wh.hook_id}
               hook={wh}
               meta={managedWebhookMeta(wh, eventLabels, { t_i18n, t_text, intl })}
+              metaTone={webhooksWithoutSecret([wh]).length > 0 ? "error" : "default"}
               assignment={wh.target === "assignment" && wh.assignment_id ? <ManagedWebhookAssignment id={wh.assignment_id} canRemove /> : undefined}
               removing={deleteWebhook.isPending}
               onRemove={() => handleDelete(wh.hook_id, wh.repo)}
