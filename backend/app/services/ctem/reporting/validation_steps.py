@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import PRODUCT_IDS
 from app.models.ctem_case import CLOSED_STATES
 from app.services.ctem.assets import case_assets
 from app.services.ctem.assets.asset_keys import asset_key
@@ -132,7 +133,7 @@ def _platforms(check: Mapping[str, Any]) -> set[str]:
 
 def may_read(check: Mapping[str, Any], view: Any) -> bool:
     """Whether *view* reads the platform of *check*; one that names no known platform has no source to protect."""
-    modules = {key for key in ("openaev", "opencti", "opencrq") if getattr(view, key, False)}
+    modules = {key for key in PRODUCT_IDS if getattr(view, key, False)}
     return _platforms(check) <= modules | set(getattr(view, "check_sources", ()) or ())
 
 
@@ -237,7 +238,7 @@ async def readable_sources(db: AsyncSession, user_id: str, case: Any, view: Any)
     wanted: set[str] = set()
     for check in getattr(case, "validations", None) or ():
         if isinstance(check, Mapping):
-            wanted |= _platforms(check) - {"openaev", "opencti", "opencrq"}
+            wanted |= _platforms(check) - set(PRODUCT_IDS)
     if not wanted:
         return view
     found = await db.execute(
@@ -321,7 +322,7 @@ async def with_links(db: AsyncSession, user_id: str, case: Any, rendered: dict[s
             row["link"] = {"url": f"/operations/executions/{ref}", "opens": "run", "type": "run", "platform": "xtm_one"}
         platform = check_source.platform_key(check.get("provider"))
         # A module's check is a run of its own, never "the device": its page is its record's or none.
-        if platform and platform not in BUILT_IN_SOURCES and platform not in ("openaev", "opencti", "opencrq"):
+        if platform and platform not in BUILT_IN_SOURCES and platform not in PRODUCT_IDS:
             named[index] = (platform, _names(check, rendered.get("assets")))
     names = sorted({n for _, found in named.values() for n in found})
     if not names:

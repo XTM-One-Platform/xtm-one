@@ -13,13 +13,15 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from app.core.suite_products import Role, product_for
 from app.services.ctem.signals.signal_sources import signal_provider_key
 from app.services.inventory.record_links import MAX_RECORD_ID, address_of_source
 from app.services.inventory.source_catalog import inventory_source
 
 #: The key of the source record on a stored check.
 SOURCE = "source"
-OPENAEV = "openaev"
+#: The suite's own validation product: its stored ids may name a record of unknown kind.
+OPENAEV: str = product_for(Role.EXPOSURE_VALIDATION).id
 SCENARIO, SIMULATION, ATOMIC_TEST = "scenario", "simulation", "atomic_test"
 #: The words a writer uses for a kind of record -> the one it is stored under.
 _TYPES = {"exercise": SIMULATION, "atomic_testing": ATOMIC_TEST, "inject": ATOMIC_TEST, "machine": "device"}

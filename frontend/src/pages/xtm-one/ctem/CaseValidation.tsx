@@ -2,7 +2,7 @@
 
 /**
  * The validation of a case (CTEM-12-UI, gate A `ctem.validation.non_readonly`), in numbered steps like the
- * Remediation section (#7475): the exposure proof, the validation decision, the re-test after the fix. A step with
+ * Remediation section (#7475): the exposure proof, the validation decision, the re-test. A step with
  * nothing in it is left out, and the checks older than the last reopening fold under "Earlier checks". The decision is
  * passed automatically at the fleet's level, or waits on the unified work-item decision card
  * (dev-docs/human-gates.md), never a CTEM card; one a newer conclusive check contradicts says so. The
@@ -39,7 +39,8 @@ import { useLoopOff } from "./use-loop-off";
 const STEP_TITLE = {
   exposure: "Exposure proof",
   decision: "Validation decision",
-  retest: "Re-test after the fix",
+  // Never "after the fix": a check newer than the proof is a re-test on a case with no fix yet too.
+  retest: "Re-test",
 } as const;
 
 export function CaseValidation({

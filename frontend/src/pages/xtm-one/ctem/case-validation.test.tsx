@@ -380,8 +380,20 @@ describe("CaseValidation", () => {
     expect(within(screen.getByTestId("ctem-case-validation-step-exposure")).getByText("Exposure confirmed")).toBeTruthy();
     expect(screen.getByTestId("ctem-case-validation-step-exposure").textContent).toContain("1Exposure proof");
     expect(within(screen.getByTestId("ctem-case-validation-step-retest")).getByText("Failed")).toBeTruthy();
-    expect(screen.getByTestId("ctem-case-validation-step-retest").textContent).toContain("2Re-test after the fix");
+    expect(screen.getByTestId("ctem-case-validation-step-retest").textContent).toContain("2Re-test");
     expect(screen.queryByTestId("ctem-case-validation-step-decision")).toBeNull();
+  });
+
+  it("claims no fix on a check that waits after the proof while none was applied (#7475)", () => {
+    const rows = [
+      { ...SAFE, ref: "proof", result: "failed" as const, evidence_type: "exposure", step: "exposure" as const, at: "2026-12-31T08:00:00Z" },
+      { ...SAFE, ref: "scan", kind: "retest", result: "pending" as const, step: "retest" as const, at: "2026-12-31T09:00:00Z" },
+    ];
+    renderWithProviders(<CaseValidation caseId="c1" validations={rows} history={[]} />);
+    const retest = screen.getByTestId("ctem-case-validation-step-retest");
+    expect(within(retest).getByText("Re-test")).toBeTruthy();
+    expect(within(retest).getAllByTestId("ctem-case-validation-run")).toHaveLength(1);
+    expect(screen.getByTestId("ctem-case-validation").textContent).not.toMatch(/after the fix/i);
   });
 
   it("shows the new proof first, says the old decision is contradicted, and folds the old check (#7475)", () => {

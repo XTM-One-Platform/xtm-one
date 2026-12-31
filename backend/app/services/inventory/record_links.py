@@ -107,6 +107,7 @@ async def link_bases(db: AsyncSession) -> dict[str, str]:
             continue
         found = await db.execute(
             select(Integration.id)
+            # access_restricted: bypass - reads the tenant id a page address names, no credential and no record.
             .where(Integration.provider == key, Integration.is_company_managed.is_(True))
             .order_by(case((Integration.auth_type == "platform_managed", 0), else_=1), Integration.created_at)
             .limit(1)
