@@ -113,11 +113,14 @@ describe("the OpenCTI listener on with no organization monitored (#7504)", () =>
     expect(screen.queryByTestId("ctem-path-source-set-up")).toBeNull();
   });
 
-  it("gives a reader the reason with no link to an action they cannot take", () => {
+  it("gives a reader the reason with no instruction and no link they cannot follow", () => {
     state.admin = false;
     show();
-    expect(screen.getByTestId("ctem-platform-source-reason")).toBeInTheDocument();
+    expect(screen.getByTestId("ctem-platform-source-reason").textContent).toBe(
+      "The source is on, but no tracked organization is monitored yet: it has nothing to watch.",
+    );
     expect(screen.queryByTestId("ctem-platform-source-organizations")).toBeNull();
+    expect(screen.queryByTestId("ctem-path-sources-organizations")).toBeNull();
     state.admin = true;
   });
 

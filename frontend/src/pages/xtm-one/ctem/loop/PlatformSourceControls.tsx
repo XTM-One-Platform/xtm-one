@@ -50,6 +50,7 @@ import {
   platformObjectHref,
   platformObjectLinks,
   platformSourceFixRoute,
+  platformSourceReason,
   sourceReasonLine,
 } from "./platform-sources";
 
@@ -221,9 +222,10 @@ function PlatformSourceLine({
   const [confirmOff, guardOff] = useConfirmPathsOff();
   const runAs = useRunAsUserName(source.run_as_user_id);
   // The reason ended by its full stop, then its fix in the reader's language (UX round 1 on #2653, B2).
-  const reason = sourceReasonLine(source, null, t_i18n);
-  // On, with nothing to watch yet (#7504): the line says what is missing and leads to it, never in the error colour.
+  // On, with nothing to watch yet (#7504): the line says what is missing and leads an administrator to it, never in
+  // the error colour; a reader gets no instruction they cannot follow.
   const waiting = source.status === "waiting";
+  const reason = waiting && !isAdmin ? platformSourceReason(source, t_i18n) : sourceReasonLine(source, null, t_i18n);
   const waitingRoute = waiting && isAdmin ? platformSourceFixRoute(source) : null;
   const toggle = (on: boolean) => {
     if (on) return onEnable(source);
