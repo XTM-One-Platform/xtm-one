@@ -65,6 +65,7 @@ register_signal_sources(
         "sync",
         "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
         default_on=False,
+        produces="risky_account",
     ),
     aliases=("aad",),
     order=160,

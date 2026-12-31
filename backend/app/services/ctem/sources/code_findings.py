@@ -374,7 +374,9 @@ async def _write_layer(
 
     if spec.asset_of is not None:
         chunk = await _by_asset(db, chunk, organization_id=organization_id, spec=spec, integration_id=integration_id)
-    rows, keys = exposure_findings.rows_of_read(chunk, spec.fields, trigger_path=spec.trigger_path)
+    rows, keys = exposure_findings.rows_of_read(
+        chunk, spec.fields, trigger_path=spec.trigger_path, provider=spec.provider
+    )
     args: dict[str, Any] = {
         "organization_id": organization_id,
         "provider": spec.provider,

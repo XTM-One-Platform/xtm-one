@@ -22452,6 +22452,7 @@
   "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource": "La lecture des alertes Prisma Cloud trouve une alerte de politique réseau ouverte sur une ressource cloud",
   "The Prisma Cloud alerts read finds an open workload vulnerability alert on a cloud resource": "La lecture des alertes Prisma Cloud trouve une alerte de vulnérabilité de charge de travail ouverte sur une ressource cloud",
   "The Snyk issues read finds an open dependency vulnerability or code issue": "La lecture des problèmes Snyk trouve une vulnérabilité de dépendance ou un problème de code non résolu",
+  "The GitLab findings read finds a vulnerable dependency in one of your projects": "La lecture des constats GitLab trouve une dépendance vulnérable dans l'un de vos projets",
   "NodeZero tripwire alert": "Alerte de tripwire NodeZero",
   "NodeZero tripwire event, test or not unknown": "Événement de tripwire NodeZero, test ou non inconnu",
   "NodeZero tripwire test": "Test de tripwire NodeZero",
@@ -26199,5 +26200,17 @@
   "Primary asset: {level} ≥ {minimum}": "Actif primaire : {level} ≥ {minimum}",
   "Primary asset: {level} < {minimum}": "Actif primaire : {level} < {minimum}",
   "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, one {{shown} signal est sous surveillance car sa criticité ne satisfait pas votre politique d'exposition.} other {{shown} signaux sont sous surveillance car leur criticité ne satisfait pas votre politique d'exposition.}}",
-  "No source gives this date": "Aucune source ne donne cette date"
+  "No source gives this date": "Aucune source ne donne cette date",
+  "Controls that stopped working": "Contrôles qui ne fonctionnent plus",
+  "Coverage gaps": "Lacunes de couverture",
+  "Leaked accounts": "Comptes divulgués",
+  "Outdated evidence": "Preuves périmées",
+  "Proven attack paths": "Chemins d'attaque prouvés",
+  "Risky accounts": "Comptes à risque",
+  "Software and packages": "Logiciels et paquets",
+  "Stale assets": "Actifs obsolètes",
+  "The signals of this source could not be read. Try again in a moment.": "Les signaux de cette source n'ont pas pu être lus. Réessayez dans un instant.",
+  "Third-party events": "Événements de tiers",
+  "Threats": "Menaces",
+  "{item}: off": "{item} : désactivé"
 }

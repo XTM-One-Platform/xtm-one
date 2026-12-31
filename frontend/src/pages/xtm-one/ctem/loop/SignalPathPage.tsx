@@ -40,6 +40,7 @@ import { useFormatter } from "@/i18n";
 import { AddSourceDialog } from "./AddSourceDialog";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { SignalPathSettings } from "./SignalPathSettings";
+import { SignalCount } from "./ProducedItems";
 import { connectedProviders, PATH_ICON, PATH_STATUS_TONE, pathStatus, pathStatusLabel } from "./signal-sources";
 import { configurationHref, signalPathHref, signalSourceHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
@@ -260,13 +261,9 @@ export default function SignalPathPage() {
       align: "right",
       firstSort: "desc",
       hideable: true,
-      sortValue: (r) => r.signals_30d ?? 0,
-      csv: (r) => r.signals_30d ?? 0,
-      cell: (r) => (
-        <CompactFigure exact={exactCount(r.signals_30d ?? 0)} testId="ctem-signal-path-source-signals">
-          {count(r.signals_30d ?? 0)}
-        </CompactFigure>
-      ),
+      sortValue: (r) => r.signals_30d ?? -1,
+      csv: (r) => r.signals_30d ?? "",
+      cell: (r) => <SignalCount value={r.signals_30d} testId="ctem-signal-path-source-signals" />,
     },
     {
       key: "last_signal",

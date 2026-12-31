@@ -32,7 +32,7 @@ SHIPPED: dict[str, str] = {
     ),
     "relevant_threat": "opencti:listener opencti:pir_playbook opencti:listener:indicator_sighting~",
     "code_flaw": (
-        "aikido:listener github:listener github:listener:code_scanning~ wiz:listener:configuration~ snyk:sync~ "
+        "aikido:listener github:listener github:listener:code_scanning~ gitlab:sync wiz:listener:configuration~ snyk:sync~ "
         "prisma_cloud:sync~"
     ),
     "proven_exploitable": "openaev:listener openaev:cases_reader attackiq:sync~ horizon3:sync~ picus:sync~",
@@ -80,6 +80,7 @@ def test_the_shipped_scanners_measure_and_the_others_do_not() -> None:
         "defender:sync",
         "github:listener",
         "github:listener:code_scanning",
+        "gitlab:sync",
         "horizon3:sync",
         "prisma_cloud:sync",
         "qualys:sync",

@@ -553,7 +553,7 @@ export function profilePassPaths(
 }
 
 /** One icon per trigger path (design-system names); a path the table does not know takes the signal icon. */
-export const PATH_ICON: Record<string, string> = {
+export const PATH_ICON: Record<string, IconName> = {
   new_vulnerability: "bug",
   relevant_threat: "custom/intrusion-set",
   code_flaw: "code-xml",

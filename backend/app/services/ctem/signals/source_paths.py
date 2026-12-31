@@ -30,6 +30,7 @@ class Source:
     ``name`` tells apart two sources of one provider and kind on one path (#2436);
     ``default_on`` false: the source records nothing until an administrator includes it.
     ``measures``: what it reads is a scan of a weakness (#5173), as its provider declares.
+    ``produces``: what its page says it produces, when the word of its path is not the right one (#7468).
     """
 
     provider: str
@@ -38,6 +39,7 @@ class Source:
     name: str = ""
     default_on: bool = True
     measures: bool = False
+    produces: str = ""
 
     @property
     def key(self) -> str:
@@ -134,7 +136,12 @@ _OWN_SOURCES: dict[str, tuple[tuple[int, Source], ...]] = {
     "credential_leak": (
         (
             15,
-            Source("opencti", "listener", "An account or an email address of your domains is written by a leak source"),
+            Source(
+                "opencti",
+                "listener",
+                "An account or an email address of your domains is written by a leak source",
+                produces="leaked_account",
+            ),
         ),
     ),
     "third_party_event": (
@@ -165,7 +172,15 @@ def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Sour
             if s.path not in rows:
                 # Never a KeyError: ``Mapping.get`` would swallow it and every path would read empty.
                 raise ValueError(f"{provider} declares a signal source on an unknown trigger path: {s.path}")
-            source = Source(provider, s.kind, s.event, name=s.name, default_on=s.default_on, measures=s.measures)
+            source = Source(
+                provider,
+                s.kind,
+                s.event,
+                name=s.name,
+                default_on=s.default_on,
+                measures=s.measures,
+                produces=s.produces,
+            )
             rows[s.path].append((signals.order, source))
     return {
         path: tuple(source for _order, source in sorted(row, key=lambda r: (r[0], r[1].provider)))

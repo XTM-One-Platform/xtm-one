@@ -42,11 +42,9 @@ def _sql(stmt: Any) -> str:
 
 
 async def test_signals_by_integration_count_the_recorded_ones_per_provider_and_integration() -> None:
-    db = _Db([("defender", "i-1", 7, AT), ("opencti", "", 3, EARLIER), (None, "x", 1, AT)])
-    out = await signals.activity_by_integration(
-        cast(AsyncSession, db), organization_id=ORG, recorded_by=None, since=EARLIER
-    )
-    assert out == {
+    db = _Db([("defender", "i-1", "p", 7, AT), ("opencti", "", "p", 3, EARLIER), (None, "x", "p", 1, AT)])
+    out = await signals.activity_by_path(cast(AsyncSession, db), organization_id=ORG, recorded_by=None, since=EARLIER)
+    assert out["p"] == {
         ("defender", "i-1"): {"signals_30d": 7, "last_signal_at": AT.isoformat()},
         ("opencti", ""): {"signals_30d": 3, "last_signal_at": EARLIER.isoformat()},
     }
