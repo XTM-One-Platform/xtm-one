@@ -1554,9 +1554,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         members = [f"{r.source}:{r.external_id}" for r in rows]
         view = await view_of.viewer_view(db, str(scope), vertical, members=members)
         # The plan, the package and its review from the whole history, the served page cut (#2429).
+        from app.services.ctem.reporting import validation_steps
+
+        view = await validation_steps.readable_sources(db, str(scope), case, view)
         rendered = view_of.hydrate(case, rows, events, view, history_page=_HISTORY_PAGE)
         if rendered is None:
             return None
+        await validation_steps.with_links(db, str(scope), case, rendered, view)
         from app.services.ctem.reporting import case_history
 
         if history is not None:
@@ -2648,9 +2652,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         observed_at: str = "",
         weakness: bool | None = None,
         signals_read: str = "",
+        source: dict[str, Any] | None = None,
     ) -> str:
         from app.core.database import async_session
-        from app.services.ctem.cases import case_publish, validation_record
+        from app.services.ctem.cases import case_publish, check_source, validation_record
         from app.services.ctem.cases import cases as rules
         from app.services.ctem.cases import signals_read as reads
         from app.services.ctem.cases.pass_coverage import LEFT_OPEN, reopened_line
@@ -2852,6 +2857,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     observed_at=(observed_at or "").strip() or None,
                     weakness=weakness if isinstance(weakness, bool) else None,
                     control=checked,
+                    source=source,
                     actor=agent_id,
                     actor_kind="agent",
                     events=pending,
@@ -2874,6 +2880,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if closes:
                     answer["closed_with"] = reads.closed_with(shown[1], shown[2])
                 newest = recorded or {}
+                if check_source.of_check(newest) is None and check_source.untyped_openaev_id(newest) is None:
+                    # #7475: recorded all the same; the case page has no page to open for it.
+                    answer["source_missing"] = check_source.MISSING
                 if left := newest.get(LEFT_OPEN):
                     # #7279: the devices still exposed that this pass does not name.
                     answer[LEFT_OPEN] = pass_answer(left)
@@ -5890,7 +5899,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "properties": {
                     "case_id": {"type": "string"},
                     "provider": {"type": "string"},
-                    "ref": {"type": "string", "description": "Run/simulation id."},
+                    "ref": {"type": "string"},
+                    "source": {"type": "object", "description": "{platform,type,id,url}"},
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "retest (default) or validation."},
                     "mitigation_only": {"type": "boolean"},
@@ -5921,7 +5931,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "scope": {
                         "type": "object",
-                        "description": "{kind: case_assets|default|sample|custom, assets, label}",
+                        "description": "{kind:case_assets|default|sample|custom,assets,label}",
                     },
                     "control": {"type": "object", "description": "Port check {target, answered, source}"},
                     "source_mode": {
@@ -5930,7 +5940,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "description": "Inventory/telemetry: passive + observed_at",
                     },
                     "observed_at": {"type": "string"},
-                    "weakness": {"type": "boolean", "description": "false: check found no weakness; failed refused"},
+                    "weakness": {"type": "boolean", "description": "false: no weakness; failed refused"},
                     "signals_read": {"type": "string"},
                 },
                 "required": ["case_id", "provider", "ref", "result"],
