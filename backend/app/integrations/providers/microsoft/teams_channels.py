@@ -20,13 +20,12 @@ from app.tools.base import (
 )
 from app.tools.effects import Effects
 
-from ._cards import card_note, card_schema, card_sent_note, nothing_to_post, parse_card
+from ._cards import card_note, card_schema, nothing_to_post, parse_card
 from ._common import (
     _BASE_URL,
     _PROVIDER,
     MicrosoftContext,
 )
-from ._kept_files import file_attachments, keep_file_attachments, kept_files_note
 from ._mentions import (
     CHANNEL_MENTION_TYPES,
     build_message,
@@ -34,9 +33,9 @@ from ._mentions import (
     parse_mentions,
     posted_note,
     refused_note,
-    sent_note,
 )
-from ._message_images import EDIT_IMAGE_HINT, IMAGE_HINT, images_note, keep_images
+from ._message_edit import edit_message
+from ._message_images import EDIT_IMAGE_HINT, IMAGE_HINT, images_note
 from ._teams import (
     _channel_message_call,
     _channel_message_target,
@@ -661,17 +660,18 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         parent_message_id: str = "",
         mentions: list | str | None = None,
         card: dict | str | None = None,
-        file_context: FileContext | None = None,
     ) -> str:
         """Edit a previously sent Microsoft Teams channel message.
 
         Sends the whole message again (its body, and its card when ``card``
         is given) for a message the signed-in user sent. A file the message
         carries (sent by ``send_microsoft_channel_file``) is kept on it, and
-        so are the images it shows when the edit embeds none. Use
-        the ``message_id`` returned by ``send_microsoft_channel_message`` (or
-        listed by ``list_microsoft_channel_messages``). For a thread
-        *reply*, also pass ``parent_message_id`` (the root message ID).
+        so are the images it shows. An edit that embeds an image is refused,
+        and nothing is changed: Teams would show neither that image nor the
+        old ones. Use the ``message_id`` returned by
+        ``send_microsoft_channel_message`` (or listed by
+        ``list_microsoft_channel_messages``). For a thread *reply*, also pass
+        ``parent_message_id`` (the root message ID).
         """
         url, _, err = _channel_message_url(
             team_id, channel_id, message_id, parent_message_id, "update_microsoft_channel_message"
@@ -696,36 +696,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 team_id=team_id,
                 channel_id=channel_id,
                 card=adaptive_card,
-                file_context=file_context,
+                edit=True,
             )
-            if err:
-                return err
-            # Graph replaces the message whole: its images and file cards are sent back.
-            current, read_err = await _throttled_request(client, "get", url, _PROVIDER, "read channel message")
-            before = current.json() if current is not None and not read_err else None
-            images = keep_images(payload, before)
-            files = file_attachments(before)
-            keep_file_attachments(payload, files)
-            resp, err = await _throttled_request(
-                client,
-                "patch",
-                url,
-                _PROVIDER,
-                "update channel message",
-                json=payload,
-            )
-            if err:
-                return failure(err + refused_note(sent) + images.refused_note(), err)
-            # Graph answers an edit with 204 No Content: there is no message to read.
-            msg = resp.json() if resp is not None and resp.status_code != 204 else {}
-            return (
-                f"Channel message updated. Message ID: {msg.get('id', message_id)}. "
-                f"Last edited: {msg.get('lastModifiedDateTime', '')}."
-                + sent_note(sent)
-                + card_sent_note(payload)
-                + await images.note(client, _throttled_request, url)
-                + kept_files_note(files, read_err)
-            )
+            if err or payload is None:
+                return err or "Error: the message could not be built. Nothing was changed."
+            return await edit_message(ctx, client, url, payload, sent, message_id=message_id, what="channel message")
 
     async def delete_microsoft_channel_message(
         team_id: str,

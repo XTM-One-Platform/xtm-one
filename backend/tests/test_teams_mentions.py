@@ -75,6 +75,8 @@ class _Graph:
                 return _Response({"value": []}), None
             if url in self.gets:
                 return _Response(self.gets[url]), None
+            if url.endswith("/messages/1700000000300"):  # an edit reads its message first
+                return _Response({"id": "1700000000300", "body": {"contentType": "html", "content": ""}}), None
             return None, f"Error: Microsoft resource not found ({url})."
         if self.refuse_posts:
             return None, self.refuse_posts

@@ -205,7 +205,7 @@ An agent account bound to Teams sends the files its answer names the same way. A
 
 The other markers of an answer become links, on Teams as on every account (Outlook, Gmail, WhatsApp): a deck, a report, a video or a dashboard (`[[PRESENTATION:id]]`, `[[REPORT:id]]`, `[[VIDEO:id]]`, `[[DASHBOARD:id]]`) is posted as a link to its page on XTM One, labelled with its title, and a deck marker that names a slide (`[[PRESENTATION:id#/slide]]`) opens the deck on that slide. A marker naming an item of another user is dropped, never posted raw; an investigation or a scheduled work item marker is removed.
 
-Editing a message keeps its file. `update_microsoft_chat_message` and `update_microsoft_channel_message` send a message whole again, and Teams drops a file card the edit leaves out, so both tools read the message first and send its files back with the new text. The answer names the files kept. A card the message carried is replaced by the edit's own `card`, as before. A message that cannot be read is still edited, and the answer warns that a file it carried may no longer show. Files in a channel need no new grant: they sit in the channel's Files folder, which the team's members already read.
+Editing a message keeps its file. `update_microsoft_chat_message` and `update_microsoft_channel_message` send a message whole again, and Teams drops a file card the edit leaves out, so both tools read the message first and send its files back with the new text. The answer names the files kept. A card the message carried is replaced by the edit's own `card`, as before. When the message cannot be read (Microsoft is limiting requests or does not answer), the edit is not sent and the answer says that nothing was changed. One case differs: an account allowed to edit the message but not to read it (`ChannelMessage.ReadWrite` granted without `ChannelMessage.Read.All`). The message is then edited, and the answer warns that a file or an image it carried may no longer show. Files in a channel need no new grant: they sit in the channel's Files folder, which the team's members already read.
 
 ### Microsoft 365: people in a Teams group chat
 
@@ -265,11 +265,11 @@ An agent can post an Adaptive Card in Teams as the account that authorized the i
 
 An agent can show images inside a Teams message, between its paragraphs, instead of sending them as separate files: a screenshot after the step it illustrates, a chart under the sentence that comments on it.
 
-- **Which tools.** `send_microsoft_chat_message`, `update_microsoft_chat_message`, `send_microsoft_channel_message`, `reply_microsoft_channel_message` and `update_microsoft_channel_message`.
+- **Which tools.** `send_microsoft_chat_message`, `send_microsoft_channel_message` and `reply_microsoft_channel_message`.
 - **How.** The agent writes `![description](file:FILE_ID)` where the image goes, `FILE_ID` being a file of the conversation (a screenshot, a chart, an uploaded picture). The description is the image's alternative text.
 - **What can be shown.** PNG, JPEG and GIF, at their original resolution, 4 MB in all per message. A larger image can be sent as a file.
 - **When an image cannot be shown.** The message is not posted, and the agent is told which image is at fault and why (too large, another type, a file it cannot read).
-- **Editing.** An edit that changes the text alone keeps the images already in the message, below the new text. An edit that places images replaces the ones the message showed. The message is read back after such an edit, and the result says when Teams did not keep an image.
+- **Editing.** An edit keeps the images already in the message, below the new text. The message is read back after such an edit, and the result says when Teams did not keep an image. An edit cannot add an image: Teams does not show it. Such an edit is refused, the message stays as it was, and the agent is told to send a new message instead.
 - **Images on the web.** The address of an image outside the platform is not sent to Teams; its description is written instead, except for the media hosts the platform trusts (a GIF from GIPHY), shown in a card below the text.
 
 ### Microsoft 365: folders shared in SharePoint and OneDrive

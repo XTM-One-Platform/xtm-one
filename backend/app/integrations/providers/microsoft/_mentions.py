@@ -323,18 +323,20 @@ async def build_message(
     chat_id: str = "",
     card: dict | None = None,
     file_context: FileContext | None = None,
+    edit: bool = False,
 ) -> tuple[dict | None, list[Mention], str | None]:
     """The Graph chatMessage payload of *message* with its mentions and *card*.
 
     Without mentions or card the payload is the body alone, exactly as before.
     A card (from :func:`._cards.parse_card`) is attached below the body. An
-    image naming a file of *file_context* is embedded where the text places it.
+    image naming a file of *file_context* is embedded where the text places it;
+    in the *edit* of a posted message it is refused.
     Returns ``(payload, mentions, error)``; on an error nothing is to be sent.
     """
     images: list[PlatformImage] = []
     if not requests:
         payload, err = build_chat_message(message, content_type, card=card, platform_images=images)
-        if err := err or await embed_images(payload, images, file_context):
+        if err := err or await embed_images(payload, images, file_context, edit=edit):
             return None, [], err
         return payload, [], None
     resolver = _Resolver(ctx, client, team_id, channel_id, chat_id)
@@ -354,7 +356,7 @@ async def build_message(
         )
     except MentionPlacementError as exc:
         return None, [], f"Error: {exc}. Nothing was posted."
-    if err := err or await embed_images(payload, images, file_context):
+    if err := err or await embed_images(payload, images, file_context, edit=edit):
         return None, [], err
     payload["mentions"] = [mention.graph_entry(i) for i, mention in enumerate(mentions)]
     return payload, mentions, None
