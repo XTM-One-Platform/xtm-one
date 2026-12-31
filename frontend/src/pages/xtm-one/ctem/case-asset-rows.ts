@@ -644,7 +644,6 @@ export function addedReason(row: CtemCaseAssetRow): string | null {
 export const ADDED_CONDITION = {
   added_joined: "{shown} the inventory reads below the fix",
   added_finding: "{shown} with a finding still open",
-  added_validation: "{shown} no check has cleared",
 } as const;
 
 /** The table of the case's own devices, and the rows listed beside it (#6724). */

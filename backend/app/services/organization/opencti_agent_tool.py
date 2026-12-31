@@ -42,6 +42,7 @@ def declared_tool(*, admin: Callable[[Any], Awaitable[Any]], refusal: str, share
     async def _link_opencti(organization: str = "", identity_id: str = "", create: bool = False) -> str:
         from app.core.database import async_session
         from app.services import organizations as orgs
+        from app.services.organization.monitoring import after_link_change
         from app.services.organization.opencti import link_identity, opencti_gql
 
         if not str(organization or "").strip():
@@ -68,6 +69,7 @@ def declared_tool(*, admin: Callable[[Any], Awaitable[Any]], refusal: str, share
                 except (LookupError, RuntimeError, ValueError) as exc:
                     return f"Not linked: {str(exc)[:300]}"
                 target.opencti_organization_id = linked
+                await after_link_change(db, target)
                 await db.commit()
                 return json.dumps(
                     {

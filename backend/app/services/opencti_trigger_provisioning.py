@@ -416,7 +416,9 @@ def tracked_refs(spec: dict[str, Any], organizations: list[Any], profiles: dict[
             continue
         if scope != TRACKED_SCOPE and getattr(o, "relationship", None) not in scope:
             continue
-        profile = profiles.get(o.id)
+        # #7464: a spec scoped to the identities alone reads neither the sectors nor the PIRs, so a report
+        # naming only a sector is never delivered and an unknown sector never blocks the trigger.
+        profile = None if spec.get("identities_only") else profiles.get(o.id)
         sector = str(getattr(profile, "sector", "") or "").strip()
         pir_ids.update(getattr(profile, "pir_ids", None) or [])
         refs.append(
@@ -504,6 +506,66 @@ def notifier_configuration(url: str, secret: str, *, template: str = WEBHOOK_TEM
     )
 
 
+def _named_organizations_filters(spec: dict[str, Any], ids: list[str]) -> str:
+    """The containers holding one of *ids*, or the ``targets`` relationships from ``linked_from`` to one (#7464).
+
+    An Incident carries no ``object_refs`` and is not itself a relationship: ``entity_type`` Incident with
+    ``objects`` or ``toId`` never matches. OpenCTI's ``entity_type`` of a relationship is its type.
+    """
+
+    def where(key: str, values: list[str]) -> dict[str, Any]:
+        return {"key": [key], "values": values, "operator": "eq", "mode": "or"}
+
+    linked = sorted(spec["linked_from"])
+    containers = [t for t in spec["entity_types"] if t not in linked]
+    either = [[where("entity_type", ["targets"]), where("fromTypes", linked), where("toId", ids)]]
+    if containers:
+        either.insert(0, [where("entity_type", containers), where("objects", ids)])
+    groups = [{"mode": "and", "filters": filters, "filterGroups": []} for filters in either]
+    return json.dumps({"mode": "or", "filters": [], "filterGroups": groups}, sort_keys=True)
+
+
+async def trigger_misses(gql: Gql, trigger_id: str, watched: dict[str, list[str]]) -> tuple[str | None, list[str]]:
+    """The trigger *trigger_id* read in OpenCTI now: why it cannot be, and the *watched* it no longer names (#7464).
+
+    *watched* are the identity ids of each organization, by the organization's own id.
+    """
+    from app.services.ctem.signals.source_status import TRIGGER_MISSING
+
+    data, err = await gql(
+        "query XtmTrigger($id: String!) { triggerKnowledge(id: $id) "
+        "{ id name description event_types filters notifiers { id } } }",
+        {"id": trigger_id},
+    )
+    if err:
+        return err[:500], []
+    current = data.get("triggerKnowledge")
+    if not current:
+        return TRIGGER_MISSING, []
+    filters = str(current.get("filters") or "")
+    return None, [key for key, ids in watched.items() if not any(one in filters for one in ids)]
+
+
+def about(data: Any) -> list[Any]:
+    """The ids an OpenCTI object is about: what a report contains, or what an incident targets (#7464).
+
+    The fields the trigger filter tests (``objects``, ``toId``), so what is counted, delivered and recorded is one
+    rule. The author of a report (``created_by_ref``) is not named by it.
+    """
+    from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
+
+    if not isinstance(data, dict):
+        return []
+    extensions = data.get("extensions")
+    extension = extensions.get(OPENCTI_EXTENSION) if isinstance(extensions, dict) else None
+    extension = extension if isinstance(extension, dict) else {}
+    if data.get("type") == "relationship":
+        if data.get("relationship_type") != "targets":
+            return []
+        return [data.get("target_ref"), extension.get("target_ref")]
+    return [data.get("object_refs"), extension.get("object_refs"), extension.get("object_refs_inferred")]
+
+
 def trigger_filters(
     spec: dict[str, Any],
     label_ids: list[str],
@@ -520,7 +582,12 @@ def trigger_filters(
     *organization_ids* are the tracked organizations' identities and sectors
     (``provision.organizations``): one OR group of ``objects``, ``toId`` and
     the organizations' PIRs (``pir_score``).
+
+    ``linked_from`` (#7464) names the entity types tied to an organization by a ``targets``
+    relationship, never by ``object_refs`` (an Incident): OpenCTI then delivers the relationship.
     """
+    if spec.get("linked_from") and organization_ids:
+        return _named_organizations_filters(spec, sorted(set(organization_ids)))
     filters: list[dict[str, Any]] = []
     groups: list[dict[str, Any]] = []
     if spec["entity_types"]:
@@ -789,10 +856,16 @@ async def _organization_scope(gql: Gql, spec: dict[str, Any]) -> tuple[list[str]
 
 
 async def _find_by_name(gql: Gql, root: str, name: str) -> str | None:
-    """The id of the object named exactly *name* (a state lost by a save is adopted, never duplicated)."""
+    """The id of the object named exactly *name* (a state lost by a save is adopted, never duplicated).
+
+    A filter, not ``search`` (#7464): OpenCTI's full-text search writes a clause per word and per field, and a
+    name of a dozen words goes past the 1024 clauses a search engine allows by default.
+    """
+    exact = {"key": ["name"], "values": [name], "operator": "eq", "mode": "or"}
     data, err = await gql(
-        f"query XtmFind($search: String) {{ {root}(first: 50, search: $search) {{ edges {{ node {{ id name }} }} }} }}",
-        {"search": name},
+        f"query XtmFind($filters: FilterGroup) {{ {root}(first: 50, filters: $filters) "
+        "{ edges { node { id name } } } }",
+        {"filters": {"mode": "and", "filters": [exact], "filterGroups": []}},
     )
     if err:
         raise RuntimeError(err)

@@ -49,6 +49,12 @@ ONE_DEVICE_EVENTS: Mapping[str, str] = DeclaredView(
 )
 
 
+#: #7484: per provider, the evidence events whose signal is keyed on the id it gives the device.
+DEVICE_KEYED_EVENTS: Mapping[str, tuple[str, ...]] = DeclaredView(
+    lambda declared: {p: signals.device_keyed_events for p, signals in declared.items() if signals.device_keyed_events}
+)
+
+
 #: #6672: the module that reads what a finding of each provider sits on (``ctem_finding_subject``).
 SUBJECT_READERS: Mapping[str, str] = DeclaredView(
     lambda declared: {p: signals.finding_subject for p, signals in declared.items() if signals.finding_subject}

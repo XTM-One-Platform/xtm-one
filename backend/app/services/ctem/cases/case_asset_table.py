@@ -209,6 +209,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "joined": False,
         # #6596: a row no member of the case names, added for a source's finding or for a host a validation ran on.
         "added_by": None,
+        # #7484: a device of the case no member names: a check of a case no version closes proved it exposed.
+        "proven_only": False,
         # #6724: whether the row is a device of the case, or one only listed beside it (:func:`_mark_case_rows`).
         "on_case": True,
         # #6414: a device the scope gate matched for the case's signals (a name match, not confirmed by an
@@ -948,9 +950,10 @@ def _asked_only(row: Mapping[str, Any]) -> bool:
 
 
 def _mark_case_rows(rows: Iterable[dict[str, Any]]) -> None:
-    """Set ``on_case`` on each row (#6724): the devices of the case are those its members name.
+    """Set ``on_case`` on each row (#6724): the devices of the case are those its members name, and those a check of a
+    case no version closes proved exposed (#7484, ``case_check_evidence.proven_devices``).
 
-    A case whose members name none is about what is left: the hosts its validations ran on (its device count, #2395),
+    A case with none of them is about what is left: the hosts its validations ran on (its device count, #2395),
     else the devices its findings sit on and the ones its evidence requests ask about (#7276), else the ones the
     inventory adds. A table with rows never counts 0 devices.
     """
@@ -1012,33 +1015,29 @@ def _to_act_on(row: Mapping[str, Any], *, closed: bool) -> bool:
     return row["state"] not in SETTLED_STATES and not (closed and _dropped(row))
 
 
-def holds_close(row: Mapping[str, Any], *, led_by_checks: bool = False) -> bool:
+def holds_close(row: Mapping[str, Any]) -> bool:
     """Whether the close waits for *row*, a device that is not on the case (pure, #6724).
 
     What ``ctem_case_unaffected_close`` waits for: a device the inventory adds below the fix unless it set it aside
-    (#6723), and one a finding of the case is still open on. A host only a validation ran on is weighed by a case its
-    checks close, by no other.
+    (#6723), and one a finding of the case is still open on. A host only a validation ran on holds nothing: one a check
+    proved exposed is a device of the case (#7484), which :func:`still_exposed` weighs.
     """
     if row["state"] in SETTLED_STATES:
         return False
     if row.get("joined"):
         return row["state"] != "old_reading" or bool((row.get("old_reading") or {}).get("holds_close", True))
-    if row.get("added_by") == ADDED_BY_FINDING:
-        return _reported_open(row)
-    return led_by_checks
+    return row.get("added_by") == ADDED_BY_FINDING and _reported_open(row)
 
 
 #: The counts :func:`_added_sentence` gives of the devices the close waits for, or not.
-_ADDED_COUNTS = ("added_holding", "added_joined", "added_finding", "added_validation", "added_free")
+_ADDED_COUNTS = ("added_holding", "added_joined", "added_finding", "added_free")
 
 
-def _added_sentence(
-    added: list[Mapping[str, Any]], *, joined_more: int, led_by_checks: bool, closed: bool
-) -> tuple[str, dict[str, int]]:
+def _added_sentence(added: list[Mapping[str, Any]], *, joined_more: int, closed: bool) -> tuple[str, dict[str, int]]:
     """What the closing line says of the devices that are not on the case, and its counts (pure, #6724).
 
-    ``added_holding`` is how many the close waits for, split by what added them (``added_joined``, ``added_finding``,
-    ``added_validation``); ``added_free`` is how many it does not wait for, the old readings set aside left out.
+    ``added_holding`` is how many the close waits for, split by what added them (``added_joined``, ``added_finding``);
+    ``added_free`` is how many it does not wait for, the old readings set aside left out.
     ``added_left`` is how many are still to act on, whatever they hold.
     """
     left = [r for r in added if _to_act_on(r, closed=closed)]
@@ -1047,14 +1046,12 @@ def _added_sentence(
         count = counts["added_left"]
         verb = "is" if count == 1 else "are"
         return (f" {_devices(count)} not on this case {verb} still to act on." if count else ""), counts
-    holding = [r for r in left if holds_close(r, led_by_checks=led_by_checks)]
+    holding = [r for r in left if holds_close(r)]
     counts["added_joined"] = sum(1 for r in holding if r.get("joined")) + joined_more
     counts["added_finding"] = sum(1 for r in holding if r.get("added_by") == ADDED_BY_FINDING)
-    counts["added_validation"] = sum(1 for r in holding if r.get("added_by") == ADDED_BY_VALIDATION)
     why = [
         (counts["added_joined"], "the inventory reads below the fix"),
         (counts["added_finding"], "a finding is still open on"),
-        (counts["added_validation"], "a check has not cleared"),
     ]
     count = counts["added_holding"] = sum(n for n, _why in why)
     text = ""
@@ -1171,9 +1168,7 @@ def closing(
     """
     every_row = list(rows)
     rows, added = [r for r in every_row if on_case(r)], [r for r in every_row if not on_case(r)]
-    apart_text, added_counts = _added_sentence(
-        added, joined_more=joined_more, led_by_checks=led_by_checks, closed=case_state in _CLOSED_STATES
-    )
+    apart_text, added_counts = _added_sentence(added, joined_more=joined_more, closed=case_state in _CLOSED_STATES)
     added_holding = added_counts["added_holding"]
     # #6839: a check can also prove a mitigation on a case its versions close: its permanent fix is still owed.
     owed = case_state not in _CLOSED_STATES and any(r["state"] == "mitigated" for r in rows)
@@ -1413,7 +1408,7 @@ def closing(
         for r in added
         if case_state not in _CLOSED_STATES
         and r["state"] in ("fix_unknown", "no_data", "not_proven", "old_reading")
-        and holds_close(r, led_by_checks=led_by_checks)
+        and holds_close(r)
     ]
     kinds = [(r.get("unconfirmed_fix") or {}).get("kind") for r in open_rows]
     unsettled, no_range = len(open_rows), kinds.count("range")
@@ -1877,9 +1872,11 @@ def fold(
             not joined_here and asset.get("provenance", case_assets.PROVENANCE_ISSUE) != case_assets.PROVENANCE_ISSUE
         )
         if not joined_here and not attached_here:
-            row["joined"], row["added_by"] = False, None
+            row["joined"], row["added_by"], row["proven_only"] = False, None, False
         elif first and attached_here:
-            row["added_by"] = ADDED_BY_VALIDATION
+            # #7484: a device a check proved exposed is one of the case, as the ones its members name.
+            row["proven_only"] = asset.get("provenance") == case_assets.PROVENANCE_PROVEN
+            row["added_by"] = None if row["proven_only"] else ADDED_BY_VALIDATION
         if open_here := int(asset.get("open_issue_count") or 0):
             alike = not row["open_issue_count"] or row["ends_by"] == asset.get("ends_by")
             row["ends_by"] = asset.get("ends_by") if alike else None
@@ -2085,14 +2082,16 @@ def fold(
         row["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))
         # #6369: a case-wide acceptance covers the members the decision named, never a device joined from the
         # inventory (``joined``): a joined row is accepted only by a per-device acceptance that names it. #6724: nor any
-        # other device that is not on the case.
-        if (all_accepted and row["on_case"] and not row["joined"]) or any(n in accepted for n in names):
+        # other device that is not on the case. #7484: a device only a check put on the case is accepted when the entry
+        # names it: one proven after the decision is not.
+        whole = all_accepted and row["on_case"] and not row["joined"] and not row["proven_only"]
+        if whole or any(n in accepted for n in names):
             row["accepted"] = True
         for sub in row["other_products"]:
             sub["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))
-            first = sub["sources"][0] if sub["sources"] else {}
-            sub["installed_version"] = first.get("installed_version")
-            sub["fixed_version"] = first.get("fixed_version")
+            leading = sub["sources"][0] if sub["sources"] else {}
+            sub["installed_version"] = leading.get("installed_version")
+            sub["fixed_version"] = leading.get("fixed_version")
             sub["state"] = _sub_state(sub)
         # A source that reports the finding open on the asset keeps it affected, whatever the inventory read; so
         # does one that stopped listing it with no proof of a fix (#6632).
@@ -2446,9 +2445,11 @@ async def _accepted_assets_of(
     """The devices a person accepted as a risk for this case's CVE (#6338, #6703), by name.
 
     A per-device acceptance names its device in its keys; a case accepted on the CVE holds the devices its signals
-    named. *names* are the devices the table lists, *assets* the inventory asset of those the case settled.
+    named. *names* are the devices the table lists, *assets* the inventory asset of those the case settled. On an
+    accepted case no version closes, its own entry says which of the devices its checks put on it are accepted (#7484).
     """
-    return await accepted_risks.accepted_names(db, case, names, now=datetime.now(UTC), assets=assets)
+    own = case.state == "accepted_risk" and case.remediation_kind in case_check_evidence.CHECK_KINDS
+    return await accepted_risks.accepted_names(db, case, names, now=datetime.now(UTC), assets=assets, own=own)
 
 
 #: One reference signal of a case (#6699): ``(object kind, id, the asset names it gives the case)``.
@@ -2643,9 +2644,14 @@ async def affected_for_case(
     """
     # The assets its visible issues name, with the version each runs from the inventory (#1176 slice 3b).
     # The hosts a validation ran on, with their provenance, after the issues' own (#2395).
+    # #7484: first the devices its checks proved exposed, which are devices of the case.
+    validations = getattr(case, "validations", None)
     affected = case_assets.with_attached(
         await case_versions.assets_for_case(db, case, rendered.get("issues") or []),
-        case_assets.attached_assets(getattr(case, "validations", None)),
+        [
+            *case_assets.proven_assets(validations, getattr(case, "remediation_kind", None)),
+            *case_assets.attached_assets(validations),
+        ],
     )
     await _mark_members(db, case, rendered.get("issues") or [], affected)
     rows = [*(also or []), *(affected.get("assets") or [])]
@@ -2748,7 +2754,10 @@ async def case_input(
     issues, signals = await signal_issues(db, case, sighted=sighted)
     asked = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "evidence_request")
     events = (await db.execute(asked)).scalars().all()
-    attached = case_assets.attached_assets(case.validations)
+    attached = [
+        *case_assets.proven_assets(case.validations, case.remediation_kind),
+        *case_assets.attached_assets(case.validations),
+    ]
     rendered = {
         "issues": issues,
         "assets": case_assets.merged_assets(issues, attached, case_assets.decision_hosts(events)),

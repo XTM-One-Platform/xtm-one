@@ -4942,6 +4942,10 @@ async def _purge_integrations_of_providers(db: AsyncSession, user: User, provide
             if any(v in integration_ids_to_remove for v in bindings.values()):
                 agent.integration_bindings = {k: v for k, v in bindings.items() if v not in integration_ids_to_remove}
 
+        # #7464: the triggers their signal sources hold there go first, while a token can still remove them.
+        from app.services.ctem.sources.platform_sources import release_integrations
+
+        await release_integrations(db, [integration.id for integration in integrations_to_delete])
         for integration in integrations_to_delete:
             await db.delete(integration)
 

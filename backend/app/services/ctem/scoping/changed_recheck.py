@@ -11,6 +11,9 @@ no changed asset has any left to decide.
 A change on many assets never opens a wave of cases: one run confirms at most ``CTEM_RECHECK_HELD_OPEN_CAP`` signals
 (``scope_gate_store.held_open_cap``) then rests, and the case sweep opens under its own budget per minute. A signal
 that joins an open case opens nothing and is not counted.
+
+The events of a tracked organization held because no primary asset was linked to it are taken the same way, under the
+same cap, once one is (#7464).
 """
 
 from __future__ import annotations
@@ -145,12 +148,40 @@ class _Change:
     #: The held signals it concerns, and those among them it still owes.
     held: tuple[Any, ...]
     owed: Any
-    #: Clears the mark once nothing is owed; a mark set again meanwhile stays.
+    #: Clears the mark once nothing is owed; a mark set again meanwhile stays. ``None``: the change holds no mark.
     settle: Any
 
 
+async def _linked_organizations(db: AsyncSession) -> list[_Change]:
+    """#7464: the events of the tracked organizations linked to a primary asset since they were held for having none.
+
+    No mark: a link is saved with the organization's profile, whose last save says when. Only the signals held for
+    want of a link are taken, so an organization saved for another reason costs one more decision, once.
+    """
+    from app.services import organizations as orgs
+
+    primary_id = await orgs.primary_organization_id(db)
+    if primary_id is None:
+        return []
+    out: list[_Change] = []
+    for organization, record in await orgs.tracked_profiles(db):
+        if not orgs.linked_primary_assets(orgs.parse_tracked_profile(record.profile)):
+            continue
+        held = (
+            CtemSignal.organization_id == primary_id,
+            CtemSignal.subject_kind == "third_party",
+            func.lower(CtemSignal.subject_ref) == organization.name.lower(),
+            CtemSignal.state == "watchlist",
+            CtemSignal.reason_code == "no_dependency",
+            store.not_rolled_back(),
+        )
+        owed = store.decided_before(literal(record.updated_at, DateTime(timezone=True)))
+        out.append(_Change(primary_id, record.updated_at, held, owed, None))
+    return out
+
+
 async def _changes(db: AsyncSession) -> list[_Change]:
-    """The changes to work, in order: the changed records of one organization, then one changed policy."""
+    """The changes to work, in order: the changed records of one organization, one changed policy, the new links."""
     out: list[_Change] = []
     due = await _due_records(db)
     if due is not None:
@@ -190,20 +221,22 @@ async def _changes(db: AsyncSession) -> list[_Change]:
                 .values(signals_due_at=None, updated_at=Policy.updated_at),
             )
         )
-    return out
+    return [*out, *await _linked_organizations(db)]
 
 
 async def _select_owed(
     db: AsyncSession, change: _Change, *, at: datetime, progress: store.LookupRetryProgress
 ) -> list[CtemSignal]:
     """The next signals *change* owes a decision; ``[]`` when none can be taken now, its mark cleared once none is owed."""
+    owed = [*change.held, change.owed]
+    if change.settle is None and (await db.execute(select(CtemSignal.id).where(*owed).limit(1))).first() is None:
+        return []
     read_at = store.profile_read_at(db, change.organization_id)
     if read_at is not None and read_at <= change.at:
         # The kept copy of the inventory and the policy predates the change: a decision on it would hold the signal
         # again.
         await gate_reads.refresh_gate_reads()
         return []
-    owed = [*change.held, change.owed]
     tried = func.greatest(literal(change.at, DateTime(timezone=True)), at - timedelta(seconds=RETRY_SECONDS))
     started = time.monotonic()
     due = select(CtemSignal).where(*owed, gate_clock.recheck_clock() < tried).limit(READ_BATCH)

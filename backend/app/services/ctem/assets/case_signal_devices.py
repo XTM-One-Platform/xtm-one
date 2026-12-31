@@ -32,6 +32,7 @@ from sqlalchemy import or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import asset_keys, opaque_ids
+from app.services.ctem.core.declared_signals import DEVICE_KEYED_EVENTS
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ _EVIDENCE_LABELS: tuple[tuple[str, str], ...] = (
     ("record_id", "device_record_id"),
     ("source", "device_source"),
     ("external_id", "device_external_id"),
+    ("event", "device_event"),
 )
 
 
@@ -77,15 +79,20 @@ def device_id_of(provider: Any, external_id: Any, evidence: Any) -> str:
 
     The finding of an EDR is keyed ``<device id>:<finding>`` and lists the device id among its assets; a control
     member keeps it in ``evidence.device_id`` (#5987). The key is read first: evidence folded from another signal
-    never changes it. A finding of an inventory pass answers the record it was raised on (:func:`record_ref`).
+    never changes it. A source may declare the events whose whole key is the id it gives the device (#7484,
+    ``declared_signals.DEVICE_KEYED_EVENTS``). A finding of an inventory pass answers the record it was raised on
+    (:func:`record_ref`).
     """
     from app.services.inventory.asset_identity import is_edr
 
     held: Mapping[str, Any] = evidence if isinstance(evidence, Mapping) else {}
-    head, found, _finding = str(external_id or "").partition(":")
+    source, key = str(provider or "").strip().lower(), str(external_id or "").strip()
+    head, found, _finding = key.partition(":")
     assets = held.get("assets")
-    if found and head and isinstance(assets, list) and head in assets and is_edr(str(provider or "").strip().lower()):
+    if found and head and isinstance(assets, list) and head in assets and is_edr(source):
         return head
+    if key and held.get("event") in DEVICE_KEYED_EVENTS.get(source, ()):
+        return key
     return str(held.get("device_id") or "").strip() or record_ref(provider, held)
 
 
