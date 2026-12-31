@@ -32,6 +32,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Final
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.utils import format_exception_message
 from app.services.ctem.core.module_account import AccountState, classify_status, probe_identity
 
@@ -80,10 +82,22 @@ class PreflightVerdict:
     def summary(self) -> str:
         """The run's result line when it is skipped."""
         names = " and ".join(MODULE_LABELS.get(m, m) for m in self.missing)
+        if _answers_a_partner():
+            return (
+                f"{NO_MODULE_ACCOUNT}: skipped before any model call, the account this task acts as has no "
+                f"{names} account."
+            )
         return (
             f"{NO_MODULE_ACCOUNT}: skipped before any model call, this member has no "
             f"{names} account. Sign in to {names} once, then run the stage again."
         )
+
+
+def _answers_a_partner() -> bool:
+    """Whether the work answers an external partner's task: its reader is not the acting user (#7507)."""
+    from app.a2a.partner_scope import in_partner_task
+
+    return in_partner_task()
 
 
 def stage_need(agent_slug: str | None, *, is_builtin: bool) -> Need | None:
@@ -152,6 +166,27 @@ def forget(user_id: str | uuid.UUID | None = None) -> None:
 #: ``(module) -> (integration_id, base_url, token)`` or ``None`` when the run has no credential.
 CredentialResolver = Callable[[str], Awaitable[tuple[str, str, str] | None]]
 Prober = Callable[[str, str, str], Awaitable[AccountState]]
+
+
+def credential_resolver(
+    db: AsyncSession, user_id: str, *, integration_id: uuid.UUID | None = None
+) -> CredentialResolver:
+    """The credential *user_id*'s run sends to a module, read on *db* (*integration_id*: that integration alone)."""
+
+    async def _resolve(module: str) -> tuple[str, str, str] | None:
+        from app.services.ctem.core.product_credentials import user_creds
+
+        if integration_id is None:
+            creds = await user_creds(db, user_id, module)
+        else:
+            creds = await user_creds(db, user_id, module, integration_id=integration_id)
+        if creds is None:
+            return None
+        base_url, headers = creds
+        token = str(headers.get("Authorization", "")).removeprefix("Bearer ")
+        return (base_url, base_url, token) if token else None
+
+    return _resolve
 
 
 async def read_states(
@@ -302,6 +337,12 @@ def refused_module(tool_name: str) -> str | None:
 def refusal_answer(module: str) -> str:
     """The answer a call to a module that already refused the member gets instead of being sent."""
     name = MODULE_LABELS.get(module, module)
+    if _answers_a_partner():
+        return (
+            f"Not sent: {name} already refused the account this task acts as ({NO_MODULE_ACCOUNT}: "
+            f"no {name} account). Do not call {name} tools again in this run; continue with "
+            f"what the other sources give and say what could not be checked in {name}."
+        )
     return (
         f"Not sent: {name} already refused this member in this run ({NO_MODULE_ACCOUNT}: "
         f"no {name} account). Do not call {name} tools again in this run; continue with "
@@ -316,6 +357,7 @@ __all__ = [
     "STAGE_NEEDS",
     "PreflightVerdict",
     "classify_status",
+    "credential_resolver",
     "decide",
     "forget",
     "guarding_module_accounts",

@@ -100,7 +100,7 @@ class RunAsRequiredError(ValueError):
 
 
 def resolve_run_as(agent: Agent) -> uuid.UUID:
-    """Resolve the identity external work on *agent* executes as: its owner.
+    """Resolve the identity a new exposure of *agent* executes as: its owner.
 
     Mirrors ``Assignment.run_as_user_id``, which is the platform's existing
     answer to "whose data does a company-managed agent see". There is no
@@ -109,17 +109,16 @@ def resolve_run_as(agent: Agent) -> uuid.UUID:
     caller's — and an external task is the one path with no invoking human to
     borrow from, which is why the identity is resolved once and recorded.
 
-    **Always inherited, never nominated, and the signature is the guarantee.**
-    This took a ``requested`` override while an expose endpoint existed to
-    supply one. Nothing supplies one now — exposure follows an integration
-    binding, and the flush hook that creates it has no operator to ask — so
-    the parameter went with the endpoint rather than staying as a choice the
-    platform appears to offer and no surface can make.
+    **Where a new exposure starts: always the owner, never a nomination.**
+    Exposure follows an integration binding, and the flush hook that creates it
+    has no operator to ask. For a company-managed agent an administrator may
+    then choose another user on the live exposure (``run_as.choose_run_as``,
+    #7507). A re-exposure starts here again and says the choice was reset.
 
     **For a company-managed agent this is an accepted trade-off, not a good
     answer.** Its ``user_id`` is whoever seeded it — usually an administrator
-    — so the partner sees that person's personal and group-shared data. The
-    alternative, refusing to expose company-managed agents, would exclude
+    — so the partner sees that person's personal and group-shared data, until an
+    administrator chooses a dedicated account. The alternative, refusing to expose company-managed agents, would exclude
     every built-in and so most of what the feature is for. It is mitigated by
     being stated: the resolved identity is shown on the agent's Channels &
     Bots tab, notified to the people it concerns, and recorded in the audit
@@ -230,7 +229,7 @@ def exposure_invalidated(exposure: A2AExposure, agent: Agent) -> bool:
     """
     if agent.is_company_managed:
         # The recorded identity is not tied to this agent's stored owner —
-        # nominated or inherited, it was resolved once and pinned on the
+        # inherited or chosen by an administrator, it is recorded on the
         # exposure — so only the tier change itself can invalidate it, and
         # that is watched separately (``hooks._WATCHED``).
         return False

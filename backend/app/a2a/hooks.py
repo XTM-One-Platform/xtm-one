@@ -425,7 +425,20 @@ def _exposure_values(agent: Agent, run_as: uuid.UUID) -> dict:
     }
 
 
-def _exposed_notice_values(agent: Agent, run_as: uuid.UUID) -> list[dict]:
+def _lost_choice(session: Session, agent: Agent, run_as: uuid.UUID) -> A2AExposure | None:
+    """The exposure whose chosen identity (#7507) the one being minted does not take over.
+
+    Filtered in Python: a revocation earlier in this same flush is still a
+    pending attribute change, invisible to a WHERE clause.
+    """
+    from app.a2a.run_as import lost_choice
+
+    with session.no_autoflush:
+        rows = session.execute(select(A2AExposure).where(A2AExposure.agent_id == agent.id)).scalars().all()
+    return lost_choice(rows, run_as)
+
+
+def _exposed_notice_values(agent: Agent, run_as: uuid.UUID, lost: A2AExposure | None = None) -> list[dict[str, Any]]:
     """FR-005: the people whose reach just went external, one dict each.
 
     The mitigation the exposure-authority decision rests on. Management
@@ -443,9 +456,19 @@ def _exposed_notice_values(agent: Agent, run_as: uuid.UUID) -> list[dict]:
     from, and inventing one would be worse than omitting it; the recipient
     still learns the fact that matters, and the audit trail records who made
     the binding edit.
+
+    *lost* is the earlier exposure whose chosen identity this one starts
+    without (#7507): the notice says so, to the administrator who chose it too.
     """
     from app.a2a.notifications import ACTIVITY_EXPOSED
 
+    reset = (
+        " The user an administrator had chosen for external work was reset: it runs as the agent's owner "
+        "again until an administrator chooses, on the agent's Channels & Bots tab."
+        if lost is not None
+        else ""
+    )
+    chooser = lost.run_as_chosen_by_user_id if lost is not None else None
     return [
         {
             "user_id": recipient,
@@ -456,10 +479,10 @@ def _exposed_notice_values(agent: Agent, run_as: uuid.UUID) -> list[dict]:
             "summary": (
                 "An A2A integration was bound to this agent, making it "
                 "reachable by external A2A clients. External work runs "
-                "inside the run-as user's data boundary."
+                "inside the run-as user's data boundary." + reset
             ),
         }
-        for recipient in {agent.user_id, run_as} - {None}
+        for recipient in {agent.user_id, run_as, chooser} - {None}
     ]
 
 
@@ -481,8 +504,9 @@ def _expose(session: Session, agent: Agent) -> bool:
     run_as = _run_as_or_none(agent)
     if run_as is None:
         return False
+    lost = _lost_choice(session, agent, run_as)
     session.add(A2AExposure(**_exposure_values(agent, run_as)))
-    for values in _exposed_notice_values(agent, run_as):
+    for values in _exposed_notice_values(agent, run_as, lost):
         session.add(Activity(**values))
     _queue_exposure_metric(session, "expose", EXPOSED_BOUND)
     logger.info("a2a: exposed agent %s (A2A integration bound)", agent.id)

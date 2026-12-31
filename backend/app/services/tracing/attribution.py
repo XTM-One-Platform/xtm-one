@@ -57,6 +57,10 @@ person behind it (#6349), when it counts for the one the agent SERVES:
   agent or fleet, and on one a carrier is charged for, the stored cost
   department is not applied: the carrier always wins.
 
+The task of an external A2A partner acts as the user an administrator chose for
+the exposed agent (``a2a/run_as.py``): the choice moves no cost, which stays on
+that agent's owner by the rules above (:func:`partner_payers`).
+
 ``department_basis`` records the rule (:data:`DEPARTMENT_BASES`), so a read
 can say which one placed each row.
 
@@ -292,10 +296,21 @@ async def place_departments(
     carried = await agent_carriers.carriers(db, usage)
     owners = await accountable_owners(db, {key: used for key, used in usage.items() if key not in carried})
     ownerless = {key: r for key, r in refs.items() if key not in carried and owners.get(key) is None}
+    charged = await partner_payers(db, ownerless) if ownerless else {}
     departments = await resolve_user_departments(
-        db, _ids([*carried.values(), *owners.values(), *(people[key][0] for key in ownerless)]), mapping
+        db,
+        _ids(
+            [
+                *carried.values(),
+                *owners.values(),
+                *(people[key][0] for key in ownerless),
+                *(payer for _agent_id, payer in charged.values()),
+            ]
+        ),
+        mapping,
     )
     placed = await served_departments(db, ownerless, people, mapping) if ownerless else {}
+    paid = await _paid_departments(db, refs, charged, departments, mapping) if charged else {}
     answer: dict[Hashable, tuple[uuid.UUID | None, str | None]] = {}
     for key in refs:
         if key in carried:
@@ -305,6 +320,9 @@ async def place_departments(
         if owner is not None:
             answer[key] = (departments.get(owner), BASIS_OWNER)
             continue
+        if key in paid:
+            answer[key] = paid[key]
+            continue
         person = people[key][0]
         department_id, basis = placed.get(key, (None, BASIS_PERSON))
         if basis in (BASIS_PERSON, BASIS_OWNER):
@@ -312,6 +330,69 @@ async def place_departments(
         placed_without_person = basis in (BASIS_AGENT, BASIS_FLEET, BASIS_CARRIER)
         answer[key] = (department_id, basis if person is not None or placed_without_person else None)
     return answer
+
+
+async def partner_payers(
+    db: AsyncSession, refs: Mapping[Hashable, TraceRefs], *, depth: int = _PARENT_DEPTH
+) -> dict[Hashable, tuple[uuid.UUID, uuid.UUID]]:
+    """``key -> (agent, payer)`` of the traces of an A2A partner's task that acts as a chosen user (#7507).
+
+    Choosing who an exposed agent acts as moves no cost: the run names the
+    exposed agent's owner (``a2a.run_as.payer_context``), who keeps paying it
+    and every hop of it. A task whose identity nobody chose is absent.
+    """
+    from app.a2a.run_as import recorded_payer
+
+    runs: dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID]] = {}
+    run_ids = _ids(r.assignment_run_id for r in refs.values())
+    if run_ids:
+        rows = await db.execute(
+            select(AssignmentRun.id, AssignmentRun.agent_id, AssignmentRun.trigger_context).where(
+                AssignmentRun.id.in_(run_ids)
+            )
+        )
+        for row in rows.all():
+            payer = recorded_payer(row.trigger_context)
+            if payer is not None and row.agent_id is not None:
+                runs[row.id] = (row.agent_id, payer)
+    answer = {key: runs[r.assignment_run_id] for key, r in refs.items() if r.assignment_run_id in runs}
+
+    parent_ids = _ids(r.parent_trace_id for key, r in refs.items() if key not in answer)
+    if parent_ids and depth > 0:
+        rows = await db.execute(
+            select(LLMTrace.id, LLMTrace.assignment_run_id, LLMTrace.parent_trace_id).where(LLMTrace.id.in_(parent_ids))
+        )
+        parent_refs: dict[Hashable, TraceRefs] = {
+            row.id: TraceRefs(assignment_run_id=row.assignment_run_id, parent_trace_id=row.parent_trace_id)
+            for row in rows.all()
+        }
+        parents = await partner_payers(db, parent_refs, depth=depth - 1) if parent_refs else {}
+        for key, r in refs.items():
+            if key not in answer and r.parent_trace_id in parents:
+                answer[key] = parents[r.parent_trace_id]
+    return answer
+
+
+async def _paid_departments(
+    db: AsyncSession,
+    refs: Mapping[Hashable, TraceRefs],
+    charged: Mapping[Hashable, tuple[uuid.UUID, uuid.UUID]],
+    departments: Mapping[uuid.UUID, uuid.UUID | None],
+    mapping: DepartmentMap,
+) -> dict[Hashable, tuple[uuid.UUID | None, str]]:
+    """``key -> (department, basis)`` of the traces *charged* names, as when the task acted as the payer:
+    the exposed agent's carrier's, else its cost department, else the payer's own."""
+    carried = await agent_carriers.carriers(
+        db, {key: (agent, refs[key].at) for key, (agent, _payer) in charged.items()}
+    )
+    carrying = await resolve_user_departments(db, carried.values(), mapping) if carried else {}
+    cost = await cost_departments(db, _ids(agent for agent, _payer in charged.values()))
+    return {
+        key: (carrying.get(carried[key]), BASIS_CARRIER)
+        if key in carried
+        else cost.get(agent, (departments.get(payer), BASIS_OWNER))
+        for key, (agent, payer) in charged.items()
+    }
 
 
 async def trace_agents(
