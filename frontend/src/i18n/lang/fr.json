@@ -26198,5 +26198,17 @@
   "Primary asset: none linked": "Actif primaire : aucun lié",
   "Primary asset: {level} ≥ {minimum}": "Actif primaire : {level} ≥ {minimum}",
   "Primary asset: {level} < {minimum}": "Actif primaire : {level} < {minimum}",
-  "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, one {{shown} signal est sous surveillance car sa criticité ne satisfait pas votre politique d'exposition.} other {{shown} signaux sont sous surveillance car leur criticité ne satisfait pas votre politique d'exposition.}}"
+  "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, one {{shown} signal est sous surveillance car sa criticité ne satisfait pas votre politique d'exposition.} other {{shown} signaux sont sous surveillance car leur criticité ne satisfait pas votre politique d'exposition.}}",
+  "Controls that stopped working": "Contrôles qui ne fonctionnent plus",
+  "Coverage gaps": "Lacunes de couverture",
+  "Leaked accounts": "Comptes divulgués",
+  "Outdated evidence": "Preuves périmées",
+  "Proven attack paths": "Chemins d'attaque prouvés",
+  "Risky accounts": "Comptes à risque",
+  "Software and packages": "Logiciels et paquets",
+  "Stale assets": "Actifs obsolètes",
+  "The signals of this source could not be read. Try again in a moment.": "Les signaux de cette source n'ont pas pu être lus. Réessayez dans un instant.",
+  "Third-party events": "Événements de tiers",
+  "Threats": "Menaces",
+  "{item}: off": "{item} : désactivé"
 }
