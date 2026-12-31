@@ -296,7 +296,11 @@ async def test_the_source_reads_in_error_with_the_reason(monkeypatch: pytest.Mon
             rows = [(INTEGRATION, "opencrq")]
             return SimpleNamespace(all=lambda: rows, scalars=lambda: rows)
 
+    async def no_delivery(_db: Any, _providers: Any) -> dict[tuple[str, str], str]:
+        return {}
+
     monkeypatch.setattr(helpers, "integration_visible_filter", visible)
+    monkeypatch.setattr(signal_sources, "last_deliveries", no_delivery)
     tick["readers"] = health._read_error(REFUSED)
     await _run()
     bound = await signal_sources.bound_sources(Db(), uuid.uuid4())  # type: ignore[arg-type]

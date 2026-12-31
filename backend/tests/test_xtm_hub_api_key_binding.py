@@ -228,6 +228,9 @@ class _BuilderSession:
     async def __aexit__(self, *_exc):
         return False
 
+    async def flush(self):
+        return None
+
     async def commit(self):
         self.commits += 1
 
