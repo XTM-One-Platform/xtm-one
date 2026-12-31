@@ -92,8 +92,8 @@ from app.services.ctem.cases import (
     side_finding_record,
 )
 from app.services.ctem.cases import case_side_findings as side
-from app.services.ctem.core import deadline as ctem_deadline
 from app.services.ctem.core import batched_reads, sweep_round, system_actor
+from app.services.ctem.core import deadline as ctem_deadline
 from app.services.ctem.risks import accepted_presence as presence
 from app.services.ctem.risks import accepted_risk_fixed, case_events, close_reasons
 from app.services.ctem.scoping import acceptance_restore, case_relevance, open_cases, pending_events, person_choice
@@ -741,13 +741,15 @@ async def close_unaffected_patch_cases(
         cases = await _case_batch(db, run.after)
         idle: dict[uuid.UUID, bool] = {}
         for case in cases:
-            if case.id not in idle and not ctem_deadline.past_deadline(deadline):
+            # The first case of a batch is decided whatever its reads took, so a pass always goes on.
+            first = case.id not in idle and not ctem_deadline.past_deadline(deadline)
+            if first:
                 ahead = [c for c in cases if c.id >= case.id]
                 idle |= await _nothing_to_write(db, ahead, now=now, cache=cache, deadline=deadline)
             if idle.get(case.id):
                 run.after = case.id  # Read already: a deadline that passed since never has it read again.
                 continue
-            if ctem_deadline.past_deadline(deadline):
+            if not first and ctem_deadline.past_deadline(deadline):
                 run.cut = True
                 logger.info(
                     "CTEM unaffected close: the sweep reached its deadline; %d case(s) left wait for the next sweep",
@@ -758,16 +760,20 @@ async def close_unaffected_patch_cases(
             run.after = case.id
             try:
                 async with db.begin_nested():
-                    # #7486: the row as it is now, not as the batch found it.
-                    live = _open_patch_cases(None).where(CtemCase.id == case.id)
-                    fresh = (await db.execute(live.execution_options(populate_existing=True))).scalars().first()
-                    done = fresh is not None and await _settle_case(db, fresh, events=events, now=now, cache=cache)
+                    live = await _live_case(db, case.id)
+                    done = live is not None and await _settle_case(db, live, events=events, now=now, cache=cache)
             except Exception:  # one case never stops the pass
                 logger.warning("CTEM unaffected close of case %s failed", run.after, exc_info=True)
                 continue
             resolved += 1 if done else 0
         if len(cases) < PASS_BATCH:
             return resolved
+
+
+async def _live_case(db: AsyncSession, case_id: uuid.UUID) -> CtemCase | None:
+    """The case as it is now, not as its batch found it (#7486); ``None`` once the pass has no say in it."""
+    query = _open_patch_cases(None).where(CtemCase.id == case_id).execution_options(populate_existing=True)
+    return cast("CtemCase | None", (await db.execute(query)).scalars().first())
 
 
 async def _nothing_to_write(

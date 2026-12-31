@@ -53,7 +53,7 @@ _ARM = "batch_arm"
 Work = Callable[[AsyncSession], Awaitable[Any]]
 
 
-class NotReadOnly(Exception):
+class NotReadOnlyError(Exception):
     """A decision asked a :class:`Reads` for more than a read."""
 
 
@@ -75,13 +75,18 @@ class Reads:
         self.stopped = False
         self._held: list[Any] = []
 
-    def _stop(self, what: str) -> NotReadOnly:
+    def _stop(self, what: str) -> NotReadOnlyError:
         # Kept, not only raised: a decision may catch what its reads raise.
         self.stopped = True
-        return NotReadOnly(what)
+        return NotReadOnlyError(what)
 
     def __getattr__(self, name: str) -> Any:
         raise self._stop(name)
+
+    @property
+    def info(self) -> dict[Any, Any]:
+        """What a reader keeps for the time of a session (the acceptances in force): shared by the batch alone."""
+        return self._batch.session.info
 
     def copy(self, held: Any) -> Any:
         """The object *held* of the caller's session, as an object of the batch: no statement."""
@@ -309,4 +314,4 @@ async def next_batch(db: AsyncSession, ids: Sequence[uuid.UUID]) -> list[uuid.UU
     return ahead
 
 
-__all__ = ["NotReadOnly", "Reads", "idle", "next_batch"]
+__all__ = ["NotReadOnlyError", "Reads", "idle", "next_batch"]

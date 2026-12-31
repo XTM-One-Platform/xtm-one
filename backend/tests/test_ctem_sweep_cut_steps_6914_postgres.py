@@ -15,6 +15,7 @@ from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.cases import case_asset_retire as retire
 from app.services.ctem.cases import case_unaffected_close as unaffected
+from app.services.ctem.core import batched_reads
 from app.services.ctem.core import deadline as ctem_deadline
 from app.services.ctem.core import sweep_round as rounds
 from app.services.ctem.scheduling import case_sweep
@@ -93,6 +94,8 @@ async def test_every_case_is_read_and_the_accepted_one_resolves_over_the_sweeps(
         return await settle(db, case, **values)
 
     monkeypatch.setattr(unaffected, "_settle_case", recorded)
+    # #7486: a batch of one case is read on its own, so three reads of the clock are three cases.
+    monkeypatch.setattr(batched_reads, "CASES", 1)
     clock = _Clock(monkeypatch, checks=3)
     places: list[str] = []
     for _ in range(12):

@@ -177,10 +177,12 @@ async def recount_open_titles(
         if case is None or indexes[case.organization_id] is None:
             return
         if await devices_of(reads, case) is not None:
-            raise batched_reads.NotReadOnly
+            raise batched_reads.NotReadOnlyError
 
     for position, case_id in enumerate(waiting):
-        if case_id not in idle and not ctem_deadline.past_deadline(deadline):
+        # The first case of a batch is decided whatever its reads took, so a pass always goes on.
+        first = case_id not in idle and not ctem_deadline.past_deadline(deadline)
+        if first:
             ahead = await batched_reads.next_batch(db, waiting[position:])
             organizations = select(CtemCase.organization_id).where(CtemCase.id.in_(ahead)).distinct()
             for org in (await db.execute(organizations)).scalars().all():
@@ -191,7 +193,7 @@ async def recount_open_titles(
         if idle.get(case_id):
             last = str(case_id)
             continue
-        if ctem_deadline.past_deadline(deadline):
+        if not first and ctem_deadline.past_deadline(deadline):
             if run is not None and position < unread:
                 run.cut = True
             break

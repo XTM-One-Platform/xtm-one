@@ -6,14 +6,15 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db_stats import DbStats, db_stats_scope
+from app.core.db_stats import db_stats_scope
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services.ctem.cases import (
     acceptance_close,
@@ -522,17 +523,24 @@ async def sweep(
 
     def _at(step: str, done: int) -> None:
         if progress is not None:
-            progress.update(step=step, steps_done=done, db=sent)
+            progress.update(step=step, steps_done=done)
 
-    def _sent(step: str, stats: DbStats) -> None:
-        if stats.statements:
-            sent[step] = {"statements": stats.statements, "ms": round(stats.seconds * 1000)}
+    @contextmanager
+    def _counted(step: str) -> Iterator[None]:
+        with db_stats_scope() as stats:
+            try:
+                yield
+            finally:  # A step cancelled inside is counted too.
+                if stats.statements:
+                    sent[step] = {"statements": stats.statements, "ms": round(stats.seconds * 1000)}
+                    if progress is not None:
+                        progress["db"] = sent
 
     # #5584 reopen: the per-device control cases fold onto their control before the steps, on a floor of
     # their own, so a sweep that stops partial at its deadline still completes that repair (what the floor
     # leaves, the next sweep folds first again).
     _at("control fold", 0)
-    with db_stats_scope() as stats:
+    with _counted("control fold"):
         if await _writer():
             folded = await duplicate_merge.merge_device_control_cases(
                 db, vertical=vertical, events=events, now=now, deadline=time.monotonic() + CONTROL_FOLD_SECONDS
@@ -541,7 +549,6 @@ async def sweep(
                 counts["merged"] += folded
                 await db.commit()
                 await case_publish.publish_pending(events)
-    _sent("control fold", stats)
     order, stale, skipped = await _sweep_order(vertical)
     if skipped is not None:
         counts["skipped_step"] = skipped
@@ -565,10 +572,9 @@ async def sweep(
         _at(SWEEP_STEPS[index], position)
         # #4094: the stale step run again is marked so, so a second cancellation inside it skips it next time.
         await _write_sweep_step(index, STEP_RUNNING_AGAIN if index == stale else "running", vertical)
-        with db_stats_scope() as stats:
+        with _counted(SWEEP_STEPS[index]):
             await steps[SWEEP_STEPS[index]]()
             await db.commit()
-        _sent(SWEEP_STEPS[index], stats)
         # The step is done once committed: a cancellation from here on counts it.
         _at(SWEEP_STEPS[index], position + 1)
         if (place := places.get(SWEEP_STEPS[index])) is not None:
