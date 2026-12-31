@@ -609,6 +609,8 @@ export type CtemPlatformSourceReasonCode =
   | "read_failed"
   | "read_failed_ask"
   | "read_failed_untold"
+  | "calls_refused"
+  | "calls_refused_ask"
   | "provider_error";
 
 /** One platform signal source on one integration (`GET /ctem-signals/sources`, dev-docs/ctem-signals.md 4bis). */
@@ -1184,6 +1186,8 @@ export interface CtemAddedSource {
   excluded_paths?: string[];
   /** #5219: its findings reader's last run on that integration; null when no reader ran (never "0, no error"). */
   last_run?: FindingsReaderRun | null;
+  /** #7523: its signed calls refused since when, and the last one, none accepted since; null when they are not. */
+  refused_calls?: { since: string; last_at: string } | null;
   /** #5219: what a finding on no inventory asset does; `match_only` unless set to `create`. */
   assets_from_findings?: AssetsFromFindings;
   /** #5219: its provider has a findings reader of its own, apart from every inventory sync (the option applies). */

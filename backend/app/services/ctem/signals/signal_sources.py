@@ -52,6 +52,7 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -63,6 +64,7 @@ from app.services.ctem.core import declared_signals
 from app.services.ctem.core.declared_signals import DeclaredView
 from app.services.ctem.signals import evidence_pass, signal_listeners, source_paths, source_status, stored_routes
 from app.services.ctem.signals import routed_maps as ctem_routed_maps
+from app.services.ctem.signals.refused_calls import refused_since
 
 if TYPE_CHECKING:
     from app.models.oauth_default import OAuthDefault
@@ -120,6 +122,8 @@ class BoundSources(set[tuple[str, str]]):
         self.excluded_integrations: dict[str, set[str]] = {}
         #: #7331: per provider, its integrations whose last findings read failed, each as an error detail.
         self.read_errors: dict[str, list[dict[str, Any]]] = {}
+        #: #7523: per provider, its integrations whose signed calls are refused, each as an error detail.
+        self.refused_calls: dict[str, list[dict[str, Any]]] = {}
 
 
 #: The integration id that stands for a provider's OAuth default app: the provider-level webhook
@@ -327,7 +331,8 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
     for s in source_paths.PATH_SOURCES.get(path, ()):
         pair = (s.provider, s.kind)
         own = source_paths.key_tuple(s.key)
-        failed = _failed_reads(s, path, bound) if pair in known and own not in excluded else []
+        used = pair in known and own not in excluded
+        failed = [*_failed_reads(s, path, bound), *_refused_calls(s, bound)] if used else []
         events = signal_listeners.webhook_events(s.provider, path, s.name) if s.kind == "listener" else []
         out.append(
             {
@@ -342,7 +347,8 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                 "off": pair not in known and pair in off,
                 # A source XTM One provisions, its provider connected, switched on nowhere yet (#2434).
                 "not_set_up": pair not in known and pair in not_set_up,
-                # The integrations on which this source is in error: provisioned there (#2434), or read (#7331).
+                # The integrations on which this source is in error: provisioned there (#2434), read (#7331), or their
+                # calls refused (#7523).
                 "error_count": int(errors.get(pair, 0)) + len(failed),
                 # Per integration in error: its reason, last attempt and fix (#2637).
                 "errors": [*details.get(pair, []), *failed],
@@ -393,6 +399,66 @@ def _failed_reads(source: source_paths.Source, path: str, bound: Any) -> list[di
     return [error for error in failing if error["integration_id"] not in left_out]
 
 
+def _refused_calls(source: source_paths.Source, bound: Any) -> list[dict[str, Any]]:
+    """#7523: the integrations used on *source*, fed by their calls, whose signed calls are refused (pure)."""
+    refused = (getattr(bound, "refused_calls", None) or {}).get(source.provider)
+    if not refused or source.kind != "listener":
+        return []
+    left_out = bound.excluded_integrations.get(source.key, set())
+    return [error for error in refused if error["integration_id"] not in left_out]
+
+
+async def refused_calls(
+    db: AsyncSession, user_id: Any, connected: Mapping[str, set[str]]
+) -> dict[str, list[dict[str, Any]]]:
+    """#7523: per provider, the *connected* integrations whose signed calls are refused, until one is accepted.
+
+    The page of the fix is given to who manages the integration.
+    """
+    delivered = await last_deliveries(db, connected)
+    accepted = {
+        f"integration:{integration_id.lower()}": (provider, integration_id, datetime.fromisoformat(at))
+        for provider, ids in sorted(connected.items())
+        for integration_id in sorted(ids)
+        if (at := delivered.get((provider, integration_id.lower())))
+    }
+    refused = await refused_since(db, {target: at for target, (_provider, _id, at) in accepted.items()})
+    if not refused:
+        return {}
+    _opened, managed = await _rights_on(db, user_id, [accepted[target][1] for target in refused])
+    out: dict[str, list[dict[str, Any]]] = {}
+    for target, calls in refused.items():
+        provider, integration_id, _at = accepted[target]
+        route = f"/integrations/{integration_id}" if integration_id in managed else None
+        out.setdefault(provider, []).append(
+            source_status.refused_calls_detail(integration_id, calls.shown(), route=route)
+        )
+    return out
+
+
+async def _rights_on(db: AsyncSession, user_id: Any, integration_ids: list[str]) -> tuple[set[str], set[str]]:
+    """Of *integration_ids*, the ones the reader can open, and the ones they manage."""
+    from app.api.v1.helpers import can_manage_as, get_user_group_ids, integration_visible_filter
+    from app.core.utils import safe_uuid
+    from app.models.integration import Integration
+    from app.models.user import User
+
+    can_open = (
+        await db.execute(
+            select(Integration).where(
+                Integration.id.in_([uuid.UUID(integration_id) for integration_id in integration_ids]),
+                await integration_visible_filter(db, user_id),
+            )
+        )
+    ).scalars()
+    opened = {str(integration.id): integration for integration in can_open}
+    uid = safe_uuid(user_id)
+    role = (await db.execute(select(User.role).where(User.id == uid))).scalar_one_or_none() if uid else None
+    groups = await get_user_group_ids(db, uid) if uid else []
+    managed = {i for i, integration in opened.items() if can_manage_as(uid, role == "admin", integration, groups)}
+    return set(opened), managed
+
+
 async def read_errors(
     db: AsyncSession, user_id: Any, connected: Mapping[str, set[str]]
 ) -> dict[str, list[dict[str, Any]]]:
@@ -402,10 +468,6 @@ async def read_errors(
     open the integration alone (#6998): it may name a repository or an organization of theirs. The page of its fix is
     given to who manages the integration.
     """
-    from app.api.v1.helpers import can_manage_as, get_user_group_ids, integration_visible_filter
-    from app.core.utils import safe_uuid
-    from app.models.integration import Integration
-    from app.models.user import User
     from app.services.exposure_finding_inventory import reader_providers
     from app.services.exposure_findings import intake_states, last_runs
 
@@ -421,19 +483,7 @@ async def read_errors(
     ]
     if not failed:
         return {}
-    can_open = (
-        await db.execute(
-            select(Integration).where(
-                Integration.id.in_([uuid.UUID(integration_id) for _p, integration_id, _r in failed]),
-                await integration_visible_filter(db, user_id),
-            )
-        )
-    ).scalars()
-    opened = {str(integration.id): integration for integration in can_open}
-    uid = safe_uuid(user_id)
-    role = (await db.execute(select(User.role).where(User.id == uid))).scalar_one_or_none() if uid else None
-    groups = await get_user_group_ids(db, uid) if uid else []
-    managed = {i for i, integration in opened.items() if can_manage_as(uid, role == "admin", integration, groups)}
+    opened, managed = await _rights_on(db, user_id, [integration_id for _p, integration_id, _r in failed])
     out: dict[str, list[dict[str, Any]]] = {}
     for provider, integration_id, run in failed:
         out.setdefault(provider, []).append(
@@ -986,6 +1036,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         if connected.get(pair[0]) and pair not in bound and pair not in bound.error and pair not in bound.off
     }
     bound.read_errors = await read_errors(db, user_id, connected)
+    bound.refused_calls = await refused_calls(db, user_id, connected)
     return bound
 
 
