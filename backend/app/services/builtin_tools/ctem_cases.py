@@ -2319,6 +2319,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #6375: the close guard's side findings are answered with this call's own.
                     side_report=side_written,
                 )
+                if accepting and case.state != "accepted_risk":
+                    # #7465: what the card covered is in the ledger; the note just written names what it left out.
+                    unchanged.append("state")
+                    unchanged_why["state"] = (
+                        "the risk is accepted in part: a check proved more devices exposed than the card covered. The "
+                        "case stays open on them (named in history_written): file the decision again, its card covers "
+                        "them too"
+                    )
                 if title and not await case_title.set_case_title(
                     db, case, title, actor=agent_id, reason=reason, now=datetime.now(UTC)
                 ):

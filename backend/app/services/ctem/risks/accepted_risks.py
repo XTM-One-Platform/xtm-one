@@ -13,6 +13,8 @@ never says which flaw is harmless; the agents judge that, with the entries as pr
 
 An entry of a case holds while the case is accepted: :func:`entries_in_force` reads the case's state, so a reopen by
 any path ends the hold at once, and :func:`settle` then writes the end on the entry. A demo case has no entry.
+The part of a case accepted while it stays open on the rest (#7465, :func:`part_of_case`) names its case and is an
+entry of its own: it holds until its date, or until someone ends it, whatever the state of the case.
 The callers commit.
 """
 
@@ -31,7 +33,8 @@ from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import ORIGIN_CASE, ORIGIN_DIRECT, CtemAcceptedRisk
-from app.services.ctem.assets.settled_devices import Devices, devices_covered
+from app.services.ctem.assets.object_references import object_reference
+from app.services.ctem.assets.settled_devices import Devices, devices_covered, stored_devices
 from app.services.ctem.core import clock, folded_text, system_actor
 from app.services.ctem.risks import accepted_risk_facts as figures
 from app.services.ctem.risks import case_keys, decision_subject, new_facts
@@ -134,9 +137,7 @@ def item_of(raw: Any) -> Item:
         subjects=frozenset((str(s[0]), str(s[1])) for s in row.get("subjects") or [] if len(s) == 2),
         issues=frozenset(str(i) for i in row.get("issues") or []),
         where=str(row.get("where") or DEVICES),
-        devices=Devices(
-            tuple(names), tuple(row.get("addresses") or ()), tuple(row.get("ids") or ()), one=row.get("one") is True
-        ),
+        devices=stored_devices(names, row.get("addresses") or (), row.get("ids") or (), one=row.get("one") is True),
     )
 
 
@@ -191,7 +192,7 @@ async def entries_in_force(
                 risk.organization_id == organization_id,
                 risk.vertical == vertical,
                 risk.ended_at.is_(None),
-                or_(risk.case_id.is_(None), CtemCase.state == "accepted_risk"),
+                or_(risk.case_id.is_(None), risk.origin == ORIGIN_DIRECT, CtemCase.state == "accepted_risk"),
             )
             .order_by(risk.created_at, risk.id)
         )
@@ -343,13 +344,19 @@ async def accepted_names(
     from app.models.ctem_signal import CtemSignal
 
     cves = {cve for key in case.keys or [] if isinstance(key, str) and (cve := case_keys.cve_of_key(key))}
-    if not cves:
-        return []
     entries = [e for e in await entries_in_force(db, case.organization_id, case.vertical, now=now) if e.items]
-    # On its own case an acceptance says which devices are accepted only when it names each of them.
-    entries = [
-        e for e in entries if e.case_id != case.id or any(k.startswith(case_keys.DEVICE_KEY_PREFIX) for k in e.keys)
-    ]
+    # On its own case an acceptance says which devices are accepted only when it names each of them, or when it is the
+    # accepted part of a case still open on the rest (#7465).
+    part = [e for e in entries if e.case_id == case.id and e.origin == ORIGIN_DIRECT]
+    entries = (
+        [
+            e
+            for e in entries
+            if e.case_id != case.id or e in part or any(k.startswith(case_keys.DEVICE_KEY_PREFIX) for k in e.keys)
+        ]
+        if cves
+        else part
+    )
     if not entries:
         return []
     signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
@@ -357,9 +364,10 @@ async def accepted_names(
     listed = {folded: name for name in names if (folded := folded_text.fold(name))}
     pinned = {folded: asset_id for name, asset_id in (assets or {}).items() if (folded := folded_text.fold(name))}
     left = set(listed)
-    for cve in cves:
-        held = [i.devices for e in entries for i in e.items if cve in i.cves and i.where in (DEVICES, PLACE)]
-        if any(cve in i.cves and i.where == EVERYWHERE for e in entries for i in e.items):
+    for cve in cves or (None,):
+        about = [i for e in entries for i in e.items if cve is None or cve in i.cves]
+        held = [i.devices for i in about if i.where in (DEVICES, PLACE)]
+        if any(i.where == EVERYWHERE for i in about):
             continue
         found = await devices_covered(db, case.organization_id, Devices(tuple(listed)), [held], pinned=pinned)
         written = {fold(name) for devices in held for name in devices.names}
@@ -469,6 +477,27 @@ async def entry_of_case(db: AsyncSession, case_id: uuid.UUID) -> CtemAcceptedRis
     return (await db.execute(query)).scalars().first()
 
 
+async def part_of_case(db: AsyncSession, case_id: uuid.UUID, *, now: datetime) -> CtemAcceptedRisk | None:
+    """The entry in force of the part of a case accepted while the case stayed open on the rest (#7465)."""
+    row = await entry_of_case(db, case_id)
+    return row if row is not None and row.origin == ORIGIN_DIRECT and status_of(row, now) == "active" else None
+
+
+def accepted_part(case_id: uuid.UUID, item_id: Any) -> Any:
+    """SQL: the answer to the decision *item_id* accepted a part of the case, which stayed open on the rest (#7465)."""
+    risk = CtemAcceptedRisk
+    return (
+        select(risk.id)
+        .where(risk.case_id == case_id, risk.origin == ORIGIN_DIRECT, risk.decision_item_id == item_id)
+        .exists()
+    )
+
+
+async def part_accepted_by(db: AsyncSession, case_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+    """Whether :func:`accepted_part` holds for the decision *item_id*."""
+    return bool((await db.execute(select(accepted_part(case_id, item_id)))).scalar())
+
+
 def group_items(members: Iterable[tuple[Member, str]]) -> list[Item]:
     """The ``(member, source issue)`` pairs of a case as items, one per group of devices (pure)."""
     by_devices: dict[Devices, list[tuple[Member, str]]] = {}
@@ -496,6 +525,9 @@ def case_items(keys: Iterable[str], members: Iterable[tuple[Member, str]], cves:
     every = {cve.upper() for cve in cves} | {cve for k in keys if (cve := case_keys.cve_of_key(k))}
     every |= {cve for item in items for cve in item.cves}
     named = [k[len(case_keys.DEVICE_KEY_PREFIX) :] for k in keys if k.startswith(case_keys.DEVICE_KEY_PREFIX)]
+    if items:
+        # #7465: the reference of an object its signals name already is no device more.
+        named = [d for d in named if object_reference(d) is None]
     if every or not items:
         items += [
             Item(cves=frozenset(every), subjects=frozenset({("asset", d)}), where=DEVICES, devices=Devices((d,)))
@@ -552,19 +584,21 @@ async def write_for_case(
     accepted: Acceptance,
     facts: dict[str, Any] | None = None,
     items: Sequence[Item] | None = None,
+    part: tuple[str, datetime | None] | None = None,
 ) -> CtemAcceptedRisk:
     """Write the entry of *case*, accepted as a risk: what it held when it was accepted (:func:`~app.services.ctem.scoping.acceptance_cover.accept_case`).
 
     *facts*: what was known then, when it is not what the *members* carry. *items*: what is accepted, when it is not
-    all of it.
+    all of it. *part*: the reason and the end date of a part accepted on a case that stays open (#7465).
     """
+    reason, until = part if part is not None else (case.accepted_reason, case.accepted_until)
     keys = [k for k in keys if isinstance(k, str)]
     if items is None:
         items = all_items(keys, members, cves, issues)
     row = CtemAcceptedRisk(
         organization_id=case.organization_id,
         vertical=case.vertical,
-        origin=ORIGIN_CASE,
+        origin=ORIGIN_CASE if part is None else ORIGIN_DIRECT,
         case_id=case.id,
         title=str(case.title or "")[:300],
         keys=list(dict.fromkeys([*keys, *(case_keys.canonical_key(k) for k in keys), *sorted(fix_keys)])),
@@ -572,14 +606,14 @@ async def write_for_case(
         facts=facts if facts is not None else known_facts(m for m, _ in members),
         owner_user_id=case.owner_user_id,
         owner_group_id=case.owner_group_id,
-        reason=str(case.accepted_reason or "")[:2000],
+        reason=str(reason or "")[:2000],
         accepted_by_user_id=accepted.by,
         accepted_at=accepted.at,
         accepted_via=accepted.via,
         decision_item_id=accepted.item,
         reason_source=accepted.reason_source,
-        expires_at=clock.as_utc(case.accepted_until),
-        recheck_at=clock.as_utc(case.accepted_until),
+        expires_at=clock.as_utc(until),
+        recheck_at=clock.as_utc(until),
         history=[],
         created_at=at,
         updated_at=at,
@@ -749,7 +783,10 @@ async def settle(db: AsyncSession, *, now: datetime) -> int:
     rows = await db.execute(
         select(risk)
         .outerjoin(CtemCase, CtemCase.id == risk.case_id)
-        .where(risk.ended_at.is_(None), or_(risk.expires_at <= now, CtemCase.state != "accepted_risk"))
+        .where(
+            risk.ended_at.is_(None),
+            or_(risk.expires_at <= now, and_(risk.origin == ORIGIN_CASE, CtemCase.state != "accepted_risk")),
+        )
     )
     ended = 0
     for row in rows.scalars():

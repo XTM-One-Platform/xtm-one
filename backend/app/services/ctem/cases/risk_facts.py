@@ -6,12 +6,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import case as sql_case
+from sqlalchemy import null, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services.ctem.cases import agent_decisions
 from app.services.ctem.core import clock
+from app.services.ctem.risks import accepted_risks
 
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a
 #: member reopened, a fix target moved, another case merged in (#5636: a fold brings its members, and
@@ -71,6 +73,9 @@ async def held_decision(
     A cancel the platform asked for never holds: one it wrote itself (#4388), and the cancel of a
     decision the executor re-scope flagged (``payload.agent_not_in_use``, #4391), which the platform
     asks the loop to cancel and file again with executor options (#4435).
+
+    Nor does the accept of a part of the case (#7465): the devices its card left out have no decision yet. Only the
+    newest decision is read, so the answer to the next card holds as any other.
     """
 
     from app.models.work_item import WorkItem
@@ -78,7 +83,11 @@ async def held_decision(
 
     row = (
         await db.execute(
-            select(WorkItem.status, WorkItem.completed_at)
+            select(
+                WorkItem.status,
+                # No date for the accept of a part of the case: it holds nothing (#7465).
+                sql_case((accepted_risks.accepted_part(case.id, WorkItem.id), null()), else_=WorkItem.completed_at),
+            )
             .where(
                 WorkItem.correlation_key == key,
                 WorkItem.status.in_(("done", "cancelled")),
