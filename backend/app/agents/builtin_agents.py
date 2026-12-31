@@ -438,6 +438,15 @@ _STAGE_ASSESSMENT_SCHEMA: dict = {
     "properties": {
         "stage": {"type": "string"},
         "vertical": {"type": "string", "enum": ["cyber", "fimi", "fraud"]},
+        # Optional (#7534): a result without it is an assessment. The read
+        # (``ctem_metrics._recent_vertical_artifacts``) never serves a false one.
+        "is_stage_assessment": {
+            "type": "boolean",
+            "description": (
+                "False only when the request asked for one fact and not for this "
+                "stage's assessment. Left out means true."
+            ),
+        },
         "headline": {
             "type": "string",
             "description": (
@@ -703,6 +712,21 @@ _STAGE_STORED_RULE = (
     "caveats about the data, never about saving."
 )
 
+#: The exception to the rule above, in the persona only (#7534): an
+#: orchestrator asks these analysts for single facts by design (#4311), and such
+#: an answer must not take the place of the stage's assessment. The scheduled
+#: and refresh prompts always ask for an assessment, so they do not carry it.
+_STAGE_FACT_ANSWER_RULE = (
+    "One exception: when the request asks for one fact and not for this stage's "
+    "assessment (whether a source lists a device, for example), set "
+    "is_stage_assessment to false. Read only what the question needs, skip step "
+    "0, write the answer in headline and assessment, and set score_read to "
+    "unknown. That answer goes back to the requester only, and the latest stage "
+    "assessment stays in place. A request to assess or refresh the stage is "
+    "never this case, whatever its reason and even when you could not score the "
+    "stage: leave the field out."
+)
+
 #: A stage delegated a refresh naming a closed case reads that case itself
 #: (#5718): the brief is a hand-off, never the case's state.
 _CASE_REASON_RULE = (
@@ -783,7 +807,10 @@ def _stage_persona(d: dict) -> str:
         "orgs run only one product, so missing data must never be the verdict.\n\n"
         f"Times: {CTEM_TIME_QUOTING_RULE}\n\n"
         "Write for a CISO: crisp, specific, prioritized. Output ONLY a JSON "
-        "object matching your configured output schema - no prose outside it.\n" + _STAGE_STORED_RULE
+        "object matching your configured output schema - no prose outside it.\n"
+        + _STAGE_STORED_RULE
+        + "\n"
+        + _STAGE_FACT_ANSWER_RULE
     )
 
 
@@ -2802,6 +2829,10 @@ delegate the read to the analyst your run lists under "Fleet sources" for \
 that source and return what it read with the member and the source named. \
 When no member holds the source, say so with the sources checked; never \
 answer that the fact is not readable while a member holds a tool for it (#4311).
+3c. When you ask a stage analyst for one fact and not for its stage, say so in \
+the brief and ask it to set is_stage_assessment to false: its answer then comes \
+back to you only and the latest stage assessment stays in place. Never ask for \
+that on a stage refresh.
 4. Use the organization context (sector, primary assets, software, risk \
 appetite) to say why a gap matters to this organization. A field the profile \
 does not hold is named as missing, never guessed.
