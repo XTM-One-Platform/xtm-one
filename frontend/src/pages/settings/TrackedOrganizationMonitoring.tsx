@@ -185,7 +185,12 @@ export function PrimaryAssetsField({
       wide
       label={label}
       helper={
-        detail && detail.held_events > 0
+        detail && detail.held_events > 0 && detail.primary_assets.length > 0
+          ? t_i18n(
+              "{count, plural, one {{shown} past event about it is still on the watchlist and is being decided again.} other {{shown} past events about it are still on the watchlist and are being decided again, a few at a time.}}",
+              { count: detail.held_events, shown: formatCount(locale, detail.held_events) },
+            )
+          : detail && detail.held_events > 0
           ? t_i18n(
               "{count, plural, one {{shown} past event about it waits on the watchlist because no primary asset is linked.} other {{shown} past events about it wait on the watchlist because no primary asset is linked.}} Linking one decides them again, a few at a time.",
               { count: detail.held_events, shown: formatCount(locale, detail.held_events) },

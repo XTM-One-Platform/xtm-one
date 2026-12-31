@@ -161,6 +161,15 @@ describe("the monitoring of a tracked organization", () => {
   });
 });
 
+describe("the past events of a linked organization", () => {
+  it("are said to be decided again, never held for want of a link", async () => {
+    detail = asDetail(OFF, { held_events: 2, primary_assets: ["Payroll"] });
+    await open("Vault Co");
+    expect(await screen.findByText(/^2 past events about it are still on the watchlist and are being decided again/)).toBeTruthy();
+    expect(screen.queryByText(/no primary asset is linked/)).toBeNull();
+  });
+});
+
 describe("the bulk change", () => {
   it("names what cannot be watched before, and each result after", async () => {
     post.mockResolvedValue([
