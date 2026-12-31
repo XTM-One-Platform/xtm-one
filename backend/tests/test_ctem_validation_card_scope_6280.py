@@ -117,8 +117,8 @@ def test_the_repair_judgement_reads_the_launch_scope() -> None:
     coverage = _coverage()
     # A's Detection names only XDR, which the tenant never registered: no collector repair clears it.
     assert healthcheck.repair_cannot_clear(_COLLECTOR, coverage, ["a"])
-    # The whole scenario also carries C's Logging on any platform, which a repair could clear.
-    assert not healthcheck.repair_cannot_clear(_COLLECTOR, coverage)
+    # The whole scenario also carries C's Logging: OpenAEV does not score it, so it is no reason to repair (#6171).
+    assert healthcheck.repair_cannot_clear(_COLLECTOR, coverage)
     # B alone is answered: nothing uncovered in scope, so nothing to judge.
     assert not healthcheck.repair_cannot_clear(_COLLECTOR, coverage, ["b"])
 

@@ -3488,6 +3488,18 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
     "injects, a recurrence or a contract without atomic testing keep the scenario path."
 )
+#: When a security system collector error calls for a repair (#6171). The two CTEM orchestrator personas carry
+#: the same words (tests/test_ctem_needless_repair_6171.py pins them equal).
+CTEM_COLLECTOR_REPAIR_RULE = (
+    "A security system collector check in ERROR does not say that a collector is down: read its reason in the "
+    "healthcheck answer and judge it on the steps this launch plays. When a running collector answers their "
+    "Detection and Prevention expectations, the launch is scored: say so, and wait for no repair. Propose a "
+    "collector repair when the check concerns one of these steps and the collector it needs has stopped; until "
+    "then, do not write that OpenAEV scores that step or shows whether the EDR blocks or alerts. When no "
+    "collector can answer a step, a repair changes nothing: say that the step comes back unscored. An unanswered "
+    "Logging expectation is not scored and calls for no repair. A reason that was not read proves nothing "
+    "either way."
+)
 #: A re-test gate carries the scenario healthcheck its run read (#5552): when the platform cannot read
 #: it, the recorded one leads the card instead of an unread warning.
 CTEM_RETEST_HEALTHCHECK_RULE = (
@@ -3496,11 +3508,9 @@ CTEM_RETEST_HEALTHCHECK_RULE = (
     "time of the latest tool result or wait answer (never later) in ISO 8601 UTC, rows: the answered "
     "list}; the card states it. Your recommendation is kept as you write it; the answer warns you when it "
     "launches a run while a check fails. A gate whose verdict is not OpenAEV scoring sets payload "
-    "verdict_source (edr_direct, manual_check or external). "
-    "While the security system collector check is in ERROR and OpenAEV scoring gives the verdict, never "
-    "write that a run will be scored or shows whether the EDR blocks or alerts: offer and recommend an "
-    "option that checks or repairs the collector first, and set verdict_source only when the verdict is "
-    "truly read elsewhere. "
+    "verdict_source (edr_direct, manual_check or external), only when the verdict is truly read elsewhere. "
+    + CTEM_COLLECTOR_REPAIR_RULE
+    + " "
 )
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.

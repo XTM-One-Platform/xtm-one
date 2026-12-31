@@ -74,6 +74,7 @@ from ._common import (
 )
 from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
 from .core import _SCENARIO_UPDATE_FIELDS
+from .expectation_coverage import collector_check_lines
 from .export_archive import ExportArchiveError
 from .export_personal_data import remove_personal_data
 from .export_targets import neutralise_export
@@ -442,10 +443,9 @@ def register(
             siblings=lambda base: _search_names("/api/exercises/search", "exercise_name", base),
         )
 
-    async def _destructive_inject_errors(scenario_id: str) -> list[str]:
+    async def _destructive_inject_errors(rows_json: Any, err: str | None) -> list[str]:
         """ERROR lines for the enabled injects whose payload is destructive with no
         cleanup (xtm-one #4108), so the launch approval sees them first."""
-        rows_json, err = await _get_json(f"/api/scenarios/{scenario_id}/injects", "list scenario injects")
         if err:
             return [f"Cleanup check not run: the scenario's injects could not be read ({err})."]
         errors: list[str] = await session_context_lines(_get_json, _scenario_inject_rows(rows_json))
@@ -1938,8 +1938,12 @@ def register(
                 return err
             checks = resp.json() if resp is not None else None
             answer = f"Scenario {scenario_id} healthchecks:\n{json_answer(checks, 2000)}"
-            cleanup_lines = await _destructive_inject_errors(scenario_id)
-            return "\n".join([answer, *cleanup_lines])
+            rows_json, rows_err = await _get_json(f"/api/scenarios/{scenario_id}/injects", "list scenario injects")
+            # #6171: the row alone reads as a broken collector; its reason is said beside it.
+            rows = None if rows_err else _scenario_inject_rows(rows_json)
+            reason_lines = await collector_check_lines(_api, base_url, headers, checks, rows)
+            cleanup_lines = await _destructive_inject_errors(rows_json, rows_err)
+            return "\n".join([answer, *reason_lines, *cleanup_lines])
 
         if action in ("add_teams", "remove_teams"):
             # `team_ids=[]` is meaningful for add_teams (maps to /teams/replace,
