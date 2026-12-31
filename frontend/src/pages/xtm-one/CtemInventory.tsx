@@ -12,7 +12,6 @@ import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { useToast } from "@/components/ui/toast";
 import { DetailTabs } from "@/components/ui/detail-tabs";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
@@ -226,7 +225,8 @@ function AssetsTab({ add }: { add: AddRequest }) {
       ([key, header]): DataTableColumn<CanonicalAssetSummary> => ({
         key,
         header,
-        cell: (a) => <DateTimeCell value={a[key]} />,
+        // The day with its year, as on the asset page: a first seen date is often years old.
+        cell: (a) => <span className="whitespace-nowrap">{a[key] ? intl.formatDate(a[key], { dateStyle: "medium" }) : "-"}</span>,
         csv: (a) => a[key] ?? "",
         sortValue: (a) => a[key] ?? "",
         firstSort: "desc",
