@@ -26198,5 +26198,6 @@
   "Primary asset: none linked": "主要資産: 紐づけなし",
   "Primary asset: {level} ≥ {minimum}": "主要資産: {level} ≥ {minimum}",
   "Primary asset: {level} < {minimum}": "主要資産: {level} < {minimum}",
-  "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, other {シグナル {shown} 件が、重要度が公開範囲ポリシーの基準を満たさないためウォッチリストにあります。}}"
+  "{count, plural, one {{shown} signal is on the watchlist because its criticality does not meet your exposure policy.} other {{shown} signals are on the watchlist because their criticality does not meet your exposure policy.}}": "{count, plural, other {シグナル {shown} 件が、重要度が公開範囲ポリシーの基準を満たさないためウォッチリストにあります。}}",
+  "No source gives this date": "この日付を示すソースはありません"
 }
