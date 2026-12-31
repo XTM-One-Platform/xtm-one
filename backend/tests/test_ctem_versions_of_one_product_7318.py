@@ -99,6 +99,172 @@ def test_the_answers_are_those_of_a_scan_of_every_pair() -> None:
                 assert {v for v in index.values if matches(product, v)} <= set(read), (matches.__name__, product)
 
 
+_LABELS = [
+    *_NAMES,
+    *_CPES,
+    "Microsoft Windows",
+    "Microsoft Office",
+    "microsoft_office 2019",
+    "TrueConf Client",
+    "TrueConf Client 8.1",
+    "client for trueconf",
+    "OpenSSL (git 1.0.2)",
+    "@npmcli/openssl",
+    "python3-openssl",
+    "mail mcp bridge",
+    "mail-mcp-bridge 1.0",
+    "(cpe:2.3:a:openssl:openssl)",
+    "cpe:/a:trueconf:client",
+    "cpe:/a:trueconf:client:www.example.com",
+    "cpe:2.3:a:openssl:openssl 1.0",
+    "cpe::-:trueconf",
+    "@cpe-trueconf",
+    "https://openssl.example.com",
+    "\u5fae\u8f6f",
+    "\u5fae\u8f6f 1.0",
+    "\u5fae\u8f6f Office",
+    "++",
+    ".NET",
+    "Windows Software Development Kit - Windows 10.0.19041",
+    "",
+    "  ",
+]
+
+
+def _scan(index: pa.ProductIndex, ref: Any) -> list[str]:
+    """What :meth:`ProductIndex.matching` must answer: every value compared."""
+    return [v for v in index.values if index._match(v, str(ref or ""))]
+
+
+def _written(pick: random.Random, size: int) -> list[str]:
+    return [pick.choice(_LABELS) + pick.choice(_VERSIONED) for _ in range(size)]
+
+
+@pytest.mark.parametrize("values_are_refs", [False, True])
+def test_the_inventory_match_answers_what_a_scan_of_every_pair_answers(values_are_refs: bool) -> None:
+    every = list(dict.fromkeys(label + version for label in _LABELS for version in _VERSIONED))
+    index = pa.ProductIndex(every, values_are_refs=values_are_refs)
+    for ref in every:
+        expected = _scan(index, ref)
+        assert index.matching(ref) == expected, ref
+        assert index.any_match(ref) == bool(expected), ref
+
+
+_WRITTEN = [
+    "OpenSSL {}",
+    "cpe:2.3:a:openssl:openssl:{}:*:*:*:*:*:*:*",
+    "cpe:2.3:a:trueconf:client:{}:*:*:*:*:*:*:*",
+    "mail-mcp-bridge {}",
+    "Microsoft Edge {}",
+    "Microsoft Windows 10 Version 22H2 for x64-based Systems 10.0.{}",
+]
+#: An inventory where 1,000 labels share the first word of each product, and 200 are versions of it.
+_INVENTORY = [
+    *(f"{first} Tool{n} Suite" for first in ("OpenSSL", "TrueConf", "Mail", "Microsoft") for n in range(1000)),
+    *(
+        f"{name} 77.{n}"
+        for name in ("OpenSSL", "TrueConf Client", "mail-mcp-bridge", "Microsoft Edge")
+        for n in range(200)
+    ),
+    "OpenSSL",
+    "TrueConf Client",
+    "mail-mcp-bridge",
+    "Microsoft Edge",
+    "Microsoft Windows 10",
+]
+
+
+@pytest.mark.parametrize("written", _WRITTEN)
+@pytest.mark.parametrize("values_are_refs", [False, True])
+def test_the_versions_of_one_product_are_not_each_compared_with_the_inventory(
+    written: str, values_are_refs: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compared = 0
+    matches = pa.product_matches
+
+    def _counted(*args: Any, **kwargs: Any) -> bool:
+        nonlocal compared
+        compared += 1
+        return matches(*args, **kwargs)
+
+    refs = [written.format(version) for version in _VERSIONS]
+    index = pa.ProductIndex(_INVENTORY, values_are_refs=values_are_refs)
+    monkeypatch.setattr(pa, "product_matches", _counted)
+    found = [index.matching(ref) for ref in refs]
+    # Every label sharing the first word is 2,000 comparisons per version or more.
+    assert compared <= 10 * len(refs)
+    monkeypatch.setattr(pa, "product_matches", matches)
+    assert found[0] and found[0] == _scan(index, refs[0])
+    assert found[-1] == _scan(index, refs[-1])
+
+
+def _index(labels: list[list[str]]) -> pa.PrimaryAssetIndex:
+    families = ["Windows", "macOS", "Linux", ""]
+    return pa.PrimaryAssetIndex(
+        loaded=True,
+        reachers=[
+            pa.Reacher(
+                name=f"host-{i}",
+                keys={f"host-{i}"},
+                products={f"p{n}": label for n, label in enumerate(held)},
+                os_family=families[i % 4],
+                versioned=set(held[:2]),
+                versions={label: {"1.0.2"} for label in held[:2]},
+                repository=i % 5 == 0,
+                links=[(pa.Link(primary_asset_key=f"asset-{i % 3}", source="manual"), "asset", f"host-{i}")],
+            )
+            for i, held in enumerate(labels)
+        ],
+    )
+
+
+@pytest.mark.parametrize("titles_by_word", [True, False])
+def test_what_a_flaw_reaches_is_what_a_scan_of_every_pair_reaches(
+    titles_by_word: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pick = random.Random(73180)  # noqa: S311 - fixed lists, no secret
+    cases = [
+        ([_written(pick, 6) for _ in range(20)], _written(pick, 20), pick.choice([None, ["host-3"]])) for _ in range(40)
+    ]
+
+    def _answers() -> list[Any]:
+        out: list[Any] = []
+        for labels, software, keys in cases:
+            index = _index(labels)
+            hops: list[Any] = []
+
+            def _hop(reacher: pa.Reacher, hop: dict[str, Any], hops: list[Any] = hops) -> None:
+                hops.append((reacher.name, dict(hop)))
+
+            reached = index.reach(software, keys, fixed_version="1.0.3", titles_by_word=titles_by_word, on_hop=_hop)
+            totals = index.totals(software, keys, fixed_version="1.0.3", titles_by_word=titles_by_word)
+            out.append((reached, hops, totals))
+        return out
+
+    read = _answers()
+    assert any(reached for reached, _hops, _totals in read)
+    monkeypatch.setattr(pa.ProductIndex, "matching", _scan)
+    assert read == _answers()
+
+
+def test_the_platform_of_each_version_is_not_read_again_for_each_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = 0
+    compatible = pa.platform_compatible
+
+    def _counted(ref: str, os_family: str) -> bool:
+        nonlocal read
+        read += 1
+        return compatible(ref, os_family)
+
+    monkeypatch.setattr(pa, "platform_compatible", _counted)
+    refs = [f"Office for Windows {version}" for version in _VERSIONS[:500]]
+    index = _index([["Office"]] * 200)
+    reached = index.reach(refs)
+    assert reached and all(hop["asset"] not in {"host-1", "host-2"} for hop in reached)
+    # One read per version and OS family (four here), never one per version and device (100,000).
+    assert read <= 4 * len(refs)
+
+
 def test_a_cve_software_list_keeps_each_name_once_in_order() -> None:
     relations: list[dict[str, Any]] = [
         {"from": {"name": "OpenSSL 1.0", "cpe": "cpe:2.3:a:openssl:openssl:1.0"}},

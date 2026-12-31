@@ -18,6 +18,7 @@ import pytest
 from app.models.ctem_signal import SCORES_DUE_KEY as DUE
 from app.services.ctem.assets import cve_software as ctem_cve_software
 from app.services.ctem.assets import primary_assets as pa
+from app.services.ctem.assets import product_rows
 from app.services.ctem.assets.device_versions import DeviceCheck
 from app.services.ctem.cases import signal_admission
 from app.services.ctem.scoping import case_join, opening_pause
@@ -110,10 +111,14 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["reads"].append("fixes")
         return state["fix"]
 
-    async def every_device_fixed(_db: Any, _row: Any, facts: Any, resolution: Any, *_a: Any) -> Any:
+    async def every_device_fixed(_db: Any, _row: Any, facts: Any, resolution: Any, *_a: Any, **_kw: Any) -> Any:
         fixed = DeviceCheck(compared=1) if gate.closes_not_affected(facts, resolution) else None
         return resolution, fixed
 
+    async def no_identity(*_a: Any, **_kw: Any) -> tuple[Any, ...]:
+        return ()
+
+    monkeypatch.setattr(product_rows, "identified_rows", no_identity)
     monkeypatch.setattr(store, "with_every_device", every_device_fixed)
     monkeypatch.setattr(store, "_profile", profile)
     monkeypatch.setattr(store, "_primary_assets", index)
