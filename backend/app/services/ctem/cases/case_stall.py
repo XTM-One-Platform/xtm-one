@@ -76,7 +76,7 @@ from app.services.ctem.cases import cancel_holds, decision_notes, decision_reche
 from app.services.ctem.cases import gate_keys as ctem_gate_keys
 from app.services.ctem.cases.case_due import SLA_KIND
 from app.services.ctem.core import case_header_text
-from app.services.ctem.risks import case_events
+from app.services.ctem.risks import accepted_risks, case_events
 from app.services.ctem.scoping import pending_events, stale_decisions
 
 if TYPE_CHECKING:
@@ -719,6 +719,8 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
             WorkItem.status == "cancelled",
             WorkItem.completed_at.is_not(None),
             cancel_holds.persons_cancel(),
+            # Nor the end of a card whose accept left a part of the case open (#7465): that part waits on nobody.
+            ~accepted_risks.accepted_part(CtemCase.id, WorkItem.id),
             ~fact_since,
         )
         .correlate(CtemCase)

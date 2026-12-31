@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -148,23 +148,109 @@ async def held_by(db: AsyncSession, case: Any) -> Held:
     )
 
 
-async def offer_of(db: AsyncSession, case: Any) -> tuple[dict[str, Any], Held]:
+@dataclass(frozen=True)
+class Proven:
+    """A device a check of the case proved exposed (#7465): its folded names, its own first.
+
+    *references* are the subjects its sources give a signal about it (``openaev asset <id>``), *keys* the case keys such
+    a signal opens on: what is accepted on the device holds it by both.
+    """
+
+    name: str
+    names: tuple[str, ...]
+    asset_id: str | None = None
+    references: tuple[str, ...] = ()
+    keys: tuple[str, ...] = ()
+
+    @property
+    def item(self) -> ctem_accepted_risks.Item:
+        """The device as an acceptance that covers it by name holds it."""
+        return ctem_accepted_risks.Item(
+            subjects=frozenset(
+                decision_subject.subject_of("asset", name) for name in dict.fromkeys((*self.names, *self.references))
+            ),
+            where=ctem_accepted_risks.DEVICES,
+            devices=Devices(self.names, one=True),
+        )
+
+
+async def left_out(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    items: Iterable[ctem_accepted_risks.Item],
+    proven: Sequence[Proven],
+) -> list[Proven]:
+    """The devices of *proven* that *items* do not cover, whatever name either gives them (#7465).
+
+    An inventory that cannot be read covers only what is written the same.
+    """
+    items = list(items)
+    if not proven or any(item.where == ctem_accepted_risks.EVERYWHERE for item in items):
+        return []
+    there = [item.devices for item in items if item.devices.names]
+    written = {ctem_accepted_risks.fold(v) for d in there for v in (*d.names, *d.addresses, *d.ids)}
+    rest = [one for one in proven if written.isdisjoint(one.names)]
+    if not rest or not there:
+        return rest
+    asked = Devices(tuple(dict.fromkeys(name for one in rest for name in one.names)))
+    pinned = {name: one.asset_id for one in rest if one.asset_id for name in one.names}
+    covered = await devices_covered(db, organization_id, asked, [there], pinned=pinned) or {}
+    return [one for one in rest if not any(covered.get(name) for name in one.names)]
+
+
+async def offer_of(
+    db: AsyncSession, case: Any, *, proven: Sequence[Proven] = (), now: datetime
+) -> tuple[dict[str, Any], Held]:
     """What accepting *case* now would cover, as its decision card stores it, and what the case holds (#7282).
 
     On a case accepted already an accept corrects the reason, the date and the owner of its entry, never what it
     covers (:func:`~app.services.ctem.risks.accepted_risks.follow_case`): the offer is then the entry itself.
+
+    A device a check proved exposed (*proven*) and no signal of the case names is left out, and the offer names it
+    (#7465). Once the rest is accepted, or when the case names no device of its own, these devices are what is left to
+    decide: the offer covers them, by name.
     """
     held = await held_by(db, case)
     row = await ctem_accepted_risks.entry_of_case(db, case.id) if case.state == "accepted_risk" else None
-    items = held.items if row is None else ctem_accepted_risks.entry_of(row).items
+    items = list(held.items if row is None else ctem_accepted_risks.entry_of(row).items)
+    left = [] if row is not None else await left_out(db, case.organization_id, items, proven)
     keys = {*held.keys, *held.fix_keys} if row is None else set(row.keys or [])
+    if left and (
+        not any(item.devices.names for item in items)
+        or await ctem_accepted_risks.part_of_case(db, case.id, now=now) is not None
+    ):
+        keys |= {key for one in left for key in one.keys}
+        items, left = [*items, *(one.item for one in left)], []
     named = {subject for item in items for subject in item.subjects}
     offer: dict[str, Any] = {
         "items": [ctem_accepted_risks.stored_item(item) for item in items],
         "keys": sorted(keys),
         "on_any_device": sorted(list(s) for s in held.on_any_device & named),
     }
+    if left:
+        offer[NOT_COVERED] = [one.name for one in left]
     return {**offer, **({"accepted_already": True} if row is not None else {})}, held
+
+
+#: The devices of an offer a check proved exposed and accepting does not cover, by name (#7465).
+NOT_COVERED = "not_covered"
+
+
+async def left_open(
+    db: AsyncSession, case: Any, *, accepted: ctem_accepted_risks.Acceptance, proven: Sequence[Proven]
+) -> list[Proven]:
+    """The devices of *proven* the acceptance *accepted* of an open *case* leaves with no decision (#7465).
+
+    An answered card accepts what it listed. A case accepted on its own page is accepted whole: the page lists its
+    devices, the proven ones included.
+    """
+    if not proven or (accepted.offer is None and accepted.item is None):
+        return []
+    if accepted.offer is not None:
+        listed = [ctem_accepted_risks.item_of(raw) for raw in accepted.offer.get("items") or []]
+        return await left_out(db, case.organization_id, listed, proven)
+    held = await held_by(db, case)
+    return await left_out(db, case.organization_id, held.items, proven)
 
 
 class _Offered:
@@ -252,14 +338,24 @@ class NotListed:
 
 
 async def accept_case(
-    db: AsyncSession, case: Any, *, actor: str, at: datetime, accepted: ctem_accepted_risks.Acceptance
+    db: AsyncSession,
+    case: Any,
+    *,
+    actor: str,
+    at: datetime,
+    accepted: ctem_accepted_risks.Acceptance,
+    proven: Sequence[Proven] = (),
+    part: tuple[str, datetime | None] | None = None,
 ) -> list[NotListed]:
     """The entry of *case*, just accepted as a risk by a person, with the flaws and devices it holds now.
 
     Accepted on a decision card that said what it covers (*accepted*.offer, #7282), the entry covers what the card
     listed and the case still holds. The open signals that bring anything else are answered: the caller sends them
-    back to the scope gate. An entry still open on the case, from an acceptance that ended without this module, is
-    ended first.
+    back to the scope gate. An entry still open on the case, from an acceptance that ended without this module or of a
+    part of it (#7465), is ended first.
+
+    *proven* are the devices a check proved exposed: the entry names the ones this acceptance covers. *part*: the
+    reason and the end date, when the case stays open on the ones it does not (:func:`left_open`).
     """
     if getattr(case, "demo", False):
         return []
@@ -298,6 +394,12 @@ async def accept_case(
         items = [part for item in items for part in await offered.of(item, issues)]
         keys = [key for key in keys if offered.keeps(key)]
         fix_keys &= offered.keys
+    if proven:
+        left_with_none = await left_open(db, case, accepted=accepted, proven=proven)
+        taken = [one for one in proven if one not in left_with_none]
+        by_name = await left_out(db, case.organization_id, items, taken)
+        items += [one.item for one in by_name]
+        fix_keys |= {key for one in by_name for key in one.keys}
     await ctem_accepted_risks.write_for_case(
         db,
         case,
@@ -310,6 +412,7 @@ async def accept_case(
         fix_keys=fix_keys,
         accepted=accepted,
         items=items,
+        part=part,
     )
     return left
 
