@@ -146,6 +146,68 @@ def test_a_release_of_an_operating_system_is_judged_on_its_own_build() -> None:
             assert _verdict(_hop(asset, ordered)) == said, (ordered, installed)
 
 
+def test_a_build_before_the_release_is_not_its_whole_line() -> None:
+    refs = ["Acme Shell 7.6 7.6.0", *(f"cpe:2.3:a:acme:shell:7.6:{u}:*:*:*:*:*:*" for u in ("preview4", "rc1"))]
+    flaw = pa.FlawVersions(fixes=("7.6.5",), ranges=((refs[0], "<7.6.5"),), software=tuple(refs))
+    for ordered in map(list, itertools.permutations(refs)):
+        assert _verdict(_hop(_asset(("Acme Shell", "7.6.11.0")), ordered, flaw)) == "not affected"
+        assert _verdict(_hop(_asset(("Acme Shell", "7.6.2")), ordered, flaw)) == "affected"
+    assert pa.reference_versions("cpe:2.3:a:acme:shell:7.6:sp1:*:*:*:*:*:*") == (("=", "7.6"),)
+
+
+def test_a_listed_version_another_goes_on_from_is_not_its_whole_line() -> None:
+    refs = [f"cpe:2.3:a:acme:{ACME}:{v}:*:*:*:*:*:*" for v in ("7.6:-", "7.6.1:*", "7.6.2:*")]
+    known = pa.FlawVersions(fixes=("7.6.5",), software=tuple(refs))
+    for ordered in map(list, itertools.permutations(refs)):
+        assert _verdict(_hop(_asset((ACME, "7.6.11")), ordered, known)) == "not affected"
+        assert _verdict(_hop(_asset((ACME, "7.6.11")), ordered)) == "unverified"
+        for installed in ("7.6", "7.6.0", "7.6.2"):
+            assert _verdict(_hop(_asset((ACME, installed)), ordered)) == "affected"
+
+
+def test_every_release_of_one_system_is_read_on_its_own_fix() -> None:
+    ranges = (
+        ("Windows 11 Version 23H2 10.0.22631.0", "<10.0.22631.7900"),
+        ("Windows 11 Version 25H2 10.0.26200.0", "<10.0.26200.10248"),
+    )
+    refs = [name for name, _end in ranges]
+    flaw = pa.FlawVersions(fixes=("10.0.22631.7900", "10.0.26200.10248"), ranges=ranges, software=tuple(refs))
+    for ordered in (refs, refs[::-1]):
+        for installed, said in {
+            "10.0.22631.7711": "affected",
+            "10.0.22631.7900": "not affected",
+            "10.0.26200.9911": "affected",
+            "10.0.26200.10248": "not affected",
+        }.items():
+            asset = _asset(("windows_11", installed), os_family="Windows")
+            asset.os_builds = {installed}
+            assert _verdict(_hop(asset, ordered, flaw)) == said, (ordered, installed)
+
+
+def test_a_release_line_the_product_names_is_judged_on_its_own_range() -> None:
+    refs = ["Acme Shell 7.7 1.0.0", "Acme Shell 7.6 7.6.0"]
+    ends = ("<7.7.0", "<7.6.10")
+    flaw = pa.FlawVersions(
+        fixes=("7.6.10", "7.7.0"),
+        named=(("Acme Shell 7.7", "7.7.0"), ("Acme Shell 7.6", "7.6.10")),
+        ranges=tuple(zip(refs, ends, strict=True)),
+        software=tuple(refs),
+    )
+    for ordered in (refs, refs[::-1]):
+        for installed, said in {"7.6.11": "not affected", "7.6.9": "affected", "7.7.0": "not affected"}.items():
+            assert _verdict(_hop(_asset(("Acme Shell", installed)), ordered, flaw)) == said, (ordered, installed)
+
+
+def test_a_range_written_in_the_name_is_no_part_of_the_product() -> None:
+    texts = ("< 5.2.9", ">= 8.0.0, < 8.23.2")
+    ranges = tuple((f"acme {text}", text) for text in texts)
+    assert [version_verdict.stated_ranges(*pair) for pair in ranges] == [("acme", [text]) for text in texts]
+    for stated in (ranges, ranges[::-1]):
+        flaw = pa.FlawVersions(fixes=("5.2.9", "8.23.2"), ranges=stated, software=("acme",))
+        for installed, said in {"8.23.1": "affected", "8.23.2": "not affected", "5.2.8": "affected"}.items():
+            assert _verdict(_hop(_asset(("acme", installed), repository=True), ["acme"], flaw)) == said, installed
+
+
 def _group(*rows: tuple[str, str], repository: bool = False) -> dv.DeviceGroup:
     return dv.DeviceGroup(
         rows=tuple((dv.INSTALLED, label, v) for label, v in rows),

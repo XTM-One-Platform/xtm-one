@@ -382,7 +382,12 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   - The same product (`same_products`): one `software_family`; a CPE and a name without its
     vendor are one when the CVE knows a single vendor for that name. The range of another
     product says nothing.
-  - A Windows release is compared with the ranges of its own build when one is stated.
+  - A Windows release is compared with the ranges and fixes of its own build when one is stated.
+    So is a release line the product name holds: `PowerShell 7.7` says nothing of 7.6.11 when
+    `PowerShell 7.6` is listed too.
+  - A listed version another one goes on from (`7.6` beside `7.6.1`) and a pre-release CPE
+    (`7.6:preview4`) name that build, never the whole 7.6 line.
+  - A range written in the name (`acme >= 8.0.0, < 8.23.2`) is no part of the product.
   - The ranges of a joined package name (`mail-mcp-bridge`) are no short form of each other
     (`_short_forms`), so they are compared too.
   - Listed versions are looked up and each range is read once per installed version (#7318).

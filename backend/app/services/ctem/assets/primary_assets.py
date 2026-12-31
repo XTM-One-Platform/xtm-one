@@ -2477,27 +2477,42 @@ class SameProduct:
         self.refs = list(refs)
         self.system = any(is_operating_system(ref) for ref in self.refs)
         self.ranges: list[tuple[str, tuple[tuple[str, str], ...]]] = []
-        #: One reference with no range per way of writing the product: all of them read the same fixes and ranges.
-        self.unranged: dict[str, str] = {}
+        #: One reference with no range per way of writing the product and per release line it names (``PowerShell 7.6``):
+        #: all of one line read the same fixes and ranges.
+        self.unranged: dict[tuple[str, str], str] = {}
         self._listed: dict[tuple[str, ...], list[str]] = {}
         self._covering: dict[str, tuple[str, ...]] = {}
         self._unread: dict[str, tuple[str, ...]] = {}
         self._lines: dict[tuple[int, ...], SameProduct] = {}
+        self._releases: dict[tuple[str, ...], SameProduct] = {}
+        #: The release line each reference names in its product: ``PowerShell 7.6 7.6.0`` is of 7.6.
+        self._release_of = {ref: line for ref in self.refs if (line := _named_release(ref))}
+        unranged: list[str] = []
         for ref in self.refs:
             bounds = reference_versions(ref)
             if bounds is not None and any(op not in {"=", "=="} for op, _ in bounds):
                 self.ranges.append((ref, bounds))
                 continue
-            self.unranged.setdefault(_family(ref), ref)
+            unranged.append(ref)
             if bounds is not None and len(bounds) == 1 and (tokens := tuple(_release_tokens(bounds[0][1]))):
                 self._listed.setdefault(tokens, []).append(ref)
+        #: The versions another listed one goes on from: beside ``7.6.1``, ``7.6`` is that version, never its line.
+        self._begun = {tokens[:size] for tokens in self._listed for size in range(1, len(tokens))}
+        self.short = {ref for tokens in self._begun for ref in self._listed.get(tokens, ())}
+        for ref in sorted(unranged, key=self.short.__contains__):
+            self.unranged.setdefault((_family(ref), _stated_product(ref)), ref)
 
     def covering(self, version: str) -> tuple[str, ...]:
         """The references that list *version* or state a range that holds it, read once per version."""
         held = self._covering.get(version)
         if held is None:
             have = tuple(_release_tokens(version))
-            listed = [ref for size in range(len(have), 0, -1) for ref in self._listed.get(have[:size], ())]
+            named = [
+                have[:size]
+                for size in range(len(have), 0, -1)
+                if have[:size] not in self._begun or not any(t.strip("0") for t in have[size:])
+            ]
+            listed = [ref for tokens in named for ref in self._listed.get(tokens, ())]
             stated = (ref for ref, bounds in self.ranges if _in_range(version, bounds))
             held = self._covering[version] = (*listed, *stated)
         return held
@@ -2508,6 +2523,22 @@ class SameProduct:
         if held is None:
             held = tuple(ref for ref, bounds in self.ranges if not _comparable(version, bounds))
             self._unread[version] = held
+        return held
+
+    def on_release_of(self, versions: Iterable[str]) -> SameProduct:
+        """Without the references of the other release lines, when one names the line of every one of *versions*.
+
+        ``PowerShell 7.7`` below 7.7.0 says nothing of an installed 7.6.11 when ``PowerShell 7.6`` is listed too.
+        """
+        have = [tuple(_release_tokens(v)) for v in versions]
+        own = {line for line in set(self._release_of.values()) if have and all(v[: len(line)] == line for v in have)}
+        if not own:
+            return self
+        line = max(own, key=len)
+        held = self._releases.get(line)
+        if held is None:
+            kept = [ref for ref in self.refs if self._release_of.get(ref, line) in own]
+            held = self._releases[line] = SameProduct(kept) if len(kept) < len(self.refs) else self
         return held
 
     def on_line_of(self, versions: Iterable[str]) -> SameProduct:
@@ -2526,6 +2557,21 @@ class SameProduct:
             own = [ref for ref in self.refs if ref not in others]
             held = self._lines[line] = SameProduct(own) if others and len(others) < len(self.ranges) else self
         return held
+
+
+@lru_cache(maxsize=65536)
+def _stated_product(ref: str) -> str:
+    """The product *ref* names, a release line in it kept; ``""`` for a CPE, whose fields tell them apart."""
+    return "" if ref.lower().startswith("cpe:") else versions_of.stated_ranges(ref, "*")[0].lower()
+
+
+def _named_release(ref: str) -> tuple[str, ...]:
+    """The dotted release line that closes the product of *ref* (``7.6`` of ``PowerShell 7.6 7.6.0``), else ``()``."""
+    last = _stated_product(ref).rpartition(" ")[2]
+    return tuple(_release_tokens(last)) if _DOTTED_RELEASE.fullmatch(last) else ()
+
+
+_DOTTED_RELEASE = re.compile(r"v?\d+(?:\.\d+)+")
 
 
 @lru_cache(maxsize=65536)
@@ -2620,11 +2666,12 @@ class _Judge:
             basis, rows = self._proven(reacher, ref)
             return VersionVerdict(basis, rows, ref, not basis and self._excluded(reacher, ref))
         installed = sorted({v for own in _own_rows(reacher, ref, self.flaw).values() for v in own or ()})
-        same = same.on_line_of(installed)
+        same = same.on_release_of(installed).on_line_of(installed)
         runs = partial(self._runs, reacher, ref)
         covering = [r for r in dict.fromkeys(r for v in installed for r in same.covering(v)) if runs(r)]
         unranged = [r for r in same.unranged.values() if runs(r)]
-        ref = ref if ref in same.refs else next((r for r, _bounds in same.ranges if runs(r)), ref)
+        if ref not in same.refs or ref in same.short:
+            ref = next((r for r in (*(r for r, _bounds in same.ranges), *same.unranged.values()) if runs(r)), ref)
         best = VersionVerdict("", [], ref, False)
         for one in dict.fromkeys([*covering, ref, *unranged]):
             basis, rows = self._proven(reacher, one)
@@ -2711,7 +2758,11 @@ def reference_versions(ref: str) -> tuple[tuple[str, str], ...] | None:
         parts = text.lower().split(":")
         index = 5 if text.lower().startswith("cpe:2.3:") else 4
         version = parts[index] if len(parts) > index else ""
-        return (("=", version),) if version not in {"", "*", "-"} else None
+        if version in {"", "*", "-"}:
+            return None
+        update = parts[index + 1] if len(parts) > index + 1 else ""
+        # #7491: ``7.6:preview4`` is a build before 7.6, never the 7.6 line.
+        return (("=", f"{version}-{update}" if _PRE_RELEASE.fullmatch(update) else version),)
     rest = text[len(_name_part(text)) :]
     bounds = tuple((op, version.rstrip(",;")) for op, version in _RANGE_BOUND.findall(rest.lower()))
     if bounds:
@@ -2725,6 +2776,8 @@ def reference_versions(ref: str) -> tuple[tuple[str, str], ...] | None:
     return None
 
 
+#: The update field of a CPE that names a build before the release.
+_PRE_RELEASE = re.compile(r"(?:dev|alpha|beta|preview|pre|rc)[0-9._-]*")
 #: A closing version span ``1.3.0-1.3.3`` (both sides dotted, so ``1.0.0-1`` stays one version).
 _VERSION_SPAN = re.compile(r"(v?\d+(?:\.[0-9a-z]+)+)-(v?\d+(?:\.[0-9a-z]+)+)")
 
