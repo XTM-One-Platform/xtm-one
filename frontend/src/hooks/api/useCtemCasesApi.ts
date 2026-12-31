@@ -140,6 +140,14 @@ export interface CtemCaseSummary {
   signal_types?: string[];
   /** A demo copy (#3475): listed only under the hidden route `?c_demo=1` (#3549), outside the loop. */
   demo?: boolean;
+  /** On the cases of an asset, one no issue names it on (#7472): a check of the case names it, with the result of that check. */
+  listed_by_check?: {
+    why: string;
+    asset: string;
+    asset_id: string | null;
+    result: "failed" | "unnamed" | "test_failed" | "passed" | "not_exposed" | "mitigated" | "inconclusive" | "pending";
+    at: string | null;
+  };
   /** Products that did not answer this read: their issues show without details. */
   details_unavailable: string[];
   /** #7338: products no longer connected that reported an issue of the case: their issues stay as they were. */

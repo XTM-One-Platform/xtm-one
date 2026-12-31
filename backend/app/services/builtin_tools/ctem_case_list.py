@@ -120,9 +120,10 @@ CASE_KEYS: tuple[str, ...] = (
     "version_inventory_unread",
     "url",
     "catch_up",
+    "listed_by_check",
 )
-#: The keys of a ``compact`` row.
-COMPACT_CASE_KEYS: tuple[str, ...] = ("id", "title", "state", "state_since", "resolution_kind")
+#: The keys of a ``compact`` row; ``listed_by_check`` only on a case the asset filter keeps for a check alone (#7472).
+COMPACT_CASE_KEYS: tuple[str, ...] = ("id", "title", "state", "state_since", "resolution_kind", "listed_by_check")
 #: The orders of the list: the default one, or the most recent state change first.
 CASE_SORTS: tuple[str, ...] = ("priority", "state_since")
 

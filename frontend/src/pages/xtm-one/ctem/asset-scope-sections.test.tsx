@@ -25,11 +25,24 @@ vi.mock("@/lib/csv", async (importOriginal) => ({
   },
 }));
 
+/** The row height the last render of a table asked for: 1 the one-line height, 2 the two-line one. */
+const table = vi.hoisted(() => ({ rowLines: undefined as number | undefined }));
+vi.mock("@/components/ui/data-table", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/ui/data-table")>();
+  const DataTable: typeof actual.DataTable = (props) => {
+    table.rowLines = props.rowLines;
+    return <actual.DataTable {...props} />;
+  };
+  return { ...actual, DataTable };
+});
+
 const get = vi.mocked(api.get);
 const OPEN = ["new", "analyzing", "waiting_decision", "remediating", "validating"];
 const FINDING_STATES = ["open", "ignored", "deleted", "fixed"];
 
 let caseStates: string[] = [];
+/** Per state, why the case is listed when no issue names the asset (#7472). */
+let byCheck: Record<string, object> = {};
 let findingStates: string[] = [];
 
 const tally = (states: string[]) => Object.fromEntries([...new Set(states)].map((s) => [s, states.filter((x) => x === s).length]));
@@ -41,7 +54,7 @@ function serve(path: string) {
   const q = searchParams.get("q") ?? "";
   if (pathname === "/ctem-cases") {
     const wanted = searchParams.getAll("f").map((f) => f.replace("status:", ""));
-    const searched = caseStates.map((state) => ({ id: `c-${state}`, title: `Fix ${state}`, state, priority: "high", due_at: null })).filter((c) => c.title.includes(q));
+    const searched = caseStates.map((state) => ({ id: `c-${state}`, title: `Fix ${state}`, state, priority: "high", due_at: null, ...(byCheck[state] ? { listed_by_check: byCheck[state] } : {}) })).filter((c) => c.title.includes(q));
     const kept = searched.filter((c) => wanted.length === 0 || wanted.includes(c.state));
     return Promise.resolve({ cases: kept.slice(offset, offset + limit), total: kept.length, facet_counts: { status: tally(searched.map((c) => c.state)) } });
   }
@@ -128,7 +141,48 @@ beforeEach(() => {
   get.mockImplementation(serve as never);
   downloaded.length = 0;
   caseStates = [];
+  byCheck = {};
+  table.rowLines = undefined;
   findingStates = [];
+});
+
+const check = (result: string) => ({ why: "a check ran on it", asset: "srv-a", asset_id: "a-1", result, at: "2026-12-30T10:00:00Z" });
+
+describe("a case no issue names the asset on", () => {
+  it("says a check ran on the asset and its result, on that case alone", async () => {
+    caseStates = ["new", "analyzing", "remediating", "validating", "waiting_decision"];
+    byCheck = { new: check("failed"), analyzing: check("passed"), remediating: check("inconclusive"), validating: check("pending") };
+    renderCases();
+    await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(5));
+    const row = (state: string) => rows("ctem-asset-case-row").find((r) => r.textContent?.includes(`Fix ${state}`))?.textContent;
+    expect(row("new")).toContain("Check result: Failed (asset check), on srv-a");
+    expect(row("analyzing")).toContain("Check result: Passed (asset check), on srv-a");
+    expect(row("remediating")).toContain("Check result: Inconclusive, on srv-a");
+    expect(row("validating")).toContain("Check pending on srv-a");
+    expect(row("waiting_decision")).not.toContain("Check");
+  });
+
+  it("never tells a failed check of the whole case as a failure on the asset it did not name", async () => {
+    caseStates = ["new"];
+    byCheck = { new: check("unnamed") };
+    renderCases();
+    await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(1));
+    expect(rows("ctem-asset-case-row")[0].textContent).toContain("Check of the whole case failed, srv-a not named");
+    expect(rows("ctem-asset-case-row")[0].textContent).not.toContain("Check result");
+  });
+
+  it("takes the two-line row height when one row has the caption, the one-line height when none has", async () => {
+    caseStates = ["new", "analyzing"];
+    byCheck = { new: check("passed") };
+    const captioned = renderCases();
+    await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(2));
+    expect(table.rowLines).toBe(2);
+    captioned.unmount();
+    byCheck = {};
+    renderCases();
+    await waitFor(() => expect(rows("ctem-asset-case-row")).toHaveLength(2));
+    expect(table.rowLines).toBe(1);
+  });
 });
 
 describe("the findings of an inventory page", () => {

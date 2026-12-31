@@ -50,6 +50,7 @@ from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services.ctem.assets import (
     case_assets,
+    case_check_evidence,
     case_signal_devices,
     identifier_index,
     object_references,
@@ -2930,7 +2931,9 @@ def list_for_viewer(
     A demo case (#3475) is on the page when the caller listed it, never in the counts.
     *assets*, the ``(id, name)`` of inventory assets, keeps the cases one of whose visible issues is about one of
     them (:func:`about_assets`): the cases of one asset (#6688) or of an asset group (#5204), each case once, the
-    counts included. *open_only* keeps every case not resolved; like
+    counts included. Both also keep a case the viewer sees when one of its checks names the asset (#7472,
+    :func:`check_on_assets`): its row carries ``listed_by_check``, which says so with the result of that check, and
+    no device count moves. *open_only* keeps every case not resolved; like
     *state* it narrows the page, not the counts.
     *resolution_kind*, *remediation_kind* and *state_since_from* (the cases in their state since that time or
     later, #6996) narrow the page, not the counts, too. A case with no state date cannot be placed in time: the
@@ -2938,15 +2941,41 @@ def list_for_viewer(
     *latest_state_first* sorts by the most recent state change, the undated cases last.
     """
     teams = {str(g) for g in owner_group_ids}
+    by_check: dict[str, dict[str, Any]] = {}
+
+    def on_asset(case: CtemCase, members: list[CtemCaseIssue], *, by_issue: bool, **wanted: Any) -> bool:
+        if by_issue:
+            return True
+        check = check_on_assets(case, members, view, **wanted)
+        if check is not None:
+            by_check[str(case.id)] = check
+        return check is not None
+
     if asset and asset.strip():
-        cases = [(c, members) for c, members in cases if names_asset(members, view, asset)]
+        name = {asset_key(asset)}
+        cases = [
+            (c, members)
+            for c, members in cases
+            if on_asset(c, members, by_issue=names_asset(members, view, asset), names=name)
+        ]
     if assets is not None:
         wanted = dict(assets)
         named = {asset_key(n) for n in wanted.values()} - {""}
-        cases = [(c, members) for c, members in cases if about_assets(members, view, wanted.keys(), named)]
+        # A check asked with an id the inventory did not hold keeps that id as a name.
+        checked = named | {asset_key(i) for i in wanted}
+        cases = [
+            (c, members)
+            for c, members in cases
+            if on_asset(
+                c, members, by_issue=about_assets(members, view, wanted.keys(), named), names=checked, ids=wanted.keys()
+            )
+        ]
     if primary_asset and primary_asset.strip():
         cases = [(c, members) for c, members in cases if reaches_primary_asset(members, view, primary_asset)]
     rows = [s for s in (summary(c, members, view) for c, members in cases) if s is not None]
+    for row in rows:
+        if row["id"] in by_check:
+            row["listed_by_check"] = by_check[row["id"]]
     counts: dict[str, int] = {}
     for row in rows:
         # A demo copy (#3475) is listed under the filter but stays in no count.
@@ -3080,6 +3109,23 @@ def about_assets(rows: list[CtemCaseIssue], view: ViewerView, ids: Collection[st
         if any(held[n] in ids if n in held else asset_key(n) in names for n in issue.assets):
             return True
     return False
+
+
+def check_on_assets(
+    case: CtemCase,
+    rows: list[CtemCaseIssue],
+    view: ViewerView,
+    *,
+    names: Collection[str],
+    ids: Collection[str] | None = None,
+) -> dict[str, Any] | None:
+    """What the checks of a case the viewer sees say of the assets asked for, ``None`` when none names one (#7472).
+
+    ``case_check_evidence.reading_on`` reads them. A case the viewer sees no issue of answers nothing.
+    """
+    if not case.validations or not visible_members(rows, view):
+        return None
+    return case_check_evidence.reading_on(case.validations, kind=case.remediation_kind, names=names, ids=ids)
 
 
 def reaches_primary_asset(rows: list[CtemCaseIssue], view: ViewerView, primary_asset: str) -> bool:
