@@ -161,7 +161,9 @@ async def test_a_source_reads_its_own_switch_and_its_own_last_read() -> None:
         await session.commit()
         connected = {"defender": {str(edr.id)}}
         hidden = (await sources.read_errors(session, reader.id, connected))["defender"][0]
-        assert hidden["reason_code"] == "read_failed_untold" and "403" not in str(hidden)
+        assert hidden["reason_code"] == "read_failed_untold"
+        # The whole error text: a bare "403" also matches the digits of a timestamp or an id.
+        assert "HTTP 403" not in str(hidden) and "Vulnerability.Read.All" not in str(hidden)
         edr.is_company_managed = True
         await session.commit()
         seen = (await sources.read_errors(session, reader.id, connected))["defender"][0]
