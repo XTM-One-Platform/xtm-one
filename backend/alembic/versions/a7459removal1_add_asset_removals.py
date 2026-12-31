@@ -13,7 +13,7 @@ Safety contract (backend/AGENTS.md > "Database migrations (safety)"):
   be lost.
 
 Revision ID: a7459removal1
-Revises: h7389policy1
+Revises: g7468gitlabsrc1
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "a7459removal1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "h7389policy1"
+down_revision: str | None = "g7468gitlabsrc1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
