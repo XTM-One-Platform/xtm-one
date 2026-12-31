@@ -23,7 +23,7 @@ from app.models.organization_asset_record import (
     OrganizationAssetRecord,
     OrganizationPrimaryAssetLink,
 )
-from app.services.ctem.assets import case_assets, live_devices, settled_devices
+from app.services.ctem.assets import case_assets, computers, live_devices, settled_devices
 from app.services.ctem.cases import inventory_staleness as staleness
 from app.services.inventory import asset_owners as owners
 from app.services.inventory import asset_records as records
@@ -73,6 +73,9 @@ async def _as_an_older_release(session: AsyncSession, org: uuid.UUID, rows: list
                 select(OrganizationAssetRecord.id).where(OrganizationAssetRecord.external_id == old["external_id"])
             )
         ).scalar_one()
+        await session.execute(
+            update(OrganizationAssetRecord).where(OrganizationAssetRecord.id == record_id).values(name=old["name"])
+        )
         await session.execute(
             update(OrganizationAssetIdentifier)
             .where(OrganizationAssetIdentifier.record_id == record_id, OrganizationAssetIdentifier.kind == "hostname")
@@ -238,6 +241,36 @@ async def test_groups_links_and_accepted_devices_follow_the_join() -> None:
         rows: list[dict[str, Any]] = [{"name": NAME}]
         await case_assets.resolve_named_rows(session, org, rows)
         assert rows[0].get("asset_id") == str(joined)
+
+
+async def _computers(session: AsyncSession, org: uuid.UUID) -> dict[str, computers.Computer]:
+    """The computer of each record, by its external id."""
+    found = await session.execute(select(OrganizationAssetRecord.external_id, OrganizationAssetRecord.id))
+    ids = {external_id: record_id for external_id, record_id in found.all()}
+    read = await computers.computers_of(session, org, ids.values())
+    return {external_id: read[record_id] for external_id, record_id in ids.items()}
+
+
+async def test_the_cases_of_one_mac_are_about_one_computer_after_the_rebuild() -> None:
+    """#7440 opens one case per computer and folds the others: both records of the Mac name the same one."""
+    async with _organization() as (sessions, org), sessions() as session:
+        await _as_an_older_release(session, org, [INTUNE, DEFENDER])
+        before = await _computers(session, org)
+        assert before[OWN].lock_keys != before["d-1"].lock_keys
+        assert await store.rebuild_if_needed(session, org)
+        await session.commit()
+        after = await _computers(session, org)
+        assert after[OWN].lock_keys == after["d-1"].lock_keys and len(after[OWN].records) == 2
+
+
+async def test_macs_of_one_name_behind_one_dock_are_not_one_computer() -> None:
+    """Intune's id no longer says they differ, and the address of the dock does not say they are one."""
+    mac = ["a4:83:e7:00:00:01"]
+    async with _organization() as (sessions, org), sessions() as session:
+        await _sync(session, org, [{**row, "mac": mac} for row in (INTUNE, DEFENDER, SECOND)])
+        assert len(await _stored(session)) == 3
+        read = await _computers(session, org)
+        assert all(len(computer.records) == 1 for computer in read.values())
 
 
 async def _part(session: AsyncSession, org: uuid.UUID) -> None:

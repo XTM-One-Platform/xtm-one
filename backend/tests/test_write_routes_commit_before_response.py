@@ -225,14 +225,16 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "depth since a passing check asks whether all the accepted risk covers is fixed (#6841)"
     ),
     r"depth limit at (_asset_names|_assets_by_record|_candidates|_case_names|_listed_on_records|_read_scope_ids"
-    r"|_replaced_by|asset_rows|case_device_ids|case_members|current_version|hydrated_profile|lookup_names"
+    r"|_replaced_by|_live_on_its_asset|asset_rows|case_device_ids|case_members|current_version|hydrated_profile"
+    r"|lookup_names"
     r"|matches_of_names|resolve_named_rows|signal_names|software_read_at|with_software_listed) in "
     r"app\.services\.(ctem\.\w+\.(member_states\.read_on_members|signal_names\._renamed"
     r"|case_signal_devices\.assets_by_device|settled_devices\.devices_covered|live_devices\.live_devices"
     r"|case_versions\.(names_of_several|patch_case_members|assets_with_known_software))"
     r"|organization\.profile\.current_profile)": (
         "#7279: the case's asset table and the inventory names of its devices, read before a passing check closes the "
-        "case: SELECTs only, nothing written; the case routes commit after record_validation before answering"
+        "case (#7442: and the newest record of an asset whose device id is unknown): SELECTs only, nothing written; the "
+        "case routes commit after record_validation before answering"
     ),
     r"depth limit at _waiting_on in app\.services\.ctem\.cases\.case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "

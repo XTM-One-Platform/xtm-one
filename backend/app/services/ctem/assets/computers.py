@@ -5,8 +5,9 @@
 The records of one asset are one computer. So are those of two assets that share a serial number, a device id or a
 MAC address and that the inventory keeps apart only because one source lists both: no more reliable key tells them
 apart (:func:`~app.services.inventory.asset_identity.told_apart`) and no administrator split them. A MAC address counts
-only between assets whose records go by one same host name, and a value many assets hold names none of them: a dock or
-an adapter lends its address to every computer it serves. A name alone never makes two assets one.
+only between assets whose records go by one same host name and whose device ids are known (#7442), and a value many
+assets hold names none of them: a dock or an adapter lends its address to every computer it serves. A name alone
+never makes two assets one.
 """
 
 from __future__ import annotations
@@ -114,6 +115,8 @@ async def computers_of(
                 a, b = assets.get(left), assets.get(right)
                 if a is None or b is None or (kind == "mac" and not a.names & b.names):
                     continue
+                if kind == "mac" and identity.device_id_unknown(a.keys, b.keys):
+                    continue  # #7442: the inventory asked for more than this address and kept them apart
                 if not identity.told_apart(a.keys, b.keys, kind, order):
                     same[left].add(right)
     out: dict[uuid.UUID, Computer] = {}
@@ -213,7 +216,7 @@ async def _read_assets(
         keys = await db.execute(
             select(Rec.asset_id, Ident.kind, Ident.value)
             .join(Ident, Ident.record_id == Rec.id)
-            .where(*held, Ident.kind.in_(identity.DEFAULT_KEY_ORDER))
+            .where(*held, Ident.kind.in_((*identity.DEFAULT_KEY_ORDER, identity.OWN_RECORD_ID)))
         )
         for asset_id, kind, value in keys.all():
             if asset_id is None:

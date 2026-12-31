@@ -667,6 +667,15 @@ def told_apart(
     return False
 
 
+def device_id_unknown(mine: Mapping[str, set[str]], theirs: Mapping[str, set[str]]) -> bool:
+    """Whether two things were both given a device id and that of one is only a record's own id (#7442, pure).
+
+    Nothing then says they differ, nor that they are one: a shared name or MAC address alone proves neither.
+    """
+    given = [(held.get("device_id"), held.get(OWN_RECORD_ID)) for held in (mine, theirs)]
+    return all(real or own for real, own in given) and any(own and not real for real, own in given)
+
+
 def _chains(records: Sequence[SourceRecord], ordered: Sequence[int]) -> list[tuple[str, list[int], dict[int, str]]]:
     """Per device id an EDR recorded in turn (#6627): the id, every record holding it, the OpenAEV assets linked to it.
 
@@ -831,11 +840,9 @@ def match_records(
         lends to the machines it serves (#5617), also has to come with a common host name.
         """
         ra, rb = groups.find(i), groups.find(j)
-        if not id_refused(rank) or not (id_unknown(ra) or id_unknown(rb)):
-            return False
         mine, theirs = groups.keys[ra], groups.keys[rb]
-        if not (mine["device_id"] or mine[OWN_RECORD_ID]) or not (theirs["device_id"] or theirs[OWN_RECORD_ID]):
-            return False  # one of them was given no id at all: matched as any other record
+        if not id_refused(rank) or not device_id_unknown(mine, theirs):
+            return False
         if key_order[rank] in MERGE_ONLY_KINDS and not mine[SHORT_NAME] & theirs[SHORT_NAME]:
             return True
         return value not in single

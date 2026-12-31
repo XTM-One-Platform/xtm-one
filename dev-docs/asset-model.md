@@ -474,8 +474,10 @@ records several sources hold on one thing into one canonical thing; the store of
   The connector writes the id in the record's `own_record_id`; a record stored before is read the same way. The keys
   table holds it under the kind `own_record_id` (`asset_records._settle_own_ids`), so a reader of the `device_id`
   keys never sees it. Records of such an asset share no device id: `live_devices` reads the newest record of the asset,
-  so a computer silent in one source and seen by another is not stale. A copy is no second machine of its source next
-  to a record of its own (`_copy_refs`): a platform fed with both assets of the computer lists two, and they join.
+  so a computer silent in one source and seen by another is not stale. `ctem/assets/computers.py` (#7440) asks the same
+  question (`device_id_unknown`): a MAC address never makes one computer of two assets when one id is unknown. A copy
+  is no second machine of its source next to a record of its own (`_copy_refs`): a platform fed with both assets of the
+  computer lists two, and they join.
   Known limits: a source that lists the computer twice by itself (an old EDR record under another device id) holds two
   devices of the name, so the pair stays apart; a copy whose record left the inventory is a device id again.
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
