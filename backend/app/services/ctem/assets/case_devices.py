@@ -6,7 +6,8 @@ A coverage title counted the signals of its case while the page counted devices,
 730 devices in its title and 529 in its list. The count is the page's own: the asset names each signal
 gives (:func:`~app.services.ctem.assets.listed_names.listed_assets`), folded by inventory identity over the names of the whole case
 (``case_assets.fold_found``), counted over the open members (``open_asset_count``) or over all of them
-(``asset_count``, #6683). It reads every member of the case, never what one viewer may see.
+(``asset_count``, #6683). It reads every member of the case, never what one viewer may see. The devices a check of a case
+no version closes proved exposed are devices of the case too (:attr:`CaseDevices.proven`, #7484).
 
 Two things the page does not need, and a stored number does:
 
@@ -41,7 +42,9 @@ from app.services.ctem.assets import (
     primary_assets,
 )
 from app.services.ctem.assets import case_assets as ctem_case_assets
+from app.services.ctem.assets import case_check_evidence as evidence
 from app.services.ctem.assets.source_issue import SourceIssue
+from app.services.ctem.core.reopened_proof import name_key
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +132,8 @@ class CaseDevices:
     held: frozenset[str] = frozenset()
     #: Device id to the inventory asset it belongs to, for the signals that carry one (#6688).
     devices: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    #: The devices the checks proved exposed that no member names, each with whether it still is (#7484).
+    proven: tuple[tuple[evidence.ProvenDevice, bool], ...] = ()
 
     def open_signals(self) -> list[tuple[Any, CaseSignal]]:
         """``(member, signal)`` of each open signal member, as the rows stand now."""
@@ -141,6 +146,12 @@ class CaseDevices:
 
     def names(self, *, open_only: bool = False) -> list[str]:
         """One name per device of the case, sorted; the same spelling at each read."""
+        return sorted(
+            [*self._named(open_only=open_only), *(d.name for d, left in self.proven if left or not open_only)]
+        )
+
+    def _named(self, *, open_only: bool = False) -> list[str]:
+        """One name per device the members name."""
         found: dict[str, str] = {}
         for name in sorted({name for issue in self._issues(open_only=open_only) for name in issue.assets}):
             found.setdefault(asset_keys.asset_key(name), name)
@@ -148,7 +159,7 @@ class CaseDevices:
         return list(found.values())
 
     def open_hosts(self) -> tuple[list[str], bool]:
-        """Every host the open members name, those the inventory lacks included, and whether that is all of them.
+        """Every open host of the case, those the inventory lacks included, and whether that is all of them.
 
         Not all when a count may not be stored, a member names no host, or its evidence named more than it kept.
         """
@@ -164,11 +175,11 @@ class CaseDevices:
         return sorted(found.values()), self.countable and bool(issues) and whole
 
     def open_count(self) -> int:
-        """How many devices the open members name: the ``open_asset_count`` of the case page."""
+        """How many devices of the case are open: the ``open_asset_count`` of the case page."""
         return len(self.names(open_only=True))
 
     def count(self) -> int:
-        """How many devices the members name, closed at source included: the ``asset_count`` of the case page (#6683)."""
+        """How many devices the case holds, closed at source included: the ``asset_count`` of the case page (#6683)."""
         return len(self.names())
 
     def assets(self) -> list[CaseAsset]:
@@ -198,14 +209,15 @@ class CaseDevices:
             if len(hits) == 1:
                 for spelled in (name, hits[0][1]):
                     matched.setdefault(key(spelled), set()).add(hits[0][0])
-        still_open = {key(name) for name in self.names(open_only=True)}
+        still_open = {key(name) for name in self._named(open_only=True)}
         out: list[CaseAsset] = []
-        for name in self.names():
+        for name in self._named():
             folded = key(name)
             ids = decided.get(folded) or (set() if folded in shared else matched.get(folded, set()))
             asset_id = next(iter(ids)) if len(ids) == 1 else ""
             out.append(CaseAsset(name, asset_id, folded in still_open, *said.get(folded, ("", ""))))
-        return out
+        out += [CaseAsset(device.name, device.asset_id, exposed) for device, exposed in self.proven]
+        return sorted(out, key=lambda asset: asset.name)
 
     def at_most(self) -> int:
         """The most devices the case can hold (#6683): :meth:`count`, every device an ambiguous name may stand for,
@@ -308,14 +320,20 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
     members_read = await _product_members(db, case, members, issues)
     answer = await _inventory(db, case.organization_id, signals, issues, index)
     if answer is None:
-        return CaseDevices(tuple(members), signals, issues, read=False, members_read=members_read)
+        named = evidence.devices_named(issues.values())
+        proven = tuple(evidence.added_devices(case.validations, case.remediation_kind, named))
+        return CaseDevices(tuple(members), signals, issues, read=False, members_read=members_read, proven=proven)
     candidates, held, devices = answer
     ctem_case_assets.fold_found(issues, candidates, devices=devices)
+    # A name that matches one asset alone is that asset, as :meth:`CaseDevices.assets` reads it.
+    alone = {name_key(name): hits[0][0] for name, hits in candidates.items() if len(hits) == 1}
+    named = {name: held_as or alone.get(name, "") for name, held_as in evidence.devices_named(issues.values()).items()}
     return CaseDevices(
         tuple(members),
         signals,
         issues,
         read=True,
+        proven=tuple(evidence.added_devices(case.validations, case.remediation_kind, named)),
         members_read=members_read,
         candidates=candidates,
         held=held,

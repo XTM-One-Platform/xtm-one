@@ -24,6 +24,7 @@ from app.services.ctem.cases import (
     exposure_paths,
     pass_coverage,
     text_cut,
+    undone_close,
 )
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.core import clock, reopened_proof, validation_contract
@@ -630,7 +631,11 @@ async def record_validation(
             entry[pass_coverage.LEFT_OPEN] = left
     held = bool(left and left["held"])
     kept, repeat = _upsert_validation(case.validations or [], entry)
+    known = len(case_check_evidence.proven_devices(case.validations, case.remediation_kind))
     case.validations = kept[-50:]
+    if len(case_check_evidence.proven_devices(case.validations, case.remediation_kind)) > known:
+        # #7484: the check puts devices on the case: the next pass routes its owner over all of them.
+        case.owner_routed = ""
     case.validation_plan = True
     if repeat and not (closes and before is not None and _judged_again(before, entry, held=held)):
         # The same outcome on the same reference again: the entry is refreshed, nothing moves (#1692).
@@ -699,6 +704,7 @@ async def record_validation(
     elif result == "failed" and case.state in ("resolved", "mitigated_watching"):
         about = await _failed_on(db, case, entry)
         target, why = case_status.reopen_target(case), f"re-test failed: {evidence}"
+        await undone_close.reopen_with_case(db, case, target, actor=actor, now=now)
         db.add(case_history.transition(case, target, now, reason=why, actor=actor, devices=about))
         case.resolution_kind = None
         if events is not None:

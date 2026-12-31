@@ -26,6 +26,7 @@ from app.core.utils import format_exception_message
 from app.services.ctem.repairs import (
     finding_kind_correction,
     merged_gate_backfill,
+    reopened_issue_backfill,
     reopened_proof_backfill,
     signal_routes_upgrade,
     silent_reopening_undo,
@@ -49,6 +50,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-merged-gate-backfill", merged_gate_backfill.run_repair),
         # #7453: the issues reopened on a silence that came after their fix (the close it writes is the marker).
         ("ctem-silent-reopening-undo", silent_reopening_undo.run_repair),
+        # #7484: the issues of the cases reopened without them over a proven exposure (an open issue is the marker).
+        ("ctem-reopened-issue-backfill", reopened_issue_backfill.run_repair),
         # #7468: the cloud configuration findings stored as code flaws (a corrected finding matches no more).
         ("ctem-finding-kind-correction", finding_kind_correction.run_repair),
     ]

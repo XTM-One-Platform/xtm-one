@@ -74,6 +74,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets import (
     case_assets,
+    case_check_evidence,
     case_signal_devices,
     case_versions,
     identifier_index,
@@ -81,6 +82,7 @@ from app.services.ctem.assets import (
     signal_assets,
     signal_names,
 )
+from app.services.ctem.assets.asset_keys import asset_key
 from app.services.ctem.assets.signal_assets import MAX_ASSETS, AffectedHosts
 from app.services.ctem.cases import decision_route, patch_case_title
 from app.services.ctem.core import access
@@ -1161,14 +1163,27 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
 async def _routing_names(db: AsyncSession, case: Any, signals: Sequence[Any]) -> tuple[list[str], dict[str, Any]]:
     """The affected asset names a routing reads for *case* from its *signals* (#5145, #5114), and what decides them.
 
-    The names are those of the case page: a device its source names by id has a name of its own (#6688).
+    The names are those of the case page: a device its source names by id has a name of its own (#6688), and the devices
+    a check proved exposed count beside those of the signals (#7484).
     """
     # #5145: the assets the case page shows, the gate decision's matched hosts included.
     named = await signal_names.signal_names(db, getattr(case, "organization_id", None), signals)
-    names = named.every()
+    names, pinned = named.every(), named.routing()
+    held = {name: named.asset_ids.get(name, "") for name in names}
+    held |= {alias: held.get(name, "") for name, aliases in named.aliases.items() for alias in aliases}
+    added = case_check_evidence.added_devices(
+        getattr(case, "validations", None), getattr(case, "remediation_kind", None), held
+    )
+    for device, _exposed in added:
+        name = asset_key(device.name)
+        if name in held:  # Two assets of one name are two devices.
+            name = f"{name} ({device.asset_id[:8]})"
+        names.append(name)
+        if device.asset_id:
+            pinned["pinned"] = {**pinned.get("pinned", {}), name: device.asset_id}
     if not names:  # #5114: the signals' own assets first, the product's installs only without them
         names += await case_asset_names(db, None, case)
-    return names, named.routing()
+    return names, pinned
 
 
 async def newest_owner_event(db: AsyncSession, case_id: Any) -> Any:

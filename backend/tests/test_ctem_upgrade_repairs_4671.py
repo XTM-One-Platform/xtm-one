@@ -19,6 +19,7 @@ from app.services import background_role
 from app.services.ctem.repairs import (
     finding_kind_correction,
     merged_gate_backfill,
+    reopened_issue_backfill,
     reopened_proof_backfill,
     signal_routes_upgrade,
     silent_reopening_undo,
@@ -48,6 +49,7 @@ def test_the_steps_of_this_release() -> None:
         ("ctem-reopened-proof-backfill", reopened_proof_backfill.run_repair),
         ("ctem-merged-gate-backfill", merged_gate_backfill.run_repair),
         ("ctem-silent-reopening-undo", silent_reopening_undo.run_repair),
+        ("ctem-reopened-issue-backfill", reopened_issue_backfill.run_repair),
         ("ctem-finding-kind-correction", finding_kind_correction.run_repair),
     ]
 
