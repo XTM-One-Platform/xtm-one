@@ -78,12 +78,33 @@ SCOPES = ("agent", "organization")
 _CAP_SECTIONS_LISTED = 10
 #: Largest sections a cap refusal quotes whole, so the agent merges them without another read (#5437).
 _CAP_SECTIONS_QUOTED = 2
-#: Share of the cap a harness consolidation brings an agent's skill under (#6078).
-CONSOLIDATION_TARGET_RATIO = 0.8
-#: A single-line section is cut in half only while its line is longer than twice this.
-_CONSOLIDATION_MIN_LINE = 120
-#: A line that reads as a run diary (a date or a run id first), dropped before any lesson line (#6078).
+#: A line that reads as a run diary (a date or a run id first), which the harness may remove (#6078).
 _DIARY_LINE = re.compile(r"^\s*(?:[-*]\s*)?(?:\d{4}-\d{2}-\d{2}\b|\(?run [0-9a-f]{8})", re.I)
+#: A word that makes a dated line a rule or a decision, not a diary: the line is kept (#7530).
+_RULE_WORD = re.compile(
+    r"\b(?:never|always|must|only|unless|until|should|cannot|avoid|instead|do not|(?:do|does|ca|wo)n['\u2019]t|"
+    r"requires?|required|keep|use|skip|treat|ask|prefer|ignore|check|decid\w+|decision|approv\w+|agreed)\b",
+    re.I,
+)
+#: A line that reads on from the one before it, so that one stays (#7530).
+_LEANS_BACK = re.compile(
+    r"^\W*(?:also|and|but|or|so|then|it|its|this|that|these|those|they|same|otherwise|therefore|however)\b", re.I
+)
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+_HEADING = re.compile(r"^#{1,6}\s")
+#: A line that introduces the next ones.
+_LEAD_IN = re.compile(r":[*_`]*\s*$")
+_SENTENCE_END = re.compile(r"[.!?\u2026\u3002][)\]\"'\u2019\u201d*_`]*\s*$")
+#: What the answer says near the limit: the agent merges, the harness does not (#7530).
+_NEAR_CAP_STEP = (
+    "Nothing was shortened. Merge related sections of the list with mode revise, every rule kept whole, or "
+    "remove an obsolete one with mode remove, so the next lesson has room."
+)
+#: What the answer says when the harness removed text to make room (#7530).
+_REMOVED_NOTE = (
+    "To make room the harness removed the repeated and run-diary lines given in removed, and nothing else. "
+    "Read them: when one holds a rule, write it back."
+)
 
 _EMPTY_BODY = (
     "Lessons this agent learned while working for this organization. "
@@ -162,7 +183,7 @@ def _next_step(sections: list[tuple[str, int]]) -> str:
     title, chars = sections[0]
     return (
         f". Next step: call record_learned_lesson with title {title!r} and mode 'revise', its text being "
-        f"that section merged and shortened well under {chars} characters, then the same lesson "
+        f"that section merged and shortened well under {chars} characters with every rule kept, then the same lesson "
         "again; a retry with only a shorter lesson is refused until a revise or remove has made room"
     )
 
@@ -269,17 +290,25 @@ def largest_section_texts(body: str | None, count: int) -> list[tuple[str, str]]
 def size_report(body: str | None, scope: str = "agent") -> dict[str, Any]:
     """The size of a learned skill body against its limit: ``size``, ``max_chars``, ``near_cap``.
 
+    Near the limit it also names the largest sections and asks the agent to merge them itself:
+    the harness never shortens a skill that fits (#7530).
     The organization's decisions answer ``room`` instead of ``near_cap``: a guardrail,
     a fork's copy of the old one included, reads ``near_cap`` as "consolidate now" (#6718).
     """
     size = len(body or "")
     if scope == "organization":
         return {"size": size, "max_chars": max_chars(scope), "room": max(0, max_chars(scope) - size)}
-    return {
+    report: dict[str, Any] = {
         "size": size,
         "max_chars": LEARNED_SKILL_MAX_CHARS,
         "near_cap": size >= LEARNED_SKILL_MAX_CHARS * NEAR_CAP_RATIO,
     }
+    if report["near_cap"]:
+        report["largest_sections"] = [
+            {"section": title, "chars": chars} for title, chars in section_sizes(body)[:_CAP_SECTIONS_LISTED]
+        ]
+        report["next_step"] = _NEAR_CAP_STEP
+    return report
 
 
 def apply_lesson(body: str | None, title: str, text: str, *, mode: str = "append", scope: str = "agent") -> str:
@@ -337,81 +366,105 @@ def apply_lesson(body: str | None, title: str, text: str, *, mode: str = "append
     return updated
 
 
-def consolidation_target() -> int:
-    """The size a harness consolidation brings an agent's skill under: 80 % of the cap (#6078)."""
-    return int(LEARNED_SKILL_MAX_CHARS * CONSOLIDATION_TARGET_RATIO)
+def _standing_lines(lines: list[str]) -> list[bool]:
+    """For each line of a section, whether it stands alone, so taking it out cuts no sentence (#7530).
 
-
-def _split_sections(body: str) -> tuple[str, list[list[Any]]]:
-    """The text before the first section and ``[title, lines]`` of every section, blank lines left out."""
-    spans = _section_spans(body)
-    head = body[: spans[0][1]] if spans else body
-    sections: list[list[Any]] = []
-    for title, start, end in spans:
-        lines = body[start:end].rstrip("\n").split("\n")[1:]
-        sections.append([title, [line for line in lines if line.strip()]])
-    return head, sections
-
-
-def _join_sections(head: str, sections: list[list[Any]]) -> str:
-    out = head.rstrip()
-    for title, lines in sections:
-        out += f"\n\n## {title}\n" + "\n".join(lines)
-    return out + "\n"
-
-
-def _section_chars(section: list[Any]) -> int:
-    return len(section[0]) + sum(len(line) + 1 for line in section[1])
-
-
-def _shrink_once(sections: list[list[Any]], protect: str) -> bool:
-    """One step that makes the body shorter, or False when nothing more can go.
-
-    Largest section first: a run-diary line, then its oldest line while it keeps one, then
-    its single line cut in half when long. The section *protect* (the one being written) is
-    never touched, and no section is ever dropped whole.
+    A heading, a table row, a quote, code, an indented line, a line that introduces the next ones,
+    and a line of a wrapped sentence do not. A wrapped sentence is read from what is around the
+    line: the text before it, or the line itself, has no end mark and no list item follows. A line
+    right after its own copy is no part of a sentence.
     """
-    candidates = sorted(
-        (s for s in sections if s[0].lower() != protect.lower() and s[1]), key=lambda s: -_section_chars(s)
-    )
-    for section in candidates:
-        lines = section[1]
-        diary = next((i for i, line in enumerate(lines) if _DIARY_LINE.match(line)), None)
-        if diary is not None and len(lines) > 1:
-            lines.pop(diary)
-            return True
-    for section in candidates:
-        lines = section[1]
-        if len(lines) > 1:
-            lines.pop(0)
-            return True
-        if len(lines[0]) > 2 * _CONSOLIDATION_MIN_LINE:
-            lines[0] = lines[0][: len(lines[0]) // 2].rstrip() + " ..."
-            return True
-    return False
+    standing: list[bool] = []
+    fenced = False
+    for i, line in enumerate(lines):
+        fence = line.lstrip().startswith(("```", "~~~"))
+        inside, fenced = fenced, fenced != fence
+        if i == 0 or fence or inside or not re.search(r"\w", line) or line[0].isspace() or line[0] in "|>":
+            standing.append(False)
+            continue
+        before, after = lines[i - 1], lines[i + 1] if i + 1 < len(lines) else ""
+        same = line.rstrip()
+        opens = i == 1 or before.rstrip() in ("", same) or _LIST_ITEM.match(line) or _SENTENCE_END.search(before)
+        ends = after.rstrip() in ("", same) or _LIST_ITEM.match(after) or _SENTENCE_END.search(line)
+        child = next((other for other in lines[i + 1 :] if other.strip()), "")[:1].isspace()
+        standing.append(
+            bool(opens or _HEADING.match(before))
+            and bool(ends or _HEADING.match(after))
+            and not child
+            and not _HEADING.match(line)
+            and not _LEAD_IN.search(line)
+        )
+    return standing
 
 
-def consolidate_body(body: str | None, *, target: int, protect: str = "") -> str:
-    """*body* shrunk under *target* characters, deterministically, or as far as it goes (#6078).
+def _can_leave(lines: list[str], at: int) -> bool:
+    """Whether the lines around the standing line *at* still read whole without it (#7530)."""
+    before = [i for i in range(at) if lines[i].strip()]
+    after = next((line for line in lines[at + 1 :] if line.strip()), "")
+    if before == [0]:
+        # The first line of the section: another one must stay, a section is never emptied.
+        return bool(after) and not _LEANS_BACK.match(after)
+    introduced = _HEADING.match(lines[before[-1]]) or _LEAD_IN.search(lines[before[-1]])
+    return not introduced and not _LEANS_BACK.match(after)
 
-    Duplicate lines of a section go first, then run-diary lines, then the oldest lines of the
-    largest sections (a section appended to keeps its newest lesson), then a long single line
-    cut in half. Pure: the caller versions the result, so the skill rollback restores it.
+
+def _duplicate_line(lines: list[str]) -> int | None:
+    """The first line that repeats an earlier one of the section word for word, under the same lead-in."""
+    standing = _standing_lines(lines)
+    seen: set[tuple[int, str]] = set()
+    lead = item_lead = 0
+    for i, line in enumerate(lines):
+        text = line.rstrip()
+        if not standing[i]:
+            if _HEADING.match(line) or _LEAD_IN.search(line):
+                lead = item_lead = i
+            elif text and not line[0].isspace() and not _LIST_ITEM.match(line):
+                item_lead = i
+            continue
+        item = bool(_LIST_ITEM.match(line))
+        key = (item_lead if item else lead, text)
+        if key in seen and _can_leave(lines, i):
+            return i
+        seen.add(key)
+        if not item:
+            item_lead = i
+    return None
+
+
+def _diary_line(lines: list[str]) -> int | None:
+    """The first line that only tells what a run did; a dated line that states a rule is kept (#7530)."""
+    standing = _standing_lines(lines)
+    for i, line in enumerate(lines):
+        if standing[i] and _DIARY_LINE.match(line) and not _RULE_WORD.search(line) and _can_leave(lines, i):
+            return i
+    return None
+
+
+def consolidate_body(body: str | None, *, target: int, protect: str = "") -> tuple[str, list[dict[str, str]]]:
+    """*body* brought to *target* characters by removing only what loses no meaning (#6078, #7530).
+
+    Repeated lines go first, then run-diary lines, one at a time and no further than *target*. No
+    other line is touched, none is ever cut, and the section *protect* (the one a revise replaces)
+    is left alone, so the result can stay over *target*: the caller then refuses the write. Answers
+    the new body and, per section, the removed text. Pure: the caller versions the result.
     """
-    head, sections = _split_sections(body or "")
-    for section in sections:
-        seen: set[str] = set()
-        kept: list[str] = []
-        for line in section[1]:
-            key = " ".join(line.split()).lower()
-            if key not in seen:
-                seen.add(key)
-                kept.append(line)
-        section[1] = kept
-    text = _join_sections(head, sections)
-    while len(text) >= target and _shrink_once(sections, protect):
-        text = _join_sections(head, sections)
-    return text
+    text = body or ""
+    spans = _section_spans(text)
+    sections = [text[start:end].split("\n") for _, start, end in spans]
+    removed: list[list[str]] = [[] for _ in spans]
+    size = len(text)
+    for find in (_duplicate_line, _diary_line):
+        for (title, _, _), lines, gone in zip(spans, sections, removed, strict=True):
+            if title.lower() == protect.lower():
+                continue
+            while size > target and (at := find(lines)) is not None:
+                size -= len(lines[at]) + 1
+                gone.append(lines.pop(at))
+    head = text[: spans[0][1]] if spans else text
+    report = [
+        {"section": title, "text": "\n".join(gone)} for (title, _, _), gone in zip(spans, removed, strict=True) if gone
+    ]
+    return head + "".join("\n".join(lines) for lines in sections), report
 
 
 async def find_learned_skill(db: AsyncSession, agent_id: Any) -> Any:
@@ -622,36 +675,34 @@ async def record_lesson(
     try:
         updated = apply_lesson(skill.content, title, text, mode=mode, scope=scope)
     except LessonCapError as exc:
-        # The harness makes room instead of leaving it to the model at the end of a run (#6078).
+        # The harness first removes what loses no meaning, so a lesson is not lost at the end of a run (#6078).
         # The organization's operator decisions are people's words: never consolidated.
         if scope == "organization":
             raise
         before = skill.content or ""
-        room = consolidate_body(before, target=consolidation_target() - exc.needed, protect=head)
-        if len(room) >= len(before):
+        fits = max_chars(scope) - exc.needed
+        room, removed = consolidate_body(before, target=fits, protect=head if mode == "revise" else "")
+        if len(room) > fits:
+            # Not enough: the refusal describes the stored skill, and nothing changes (#7530).
             raise
-        # Raises again when the pass freed too little: nothing is written then.
         updated = apply_lesson(room, title, text, mode=mode)
         skill.content = room
         await create_skill_version(
             db, skill, author_id=author_id, commit_message=f"consolidated by the harness for {head!r}{suffix}"
         )
-        consolidated = {"from_size": len(before), "to_size": len(room)}
+        consolidated = {
+            "from_size": len(before),
+            "to_size": len(room),
+            "removed": removed,
+            "note": _REMOVED_NOTE,
+        }
     if updated == skill.content:
         return {"skill_id": str(skill.id), "changed": False, **size_report(updated, scope)}
     skill.content = updated
     message = f"{mode} {head!r}{suffix}"
     version = await create_skill_version(db, skill, author_id=author_id, commit_message=message)
-    if scope == "agent" and consolidated is None and size_report(updated)["near_cap"]:
-        # A write that leaves the skill near the cap is consolidated now, so the next lesson has room.
-        room = consolidate_body(updated, target=consolidation_target(), protect=head)
-        if len(room) < len(updated):
-            skill.content = room
-            version = await create_skill_version(
-                db, skill, author_id=author_id, commit_message=f"consolidated by the harness after {head!r}{suffix}"
-            )
-            consolidated = {"from_size": len(updated), "to_size": len(room)}
-            updated = room
+    # A write that fits changes nothing else: near the cap the answer says so, and the agent merges
+    # its own sections (#7530).
     outcome: dict[str, Any] = {
         "skill_id": str(skill.id),
         "skill": skill.name,
