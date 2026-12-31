@@ -58,7 +58,7 @@ def test_every_desk_prompt_carrying_the_hits_rule_carries_the_side_finding_rule(
 def test_a_side_finding_signal_is_not_folded_into_the_threat_case() -> None:
     key = signals.default_dedupe_key("credential_leak", "opencti", None, "identity", ACCOUNT)
     assert not key.startswith("pir-desk:")
-    assert not gate.pir_desk_hits("opencti", "identity", key)
+    assert not gate.pir_desk_hits("identity", key)
     facts = gate.SignalFacts(
         trigger_path="credential_leak",
         lens="inside",

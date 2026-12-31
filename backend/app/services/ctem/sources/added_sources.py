@@ -503,8 +503,8 @@ async def list_sources(
     Each row: ``provider``, ``integration_id``, ``name`` (the integration's, the webhook source's, or the
     provider), ``status``, ``state`` (:func:`source_state`), ``paused``, ``origin``, ``created_by``,
     ``created_at``, ``paths`` (the trigger paths a route of this source feeds: its own integration, or
-    every integration), ``produces`` and ``inventory`` (#7468: its signal items with their own count and whether each
-    is on, its inventory items), ``kinds`` (the keys of both), ``signals_by_path``, ``findings_30d`` and ``last_seen_at`` (its
+    every integration), ``produces`` and ``inventory`` (#7468: its signal items with their own count, whether it can
+    feed each and whether each is on, its inventory items), ``kinds`` (the keys of both), ``signals_by_path``, ``findings_30d`` and ``last_seen_at`` (its
     open findings seen in 30 days and its last sighting), ``last_run`` (#5219: its findings reader's last run on
     that integration, ``None`` when no reader ran), ``signals_30d`` and ``last_signal_at`` (#5598: the signals it
     delivered recorded since *signals_since*, default the UTC day 29 days before today, the Overview's window, seen

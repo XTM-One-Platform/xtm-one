@@ -89,8 +89,34 @@ describe("what a signal source produces (#7468)", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  // #7522: signals an agent recorded on an item the source cannot feed.
+  const HITS = { item: "exposure", paths: ["new_exposure"], on: false, can_feed: false, signals_30d: 8, agents_30d: 8, last_signal_at: null };
+
+  it("never says Off on an item the source cannot feed: it says who recorded its signals and still opens them", () => {
+    const produces = [...(OPENCTI.produces ?? []).map((row) => ({ ...row, can_feed: true, agents_30d: 0 })), HITS];
+    const { unmount } = card({ ...OPENCTI, produces });
+    expect(tile("exposure")).toHaveTextContent("Recorded by an agent");
+    expect(tile("exposure")).toHaveTextContent("8");
+    expect(tile("exposure")).not.toHaveTextContent("Off");
+    expect(tile("exposure").getAttribute("href")).toContain("s_f_path=new_exposure");
+    // One it can feed and does not: Off, as before.
+    expect(tile("vulnerability")).toHaveTextContent("Off");
+    unmount();
+    card({ ...OPENCTI, produces: [{ ...HITS, agents_30d: 3 }] });
+    expect(tile("exposure")).toHaveTextContent("Recorded another way");
+    expect(tile("exposure")).not.toHaveTextContent("Off");
+  });
+
+  it("names such an item in the icons of the list too", () => {
+    renderWithProviders(<ProducedIcons items={itemsOfSource({ produces: [HITS, { ...HITS, item: "secret", agents_30d: 0 }] })} />);
+    expect(screen.getAllByRole("img").map((el) => el.getAttribute("aria-label"))).toEqual([
+      "Exposures: recorded by an agent",
+      "Secrets: recorded another way",
+    ]);
+  });
+
   it("draws every item there is", () => {
-    const items = Object.keys(PRODUCED_ITEM_LABEL).map((item) => ({ item, on: true }));
+    const items = Object.keys(PRODUCED_ITEM_LABEL).map((item) => ({ item, state: "on" as const }));
     renderWithProviders(<ProducedIcons items={items} />);
     expect(screen.getAllByRole("img")).toHaveLength(items.length);
   });

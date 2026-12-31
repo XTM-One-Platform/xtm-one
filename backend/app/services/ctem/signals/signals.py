@@ -382,6 +382,24 @@ def joined_source(stored: str | None, seen: str | None) -> str:
     return out
 
 
+#: #7522: the paths whose source is part of the finding: a sensor that went silent, a record a source stopped seeing.
+_SOURCE_IS_THE_FINDING: frozenset[str] = frozenset({"blind_spot", "stale_asset"})
+
+
+def corrected_source(trigger_path: str, stored: str | None, seen: str | None) -> str:
+    """#7522: the source a later sighting by the same agent tool corrects *stored* to, ``""`` to keep it. Pure.
+
+    Only a stored source that feeds nothing on *trigger_path* gives way, and only to one integration the sighting
+    names: a source that can produce the finding is never replaced. The caller checks the integration is connected.
+    """
+    if trigger_path in _SOURCE_IS_THE_FINDING or not seen or seen == stored or PROVIDER_SEPARATOR in seen:
+        return ""
+    if seen in BUILT_IN_SOURCES or seen not in signal_source_keys():
+        return ""
+    feeds = {s.provider for s in source_paths.PATH_SOURCES.get(trigger_path, ())}
+    return "" if feeds.intersection(provider_keys(stored)) else seen
+
+
 async def _provider_forms(
     db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, providers: list[str]
 ) -> list[str]:
@@ -2072,7 +2090,8 @@ async def activity_by_path(
     integrations delivered (:data:`INTEGRATIONS_EVIDENCE`) are joined with :data:`INTEGRATION_SEPARATOR`.
     :func:`attribute_signals` counts it for each of them (#6855). Only the signals last seen since *since* are read
     (``ix_ctem_signals_org_last_seen``): a signal recorded in the window was seen in it. ``signals_30d`` counts the
-    recorded ones, ``last_signal_at`` the newest sighting.
+    recorded ones, ``agents_30d`` those of them an agent recorded with its tool (#7522), ``last_signal_at`` the
+    newest sighting.
     """
     # A signal seen once has one integration at most, so its evidence is read for the list only when seen again.
     several = case((CtemSignal.seen_count > 1, CtemSignal.evidence[INTEGRATIONS_EVIDENCE].as_string()))
@@ -2085,16 +2104,21 @@ async def activity_by_path(
             CtemSignal.trigger_path,
             func.count().filter(CtemSignal.created_at >= since),
             func.max(CtemSignal.last_seen_at),
+            func.count().filter(CtemSignal.created_at >= since, CtemSignal.recorded_via == "tool"),
         ).where(CtemSignal.last_seen_at >= since),
         organization_id=organization_id,
         recorded_by=recorded_by,
     ).group_by(provider, integration, CtemSignal.trigger_path)
     out: dict[str, dict[tuple[str, str], dict[str, Any]]] = {}
-    for name, iid, path, number, last in (await db.execute(statement)).all():
+    for name, iid, path, number, last, agents in (await db.execute(statement)).all():
         if not name:
             continue
         key = (str(name), _integration_ids(str(iid or "")))
-        out.setdefault(str(path), {})[key] = {"signals_30d": int(number or 0), "last_signal_at": _iso(last)}
+        out.setdefault(str(path), {})[key] = {
+            "signals_30d": int(number or 0),
+            "agents_30d": int(agents or 0),
+            "last_signal_at": _iso(last),
+        }
     return out
 
 
@@ -2145,7 +2169,9 @@ def attribute_signals(
     tile. Keys of *sources* compare lower-cased.
     """
     keys = [(p.lower(), (i or "").lower()) for p, i in sources]
-    out: dict[tuple[str, str], dict[str, Any]] = {k: {"signals_30d": 0, "last_signal_at": None} for k in keys}
+    out: dict[tuple[str, str], dict[str, Any]] = {
+        k: {"signals_30d": 0, "agents_30d": 0, "last_signal_at": None} for k in keys
+    }
     by_provider: dict[str, list[tuple[str, str]]] = {}
     for key in keys:
         by_provider.setdefault(key[0], []).append(key)
@@ -2160,6 +2186,7 @@ def attribute_signals(
         for target in targets:
             row = out[target]
             row["signals_30d"] += int(seen.get("signals_30d") or 0)
+            row["agents_30d"] += int(seen.get("agents_30d") or 0)
             if last and (row["last_signal_at"] is None or last > row["last_signal_at"]):
                 row["last_signal_at"] = last
     return out

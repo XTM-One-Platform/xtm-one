@@ -140,11 +140,13 @@ def signal_rows(
     used: Collection[str],
     activity: Mapping[str, Mapping[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """The signal items of one source (pure): ``item``, its ``paths``, ``on``, ``signals_30d``, ``last_signal_at``.
+    """The signal items of one source (pure): ``item``, its ``paths``, ``can_feed``, ``on``, ``signals_30d``,
+    ``agents_30d`` and ``last_signal_at``.
 
     *paths*: what it can feed. *used*: what it feeds today. *activity*: its signals of the window per path, ``None``
-    when they were not read: a count is then ``None``, never zero. A path it no longer feeds but recorded signals on
-    in the window keeps its item, so the items always add up to the signals of the source.
+    when they were not read: a count is then ``None``, never zero. A path it cannot feed but has signals on in the
+    window keeps its item, so the items always add up to the signals of the source; ``can_feed`` is then false
+    (#7522): nothing turns it on, its signals came another way. ``agents_30d``: how many of them an agent recorded.
     """
     seen = {p for p, row in (activity or {}).items() if p in PATH_ITEMS and int(row.get("signals_30d") or 0)}
     grouped: dict[str, list[str]] = {}
@@ -161,8 +163,10 @@ def signal_rows(
             {
                 "item": item,
                 "paths": mine,
+                "can_feed": any(path in paths for path in mine),
                 "on": any(path in used for path in mine),
                 "signals_30d": None if activity is None else sum(int(r.get("signals_30d") or 0) for r in rows),
+                "agents_30d": None if activity is None else sum(int(r.get("agents_30d") or 0) for r in rows),
                 "last_signal_at": max(
                     (str(r["last_signal_at"]) for r in rows if r.get("last_signal_at")), default=None
                 ),

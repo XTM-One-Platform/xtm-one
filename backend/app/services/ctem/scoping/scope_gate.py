@@ -177,8 +177,11 @@ def pir_desk_hunt(source_provider: object, subject_kind: object, dedupe_key: obj
     )
 
 
-def pir_desk_hits(source_provider: object, subject_kind: object, dedupe_key: object) -> bool:
+def pir_desk_hits(subject_kind: object, dedupe_key: object) -> bool:
     """#5178: whether a signal carries the hits of a PIR desk hunt rule on an OpenCTI threat (pure).
+
+    #7522: whatever its source. The rows of a hunt are read in the integration the rule ran on, which is the
+    signal's source; its key says the rule and its subject the threat.
 
     The desk records them with ``dedupe_key`` ``pir-desk:hits:<rule id>`` on the threat it hunts, and its own
     triage of them with ``pir-desk:hits:<rule id>:triage`` (#5525), which joins the same case the same way.
@@ -186,12 +189,7 @@ def pir_desk_hits(source_provider: object, subject_kind: object, dedupe_key: obj
     the threat's open case as evidence (``case_join.join_threat_hits``), never open one.
     """
     key = str(dedupe_key or "").strip()
-    return (
-        str(source_provider or "").strip().lower() == "opencti"
-        and subject_kind == "threat"
-        and key.startswith(PIR_DESK_HITS_PREFIX)
-        and len(key) > len(PIR_DESK_HITS_PREFIX)
-    )
+    return subject_kind == "threat" and key.startswith(PIR_DESK_HITS_PREFIX) and len(key) > len(PIR_DESK_HITS_PREFIX)
 
 
 _CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
@@ -2855,7 +2853,7 @@ def decide(
             # #4968: a threat the PIR desk hunts opens or joins its case on its OpenCTI id (#4953) even
             # when no asset is reached yet: the hunt is the work, the reach is marked unproven (P3).
             return hunt_case()
-        if pir_desk_hits(facts.source_provider, facts.subject_kind, facts.dedupe_key):
+        if pir_desk_hits(facts.subject_kind, facts.dedupe_key):
             # #5178: hits naming no asset (accounts, IPs) join the threat's open case after this decision
             # (the store reads it); with no open case they wait here, since hits alone never open one.
             record["reconcile"]["reach"] = "unproven"

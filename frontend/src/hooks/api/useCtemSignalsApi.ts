@@ -1132,8 +1132,12 @@ export interface CtemProducedSignal {
   paths: string[];
   /** false: the source can produce it and feeds none of its paths today. */
   on: boolean;
+  /** #7522: false when the source cannot feed it: only signals recorded another way are on it, nothing turns it on. */
+  can_feed?: boolean;
   /** null: not read, never zero. */
   signals_30d: number | null;
+  /** #7522: how many of them an agent recorded. */
+  agents_30d?: number | null;
   last_signal_at: string | null;
 }
 

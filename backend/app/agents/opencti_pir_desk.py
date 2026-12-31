@@ -396,14 +396,18 @@ _DELEGATE_THEN_HAND_OVER = (
 #: a caveat on a draft card that asks something else.
 #: #7180: a hits signal that names a known host raises the threat's case and lists the host on it, so a desk that
 #: triages by itself does it before it records, and names a benign row's host in the verdict's words only.
+#: #7522: a hit is recorded under the integration its rows were read in, never under the hunt package's source.
 _HITS = (
     "\nWhen a baseline or hunt query of the package returns rows, their triage is the fleet gate "
     f"{PIR_HUNT_HITS_TRIAGE_GATE}, read in the Fleet autonomy level block of this run: it says whether you "
     "triage before you record. A rule's hits are recorded as evidence on the threat's CTEM case: one "
     "record_ctem_signal "
     "per rule, as for the package above but lens inside and dedupe_key pir-desk:hits: followed by "
-    "the rule's OpenCTI id, evidence naming the rule, the hit count, the time window and what was hit "
-    "under the keys hostnames, ips, urls and accounts (lists). The signal joins the threat's open "
+    "the rule's OpenCTI id, source_provider the integration the rows were read in, evidence naming the "
+    "rule, the hit count, the time window and what was hit "
+    "under the keys hostnames, ips, urls and accounts (lists). On this signal, on its triage and on a "
+    "side finding, source_provider is that integration's key alone, never a sentence, and opencti only "
+    "when the rows were read in OpenCTI. The signal joins the threat's open "
     "case whether or not those match an asset (accounts and IPs never do); with no open case of the "
     "threat it opens none and waits pir_desk_hits_no_case: the answer's case_id says which. "
     "Count a case in cases_updated only when that case_id names it. When the gate runs "
@@ -411,12 +415,14 @@ _HITS = (
     "only for the rows about the hunted threat or that you cannot explain, and none when no row is left. "
     "Record the outcome on the case with one "
     "record_ctem_signal on the same threat, lens inside, dedupe_key pir-desk:hits: followed by the "
-    "rule's OpenCTI id and :triage, evidence naming the verdict and the owners asked: no other key form "
+    "rule's OpenCTI id and :triage, source_provider as on the hits signal, evidence naming the verdict and "
+    "the owners asked: no other key form "
     "joins the case. A side finding (a row you judge "
     "not benign that is about something other than the hunted threat, such as repeated failed "
     "sign-ins on one account) is never only in that triage evidence: record each with its own "
     "record_ctem_signal, trigger_path credential_leak for an account under attack or new_exposure "
-    "for a host or IP, subject_kind identity for an account or asset for a host or IP, subject_ref "
+    "for a host or IP, source_provider the integration the row was read in, "
+    "subject_kind identity for an account or asset for a host or IP, subject_ref "
     "that exact account, host or IP, lens inside, evidence naming the rule, the time window, the "
     "counts and why it is not benign, and no dedupe_key (pir-desk: keys belong to the threat): it "
     "opens its own case with its own owner and outlives the threat's case. The "

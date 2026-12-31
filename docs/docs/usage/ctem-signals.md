@@ -89,9 +89,11 @@ The page of a source has a `Produces` card with one tile per item, in two groups
 - `Signals (30 days)`: vulnerabilities, threats, code flaws, misconfigurations, exposures, proven attack paths, secrets, leaked accounts, risky accounts, stale assets, controls that stopped working, outdated evidence, coverage gaps and third-party events. Each tile counts the signals this source recorded on that item in the last 30 days, and opens them in the signals list. The list filters by product, so with two integrations of the same product it shows the signals of both.
 - `Inventory`: the assets, the software and packages, and the cryptography the source feeds.
 
-An item the source can produce but does not feed today is greyed out and reads `Off`: route the source to one of its trigger paths, or turn on its inventory sync, to use it. The `Trigger paths it feeds` table counts the signals of this source alone. When the signals cannot be read in time, the page says so and offers `Retry`; it never shows zero instead.
+An item the source can produce but does not feed today is greyed out and reads `Off`: route the source to one of its trigger paths, or turn on its inventory sync, to use it. `Off` only appears on an item that can be turned on. A tile can also hold signals on an item the source cannot produce: they are still counted, so the tiles add up to the signals of the source, and the tile reads `Recorded by an agent` when agents recorded all of them, or `Recorded another way`. There is nothing to turn on; select the tile to open the signals. The `Trigger paths it feeds` table counts the signals of this source alone. When the signals cannot be read in time, the page says so and offers `Retry`; it never shows zero instead.
 
-The Sources list and the `Add source` dialog show the same items as icons, each named on hover, and the `Produces` filter of the list takes all of them.
+The Sources list and the `Add source` dialog show the same items as icons, each named on hover, and the `Produces` filter of the list takes all of them, the items that only hold signals recorded by an agent or another way included.
+
+A signal an agent records names the integration the agent read as its source. When an agent first names a source that cannot produce the finding, then records the same signal again and names the connected integration it read, the source is corrected; the state of the signal and its case do not change.
 
 The cloud configuration findings of Wiz and Prisma Cloud are misconfigurations. They stay on the code flaw trigger path, and a destination that takes code flaws still receives them. Risky accounts of Microsoft Entra and Okta stay in XTM One: they are never pushed to a destination.
 

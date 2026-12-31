@@ -611,9 +611,7 @@ def hold_unjoined_hits(signal: CtemSignal) -> bool:
     their threat they would open one of their own. Hits alone never open a case: the signal waits
     ``to_validate`` with ``pir_desk_hits_no_case`` and joins once the threat's case is open.
     """
-    if not scope_gate.pir_desk_hits(
-        getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")
-    ):
+    if not scope_gate.pir_desk_hits(getattr(signal, "subject_kind", None), getattr(signal, "dedupe_key", "")):
         return False
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     signal.state = "to_validate"

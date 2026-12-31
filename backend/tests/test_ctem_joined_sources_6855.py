@@ -22,7 +22,7 @@ NEW = "2026-12-27T06:00:00+00:00"
 
 
 def _seen(number: int, last: str | None = OLD) -> dict[str, Any]:
-    return {"signals_30d": number, "last_signal_at": last}
+    return {"signals_30d": number, "agents_30d": 0, "last_signal_at": last}
 
 
 def test_a_joined_signal_counts_on_each_of_its_providers() -> None:
@@ -69,7 +69,7 @@ async def test_the_integrations_of_a_signal_are_read_from_their_list() -> None:
 
     class _Db:
         async def execute(self, _stmt: Any) -> Any:
-            listed = [("a", '["i-1", "i-2"]', "p", 3, at), ("a", "i-1", "p", 2, at), ("b", "[odd", "p", 1, at)]
+            listed = [("a", '["i-1", "i-2"]', "p", 3, at, 0), ("a", "i-1", "p", 2, at, 0), ("b", "[odd", "p", 1, at, 0)]
             return SimpleNamespace(all=lambda: listed)
 
     out = await signals.activity_by_path(
