@@ -139,7 +139,7 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
     },
     "no_organization_monitored": {
         "action": "Turn on the monitoring of a tracked organization.",
-        "route": "/ctem/inventory/business",
+        "route": "/ctem/inventory/business?card=tracked_organizations",
     },
     #: #7331: the findings reader's last read ended on an error.
     "read_failed": {

@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CompactFigure } from "@/components/ui/compact-figure";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
+import { profileFieldHref } from "@/lib/organization-profile-tabs";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
@@ -505,7 +506,13 @@ export function SignalPathSettings({
                   {missing.join(", ")}
                 </span>
               )}
-              {firstToFix && isAdmin && (
+              {firstToFix && isAdmin && firstToFix.state === "no_organization" && (
+                // The source is on (#7504): what is missing is an organization, not a setting of the source.
+                <Button variant="link" size="sm" onClick={() => navigate(profileFieldHref("tracked_organizations"))} data-testid="ctem-path-sources-organizations">
+                  {t_i18n("Open tracked organizations")}
+                </Button>
+              )}
+              {firstToFix && isAdmin && firstToFix.state !== "no_organization" && (
                 <Button variant="link" size="sm" onClick={() => setOpened((prev) => new Set([...prev, firstToFix.key]))} data-testid="ctem-path-sources-start">
                   {t_i18n("Start with {source}", { source: firstToFix.name })}
                 </Button>

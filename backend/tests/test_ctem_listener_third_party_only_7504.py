@@ -87,7 +87,7 @@ async def test_it_turns_on_with_no_organization_monitored_and_says_what_is_missi
     assert row.enabled and not octi.triggers and not octi.notifiers
     told = sources.to_dict(row)
     assert (told["status"], told["reason_code"]) == ("waiting", "no_organization_monitored")
-    assert told["fix_route"] == "/ctem/inventory/business"
+    assert told["fix_route"] == "/ctem/inventory/business?card=tracked_organizations"
 
     waiting: set[tuple[str, str]] = set()
     connected = {"opencti": {str(INTEGRATION)}}

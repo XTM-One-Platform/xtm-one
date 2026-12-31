@@ -87,7 +87,7 @@ describe("the OpenCTI listener on with no organization monitored (#7504)", () =>
   };
   const show = () => {
     state.sources = [
-      source({ id: "s-1", provider: "opencti", integration_id: "i-octi", integration_name: "OpenCTI", enabled: true, run_as_user_id: "u-1", status: "waiting", reason_code: "no_organization_monitored", fix_route: "/ctem/inventory/business" }),
+      source({ id: "s-1", provider: "opencti", integration_id: "i-octi", integration_name: "OpenCTI", enabled: true, run_as_user_id: "u-1", status: "waiting", reason_code: "no_organization_monitored", fix_route: "/ctem/inventory/business?card=tracked_organizations" }),
     ];
     renderWithProviders(
       <MemoryRouter>
@@ -106,7 +106,10 @@ describe("the OpenCTI listener on with no organization monitored (#7504)", () =>
     expect(screen.getByTestId("ctem-platform-source-reason").textContent).toBe(
       "The source is on, but no tracked organization is monitored yet: it has nothing to watch. Turn on the monitoring of a tracked organization.",
     );
-    expect(screen.getByTestId("ctem-platform-source-organizations").getAttribute("href")).toBe("/ctem/inventory/business");
+    expect(screen.getByTestId("ctem-platform-source-organizations").getAttribute("href")).toBe("/ctem/inventory/business?card=tracked_organizations");
+    // The card header leads to the organizations too: the source is on, there is nothing to start.
+    expect(screen.getByTestId("ctem-path-sources-organizations").textContent).toBe("Open tracked organizations");
+    expect(screen.queryByTestId("ctem-path-sources-start")).toBeNull();
     expect(screen.queryByTestId("ctem-path-source-set-up")).toBeNull();
   });
 
