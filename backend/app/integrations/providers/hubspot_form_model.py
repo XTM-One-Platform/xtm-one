@@ -38,6 +38,8 @@ FIELD_TYPES = (
 )
 _CHOICES = frozenset({"multiple_checkboxes", "dropdown", "radio", "payment_link_radio"})
 _NEW_EDITOR = "V4"
+#: Lists HubSpot gives back in an order of its own.
+_UNORDERED = frozenset({"notifyRecipients", "blockedEmailDomains"})
 
 
 def is_new_editor(form: Mapping[str, Any]) -> bool:
@@ -294,17 +296,17 @@ def differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str
     """What differs, a field named by its property rather than by its position."""
     out: list[str] = []
     settings = [{k: v for k, v in f.items() if k in EDITABLE and k != "fieldGroups"} for f in (before, after)]
-    diff(settings[0], settings[1], "", out)
+    diff(settings[0], settings[1], "", out, _UNORDERED)
     old, new = ({_key(f): f for g in _rows(form) for f in g.get("fields") or []} for form in (before, after))
     count = sum(len(g.get("fields") or []) for form in (before, after) for g in _rows(form))
     if count != len(old) + len(new):
-        diff(before.get("fieldGroups"), after.get("fieldGroups"), "fieldGroups", out)
+        diff(before.get("fieldGroups"), after.get("fieldGroups"), "fieldGroups", out, _UNORDERED)
         return out
     out += [f"- {_labelled(old[k])} removed" for k in old if k not in new]
     out += [f"- {_labelled(new[k])} added: {_field_text(new[k])}" for k in new if k not in old]
     for key in old:
         if key in new:
-            diff(old[key], new[key], f"field {old[key].get('name')}", out)
+            diff(old[key], new[key], f"field {old[key].get('name')}", out, _UNORDERED)
     kept = [[k for k in fields if k in old and k in new] for fields in (old, new)]
     layout = [
         [
