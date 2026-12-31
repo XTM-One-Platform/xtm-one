@@ -64,7 +64,7 @@ export function catalogMatches(provider: CtemCatalogProvider, query: string, nam
 }
 
 /** The state of an added source on the Sources tab. */
-export type AddedSourceState = "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
+export type AddedSourceState = "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "no_organization" | "unrouted";
 
 /** @i18n-keys */
 export const ADDED_SOURCE_STATE_LABEL = {
@@ -73,6 +73,7 @@ export const ADDED_SOURCE_STATE_LABEL = {
   error: "Error",
   not_connected: "Not connected",
   pass_not_set_up: "Pass not set up",
+  no_organization: "No organization monitored",
   unrouted: "Feeds no path",
 } as const satisfies Record<AddedSourceState, string>;
 
@@ -83,6 +84,8 @@ export const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
   error: "red",
   not_connected: "neutral",
   pass_not_set_up: "yellow",
+  // On, with nothing to watch until an organization is monitored: neither off nor broken (#7504).
+  no_organization: "neutral",
   unrouted: "yellow",
 };
 
@@ -111,17 +114,20 @@ export function usedPaths(row: { paths?: readonly string[]; excluded_paths?: rea
 
 /**
  * The state of one routed path on a source page, in the path page's words (B1 of UX round 2 on #4760): Not used here
- * on a path the path settings take it off, else the source's own state (a source page has no webhook wait to read).
+ * on a path the path settings take it off, No organization monitored when the source has nothing to watch there yet
+ * (*sources*, the path's own, #7504), else the source's own state (a source page has no webhook wait to read).
  */
 export function sourcePathState(
-  source: Pick<CtemAddedSource, "paused" | "status" | "paths"> & { state?: AddedSourceState; excluded_paths?: readonly string[] },
+  source: Pick<CtemAddedSource, "paused" | "status" | "paths"> & { provider?: string; state?: AddedSourceState; excluded_paths?: readonly string[] },
   pathId: string,
+  sources: CtemSignalPath["sources"] = [],
 ): PathFeedState {
   return pathFeedState({
     paused: source.paused,
     status: source.status,
     state: addedSourceState(source),
     waiting: false,
+    noOrganization: sources.some((s) => s.provider === source.provider && s.no_organization_monitored),
     excluded: (source.excluded_paths ?? []).includes(pathId),
   });
 }
@@ -197,6 +203,8 @@ export type PathFeed = CtemAddedSource & {
   builtIn: boolean;
   /** It feeds the path through a webhook listener that waits for its webhook (the path's status reads Not set up). */
   waiting: boolean;
+  /** It feeds the path through a source that is on with no organization monitored yet: nothing to read (#7504). */
+  noOrganization?: boolean;
   /** An administrator took its source (or this integration) off the path in the path settings: Not used here. */
   excluded?: boolean;
 };
@@ -211,6 +219,7 @@ export type PathFeedState = AddedSourceState | "waiting" | "excluded";
 export const PATH_FEED_STATE_LABEL = {
   reading: "Reading signals",
   waiting: "Waiting for webhook",
+  no_organization: "No organization monitored",
   excluded: "Not used here",
   paused: "Paused",
   error: "Error",
@@ -223,14 +232,15 @@ export const PATH_FEED_STATE_LABEL = {
  * A path page row's state (B3 of UX round 2 on #4753): the row reads the same webhook listener check as the path's
  * status, so a path whose header says Not set up never lists its integrations as Reading signals.
  */
-export function pathFeedState(feed: Pick<PathFeed, "paused" | "status" | "state" | "waiting" | "excluded">): PathFeedState {
+export function pathFeedState(feed: Pick<PathFeed, "paused" | "status" | "state" | "waiting" | "noOrganization" | "excluded">): PathFeedState {
   const state = addedSourceState(feed);
   // A row of the path page feeds this path: the source-wide "feeds no path" never applies to it.
-  if (state !== "reading" && state !== "unrouted" && state !== "pass_not_set_up") return state;
+  if (state !== "reading" && state !== "unrouted" && state !== "pass_not_set_up" && state !== "no_organization") return state;
   if (feed.excluded) return "excluded";
   // A pass that does not run on the source records nothing on any path (B2 of UX round 3 on #4760).
   if (state === "pass_not_set_up") return state;
-  return feed.waiting ? "waiting" : "reading";
+  if (feed.waiting) return "waiting";
+  return feed.noOrganization || state === "no_organization" ? "no_organization" : "reading";
 }
 
 /**
@@ -243,9 +253,10 @@ export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added:
   const out = new Map<string, PathFeed>();
   // The integrations a waiting webhook listener uses: the ones the path's status demotes to Not set up (B3).
   const waiting = new Set<string>();
+  const noOrganization = new Set<string>();
   for (const src of path.sources ?? []) {
-    if (!listenerWaitsForWebhook(src)) continue;
-    for (const i of src.integrations ?? []) if (i.used) waiting.add(addedSourceKey({ provider: src.provider, integration_id: i.id }));
+    const held = listenerWaitsForWebhook(src) ? waiting : src.no_organization_monitored ? noOrganization : null;
+    for (const i of src.integrations ?? []) if (held && i.used) held.add(addedSourceKey({ provider: src.provider, integration_id: i.id }));
   }
   // What the path settings take off the path (B2 of UX round 1 on #4760): a provider whose every source here is
   // excluded, or an integration no source of its provider uses here while another one is.
@@ -260,7 +271,7 @@ export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added:
   };
   for (const row of sourcesOfPath(added, path.id)) {
     const key = addedSourceKey(row);
-    out.set(key, { ...row, builtIn: !row.integration_id, waiting: waiting.has(key), excluded: isExcluded(row.provider, row.integration_id) });
+    out.set(key, { ...row, builtIn: !row.integration_id, waiting: waiting.has(key), noOrganization: noOrganization.has(key), excluded: isExcluded(row.provider, row.integration_id) });
   }
   for (const src of path.sources ?? []) {
     if (!src.bound || src.excluded) continue;
@@ -292,6 +303,7 @@ export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added:
         paths: [path.id],
         builtIn: !ref.id,
         waiting: waiting.has(key),
+        noOrganization: noOrganization.has(key),
       });
     }
   }

@@ -56,7 +56,7 @@ export function nothingNeedsAction(n: NeedsAction): boolean {
   return n.sourcesInError === 0 && n.webhooksWaiting === 0 && n.pathsWithoutSource.length === 0 && n.destinationsFailing === 0;
 }
 
-/** The added sources by what they do now: reading, waiting (not connected, pass not set up, no path), in error, paused. */
+/** The added sources by what they do now: reading, waiting (not connected, pass not set up, no organization monitored, no path), in error, paused. */
 export interface SourceStateCounts {
   reading: number;
   waiting: number;

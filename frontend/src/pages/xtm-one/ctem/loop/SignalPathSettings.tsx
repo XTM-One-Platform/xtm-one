@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CompactFigure } from "@/components/ui/compact-figure";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
+import { profileFieldHref } from "@/lib/organization-profile-tabs";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
@@ -103,7 +104,7 @@ function emptyIntegrationLabel(row: { state: SourceState; source: CtemSignalPath
 }
 
 /** The sort order of the states: what needs a look first. */
-const STATE_RANK: Record<SourceState, number> = { error: 0, bound: 1, waiting: 2, off: 3, not_configured: 4, not_set_up: 4, excluded: 5, not_connected: 6 };
+const STATE_RANK: Record<SourceState, number> = { error: 0, bound: 1, waiting: 2, no_organization: 2, off: 3, not_configured: 4, not_set_up: 4, excluded: 5, not_connected: 6 };
 
 function stateLabel(state: SourceState): string {
   return sourceStateIcon(state)?.label ?? "Not connected";
@@ -286,9 +287,10 @@ export function SignalPathSettings({
     ...(incompleteCount
       ? [t_i18n("{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}", { count: incompleteCount })]
       : []),
+    ...(rows.some((r) => r.state === "no_organization") ? [t_i18n("No organization monitored")] : []),
     ...(notConnectedCount ? [t_i18n("{count, plural, one {# not connected} other {# not connected}}", { count: notConnectedCount })] : []),
   ];
-  const firstToFix = rows.find((r) => r.state === "waiting" || (r.state === "bound" && (noDeliveryYet(r.source) || webhookIncomplete(r.source))));
+  const firstToFix = rows.find((r) => r.state === "waiting" || r.state === "no_organization" || (r.state === "bound" && (noDeliveryYet(r.source) || webhookIncomplete(r.source))));
   const columns: DataTableColumn<SourceTableRow>[] = [
     {
       key: "name",
@@ -504,7 +506,13 @@ export function SignalPathSettings({
                   {missing.join(", ")}
                 </span>
               )}
-              {firstToFix && isAdmin && (
+              {firstToFix && isAdmin && firstToFix.state === "no_organization" && (
+                // The source is on (#7504): what is missing is an organization, not a setting of the source.
+                <Button variant="link" size="sm" onClick={() => navigate(profileFieldHref("tracked_organizations"))} data-testid="ctem-path-sources-organizations">
+                  {t_i18n("Open tracked organizations")}
+                </Button>
+              )}
+              {firstToFix && isAdmin && firstToFix.state !== "no_organization" && (
                 <Button variant="link" size="sm" onClick={() => setOpened((prev) => new Set([...prev, firstToFix.key]))} data-testid="ctem-path-sources-start">
                   {t_i18n("Start with {source}", { source: firstToFix.name })}
                 </Button>

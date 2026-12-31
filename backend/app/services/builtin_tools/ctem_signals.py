@@ -155,10 +155,13 @@ def _dump(payload: dict[str, Any]) -> str:
 
 
 def source_state(source: dict[str, Any]) -> str:
-    """One source's state word as the Signal sources page reads it (#2637): ``error`` first, then ``on``,
+    """One source's state word as the Signal sources page reads it (#2637): ``error`` first, then
+    ``no_organization_monitored`` (on, with nothing to watch until one is, #7504), ``on``,
     ``not_used_here``, ``off``, ``not_configured``, ``not_set_up``, else ``not_connected``."""
     if source.get("error_count"):
         return "error"
+    if source.get("no_organization_monitored"):
+        return "no_organization_monitored"
     if source.get("bound"):
         return "on"
     if source.get("excluded"):

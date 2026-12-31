@@ -110,6 +110,9 @@ class BoundSources(set[tuple[str, str]]):
         #: The provisioned sources switched off after a refused enable for a missing setting (#2637):
         #: Not configured, never Error.
         self.not_configured: set[tuple[str, str]] = set()
+        #: The ``(path, provider, kind)`` of the provisioned sources that are on and wait there for an organization to
+        #: be monitored, on every integration they are on (#7504): bound, with nothing to deliver yet.
+        self.waiting: set[tuple[str, str, str]] = set()
         #: Per provider, the integrations a source of that provider reads (#2736): set by
         #: :func:`provider_integrations`, empty when the caller did not ask for them.
         self.integrations: dict[str, list[dict[str, Any]]] = {}
@@ -316,6 +319,7 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
     errors = getattr(bound, "error", None) or {}
     details = getattr(bound, "error_details", None) or {}
     not_configured = getattr(bound, "not_configured", None) or set()
+    waiting = getattr(bound, "waiting", None) or set()
     integrations = getattr(bound, "integrations", None) or {}
     excluded_integrations = getattr(bound, "excluded_integrations", None) or {}
 
@@ -344,6 +348,8 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                 "errors": [*details.get(pair, []), *failed],
                 # Switched off after a refused enable for a missing setting: Not configured, never Error (#2637).
                 "not_configured": pair not in known and pair in not_set_up and pair in not_configured,
+                # On, and nothing to deliver until a tracked organization is monitored (#7504).
+                "no_organization_monitored": (path, *pair) in waiting and own not in excluded,
                 "excluded": own in excluded,
                 # Bound before the exclusion: an excluded source of a connected provider still reads connected.
                 "available": pair in known,
@@ -968,6 +974,7 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         turned_off=turned_off,
         details=bound.error_details,
         not_configured=bound.not_configured,
+        waiting=bound.waiting,
     )
     bound.update(provisioned)
     # A source an administrator switched off reads Off, as its switch does (#2436, Sam 26 Nov 2026).
@@ -1045,6 +1052,7 @@ async def provisioned_pairs(
     turned_off: set[tuple[str, str]] | None = None,
     details: dict[tuple[str, str], list[dict[str, Any]]] | None = None,
     not_configured: set[tuple[str, str]] | None = None,
+    waiting: set[tuple[str, str, str]] | None = None,
 ) -> set[tuple[str, str]]:
     """The provisioned sources on the caller's connected integrations, each read from its own platform source.
 
@@ -1058,10 +1066,14 @@ async def provisioned_pairs(
     *details*, when given, receives per source in error one entry per integration: its reason, reason
     code, last attempt and fix (``source_status.error_detail``, #2637). A source switched off
     after a refused enable for a missing setting (``CONFIGURATION_CODES``) is never an error: it goes
-    to *not_configured* when given, and reads Not configured (#2637)."""
+    to *not_configured* when given, and reads Not configured (#2637).
+
+    A source that is on and waits for an organization to be monitored is on; *waiting*, when given, receives it with
+    each path that waits, unless another of its integrations delivers (#7504)."""
     from app.models.ctem_signal_source import CtemSignalSource
 
     out: set[tuple[str, str]] = set()
+    on_hold: dict[tuple[str, str], set[str]] = {}
     if not ({provider for provider, _ in PROVISIONED_PAIRS} & set(connected)):
         return out
     rows = (
@@ -1079,8 +1091,10 @@ async def provisioned_pairs(
         if str(integration_id) not in connected.get(provider, set()):
             continue
         status, reason = source_status.status_of(SimpleNamespace(enabled=enabled, state=state))
-        if enabled and source_status.is_connected(state):
+        if status == "connected":
             out.add((provider, kind))
+        elif status == "waiting":
+            on_hold.setdefault((provider, kind), set()).update(source_status.own_paths(state))
         elif status == "not_configured":
             # Switched off for a missing setting: Not configured, never Error (#2637).
             if not_configured is not None:
@@ -1094,4 +1108,34 @@ async def provisioned_pairs(
                 )
         elif not enabled and turned_off is not None:
             turned_off.add((provider, kind))
-    return out
+    if waiting is not None:
+        waiting |= {(path, *pair) for pair, paths in on_hold.items() if pair not in out for path in paths}
+    return out | set(on_hold)
+
+
+def pair_of_key(source_key: str) -> tuple[str, str]:
+    """The ``(provider, kind)`` of a source key, its name left out (pure)."""
+    provider, _, rest = source_key.partition(":")
+    return provider, rest.partition(":")[0]
+
+
+async def waiting_paths(db: AsyncSession) -> dict[tuple[str, str, str], set[str]]:
+    """Per ``(provider, kind, integration id)`` that is on and waits for an organization to be monitored, the paths
+    that wait (#7504)."""
+    from app.models.ctem_signal_source import CtemSignalSource
+
+    rows = (
+        await db.execute(
+            select(
+                CtemSignalSource.provider,
+                CtemSignalSource.kind,
+                CtemSignalSource.integration_id,
+                CtemSignalSource.state,
+            ).where(CtemSignalSource.enabled.is_(True))
+        )
+    ).all()
+    return {
+        (provider, kind, str(integration_id).lower()): set(source_status.own_paths(state))
+        for provider, kind, integration_id, state in rows
+        if source_status.status_of(SimpleNamespace(enabled=True, state=state))[0] == "waiting"
+    }
