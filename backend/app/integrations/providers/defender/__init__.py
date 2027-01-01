@@ -1224,6 +1224,21 @@ async def _technique_tactics() -> dict[str, frozenset[str]] | None:
     return {str(t.attack_id).upper(): frozenset(_tactic_key(name) for name in t.tactics) for t in catalogue}
 
 
+async def _techniques_unchecked(category: str, techniques: list[str]) -> str:
+    """The sentence of a rule whose techniques were not checked against ATT&CK, because no MITRE ATT&CK
+    integration is connected (#7563: nothing is downloaded without one); empty when they were."""
+    if _tactic_key(category) not in _ATTACK_TACTICS or not techniques:
+        return ""
+    from app.services.stix_extraction.knowledge import attack_connected
+
+    if await attack_connected():
+        return ""
+    return (
+        " The MITRE techniques were not checked against the category: no MITRE ATT&CK integration is connected. "
+        "An administrator can connect one in Integrations."
+    )
+
+
 async def _techniques_outside(category: str, techniques: list[str]) -> list[tuple[str, str]]:
     """Each technique whose ATT&CK tactic (the parent's, for a sub-technique: Defender files
     the parent too) is not *category*, with the categories it fits (#5679). Empty when the
@@ -3538,6 +3553,7 @@ def build_tools(
                 unchecked = (
                     f" The existing rules could not be read, so the name and alert title were not checked: {list_err}"
                 )
+            unchecked += await _techniques_unchecked(category, list(mitre_techniques or []))
             return f"Applicable: the rule is checked and {compiled} (nothing written).{unchecked}"
         payload: dict[str, Any] = {
             "displayName": display_name,

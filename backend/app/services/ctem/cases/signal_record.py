@@ -176,6 +176,7 @@ async def record_signal(
             CtemSignal.source_provider,
             CtemSignal.recorded_via,
             CtemSignal.source_external_id,
+            CtemSignal.last_seen_at,
         )
         .where(CtemSignal.organization_id == organization_id, CtemSignal.recorded_by == values["recorded_by"])
         .with_for_update()
@@ -205,7 +206,11 @@ async def record_signal(
         if claimed:
             claim = ctem_signals.changed_claim(replace(clean, evidence=stored[0] or {}, subject_label=stored[1]), clean)
         merged = ctem_signals.merge_evidence(
-            stored[0], clean.evidence, keep_first_summary=claimed, fresh_claim=claim[1] if claim else None
+            stored[0],
+            clean.evidence,
+            keep_first_summary=claimed,
+            fresh_claim=claim[1] if claim else None,
+            read_at=stored[7].isoformat() if stored[7] else "",
         )
         if stored[3] is not None:
             # #6728, #6739: the member of a case keeps its devices; one it does not hold has its own signal.

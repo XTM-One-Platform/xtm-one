@@ -8,10 +8,8 @@ import logging
 from collections.abc import Awaitable
 from typing import Any
 
-from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
 from app.services.ctem.sources import scanner_findings as scans
 from app.services.ctem.sources.code_findings import DEFENDER_TVM
-from app.services.ctem.sources.cve_scores import kev_and_epss, with_cve_scores
 from app.services.ctem.sources.scanner_findings import ScannerRead, ScannerReading
 from app.services.exposure_finding_holds import activity_of
 
@@ -70,10 +68,8 @@ async def read_defender(token: str, *, client: Any = None) -> ScannerRead:
         result.rows = read_rows
         result.records = {machine: list(items.values()) for machine, items in found.items()}
         del found
-        # #5380: Defender's export gives a CVSS score but no KEV nor EPSS: read once per pass for its CVEs.
-        # #5403: the distinct CVE ids only, never a list of every finding's.
-        cves = sorted({str(r.get("cve_id") or "") for items in result.records.values() for r in items})
-        with_cve_scores(result.records, *await kev_and_epss(http, cves, kev_feed=KEV_FEED_URL, epss_api=EPSS_BASE))
+        # #7563: Defender's export gives a CVSS score but no KEV nor EPSS: the scope gate reads them from the sources
+        # an administrator connected, and a score an earlier read stored stays (``evidence_scores.carry``).
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("Defender vulnerability read failed: %s", type(exc).__name__)

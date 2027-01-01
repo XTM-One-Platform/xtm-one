@@ -1124,6 +1124,20 @@ async def record(
                         | {
                             "last_seen_at": func.greatest(ExposureFinding.last_seen_at, stmt.excluded.last_seen_at),
                             "listed_at": func.coalesce(stmt.excluded.listed_at, ExposureFinding.listed_at),
+                            # #7563: a read that gives no KEV or EPSS keeps the one stored, of the same record alone.
+                            **{
+                                name: func.coalesce(
+                                    stmt.excluded[name],
+                                    sql_case(
+                                        (
+                                            ExposureFinding.external_id == stmt.excluded.external_id,
+                                            getattr(ExposureFinding, name),
+                                        ),
+                                        else_=None,
+                                    ),
+                                )
+                                for name in ("kev", "epss")
+                            },
                             # #7485: a sighting without an address keeps the one stored, of the same record alone.
                             "source_link": func.coalesce(
                                 stmt.excluded.source_link,

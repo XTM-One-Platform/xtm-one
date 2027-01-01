@@ -971,9 +971,26 @@ async def _released_versions() -> list[str] | None:
 
 
 async def version_behind(db: AsyncSession, now: datetime) -> list[CheckResult]:
-    """A newer XTM One release is published: its fixes and features are not running here."""
+    """A newer XTM One release is published: its fixes and features are not running here.
+
+    Off until an administrator turns it on (#7563): the version is then not checked, neither up to date nor behind.
+    """
+    from app.core.security_options import security_option
     from app.services.xtm_hub_registration import registration_platform_version
 
+    if not security_option("version_check_enabled"):
+        off = _result(
+            "xtm_one.version_behind",
+            "info",
+            "configuration",
+            False,
+            not_read=True,
+            subject={"setting": "version_check_enabled"},
+            evidence={"values": {"enabled": False}},
+            recommendation="Turn the version check on in Settings > Security to know when a newer release is published.",
+        )
+        # A finding an earlier read opened is closed: nothing says any more that it still holds.
+        return [off, *await close_out(db, "xtm_one.version_behind", [])]
     current = registration_platform_version()
     running = _version_core(current)
     if running is None or running == (0, 0, 0):  # a local build has no release to compare

@@ -782,6 +782,27 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "custom_dashboard, details public_link)."
         ),
     ),
+    SecurityControl(
+        id="network.investigation_public_lookups",
+        title="Investigation subjects are not sent to public lookup services",
+        setting="investigation_public_lookups_enabled",
+        hardened="false",
+        enforced=_is_false("investigation_public_lookups_enabled"),
+        impact=(
+            "A Deep Investigation no longer queries NVD, CVE.org, RDAP, crt.sh, Shodan InternetDB and "
+            "Malpedia: it reads the knowledge bases, tools and integrations chosen for it only."
+        ),
+        evidence="Each investigation step records the source it queried and the address it asked.",
+    ),
+    SecurityControl(
+        id="network.version_check",
+        title="The platform does not read its releases on GitHub",
+        setting="version_check_enabled",
+        hardened="false",
+        enforced=_is_false("version_check_enabled"),
+        impact="Platform Health does not say when a newer release is published: the version reads as not checked.",
+        evidence="Platform Health names the version check among the checks it did not run.",
+    ),
     # -- agents --------------------------------------------------------------
     SecurityControl(
         id="agents.phone_notification_content",

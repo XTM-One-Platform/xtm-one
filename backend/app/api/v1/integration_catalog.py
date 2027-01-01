@@ -4817,6 +4817,17 @@ PROVIDER_CATALOG = {
         "auth_type": "none",
         "supported_auth_types": ["none", "api_key"],
         "fields": ["api_key"],
+        # #7563: off until an administrator turns it on, on a connection made before this option too
+        # (``app.integrations.score_sources``).
+        "extra_fields": {
+            "use_for_signal_scoring": "Use for signal scoring (on a company-managed integration)",
+        },
+        "extra_field_options": {
+            "use_for_signal_scoring": [
+                {"value": "off", "label": "Off - read by agent tools only"},
+                {"value": "on", "label": "On - fills the KEV, EPSS and CVSS that OpenCTI and OpenCRQ do not hold"},
+            ],
+        },
         "setup_guide": {
             "title": "Vulnerability Intelligence Setup",
             "url": "https://nvd.nist.gov/developers/request-an-api-key",
@@ -4825,6 +4836,7 @@ PROVIDER_CATALOG = {
                 "Recommended for heavier use: request a free NVD API key at https://nvd.nist.gov/developers/request-an-api-key (activated via a single-use email link).",
                 "Switch the authentication mode to 'API Key' and paste the NVD key into the 'API Key' field - it raises the NVD rate limit to 50 requests per rolling 30 seconds. The key only affects the NVD; KEV and EPSS never need one.",
                 "Click 'Test Connection' to verify (with a key: a 1-result NVD CVE page validating the apiKey header; keyless: a probe of the public EPSS API).",
+                "Optional: on a company-managed integration, turn on 'Use for signal scoring' to let the CTEM scope gate read the KEV, EPSS and CVSS that OpenCTI and OpenCRQ do not hold. The CVE ids of the signals are then sent to the NVD and to FIRST. Off by default.",
             ],
             "permissions": [
                 {

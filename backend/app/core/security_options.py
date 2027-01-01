@@ -420,6 +420,10 @@ SECURITY_OPTIONS: Mapping[str, SecurityOption] = MappingProxyType(
             SecurityOption("dashboard_public_links_enabled", "bool", "access", "Published dashboard links"),
             SecurityOption("browser_private_targets", "bool", "tools", "Browser profiles on private networks"),
             SecurityOption(
+                "investigation_public_lookups_enabled", "bool", "network", "Public lookups in Deep Investigation"
+            ),
+            SecurityOption("version_check_enabled", "bool", "network", "Check for new XTM One releases"),
+            SecurityOption(
                 "web_fetch_trusted_ca_certificates",
                 "certificates",
                 "network",

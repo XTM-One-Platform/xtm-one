@@ -49,6 +49,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections.abc import Awaitable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -60,12 +61,13 @@ from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import (
     PLATFORM_USER_AGENT,
+    RateLimiter,
     app_token_cache_key,
     format_entity_list,
     get_shared_rate_limiter,
     safe_request,
 )
-from app.services.ctem.assets.public_scores import EPSS_BASE, KEV_FEED_URL
+from app.integrations.score_sources import CveScores, register_score_source
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
@@ -75,6 +77,10 @@ _SOURCE = "integration:vuln_intel"
 # Data source endpoints (all free; only NVD accepts an optional API key).
 NVD_CVE_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_HISTORY_BASE = "https://services.nvd.nist.gov/rest/json/cvehistory/2.0"
+KEV_FEED_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+EPSS_BASE = "https://api.first.org/data/v1/epss"
+
+register_score_source("vuln_intel", __name__)
 
 # Sentinel produced by _get_token for auth_type="none" integrations - selects
 # the keyless NVD tier. The catalog introspects with "__dummy__", which also
@@ -442,6 +448,158 @@ async def load_kev_catalog() -> tuple[_KevStore | None, str | None]:
         return store, None
 
 
+# ---------------------------------------------------------------------------
+# Requests shared by the tools and the signal scoring
+# ---------------------------------------------------------------------------
+
+
+def _nvd_limiter(api_key: str) -> RateLimiter:
+    """One process-wide bucket per NVD credential: every concurrent caller using the same key (or the public
+    tier) shares the same budget. The key is hashed so the limiter registry never stores the secret."""
+    return get_shared_rate_limiter(
+        f"nvd:{app_token_cache_key('nvd', api_key or 'public')}",
+        rate=_NVD_KEYED_RATE if api_key else _NVD_PUBLIC_RATE,
+        capacity=_NVD_KEYED_CAPACITY if api_key else _NVD_PUBLIC_CAPACITY,
+    )
+
+
+async def _nvd_json(token: str, url: str, action: str) -> tuple[dict | None, str | None]:
+    """Rate-limited NVD GET returning ``(json, error)``."""
+    async with (
+        _nvd_limiter(resolve_nvd_key(token)).slot(),
+        egress_client(timeout=_NVD_TIMEOUT, follow_redirects=False) as client,
+    ):
+        resp, err = await safe_request(client, "get", url, _PROVIDER, action, headers=build_vulnintel_headers(token))
+    if err or resp is None:
+        return None, err
+    try:
+        return resp.json(), None
+    except ValueError:
+        return None, (f"Error: {_PROVIDER} (NVD) returned a non-JSON response while trying to {action}.")
+
+
+async def _epss_json(params: dict[str, Any], action: str) -> tuple[dict | None, str | None]:
+    """EPSS GET returning ``(json, error)``."""
+    async with egress_client(timeout=_DEFAULT_TIMEOUT, follow_redirects=False) as client:
+        resp, err = await safe_request(
+            client,
+            "get",
+            EPSS_BASE,
+            _PROVIDER,
+            action,
+            headers={"Accept": "application/json", "User-Agent": PLATFORM_USER_AGENT},
+            params={k: v for k, v in params.items() if v not in (None, "")},
+        )
+    if err or resp is None:
+        return None, err
+    try:
+        return resp.json(), None
+    except ValueError:
+        return None, (f"Error: {_PROVIDER} (EPSS) returned a non-JSON response while trying to {action}.")
+
+
+# ---------------------------------------------------------------------------
+# Signal scoring (#7563): read by the CTEM scope gate once an administrator turned it on
+# ---------------------------------------------------------------------------
+
+#: How long a score read for a signal is served to the next ones: FIRST publishes the EPSS once a day.
+_SCORE_TTL_SECONDS = 6 * 60 * 60
+#: The most scores kept per kind; the oldest leave first.
+_SCORE_CACHE_SIZE = 50_000
+#: ``(kind, CVE) -> (read at, value)``; a CVE the source does not score is kept as ``None``.
+_SCORE_CACHE: dict[tuple[str, str], tuple[float, Any]] = {}
+
+
+def _held_score(kind: str, cve: str) -> tuple[Any] | None:
+    held = _SCORE_CACHE.get((kind, cve))
+    return (held[1],) if held is not None and time.monotonic() - held[0] < _SCORE_TTL_SECONDS else None
+
+
+def _hold_score(kind: str, cve: str, value: Any) -> None:
+    _SCORE_CACHE.pop((kind, cve), None)
+    _SCORE_CACHE[(kind, cve)] = (time.monotonic(), value)
+    while len(_SCORE_CACHE) > 2 * _SCORE_CACHE_SIZE:
+        _SCORE_CACHE.pop(next(iter(_SCORE_CACHE)))
+
+
+async def _read_epss(cves: list[str]) -> bool:
+    """Keep the EPSS of *cves*; whether every call answered (it stops at the first that did not)."""
+    missing = [cve for cve in cves if _held_score("epss", cve) is None]
+    for start in range(0, len(missing), _EPSS_MAX_BATCH):
+        batch = missing[start : start + _EPSS_MAX_BATCH]
+        data, err = await _epss_json({"cve": ",".join(batch)}, "get the EPSS scores of a signal")
+        if err or not isinstance(data, dict):
+            return False
+        found = {
+            str(row.get("cve") or "").upper(): _to_float(row.get("epss"))
+            for row in data.get("data") or []
+            if isinstance(row, dict)
+        }
+        for cve in batch:
+            score = found.get(cve)
+            _hold_score("epss", cve, score if score is not None and 0 <= score <= 1 else None)
+    return True
+
+
+async def _read_cvss(token: str, cves: list[str]) -> bool:
+    """Keep the CVSS of *cves* as the NVD scores it; whether every call answered."""
+    for cve in cves:
+        if _held_score("cvss", cve) is not None:
+            continue
+        data, err = await _nvd_json(token, _nvd_url(NVD_CVE_BASE, {"cveId": cve}), f"look up {cve}")
+        if err or not isinstance(data, dict):
+            return False
+        records = data.get("vulnerabilities") or []
+        score, _severity, version = _best_cvss((records[0] or {}).get("cve") or {}) if records else (None, "", "")
+        _hold_score("cvss", cve, (score, version.split(".")[0]) if score else None)
+    return True
+
+
+async def _read_kev() -> bool:
+    store, _err = await load_kev_catalog()
+    return store is not None
+
+
+async def signal_scores(
+    token: str, cves: Sequence[str], *, needs: Collection[str], timeout: float
+) -> tuple[CveScores, bool]:
+    """The scores *needs* names on *cves*, with KEV, and whether every read answered (``score_sources.ScoreSource``).
+
+    Each source is bounded by *timeout* on its own, so a slow NVD never costs the EPSS that was read.
+    """
+    asked = list(dict.fromkeys(cve for value in cves if (cve := _normalize_cve(str(value)))))
+    if not asked:
+        return CveScores(), True
+
+    async def bounded(read: Awaitable[bool]) -> bool:
+        try:
+            return await asyncio.wait_for(read, timeout=timeout)
+        except (TimeoutError, httpx.HTTPError):
+            return False
+
+    reads = [bounded(_read_kev())]
+    if "epss" in needs:
+        reads.append(bounded(_read_epss(asked)))
+    if "cvss" in needs:
+        reads.append(bounded(_read_cvss(token, asked)))
+    answered = await asyncio.gather(*reads)
+
+    def held(kind: str) -> list[Any]:
+        values = [hit[0] for cve in asked if kind in needs and (hit := _held_score(kind, cve)) is not None]
+        return [value for value in values if value is not None]
+
+    epss = held("epss")
+    cvss = max(held("cvss"), default=(None, ""))
+    catalog = _KEV_CACHE.get(_KEV_CACHE_KEY)
+    scores = CveScores(
+        cvss=cvss[0],
+        cvss_version=cvss[1],
+        epss=max(epss, default=None),
+        kev=catalog is not None and any(cve in catalog.by_cve for cve in asked),
+    )
+    return scores, all(answered)
+
+
 def _fmt_kev_entry(entry: dict[str, Any], *, today: Any = None) -> str:
     cve_id = entry.get("cveID") or "?"
     vendor = entry.get("vendorProject") or "?"
@@ -539,48 +697,12 @@ def build_tools(
     The tools always build (the catalog introspects with a dummy token); the
     optional NVD key only changes the rate budget at call time.
     """
-    api_key = resolve_nvd_key(token)
-    headers = build_vulnintel_headers(token)
-
-    def _nvd_limiter():
-        # One process-wide bucket per NVD credential: every concurrent caller
-        # using the same key (or the public tier) shares the same budget. The
-        # key is hashed so the limiter registry never stores the secret.
-        return get_shared_rate_limiter(
-            f"nvd:{app_token_cache_key('nvd', api_key or 'public')}",
-            rate=_NVD_KEYED_RATE if api_key else _NVD_PUBLIC_RATE,
-            capacity=_NVD_KEYED_CAPACITY if api_key else _NVD_PUBLIC_CAPACITY,
-        )
 
     async def _nvd_get(url: str, action: str) -> tuple[dict | None, str | None]:
-        """Rate-limited NVD GET returning ``(json, error)``."""
-        async with _nvd_limiter().slot(), egress_client(timeout=_NVD_TIMEOUT, follow_redirects=False) as client:
-            resp, err = await safe_request(client, "get", url, _PROVIDER, action, headers=headers)
-        if err or resp is None:
-            return None, err
-        try:
-            return resp.json(), None
-        except ValueError:
-            return None, (f"Error: {_PROVIDER} (NVD) returned a non-JSON response while trying to {action}.")
+        return await _nvd_json(token, url, action)
 
     async def _epss_get(params: dict[str, Any], action: str) -> tuple[dict | None, str | None]:
-        """EPSS GET returning ``(json, error)``."""
-        async with egress_client(timeout=_DEFAULT_TIMEOUT, follow_redirects=False) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                EPSS_BASE,
-                _PROVIDER,
-                action,
-                headers={"Accept": "application/json", "User-Agent": PLATFORM_USER_AGENT},
-                params={k: v for k, v in params.items() if v not in (None, "")},
-            )
-        if err or resp is None:
-            return None, err
-        try:
-            return resp.json(), None
-        except ValueError:
-            return None, (f"Error: {_PROVIDER} (EPSS) returned a non-JSON response while trying to {action}.")
+        return await _epss_json(params, action)
 
     async def _nvd_cve_page(
         params: dict[str, Any],

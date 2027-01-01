@@ -1539,7 +1539,8 @@ class Settings(BaseSettings):
     model_prices_git_sync_enabled: bool = False
     # The GitHub file read when the administrator names none in Settings
     # (``https://github.com/<owner>/<repo>/blob/<ref>/<path>`` or its raw URL).
-    # Empty: LiteLLM's own file.
+    # Empty: LiteLLM's own file, read only when an administrator asks for it
+    # ("Sync now") or ``model_prices_git_sync_enabled`` is on (#7563).
     model_prices_git_sync_url: str = ""
     # Read cadence in minutes (autonomous tick runs every 60s).
     model_prices_git_sync_interval_minutes: int = 360
@@ -1747,6 +1748,19 @@ class Settings(BaseSettings):
     # turning it on again restores them. Also in Settings > Access and security: the
     # variable, when set, wins and locks the field.
     dashboard_public_links_enabled: bool = False
+
+    # --- Requests to outside services (#7563) ---
+    # The platform asks a third-party service only when someone configured it.
+    # Whether Deep Investigation may send its subject to the public reference
+    # services of ``investigation_public_lookups`` (NVD, CVE.org, RDAP, crt.sh,
+    # Shodan InternetDB, Malpedia). Off by default. Also in Settings > Access
+    # and security: the variable, when set, wins and locks the field.
+    investigation_public_lookups_enabled: bool = False
+    # Whether Platform Health reads the published XTM One releases on GitHub
+    # once a day to say a newer one exists. Off by default: the check then
+    # reads as not checked. Also in Settings > Access and security: the
+    # variable, when set, wins and locks the field.
+    version_check_enabled: bool = False
 
     # --- Browser profiles ---
     # Whether a browser profile may open an application on a private network

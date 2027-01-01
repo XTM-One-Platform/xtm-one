@@ -61,7 +61,11 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from app.core.suite_products import Can, product_name, products_with
-from app.services.investigation_public_lookups import PUBLIC_LOOKUPS
+from app.services.investigation_public_lookups import (
+    PUBLIC_LOOKUP_TEMPLATES,
+    PUBLIC_LOOKUPS,
+    public_lookups_enabled,
+)
 from app.services.investigation_state import PlannedStep
 
 # ── Subject types ───────────────────────────────────────────────────────────
@@ -841,6 +845,11 @@ class SourceDefinition:
                     f"{self.hostname_keywords!r}; known: {sorted(HOSTNAME_KEYWORD_SETS)}"
                 )
 
+    @property
+    def is_public_lookup(self) -> bool:
+        """One of the platform's own public lookups, not a URL somebody typed."""
+        return self.kind == "http" and not self.pinned and self.url_template in PUBLIC_LOOKUP_TEMPLATES
+
     def build_url(self, subject_value: str) -> str:
         """The URL an HTTP source fetches. Meaningless for the other kinds."""
         if self.kind != "http":
@@ -1127,13 +1136,16 @@ class SourceDefinition:
             # check is the one that decides.
             if not template.lower().startswith(("http://", "https://")):
                 raise ValueError(f"source ref {name!r} carries a non-http url_template")
-            return cls(
+            source = cls(
                 **common,
                 # A free source stays pinned when it is continued.
                 pinned=ref.get("pinned") is True,
                 url_template=template,
                 value_transform=ref.get("value_transform") or None,
             )
+            if source.is_public_lookup and not public_lookups_enabled():
+                raise ValueError(f"source ref {name!r} is a public lookup, and public lookups are off")
+            return source
         if kind == "knowledge_base":
             floor = ref.get("min_similarity")
             if floor is not None and not isinstance(floor, (int, float)):
@@ -1473,8 +1485,18 @@ class SourcePack:
         A source declaring ``unknown`` among its subject types is applicable to
         an unclassified subject — that is how a free-text actor name still gets
         queried instead of yielding an empty plan.
+
+        The public lookups are left out while an administrator has not turned
+        them on (#7563): the picker, the plan and the run all read this.
         """
-        return tuple(s for s in self.sources if subject_type in s.subject_types)
+        public = public_lookups_enabled()
+        return tuple(s for s in self.sources if subject_type in s.subject_types and (public or not s.is_public_lookup))
+
+    def public_lookups_off(self, subject_type: str) -> tuple[str, ...]:
+        """The public lookups this pack would query for the subject type if they were turned on."""
+        if public_lookups_enabled():
+            return ()
+        return tuple(s.name for s in self.sources if subject_type in s.subject_types and s.is_public_lookup)
 
 
 #: ``(selector, [(knowledge base id, name), ...])`` — what a selector named

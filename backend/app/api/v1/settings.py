@@ -5297,6 +5297,8 @@ class ModelCatalogSourceStatus(BaseModel):
     #: Whether the scheduler also syncs the file's prices (``MODEL_PRICES_GIT_SYNC_ENABLED``).
     periodic_price_sync: bool = False
     interval_minutes: int
+    #: Whether the scheduler reads the file: somebody named a source (#7563).
+    scheduled: bool = False
 
 
 class ModelPricingStatusResponse(BaseModel):
@@ -5619,7 +5621,7 @@ async def _current_pricing_timestamp(db: AsyncSession) -> datetime | None:
 
 async def _model_catalog_status(db: AsyncSession) -> ModelCatalogSourceStatus:
     from app.core.config import settings as app_settings
-    from app.llm.model_catalog import default_source_url, load_row
+    from app.llm.model_catalog import default_source_url, load_row, source_configured
 
     row = await load_row(db)
     return ModelCatalogSourceStatus(
@@ -5632,6 +5634,7 @@ async def _model_catalog_status(db: AsyncSession) -> ModelCatalogSourceStatus:
         last_error=row.last_error if row is not None else None,
         periodic_price_sync=app_settings.model_prices_git_sync_enabled,
         interval_minutes=app_settings.model_prices_git_sync_interval_minutes,
+        scheduled=await source_configured(),
     )
 
 
