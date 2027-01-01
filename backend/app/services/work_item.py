@@ -2725,6 +2725,8 @@ async def create_work_item(
         from app.services.ctem.reporting.validation_target_checks import refuse_targets_outside_case
 
         await refuse_targets_outside_case(db, key, payload, structured_ask, reader)
+        # The agent's own text, before any platform line: an execution fault's card gets its first ones here (#7570).
+        agent_ask = structured_ask
         structured_ask = accept_effects_at_create(key, structured_ask, payload)
         from app.services.ctem.validation.execution_failure_link import fault_card_at_create
 
@@ -2827,8 +2829,8 @@ async def create_work_item(
         # Who cancels a case decision is the platform's to say, never its writer's (#7462).
         payload = cancel_holds.carry_marks(payload)
         ask_warnings += covers
-        # The agent is told when the platform's lines left none of its own text on the card (#6185).
-        ask_warnings += hidden_context_warning(written_ask, structured_ask)
+        # The agent is told which of its own sentences the platform's lines left off the card (#6185, #7570).
+        ask_warnings += hidden_context_warning(agent_ask, structured_ask)
         if red_key and not in_partner:
             await _lock_main_red(db, red_key)
             carriers = await _main_red_carriers(db, user_id, red_key)
@@ -4042,7 +4044,7 @@ async def update_work_item(
                 stored=item.payload if waited else None,
             )
             ask_warnings += covers
-            # The agent is told when the platform's lines left none of its own text on the card (#6185).
+            # The agent is told which of its own sentences the platform's lines left off the card (#6185, #7570).
             ask_warnings += hidden_context_warning(new_ask, completed)
             if revise_card and waited and completed:
                 from app.services.decision_ask import REVISION_FIELD, card_revision

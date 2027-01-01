@@ -135,9 +135,14 @@ widened):
   reasons are passed as `detail` and stored in `context_full` only, after
   `Detail:`. A module that writes a new line declares its first words in
   `services/ctem/core/card_leads.py` (`PLATFORM_LEADS`): a stored card is text, so
-  these words are what tells the platform's lines from the agent's. When the card
-  shows no sentence of the context the agent wrote, the write succeeds with a
-  warning (`hidden_context_warning`), never a refusal.
+  these words are what tells the platform's lines from the agent's. When these
+  lines push sentences of the agent off the card, the write succeeds with a
+  warning (`hidden_context_warning`), on create and on update, never a refusal:
+  it names up to eight of them by their first words and counts the others
+  (#7570), or says that the card shows none of the agent's text. What the
+  agent's own length cut is left to `cut_warnings`, and the agent's sentence on
+  what happens without an answer is not named when the platform's closing line
+  says it.
 - One deadline per work-item decision (#2924): a `due_at` earlier than
   `ask.deadline` (an agent's margin before a CTEM case SLA) becomes
   `ask.deadline` at the create or update write

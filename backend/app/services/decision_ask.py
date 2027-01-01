@@ -659,25 +659,77 @@ def lead_full_context(
     return with_full_context({**ask, "context": shown}, whole)
 
 
-def hidden_context_warning(written: object, composed: object) -> list[str]:
-    """A write warning when the composed card shows no sentence of the context the agent wrote (#6185). Pure.
+#: The agent's own words on what happens without an answer: the platform's closing line says it for them (#7570).
+_OWN_UNANSWERED = re.compile(
+    r"^\W*(?:(?:if|when|until|while|as\s+long\s+as)\s+(?:nobody|no\s+one|no-one|no\s+person)\s+"
+    r"(?:answers|decides|replies|responds|chooses)|without\s+an?\s+(?:answer|decision|choice|reply))\b",
+    re.IGNORECASE,
+)
+#: How many sentences a write warning names, and how much of each: the others are counted (#7570).
+_MAX_NAMED_SENTENCES = 8
+_MAX_NAMED_CHARS = 80
 
-    Never a refusal: the text is kept under Full context, and the agent rewrites it shorter if it matters.
+
+def _flat_sentences(text: str) -> list[str]:
+    """The sentences of *text* in order, each on one line with single spaces (pure)."""
+    return [" ".join(sentence.split()) for sentence, _ in _sentences(text)]
+
+
+def _sentences_left_off(written: dict[str, Any], composed: dict[str, Any]) -> list[str]:
+    """The agent's sentences the card had room for as written, now under Full context only (pure, #7570).
+
+    Read from the context as accepted, not from its ``context_full``: what its own length cut is said by
+    :func:`cut_warnings`, the sentence that cut falls in included.
+    """
+    accepted = str(written.get("context") or "")
+    own = _flat_sentences(_card_lines(accepted).agent)
+    if written.get(FULL_CONTEXT_FIELD) and accepted.endswith(CUT_MARK):
+        own = own[:-1]
+    card = str(composed.get("context") or "")
+    shown = _flat_sentences(card)
+    # A long sentence is cut on the card with a visible mark: it is still read there.
+    cut = tuple(sentence.removesuffix(CUT_MARK) for sentence in shown if sentence.endswith(CUT_MARK))
+    kept = set(_flat_sentences(full_context(composed)))
+    closed = bool(_card_lines(card).closing)
+    return [
+        sentence
+        for sentence in dict.fromkeys(own)
+        if sentence in kept
+        and sentence not in shown
+        and not any(sentence.startswith(opening) for opening in cut)
+        and not (closed and _OWN_UNANSWERED.match(sentence))
+    ]
+
+
+def hidden_context_warning(written: object, composed: object) -> list[str]:
+    """A write warning naming what the platform's lines left off the card of the context the agent wrote (#6185). Pure.
+
+    Never a refusal: the text is kept under Full context, and the agent rewrites it shorter if it matters. A
+    card that shows none of it says so; one that shows a part names the sentences left off, in order, the
+    first words of each (#7570).
     """
     if not isinstance(written, dict) or not isinstance(composed, dict):
         return []
-
-    def flat(text: str) -> str:
-        return " ".join(text.split())
-
-    own = _card_lines(full_context(written)).agent
-    shown = flat(str(composed.get("context") or ""))
-    # The first words of each sentence: a long one is cut on the card and still read.
-    if not own or any(flat(sentence)[:60].rstrip() in shown for sentence, _ in _sentences(own)):
+    own = _flat_sentences(_card_lines(full_context(written)).agent)
+    if not own:
         return []
+    shown = " ".join(str(composed.get("context") or "").split())
+    # The first words of each sentence: a long one is cut on the card and still read.
+    if not any(sentence[:60].rstrip() in shown for sentence in own):
+        return [
+            "The card shows none of the context you wrote: the person sees the platform's lines only and finds your "
+            "text under Full context. Rewrite ask.context shorter, with what the decision is about first."
+        ]
+    left = _sentences_left_off(written, composed)
+    if not left:
+        return []
+    named = [f"'{fit(sentence, _MAX_NAMED_CHARS)}'" for sentence in left[:_MAX_NAMED_SENTENCES]]
+    if len(left) > len(named):
+        named.append(f"and {len(left) - len(named)} more")
     return [
-        "The card shows none of the context you wrote: the person sees the platform's lines only and finds your "
-        "text under Full context. Rewrite ask.context shorter, with what the decision is about first."
+        f"The platform's own lines left these sentences of your context off the card: {'; '.join(named)}. The person "
+        "finds them only under Full context. If one of them changes the decision, rewrite ask.context shorter and put "
+        "it second."
     ]
 
 
