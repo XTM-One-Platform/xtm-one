@@ -19,8 +19,8 @@ A run arms a timer for a date; the platform raises ``timer.due`` then, to the
 tools write only the calling agent's own timers. The three tools read an
 agent's keys in one scope, by agent, the scope ``arm_timer`` replaces in
 (#5995): a run sees and may cancel the timer its arm would replace. The
-reminder of a CTEM case takes the right a change of the case takes, read for
-the person the turn or run acts for (``case_stall.reminder_change_refusal``).
+reminder of a CTEM case asks what an update of the case asks, read for the
+person the turn or run acts for (``ctem/reporting/case_reminder.py``).
 """
 
 from __future__ import annotations

@@ -72,10 +72,11 @@ progress, resolved, accepted risk).
    (`access.gate_recipient`); with none, the
    routing of the person the run acts for, never every administrator.
    - The reminder of a case (timer key `ctem-loop-reminder:CASE_ID`) is part of
-     the case: arming, moving or cancelling it takes the same right as a case
-     update (`case_stall.reminder_change_refusal`, which asks `access.refusal`).
-     The right is read for the person the turn or run acts for, so every agent,
-     fleet and assignment follows one rule, built-in or custom.
+     the case: arming, moving or cancelling it asks what a case update asks
+     (`reporting/case_reminder.py`): `access.refusal`, then the case as the
+     person sees it, a demo copy for administrators alone. Both are read for the
+     person the turn or run acts for, so every agent, fleet and assignment
+     follows one rule, built-in or custom.
    - A case with no issue the viewer sees is absent from their list and their
      counts (a count is data) and answers 404 (`No case` for a tool).
    - A member issue the viewer cannot see is a row `{"restricted": true}`,

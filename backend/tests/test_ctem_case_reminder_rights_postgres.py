@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The reminder of a case takes the right an update of the case takes, whoever holds the timer tools.
+"""The reminder of a case asks what an update of the case asks, whoever holds the timer tools.
 
-The right is the one of the person a chat turn or a run acts for. Built-in and custom agents, and the
-assignments of built-in and custom fleets, follow the same rule. A real chat turn and a real assignment
-run wire the tools on PostgreSQL (only the model and the peripherals are stubbed); the tools are then
-called as the model would call them.
+The right and the sight of the case are those of the person a chat turn or a run acts for. Built-in and
+custom agents, and the assignments of built-in and custom fleets, follow the same rule. A real chat turn
+and a real assignment run wire the tools on PostgreSQL (only the model and the peripherals are stubbed);
+the tools are then called as the model would call them.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
@@ -21,15 +22,18 @@ from sqlalchemy import select
 from app.agents import builtin_agents
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
+from app.models.ctem_case import CtemCase, CtemCaseIssue
+from app.models.ctem_signal import CtemSignal
 from app.models.fleet import Fleet, FleetMember
 from app.models.group import Group, GroupMember
 from app.models.mcp_server import MCPServer
+from app.models.organization import Organization
 from app.models.platform_timer import PlatformTimer
 from app.models.role import GroupRole, Role
 from app.models.user import User
 from app.services import builtin_tools
 from app.services import capabilities as caps
-from app.services.ctem.cases import case_stall
+from app.services.ctem.cases import case_stall, view_generation
 from app.services.ctem.core import access
 from app.services.workspaces import create_workspace
 from app.tools.base import ToolCall
@@ -49,13 +53,71 @@ ANSWER = {"admin": None, "decide": None, "view": access.VIEW_ONLY_MESSAGE, "nobo
 DUE = datetime.now(UTC).replace(microsecond=0) + timedelta(days=2)
 LATER = DUE + timedelta(days=5)
 PAYLOAD = {"action": "read the scan", "waiting_for": "The next scan."}
+MOVE: dict[str, Any] = {"due_at": LATER.isoformat(), "payload": {"action": "another step"}}
 
 
 class _Desk:
-    def __init__(self, sessions: Any, people: dict[str, uuid.UUID], server: uuid.UUID) -> None:
-        self.sessions, self.people, self.server = sessions, people, server
+    def __init__(self, sessions: Any, people: dict[str, uuid.UUID], server: uuid.UUID, org: uuid.UUID) -> None:
+        self.sessions, self.people, self.server, self.org = sessions, people, server, org
         #: ``(person, executor)`` of every timer tool set a turn or a run wired.
         self.wired: list[tuple[str, Any]] = []
+
+    async def case(self, *, seen: bool = True, demo: bool = False) -> uuid.UUID:
+        """An open case: its one issue is a recorded signal, or (*seen* false) an issue nobody here reads."""
+        async with self.sessions() as session:
+            case = CtemCase(
+                organization_id=self.org,
+                vertical="cyber",
+                title="Upgrade the server",
+                remediation_kind="upgrade",
+                keys=[f"upgrade:{uuid.uuid4()}"],
+                state="remediating",
+                state_since=DUE - timedelta(days=3),
+                demo=demo,
+            )
+            session.add(case)
+            await session.flush()
+            source, issue = "opencti", str(uuid.uuid4())
+            if seen:
+                signal = CtemSignal(
+                    organization_id=self.org,
+                    case_id=case.id,
+                    trigger_path="new_vulnerability",
+                    lens="inside",
+                    source_provider="opencti",
+                    subject_kind="vulnerability",
+                    subject_ref="CVE-2026-1001",
+                    subject_label="CVE-2026-1001",
+                    dedupe_key=uuid.uuid4().hex,
+                    state="case_opened",
+                    evidence={"cve_id": "CVE-2026-1001"},
+                    recorded_via="listener",
+                    recorded_by="system",
+                )
+                session.add(signal)
+                await session.flush()
+                source, issue = "signal", str(signal.id)
+            session.add(CtemCaseIssue(case_id=case.id, source=source, external_id=issue, open=True))
+            await session.commit()
+            return case.id
+
+    async def arm(self, agent_id: uuid.UUID, key: str) -> tuple[Any, ...]:
+        """The timer *key*, armed by a run that acted for the administrator."""
+        async with self.sessions() as session:
+            session.add(
+                PlatformTimer(
+                    user_id=self.people["admin"],
+                    agent_id=agent_id,
+                    correlation_key=key,
+                    due_at=DUE,
+                    payload=PAYLOAD,
+                    state="armed",
+                )
+            )
+            await session.commit()
+        armed = await self.armed(agent_id, key)
+        assert armed is not None
+        return armed
 
     async def agent(self, *, builtin: bool, owner: str) -> uuid.UUID:
         """An agent holding the timer tools: company-managed when built-in, its owner's when custom."""
@@ -157,9 +219,10 @@ async def desk(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Desk]:
                         [GroupMember(group_id=group.id, user_id=user.id), GroupRole(group_id=group.id, role_id=role.id)]
                     )
             server = MCPServer(name="server", user_id=people["admin"])
-            session.add(server)
+            org = Organization(name="Org", role="primary")
+            session.add_all([server, org])
             await session.commit()
-        made = _Desk(db.sessions, people, server.id)
+        made = _Desk(db.sessions, people, server.id, org.id)
         build = builtin_tools.build_timer_tools
 
         def spy(user_id: str, agent_id: str, **kwargs: Any) -> Any:
@@ -169,6 +232,8 @@ async def desk(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Desk]:
 
         monkeypatch.setattr(builtin_tools, "build_timer_tools", spy)
         monkeypatch.setattr("app.core.database.async_session", db.sessions)
+        # No cache: each read builds the view of its person.
+        monkeypatch.setattr(view_generation, "redis", AsyncMock(return_value=None))
         caps.invalidate_cache()
         yield made
         caps.invalidate_cache()
@@ -178,60 +243,72 @@ async def _call(executor: Any, name: str, **arguments: Any) -> str:
     return str((await executor.execute_tool(ToolCall(id="1", name=name, arguments=arguments))).content)
 
 
-def _key() -> str:
-    [key] = case_stall.reminder_keys(str(uuid.uuid4()))
+def _key(case_id: object) -> str:
+    [key] = case_stall.reminder_keys(str(case_id))
     return key
+
+
+async def _chat(desk: _Desk, monkeypatch: pytest.MonkeyPatch, agent_id: uuid.UUID, person: str) -> None:
+    """One chat turn of *person* with the agent, up to the wiring of its tools."""
+    from app.services.agent_chat import run_agent_chat
+
+    chats._stub_turn(monkeypatch)
+    async with desk.sessions() as session:
+        agent = await session.get(Agent, agent_id)
+        with pytest.raises(chats._StopTurnError):
+            await run_agent_chat(
+                session, str(desk.people[person]), agent, [], "hello", meter_quota=False, prebuilt_llm=chats._LLM
+            )
+
+
+async def _refuses_every_change(desk: _Desk, executor: Any, agent_id: uuid.UUID, case_id: object, why: str) -> None:
+    """Arm, move, ``if_absent`` and cancel (by key, by id) answer *why*, and the reminder stays as it was."""
+    key, refused = _key(case_id), f"Refused: {why} Nothing was changed."
+    assert await _call(executor, "arm_timer", correlation_key=key, **MOVE) == refused
+    assert await desk.armed(agent_id, key) is None
+    before = await desk.arm(agent_id, key)
+    for name, arguments in (
+        ("arm_timer", {"correlation_key": key, **MOVE}),
+        ("arm_timer", {"correlation_key": f"  {key} ", **MOVE}),
+        ("arm_timer", {"correlation_key": key, "if_absent": True, **MOVE}),
+        ("cancel_timer", {"correlation_key": key}),
+        ("cancel_timer", {"timer_id": str(before[0])}),
+    ):
+        assert await _call(executor, name, **arguments) == refused, (name, arguments)
+    assert await desk.armed(agent_id, key) == before
+    assert key in await _call(executor, "list_timers")
+
+
+async def _allows_every_change(desk: _Desk, executor: Any, agent_id: uuid.UUID, case_id: object, person: str) -> None:
+    key = _key(case_id)
+    assert (await _call(executor, "arm_timer", correlation_key=key, **MOVE)).startswith("Armed timer")
+    assert (await _call(executor, "cancel_timer", correlation_key=key)).startswith("Cancelled timer")
+    before = await desk.arm(agent_id, key)
+    assert (await _call(executor, "arm_timer", correlation_key=key, if_absent=True, **MOVE)).startswith("Not armed:")
+    assert await desk.armed(agent_id, key) == before
+    assert (await _call(executor, "arm_timer", correlation_key=key, **MOVE)).startswith("Re-armed timer")
+    moved = await desk.armed(agent_id, key)
+    assert moved is not None and moved[1:] == (LATER, MOVE["payload"], desk.people[person])
+    assert (await _call(executor, "cancel_timer", timer_id=str(moved[0]))).startswith("Cancelled timer")
+    assert await desk.armed(agent_id, key) is None
 
 
 async def _check(desk: _Desk, agent_id: uuid.UUID, person: str) -> None:
     """Every change of a case reminder through the tools wired for *person*, then the keys that are no case's."""
     [(acting, executor)] = desk.wired
     assert acting == str(desk.people[person])
-    answer, key, fresh = ANSWER[person], _key(), _key()
-    arm = {"due_at": LATER.isoformat(), "payload": {"action": "another step"}}
-    async with desk.sessions() as session:
-        # Armed by a run that acted for the administrator.
-        session.add(
-            PlatformTimer(
-                user_id=desk.people["admin"],
-                agent_id=agent_id,
-                correlation_key=key,
-                due_at=DUE,
-                payload=PAYLOAD,
-                state="armed",
-            )
-        )
-        await session.commit()
-    before = await desk.armed(agent_id, key)
-    assert before is not None
-
+    answer, case_id = ANSWER[person], await desk.case()
     if answer is None:
-        assert (await _call(executor, "arm_timer", correlation_key=fresh, **arm)).startswith("Armed timer")
-        assert (await _call(executor, "arm_timer", correlation_key=key, if_absent=True, **arm)).startswith("Not armed:")
-        assert await desk.armed(agent_id, key) == before
-        assert (await _call(executor, "arm_timer", correlation_key=key, **arm)).startswith("Re-armed timer")
-        moved = await desk.armed(agent_id, key)
-        assert moved is not None and moved[1:] == (LATER, arm["payload"], desk.people[person])
-        assert (await _call(executor, "cancel_timer", timer_id=str(moved[0]))).startswith("Cancelled timer")
-        assert (await _call(executor, "cancel_timer", correlation_key=fresh)).startswith("Cancelled timer")
-        assert await desk.armed(agent_id, key) is None and await desk.armed(agent_id, fresh) is None
+        await _allows_every_change(desk, executor, agent_id, case_id, person)
+        # A case the person does not see, and one that does not exist: the answer of a case update.
+        for unknown in (await desk.case(seen=False), uuid.uuid4()):
+            await _refuses_every_change(desk, executor, agent_id, unknown, f"No case {unknown}.")
     else:
-        refused = f"Refused: {answer} Nothing was changed."
-        for name, arguments in (
-            ("arm_timer", {"correlation_key": fresh, **arm}),
-            ("arm_timer", {"correlation_key": key, **arm}),
-            ("arm_timer", {"correlation_key": f"  {key} ", **arm}),
-            ("arm_timer", {"correlation_key": key, "if_absent": True, **arm}),
-            ("cancel_timer", {"correlation_key": key}),
-            ("cancel_timer", {"timer_id": str(before[0])}),
-        ):
-            assert await _call(executor, name, **arguments) == refused, (name, arguments)
-        assert await desk.armed(agent_id, key) == before and await desk.armed(agent_id, fresh) is None
-        assert key in await _call(executor, "list_timers")
+        await _refuses_every_change(desk, executor, agent_id, case_id, answer)
 
     other = "schedule:thread-42"
-    assert (await _call(executor, "arm_timer", correlation_key=other, **arm)).startswith("Armed timer")
-    assert (await _call(executor, "arm_timer", correlation_key=other, **arm)).startswith("Re-armed timer")
+    assert (await _call(executor, "arm_timer", correlation_key=other, **MOVE)).startswith("Armed timer")
+    assert (await _call(executor, "arm_timer", correlation_key=other, **MOVE)).startswith("Re-armed timer")
     assert (await _call(executor, "cancel_timer", correlation_key=other)).startswith("Cancelled timer")
 
 
@@ -240,17 +317,33 @@ async def _check(desk: _Desk, agent_id: uuid.UUID, person: str) -> None:
 async def test_in_chat_the_right_is_the_one_of_the_person_chatting(
     desk: _Desk, monkeypatch: pytest.MonkeyPatch, builtin: bool, person: str
 ) -> None:
-    from app.services.agent_chat import run_agent_chat
-
     agent_id = await desk.agent(builtin=builtin, owner="admin")
-    chats._stub_turn(monkeypatch)
-    async with desk.sessions() as session:
-        agent = await session.get(Agent, agent_id)
-        with pytest.raises(chats._StopTurnError):
-            await run_agent_chat(
-                session, str(desk.people[person]), agent, [], "hello", meter_quota=False, prebuilt_llm=chats._LLM
-            )
+    await _chat(desk, monkeypatch, agent_id, person)
     await _check(desk, agent_id, person)
+
+
+@pytest.mark.parametrize("person", ["admin", "decide"])
+async def test_the_reminder_of_a_demo_copy_is_an_administrators(
+    desk: _Desk, monkeypatch: pytest.MonkeyPatch, person: str
+) -> None:
+    agent_id, copy = await desk.agent(builtin=False, owner="admin"), await desk.case(demo=True)
+    await _chat(desk, monkeypatch, agent_id, person)
+    [(_acting, executor)] = desk.wired
+    if person == "admin":
+        await _allows_every_change(desk, executor, agent_id, copy, person)
+    else:
+        await _refuses_every_change(desk, executor, agent_id, copy, f"No case {copy}.")
+
+
+async def test_the_key_of_a_reminder_names_its_case_in_full(desk: _Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent_id, case_id = await desk.agent(builtin=False, owner="admin"), await desk.case()
+    await _chat(desk, monkeypatch, agent_id, "decide")
+    [(_acting, executor)] = desk.wired
+    short = str(case_id)[:8]
+    said = await _call(executor, "arm_timer", correlation_key=_key(short), **MOVE)
+    assert said.startswith(f"Refused: No case {short}:") and "full id" in said
+    # A second reminder of a case carries a suffix after the id.
+    assert (await _call(executor, "arm_timer", correlation_key=f"{_key(case_id)}:2", **MOVE)).startswith("Armed timer")
 
 
 @pytest.mark.parametrize(

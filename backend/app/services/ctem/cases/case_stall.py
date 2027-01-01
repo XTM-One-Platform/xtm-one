@@ -75,7 +75,7 @@ from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseE
 from app.services.ctem.cases import cancel_holds, decision_notes, decision_recheck, open_gates, risk_facts
 from app.services.ctem.cases import gate_keys as ctem_gate_keys
 from app.services.ctem.cases.case_due import SLA_KIND
-from app.services.ctem.core import access, case_header_text
+from app.services.ctem.core import case_header_text
 from app.services.ctem.risks import accepted_risks, case_events
 from app.services.ctem.scoping import pending_events, stale_decisions
 
@@ -136,18 +136,6 @@ def stall_hours() -> int:
 def reminder_keys(case_id: str) -> list[str]:
     """The timer keys that keep *case_id* waiting on time."""
     return [prefix + case_id for prefix in REMINDER_PREFIXES]
-
-
-async def reminder_change_refusal(db: Any, user: object, key: str | None) -> str | None:
-    """Why *user* may not arm, move or cancel the timer *key*, ``None`` when they may.
-
-    A case reminder is part of its case: it takes the right a change of the case takes
-    (``access.refusal``), read for the person the turn or run acts for, whatever agent, fleet or
-    assignment holds the tool. Any other timer key is not a case's and is never refused here.
-    """
-    if not key or not key.startswith(REMINDER_PREFIXES):
-        return None
-    return await access.refusal(db, user, write=True)
 
 
 def waiting_on(case_id: str, gate_keys: Iterable[str], timer_keys: Iterable[str]) -> str:

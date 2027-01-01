@@ -66,10 +66,10 @@ Rules:
   acted for (#2235). The flag is read at arm and at fire time, so a timer
   armed before #2235 fires under this rule too.
 * **A case reminder follows its case.** Arming, moving or cancelling the
-  reminder of a CTEM case takes the right a change of the case takes, read for
-  the person the turn or run acts for, whatever the agent
-  (``case_stall.reminder_change_refusal``): :class:`TimerRefusedError`
-  otherwise, nothing written. Every other key is the agent's own.
+  reminder of a CTEM case asks what an update of the case asks, read for the
+  person the turn or run acts for, whatever the agent
+  (``ctem/reporting/case_reminder.py``): :class:`TimerRefusedError` otherwise,
+  nothing written. Every other key is the agent's own.
 """
 
 from __future__ import annotations
@@ -96,8 +96,6 @@ from app.models.platform_timer import (
 )
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.services.platform_events import Subscription
 
 logger = logging.getLogger(__name__)
@@ -141,13 +139,20 @@ class TimerExistsError(TimerError):
         )
 
 
-async def _require_change_right(db: AsyncSession, user_id: uuid.UUID, key: str) -> None:
-    """Raise :class:`TimerRefusedError` when *user_id* may not change the object the timer *key* belongs to."""
-    from app.services.ctem.cases import case_stall
+async def _require_change_right(user_id: uuid.UUID, key: str) -> None:
+    """Raise :class:`TimerRefusedError` when *user_id* may not change the object the timer *key* belongs to.
 
-    reason = await case_stall.reminder_change_refusal(db, user_id, key)
+    Read in a session of its own, before the write: the view of a case may be built for it, and no timer
+    row stays locked meanwhile.
+    """
+    from app.core.database import async_session
+    from app.services.ctem.reporting import case_reminder
+
+    if not case_reminder.is_reminder(key):
+        return
+    async with async_session() as db:
+        reason = await case_reminder.change_refusal(db, user_id, key)
     if reason is not None:
-        await db.rollback()
         raise TimerRefusedError(reason)
 
 
@@ -255,8 +260,8 @@ async def arm_timer(
             raise TimerError(f"unless_work_item_id '{unless_work_item_id}' is not a work item id.")
     unless_key = normalize_correlation_key(unless_shared_state_key) if unless_shared_state_key else None
     now = now or datetime.now(UTC)
+    await _require_change_right(uid, key)
     async with async_session() as db:
-        await _require_change_right(db, uid, key)
         previous = (
             await db.execute(
                 select(PlatformTimer)
@@ -335,17 +340,22 @@ async def cancel_timer(
         if tid is None:
             return None
         clauses.append(PlatformTimer.id == tid)
+        async with async_session() as db:
+            key = (await db.execute(select(PlatformTimer.correlation_key).where(*clauses))).scalar_one_or_none()
+        if key is None:
+            return None
     else:
         key = normalize_correlation_key(correlation_key)
         if not key:
             raise TimerError("name the timer to cancel: its correlation_key or its timer_id.")
-        clauses.append(PlatformTimer.correlation_key == key)
+    await _require_change_right(uid, key)
+    # The key that was checked: a merge may move a reminder to another case in between.
+    clauses.append(PlatformTimer.correlation_key == key)
     async with async_session() as db:
         timer = (await db.execute(select(PlatformTimer).where(*clauses).with_for_update())).scalar_one_or_none()
         if timer is None:
             await db.rollback()
             return None
-        await _require_change_right(db, uid, timer.correlation_key)
         timer.state = TIMER_CANCELLED
         timer.ended_at = datetime.now(UTC)
         timer.outcome = "cancelled"
