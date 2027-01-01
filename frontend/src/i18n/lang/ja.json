@@ -25420,6 +25420,7 @@
   "No device is left to fix, but {blockers}: a person decides.": "修正するデバイスは残っていませんが、{blockers}。担当者が判断します。",
   "No device listed here is left to fix, but {blockers}: the case stays open.": "ここに表示されているデバイスに修正が必要なものは残っていませんが、{blockers}。ケースは開いたままです。",
   "the scoping names repository branches the inventory does not read ({branches})": "スコーピングで挙げられたリポジトリのブランチ（{branches}）をインベントリが読み取っていません",
+  "the repository branches the scoping names could not be read": "スコーピングで挙げられたリポジトリのブランチを読み取れませんでした",
   "Set the fixed version of the product, or accept the risk on those devices.": "製品の修正バージョンを設定するか、それらのデバイスのリスクを受容してください。",
   "Give what the state of each device says is missing, or accept the risk on those devices.": "各デバイスの状態に示された不足情報を補うか、それらのデバイスのリスクを受容してください。",
   "Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices.": "それらのデバイスの現在のバージョンを読み取る（インベントリ同期または再テスト）か、それらのデバイスのリスクを受容してください。",
