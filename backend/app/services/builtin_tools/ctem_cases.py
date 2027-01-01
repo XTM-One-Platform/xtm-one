@@ -3970,8 +3970,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         deploy = action == "propose" and str(recommendation or "").strip() == GAP_DEPLOY
         if deploy and root_cause != "no_rule":
             return "recommendation deploy is for a no_rule gap with a drafted rule. Nothing was written."
-        if deploy and len(str(rule_draft or "").strip()) > _RULE_DRAFT_CHARS:
-            return f"rule_draft is over {_RULE_DRAFT_CHARS} characters and is never deployed cut. Nothing was written."
+        if action == "propose" and len(str(rule_draft or "").strip()) > _RULE_DRAFT_CHARS:
+            # Whatever the recommendation: a later proposal can deploy the draft the gap holds.
+            return (
+                f"rule_draft is over {_RULE_DRAFT_CHARS} characters and is never kept cut: pass a shorter rule, or "
+                "propose the gap without rule_draft. Nothing was written."
+            )
         controls, bad = _gap_controls(missing)
         if bad:
             return f"missing holds controls among {', '.join(view_of.GAP_CONTROLS)}; not {', '.join(bad)}."
@@ -4088,6 +4092,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     unverified = _rule_not_read_back(answered_gap, str(outcome), rule_id, evidence)
                     if unverified:
                         return unverified
+                    undecided = await _deploy_not_decided(db, case, answered_gap, str(outcome), asset)
+                    if undecided:
+                        return undecided
                     read_back = (
                         {"rule_id": str(rule_id).strip()[:200], "rule_read_back": str(evidence).strip()[:2000]}
                         if str(rule_id or "").strip()
@@ -4121,7 +4128,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "inject_id": inject,
                     "asset_id": asset,
                     "evidence": str(evidence or "").strip()[:2000] or None,
-                    "rule_draft": str(rule_draft or "").strip()[:_RULE_DRAFT_CHARS] or None,
+                    "rule_draft": str(rule_draft or "").strip() or None,
                     "rule_language": str(rule_language or "").strip()[:40] or None,
                 }
                 if controls:
@@ -4211,8 +4218,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if not detail["rule_draft"] and before:
                         # A later simulation that restates no draft deploys the one the gap holds.
                         detail.update(rule_draft=before.get("rule_draft"), rule_language=before.get("rule_language"))
+                        if len(str(detail["rule_draft"] or "")) >= _RULE_DRAFT_CHARS:
+                            # A draft stored before #7546 was cut at this length: it may not be whole.
+                            return (
+                                "The draft this gap holds may have been cut when it was stored: pass rule_draft, the "
+                                "whole rule to deploy. Nothing was written."
+                            )
                     if not detail["rule_draft"]:
                         return "recommendation deploy needs rule_draft, the exact rule to deploy. Nothing was written."
+                    deployed = (before or {}).get("deployed_rule") or {}
+                    if deployed and deployed.get("draft") == view_of.rule_draft_digest(detail["rule_draft"]):
+                        return (
+                            f"This very rule is already deployed for gap {gap_key} (rule {deployed.get('rule_id')}) and "
+                            "is never deployed twice. Read it back: it exists and did not match, propose the gap as "
+                            "matching_defect; it needs another query, pass the changed rule_draft; it is gone, propose "
+                            "without recommendation deploy, so a person is asked. Nothing was written."
+                        )
                     detail["gate"] = PRODUCTION_CHANGE_GATE
                     # #6043: with a fix already on the technique, a person says whether this draft adds to it.
                     if not related and not await _deploy_asked_before(before, item_key):
@@ -4284,15 +4305,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return answer + await _withdraw_desk_gap(filed)
 
     async def _deploy_asked_before(before: dict[str, Any] | None, item_key: str) -> bool:
-        """Whether a person already has, or refused, the deploy of this gap's rule (#7546).
+        """Whether a person already has, or refused, the deploy of this gap's rule, or one is deployed (#7546).
 
         An open decision of the gap (waiting, answered and not yet applied, or the case decision its card
         folded into) keeps deciding when the fleet's level changes, and a refusal is never turned into a
-        deploy by the gate: the draft is asked again. An unreadable item raises, so nothing is deployed.
+        deploy by the gate: the draft is asked again. So is a changed draft once a rule was deployed for the
+        gap. An unreadable item raises, so nothing is deployed.
         """
         from app.models.work_item import WORK_ITEM_OPEN_STATUSES
         from app.services.work_item import get_work_item, list_work_items
 
+        if (before or {}).get("deployed_rule"):
+            return True
         if str(((before or {}).get("answer") or {}).get("outcome") or "").lower() in _NOT_DEPLOYED_ANSWERS:
             return True
         if await list_work_items(user_id=str(scope), correlation_key=item_key, open_only=True, limit=1):
@@ -4306,6 +4330,33 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         answer = (item.get("payload") or {}).get("answer")
         return isinstance(answer, dict) and str(answer.get("option") or "") in _NOT_DEPLOYED_ANSWERS
 
+    async def _deploy_not_decided(db: AsyncSession, case: Any, gap: dict[str, Any], outcome: str, asset: str) -> str:
+        """Why a deploy answer of a ``no_rule`` gap is refused, empty when its deploy was decided (#7546).
+
+        Decided: the gate let it run (``deploy_passed``, written by :func:`_deploy_now` alone), a person
+        answered ``deploy`` on the gap's own decision item and the gap holds the rule, or a change approved
+        or deployed on the case covers it (#6043). The caller's words are never the decision.
+        """
+        from app.services.work_item import get_work_item
+
+        if gap.get("root_cause") != "no_rule" or outcome.strip().lower() not in (GAP_DEPLOY, "deployed"):
+            return ""
+        if gap.get("deploy_passed"):
+            return ""
+        decision_id = str(gap.get("decision_item_id") or "")
+        item = await get_work_item(decision_id, user_id=str(scope)) if decision_id else None
+        answer = ((item or {}).get("payload") or {}).get("answer")
+        if gap.get("rule_draft") and isinstance(answer, dict) and answer.get("option") == GAP_DEPLOY:
+            return ""
+        covered, _related = await _covering_fixes(db, case, str(gap.get("technique") or ""), asset)
+        if covered:
+            return ""
+        return (
+            f"Detection gap {gap.get('key')}: no decision allowed this deploy. {PRODUCTION_CHANGE_GATE} did not pass "
+            f"it and its decision item ({decision_id or 'none'}) is not answered {GAP_DEPLOY} for a rule of this gap. "
+            "Nothing was written: propose the gap with recommendation deploy, or wait for the answer."
+        )
+
     async def _deploy_now(
         db: AsyncSession,
         case: Any,
@@ -4317,9 +4368,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     ) -> str:
         """A ``no_rule`` gap whose gate does not wait (#7546): recorded on the case, no card, deploy now."""
         from app.models.ctem_case import CtemCaseEvent as CtemCaseEventRow
+        from app.services.ctem.cases import case_locks
         from app.services.ctem.cases import threat_package as ctem_threat_package
         from app.services.ctem.reporting import cases_view as view_of
 
+        # The case was read unlocked: a close committed since then must not let a deploy run.
+        await case_locks.bound_case_lock_wait(db)
+        await db.refresh(case, with_for_update=True)
+        if case.state in CLOSED_STATES:
+            return f"The case was closed meanwhile ({case.state}): deploy nothing. Nothing was written."
+        detail["deploy_passed"] = True
         db.add(
             CtemCaseEventRow(
                 case_id=case.id,

@@ -193,6 +193,8 @@ async def test_an_answered_deploy_is_recorded_with_its_rule_and_rollback(
     await _propose(validated)
     refused = await _call(validated, action="answer", outcome="deploy")
     assert "Nothing was written" in refused
+    [card] = cards.stored.values()
+    cards.answer(card, "deploy")
     landed = await _propose(
         validated,
         action="answer",
@@ -210,6 +212,92 @@ async def test_an_answered_deploy_is_recorded_with_its_rule_and_rollback(
         "rule_read_back": "Read back: enabled, same query.",
         "rollback": "Delete rule-42.",
     }
+
+
+READ_BACK = {"rule_id": "rule-42", "evidence": "Read back: enabled, same query.", "rollback": "Delete rule-42."}
+
+
+@pytest.mark.parametrize("option", [None, "declined"])
+@pytest.mark.parametrize("outcome", ["deploy", "deployed"])
+async def test_a_deploy_no_decision_allowed_is_not_recorded(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    option: str | None,
+    outcome: str,
+) -> None:
+    """A rule id and a read back are the caller's words: the card still waits, or a person refused."""
+    _gate_env(monkeypatch, waits=True)
+    await _propose(validated)
+    [card] = cards.stored.values()
+    if option:
+        cards.answer(card, option)
+    written = len(validated.db.added)
+    refused = await _call(validated, action="answer", outcome=outcome, **READ_BACK)
+    assert "no decision allowed this deploy" in refused and len(validated.db.added) == written
+
+
+async def test_a_passed_gate_allows_its_own_draft_only(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _gate_env(monkeypatch, waits=False)
+    await _propose(validated)
+    _gate_env(monkeypatch, waits=True)
+    await _propose(validated, simulation_id="sim-2", inject_id="inj-2", rule_draft=NEW_RULE)
+    refused = await _call(validated, action="answer", outcome="deployed", **READ_BACK)
+    assert "no decision allowed this deploy" in refused
+
+
+async def test_a_deployed_rule_is_never_deployed_twice_and_a_changed_one_is_asked(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _gate_env(monkeypatch, waits=False)
+    assert (await _propose(validated))["apply_now"] is True
+    landed = await _propose(validated, action="answer", outcome="deployed", **READ_BACK)
+    assert landed["gap"]["answer"]["outcome"] == "deployed"
+    again = {"simulation_id": "sim-2", "inject_id": "inj-2"}
+    for draft in (RULE, "", RULE.replace("\n", "  \n ")):
+        refused = await _call(validated, rule_draft=draft, **again)
+        assert "already deployed" in refused and "rule-42" in refused
+    assert cards.stored == {}
+    changed = await _propose(validated, rule_draft=NEW_RULE, **again)
+    assert "apply_now" not in changed and len(cards.stored) == 1
+
+
+async def test_a_case_closed_since_its_read_deploys_nothing(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _gate_env(monkeypatch, waits=False)
+    locked: list[object] = []
+
+    async def _refresh(row: Any, **options: object) -> None:
+        locked.append(options.get("with_for_update"))
+        row.state = "resolved"
+
+    monkeypatch.setattr(validated.db, "refresh", _refresh, raising=False)
+    refused = await _call(validated)
+    assert "deploy nothing" in refused and "apply_now" not in refused
+    assert locked == [True] and validated.db.added == [] and cards.stored == {}
+
+
+async def test_a_draft_stored_cut_is_never_deployed(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Too long is refused whatever the recommendation, and a draft of the old cut length is not trusted."""
+    _gate_env(monkeypatch, waits=False)
+    refused = await _call(validated, rule_draft="x" * 20001, recommendation="done")
+    assert "never kept cut" in refused and validated.db.added == []
+    await _propose(validated, rule_draft="x" * 20000, recommendation="done")
+    refused = await _call(validated, rule_draft="", simulation_id="sim-2", inject_id="inj-2")
+    assert "may have been cut" in refused
 
 
 async def test_a_rule_nobody_can_deploy_asks_whether_it_is_now_deployed(
