@@ -327,7 +327,9 @@ function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetT
   const released = table.closing?.old_reading?.released ?? 0;
   /** The devices of the case past the read's cap: they have no row, and nothing read them (#6385). */
   const notListed = table.closing?.not_listed ?? 0;
-  const holds = asked + fixUnknown + noData + notProven + oldReading + notListed > 0;
+  // #7569: the inventory reads a repository on its default branch alone: the other branches the scoping names stay to check.
+  const branches = table.closing?.branches_not_read ?? [];
+  const holds = asked + fixUnknown + noData + notProven + oldReading + notListed + branches.length > 0;
   // #6724: the devices that are not on the case, named after the case's own: the ones the close waits for, or not.
   const waits = table.closing?.added_holding ?? 0;
   const free = table.closing?.added_free ?? 0;
@@ -396,6 +398,8 @@ function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetT
           { count: oldReading, shown: n(oldReading) },
         ),
       );
+    if (branches.length > 0)
+      blockers.push(t_i18n("the scoping names repository branches the inventory does not read ({branches})", { branches: formatList(branches, intl.locale) }));
     // Nothing else is left on the rows: the devices past the read's cap alone keep the case open (#6385).
     const unreadAlone = notListed > 0 && conditions.length === 0 && blockers.length === 0;
     if (notListed > 0)
@@ -481,7 +485,11 @@ function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetT
               : null;
   // #7276: an answer settles the devices the case asks about alone, so the step of the other devices is said after it.
   const answer = asked > 0 ? t_i18n("Answer the pending evidence requests of the case.") : null;
-  const decision = answer && step ? t_i18n("{answer} {step}", { answer, step }) : (answer ?? step);
+  const checkBranches =
+    branches.length > 0 ? t_i18n("Check the fix on those branches and record a validation, or close the findings at their source.") : null;
+  const decision = [answer, step, checkBranches]
+    .filter((said): said is string => said !== null)
+    .reduce<string | null>((said, next) => (said ? t_i18n("{answer} {step}", { answer: said, step: next }) : next), null);
   const decide = decision
     ? (n: Figure) =>
         withoutLine > 0

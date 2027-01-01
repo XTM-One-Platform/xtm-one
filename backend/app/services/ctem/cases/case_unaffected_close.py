@@ -307,12 +307,13 @@ async def _read_times(db: AsyncSession, case: Any, verdicts: list[close_reasons.
 async def _branches_hold(db: AsyncSession, case: Any, rows: list[Any]) -> tuple[str, datetime] | None:
     """The hold of the branches the newest relevance record names and the inventory did not read, and its time (#7569)."""
     newest = relevance_records.newest_record(rows)
-    if newest is None or not relevance_records.covered_branches(newest[1]):
+    if newest is None:
         return None
-    members = await versions.patch_member_rows(db, case)
-    if members is None:
+    try:
+        named = await versions.branches_not_read(db, case)
+    except Exception:  # branches that cannot be read never let the case close
+        logger.warning("CTEM case %s: the branches its scoping names are not read", case.id, exc_info=True)
         return HELD_UNREAD, newest[0]
-    named = sorted({b for row in members[1] for b in row.get("branches") or ()})
     if not named:
         return None
     return case_rescope.clip_at_word(f"{HELD_BRANCHES}: {', '.join(named)}", 200), newest[0]

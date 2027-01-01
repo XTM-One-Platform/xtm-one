@@ -878,7 +878,8 @@ whose scoping says `proven affected` also waits for a read of every member newer
 verdict (`case_unaffected_close.inventory_close_hold`, the hold of `close_hold`). A finding
 still open at its source does not hold this close by itself (#1252). The case still closes
 on a passing validation, when its source closes the findings, or on a person's decision.
-Without a relevance record that names them, the branches are not known and hold nothing.
+The closing line of the case page names these branches (`closing.branches_not_read`) and
+what settles them. Without a relevance record that names them, the branches are not known and hold nothing.
 
 **Re-scoping the open cases (#4181).** A case opened on a subject that
 later stops being true stays open: the gate never moves a `case_opened`

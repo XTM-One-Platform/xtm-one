@@ -20,9 +20,9 @@ from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSoftware, OrganizationAssetSource
 from app.services.ctem.assets import case_versions as versions
+from app.services.ctem.cases import case_asset_table, member_close
 from app.services.ctem.cases import case_unaffected_close as close
 from app.services.ctem.cases import cases_store as store
-from app.services.ctem.cases import member_close
 from tests.test_ctem_unaffected_close_hold_6661_postgres import (
     NOW,
     READ_BEFORE,
@@ -103,6 +103,33 @@ async def test_the_pass_that_reads_no_open_finding_holds_on_the_branches_too(ses
     assert await _settle(session, case) is False
     assert await _settle(session, case) is False
     assert await _notes(session, case) == [f"{close.HELD}: {close.HELD_BRANCHES}: lts/1, lts/2"]
+
+
+async def _closing(session: Any, case: CtemCase) -> dict[str, Any]:
+    await session.commit()
+    affected = await case_asset_table.affected_for_case(
+        session, case, {"issues": [{"assets": [REPOSITORY], "open": True}]}
+    )
+    closing: dict[str, Any] = (await case_asset_table.read(session, case, affected))["asset_table"]["closing"]
+    return closing
+
+
+async def test_the_case_page_names_the_branches_and_what_settles_them(session: Any) -> None:
+    case = await _flaw(session)
+    _scope(session, case, "proven affected", branches=SUPPORT)
+    closing = await _closing(session, case)
+    assert closing["closable"] is False and closing["branches_not_read"] == SUPPORT
+    assert f"{case_asset_table.BRANCHES_BLOCKER} (lts/1, lts/2)" in closing["text"]
+    assert closing["decision"] == case_asset_table.BRANCHES_DECISION
+    case.state = "resolved"
+    assert (await _closing(session, case))["branches_not_read"] == []
+
+
+async def test_the_case_page_of_the_default_branch_alone_says_the_case_closes(session: Any) -> None:
+    case = await _flaw(session)
+    _scope(session, case, "proven affected", branches=["main"])
+    closing = await _closing(session, case)
+    assert closing["closable"] is True and "closes at its next check" in closing["text"]
 
 
 async def test_the_default_branch_alone_read_on_the_fix_since_closes_the_case(session: Any) -> None:

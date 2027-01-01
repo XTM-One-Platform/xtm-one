@@ -568,6 +568,28 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
   });
 
+  it("names the repository branches the inventory does not read, never that the case closes at its next check (#7569)", () => {
+    const counts = { exposed: 0, fix_unknown: 0, no_data: 0, accepted: 0, fixed: 1, not_affected: 0 };
+    draw(table([row("acme/portal", "fixed")], { closing: { counts, closable: false, branches_not_read: ["lts/1", "lts/2"] } }));
+    const closing = screen.getByTestId("ctem-case-asset-closing");
+    expect(closing).toHaveAttribute("data-closable", "false");
+    expect(closing.textContent).toContain(
+      "No device is left to fix, but the scoping names repository branches the inventory does not read (lts/1 and lts/2): a person decides.",
+    );
+    expect(closing.textContent).not.toMatch(/closes at its next check/);
+    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toBe(
+      "Decision needed: Check the fix on those branches and record a validation, or close the findings at their source.",
+    );
+  });
+
+  it("asks for the step of the devices before the one of the branches (#7569)", () => {
+    const counts = { exposed: 0, fix_unknown: 1, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
+    draw(table([row("acme/portal", "fix_unknown")], { closing: { counts, closable: false, branches_not_read: ["lts/1"] } }));
+    expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toBe(
+      "Decision needed: Set the fixed version of the product, or accept the risk on those devices. Check the fix on those branches and record a validation, or close the findings at their source.",
+    );
+  });
+
   it("names the older copy that keeps a device open beside a fixed one, and where it is (#6720)", () => {
     const copy = { name: "Node.js 18.15.0", where: "Visual Studio Build Tools" };
     const versions = ["Node.js 18.15.0", "Node.js 24.22.1"];

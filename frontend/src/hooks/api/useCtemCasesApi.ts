@@ -1031,6 +1031,8 @@ interface CtemCaseAssetClosing {
   /** #7276: the devices the case's pending evidence requests ask about, and those of them with no data. Absent on an older API. */
   asked?: number;
   asked_no_data?: number;
+  /** #7569: the repository branches the scoping names that the inventory did not read. Absent on an older API. */
+  branches_not_read?: string[];
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */

@@ -1292,6 +1292,27 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
     return products, rows
 
 
+async def branches_not_read(db: AsyncSession, case: Any) -> list[str]:
+    """The repository branches the scoping of a patch *case* names that the inventory did not read (#7569).
+
+    Raises when they cannot be read. The members are resolved only when a relevance record names a branch.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+
+    event = CtemCaseEvent
+    async with db.begin_nested():
+        found = await db.execute(
+            select(event).where(event.case_id == case.id, event.kind == relevance_records.RELEVANCE_KIND)
+        )
+        newest = relevance_records.newest_record(found.scalars())
+    if newest is None or not relevance_records.covered_branches(newest[1]):
+        return []
+    members = await patch_member_rows(db, case)
+    if members is None:
+        raise RuntimeError("the members of the case could not be read")
+    return sorted({b for row in members[1] for b in row.get("branches") or ()})
+
+
 async def patch_case_unverified(db: AsyncSession, case: Any, answer: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """:func:`patch_unverified` of a patch *case* over its *answer*, ``None`` when its members cannot be read."""
     members = await patch_member_rows(db, case)
