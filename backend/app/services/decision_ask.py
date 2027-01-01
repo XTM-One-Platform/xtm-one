@@ -659,12 +659,8 @@ def lead_full_context(
     return with_full_context({**ask, "context": shown}, whole)
 
 
-#: The agent's own words on what happens without an answer: the platform's closing line says it for them (#7570).
-_OWN_UNANSWERED = re.compile(
-    r"^\W*(?:(?:if|when|until|while|as\s+long\s+as)\s+(?:nobody|no\s+one|no-one|no\s+person)\s+"
-    r"(?:answers|decides|replies|responds|chooses)|without\s+an?\s+(?:answer|decision|choice|reply))\b",
-    re.IGNORECASE,
-)
+#: How the platform's closing line begins: an agent's sentence with the same opening is replaced by it (#7570).
+_UNANSWERED_OPENING = UNANSWERED_LINE.partition(",")[0] + ","
 #: How many sentences a write warning names, and how much of each: the others are counted (#7570).
 _MAX_NAMED_SENTENCES = 8
 _MAX_NAMED_CHARS = 80
@@ -697,7 +693,7 @@ def _sentences_left_off(written: dict[str, Any], composed: dict[str, Any]) -> li
         if sentence in kept
         and sentence not in shown
         and not any(sentence.startswith(opening) for opening in cut)
-        and not (closed and _OWN_UNANSWERED.match(sentence))
+        and not (closed and sentence.startswith(_UNANSWERED_OPENING))
     ]
 
 

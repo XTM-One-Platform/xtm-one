@@ -140,9 +140,9 @@ widened):
   warning (`hidden_context_warning`), on create and on update, never a refusal:
   it names up to eight of them by their first words and counts the others
   (#7570), or says that the card shows none of the agent's text. What the
-  agent's own length cut is left to `cut_warnings`, and the agent's sentence on
-  what happens without an answer is not named when the platform's closing line
-  says it.
+  agent's own length cut is left to `cut_warnings`, and a sentence of the
+  agent that opens as the platform's closing line does ("If nobody answers,") is
+  not named when that line is on the card.
 - One deadline per work-item decision (#2924): a `due_at` earlier than
   `ask.deadline` (an agent's margin before a CTEM case SLA) becomes
   `ask.deadline` at the create or update write

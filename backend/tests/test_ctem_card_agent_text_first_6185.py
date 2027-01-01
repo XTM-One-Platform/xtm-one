@@ -273,8 +273,8 @@ def test_a_card_with_room_for_everything_gives_no_warning() -> None:
     ("own", "named"),
     [
         ("If nobody answers, the two steps stay unproven on this endpoint.", False),
-        ("Without an answer, the two steps stay unproven on this endpoint.", False),
-        # No closing line of the agent: what the security team did not say is a fact of the decision.
+        # The platform's closing line does not say these: a date, and what the security team did not answer.
+        ("If nobody answers by Friday, the two steps stay unproven on this endpoint.", True),
         ("The security team gave no answer about the hold on this endpoint.", True),
     ],
 )
