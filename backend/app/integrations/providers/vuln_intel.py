@@ -697,6 +697,7 @@ def build_tools(
     The tools always build (the catalog introspects with a dummy token); the
     optional NVD key only changes the rate budget at call time.
     """
+    api_key = resolve_nvd_key(token)
 
     async def _nvd_get(url: str, action: str) -> tuple[dict | None, str | None]:
         return await _nvd_json(token, url, action)

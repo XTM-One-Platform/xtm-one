@@ -267,12 +267,17 @@ async def test_a_scheduled_read_that_fails_is_recorded_and_keeps_the_catalog(mon
 
 
 @pytest.mark.asyncio
-async def test_choosing_the_default_file_stores_no_url(monkeypatch, stored):
+async def test_choosing_the_default_file_is_what_has_it_read_on_the_schedule(monkeypatch, stored):
+    """#7563: LiteLLM's file is stored as named, so the scheduler reads it; the deployment's own stays NULL."""
     monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_url", "")
     _serve(monkeypatch, lambda request: httpx.Response(200, content=json.dumps(_MAP).encode()))
 
     await model_catalog.pull_model_catalog(model_catalog.DEFAULT_SOURCE_URL)
+    assert stored.row.source_url == model_catalog.DEFAULT_SOURCE_URL
 
+    own = "https://github.com/acme/prices/blob/main/prices.json"
+    monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_url", own)
+    await model_catalog.pull_model_catalog(own)
     assert stored.row.source_url is None
 
 

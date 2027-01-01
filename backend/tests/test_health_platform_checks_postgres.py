@@ -67,6 +67,7 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(platform_checks, "_trace_backlog_length", _no_backlog)
     monkeypatch.setattr(platform_checks, "_running_workers", _one_worker)
     monkeypatch.setattr(platform_checks, "_released_versions", _no_release)
+    monkeypatch.setattr(settings, "version_check_enabled", True)
     monkeypatch.setattr(settings, "frontend_url", "http://localhost:3000")
     engine._LAST_RUN.clear()
 

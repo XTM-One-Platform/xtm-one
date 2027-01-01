@@ -6,18 +6,17 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
 import pytest
 
+from app.integrations.score_sources import CveScores
 from app.models.ctem_case import CtemCase, CtemCaseIssue
-from app.services.ctem.assets import case_versions, public_scores
+from app.services.ctem.assets import case_versions, score_enrichment
 from app.services.ctem.assets import cve_software as ctem_cve_software
 from app.services.ctem.assets.source_issue import SourceIssue
 from app.services.ctem.cases import case_asset_table
@@ -43,13 +42,6 @@ class _Db:
     @asynccontextmanager
     async def begin_nested(self) -> Any:
         yield
-
-
-@pytest.fixture(autouse=True)
-def _fresh_feeds() -> Iterator[None]:
-    public_scores.forget()
-    yield
-    public_scores.forget()
 
 
 def _modules(monkeypatch: pytest.MonkeyPatch, *connected: str) -> None:
@@ -234,36 +226,17 @@ def _facts(**evidence: Any) -> gate.SignalFacts:
 
 
 def _absent(facts: gate.SignalFacts) -> gate.SignalFacts:
-    return replace(facts, score_lookup=gate.LOOKUP_NOT_CONNECTED, opencrq_score_lookup=gate.LOOKUP_NOT_CONNECTED)
+    return replace(facts, score_lookup=gate.LOOKUP_NOT_CONNECTED, opencrq_score_lookup=gate.LOOKUP_NOT_CONNECTED, enrichment_score_lookup=gate.LOOKUP_NOT_CONNECTED)
 
 
 def _check(decision: gate.Decision, rule: str) -> dict[str, Any]:
     return next(c for c in decision.record["policy_checks"] if c["rule"] == rule)
 
 
-def _feeds(monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Request], httpx.Response]) -> None:
-    @asynccontextmanager
-    async def client(**_kw: Any) -> Any:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-            yield http
-
-    monkeypatch.setattr(public_scores, "egress_client", client)
-
-
-def _public(request: httpx.Request) -> httpx.Response:
-    if "cisa.gov" in request.url.host:
-        return httpx.Response(200, json={"vulnerabilities": [{"cveID": CVE}]})
-    return httpx.Response(200, json={"data": [{"cve": CVE, "epss": "0.42"}]})
-
-
 @pytest.mark.asyncio
-async def test_with_no_module_the_scores_are_read_from_the_public_data(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_with_no_module_and_no_scoring_integration_nothing_is_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#7563: nothing connected can give an EPSS, so it is not evaluated and the CVSS decides."""
     _modules(monkeypatch)
-    asked: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.host)
-        return _public(request)
 
     async def not_connected(*_a: Any, **_kw: Any) -> Any:
         return (None, None, False), gate.LOOKUP_NOT_CONNECTED
@@ -271,38 +244,21 @@ async def test_with_no_module_the_scores_are_read_from_the_public_data(monkeypat
     async def no_reader(db: Any) -> None:
         return None
 
-    _feeds(monkeypatch, handler)
+    async def none_chosen(*_a: Any, **_kw: Any) -> Any:
+        return ("", CveScores()), score_enrichment.LOOKUP_NOT_CONNECTED
+
     monkeypatch.setattr(ctem_cve_software, "cve_scores", not_connected)
     monkeypatch.setattr(store, "default_scenario_reader", no_reader)
+    monkeypatch.setattr(score_enrichment, "read", none_chosen)
     db: Any = _Db()
-    row: Any = SimpleNamespace(id=uuid.uuid4(), recorded_by="system")
-    profile = _profile(epss_min=0.1)
-    facts = await store._with_cve_scores(db, row, _facts(), profile)
-    assert facts.opencrq_score_lookup == gate.LOOKUP_NOT_CONNECTED
-    assert (facts.cve_epss, facts.cve_epss_source, facts.cve_kev) == (0.42, "public", True)
+    row: Any = SimpleNamespace(id=uuid.uuid4(), recorded_by="system", decision=None)
+    profile = _profile(epss_min=0.1, cvss_min=7.0)
+    facts = await store._with_cve_scores(db, row, _facts(severity="high"), profile)
+    assert facts.opencrq_score_lookup == facts.enrichment_score_lookup == gate.LOOKUP_NOT_CONNECTED
     decision = gate.decide(profile, facts, today=TODAY)
-    assert decision.record.get("reason_code") != "score_missing"
-    assert decision.record["reconcile"]["score_lookup_public"] == "read"
-    again = await store._with_cve_scores(db, row, _facts(), profile, remote=False)
-    assert again.cve_epss == 0.42 and len(asked) == 2  # one read of each feed, held for the session
-
-
-@pytest.mark.asyncio
-async def test_a_platform_with_no_internet_access_gets_no_score_and_no_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    asked: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.host)
-        raise httpx.ConnectError("no route to host")
-
-    _feeds(monkeypatch, handler)
-    assert await public_scores.public_scores([CVE], timeout=1) == ((None, False), public_scores.LOOKUP_FAILED)
-    # A feed that did not answer rests: the next signal does not spend a timeout on it.
-    assert await public_scores.public_scores([CVE], timeout=1) == ((None, False), public_scores.LOOKUP_FAILED)
-    assert len(asked) == 2
-    facts = store.with_public_scores(_absent(_facts()), (None, False), public_scores.LOOKUP_FAILED)
-    held = gate.decide(_profile(epss_min=0.1), facts, today=TODAY)
-    assert held.outcome == "watchlist" and held.record["reason_code"] == "score_missing"
+    assert decision.record.get("reason_code") not in ("score_missing", "score_below_policy")
+    epss = _check(decision, "epss_min")
+    assert epss["evaluated"] is False and epss["note"] == "not evaluated: no source connected"
 
 
 @pytest.mark.parametrize(("severity", "passes"), [("critical", True), ("high", True), ("medium", False)])
@@ -325,9 +281,9 @@ def test_a_module_that_did_not_answer_is_waited_for_and_no_severity_replaces_its
     assert decision.record["reason_code"] == "score_missing"
 
 
-def test_a_score_a_module_holds_is_never_replaced_by_the_public_one() -> None:
+def test_a_score_a_module_holds_is_never_replaced_by_the_scoring_integration() -> None:
     held = replace(_facts(), cve_epss=0.02, cve_epss_source="opencti")
-    facts = store.with_public_scores(held, (0.9, False), "read")
+    facts = store.with_enrichment_scores(held, ("vuln_intel", CveScores(epss=0.9)), "read")
     assert (facts.cve_epss, facts.cve_epss_source) == (0.02, "opencti")
 
 

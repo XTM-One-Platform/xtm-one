@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#5380: a Defender finding keeps a real fixed version and carries CVSS, KEV and EPSS.
+"""#5380: a Defender finding keeps a real fixed version and carries its CVSS.
 
 For third-party software Defender writes the vendor advisory's sentence in ``recommendedSecurityUpdate``;
 the finding stored it as ``fixed_version`` and derived ``fix_available`` from it, and dropped the export's
@@ -10,12 +10,11 @@ the finding stored it as ``fixed_version`` and derived ``fix_available`` from it
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
-from app.integrations.http import PLATFORM_USER_AGENT
 from app.integrations.providers.defender import findings as defender_findings
-from app.integrations.providers.vuln_intel import EPSS_BASE, KEV_FEED_URL
 from app.services import exposure_findings as ef
 from app.services.ctem.sources import code_findings as ctem_code_findings
 from app.services.inventory.connectors import microsoft
@@ -138,37 +137,18 @@ class _Client:
         return _Resp(404, {})
 
 
-async def test_the_defender_read_adds_kev_and_epss_to_each_finding() -> None:
+async def test_the_defender_read_asks_defender_only_and_leaves_kev_and_epss_unknown() -> None:
+    """#7563: the sync asks no public feed; the scope gate reads KEV and EPSS from what is connected."""
     client = _Client(
         {
             "SoftwareVulnerabilitiesByMachine": _Resp(200, {"value": [TEXT_ADVISORY, KB_ROW]}),
             "/machines": _Resp(200, {"value": [MACHINE]}),
-            KEV_FEED_URL: _Resp(200, {"vulnerabilities": [{"cveID": "CVE-2024-21338"}]}),
-            EPSS_BASE: _Resp(200, {"data": [{"cve": "CVE-2025-62727", "epss": "0.00412"}]}),
         }
     )
     read = await defender_findings.read_defender("bearer", client=client)
-    assert read.error == ""
-    found = {r["cve_id"]: r for r in read.records[DEVICE]}
-    kb, text = _row(found["CVE-2024-21338"]), _row(found["CVE-2025-62727"])
-    assert (kb.kev, kb.epss, kb.cvss) == (True, None, 7.8)
-    assert (text.kev, text.epss, text.cvss) == (False, 0.00412, 7.5)
-    (epss_url,) = [u for u in client.urls if u.startswith(EPSS_BASE)]
-    assert "CVE-2025-62727" in epss_url and "CVE-2024-21338" in epss_url
-    for url in (KEV_FEED_URL, epss_url):
-        headers, follow = client.calls[url]
-        assert follow is True and headers["User-Agent"] == PLATFORM_USER_AGENT
-        assert "Authorization" not in headers
-
-
-async def test_unreachable_score_sources_leave_kev_and_epss_unknown_and_keep_the_read() -> None:
-    client = _Client(
-        {
-            "SoftwareVulnerabilitiesByMachine": _Resp(200, {"value": [TEXT_ADVISORY]}),
-            "/machines": _Resp(200, {"value": [MACHINE]}),
-        }
-    )
-    read = await defender_findings.read_defender("bearer", client=client)
-    assert read.error == "" and read.rows == 1
-    row = _row(read.records[DEVICE][0])
-    assert (row.kev, row.epss, row.cvss) == (None, None, 7.5)
+    assert read.error == "" and read.rows == 2
+    hosts = {urlsplit(url).hostname or "" for url in client.urls}
+    assert hosts and all(host.endswith(".microsoft.com") for host in hosts)
+    for record in read.records[DEVICE]:
+        row = _row(record)
+        assert row.kev is None and row.epss is None and row.cvss
