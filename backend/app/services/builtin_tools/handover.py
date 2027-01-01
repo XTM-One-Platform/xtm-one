@@ -112,23 +112,6 @@ def _collected_index(items: list[object]) -> list[str]:
     return lines
 
 
-def long_text_fields(data: object, depth: int = 0) -> set[str]:
-    """The keys of the dicts in *data* holding a string of 40+ characters (#2686)."""
-    found: set[str] = set()
-    if depth > 4:
-        return found
-    if isinstance(data, list):
-        for el in data[:200]:
-            found |= long_text_fields(el, depth + 1)
-    elif isinstance(data, dict):
-        for key, value in data.items():
-            if isinstance(value, str) and len(value) >= 40:
-                found.add(str(key))
-            elif isinstance(value, (dict, list)):
-                found |= long_text_fields(value, depth + 1)
-    return found
-
-
 def _path_segment(key: str) -> str:
     """One session-path segment for *key*: ``.key``, or ``["key"]`` when it needs quoting."""
     if key.isidentifier():
@@ -288,12 +271,112 @@ def _stopped_unfinished(result: Mapping[str, object]) -> bool:
     return bool(result.get("stop_detail")) and result.get("stop_reason") != "waiting_on_tasks"
 
 
+#: Keys that make a dict of an answer one item (the OpenCTI / OpenAEV envelope).
+_ITEM_ID_KEYS = ("id", "injector_contract_id", "contract_id", "payload_id")
+
+
+def _is_envelope(value: object) -> bool:
+    return isinstance(value, dict) and ("raw_configuration" in value or any(k in value for k in _ITEM_ID_KEYS))
+
+
+def _holds_items(value: object) -> bool:
+    """True for a list of dicts, an envelope, or a wrapper of either.
+
+    A wrapper is a dict with no text value: a dict carrying text (a
+    name, a title) is an item whose nested lists are its own fields.
+    """
+    if isinstance(value, list):
+        return any(isinstance(el, dict) for el in value)
+    if not isinstance(value, dict):
+        return False
+    if _is_envelope(value):
+        return True
+    if any(isinstance(v, str) for v in value.values()):
+        return False
+    return any(_holds_items(v) for v in value.values())
+
+
+def _holds_no_items(value: object) -> bool:
+    """True for an item list that is empty (or holds no dict), or a
+    text-free wrapper of one: a result that answers zero items."""
+    if isinstance(value, list):
+        return not any(isinstance(el, dict) for el in value)
+    if not isinstance(value, dict) or _is_envelope(value):
+        return False
+    if any(isinstance(v, str) for v in value.values()):
+        return False
+    return any(_holds_no_items(v) for v in value.values())
+
+
+def _named_list(data: dict[str, Any], item_key: str) -> list[Any] | None:
+    """The ``item_key`` list of *data*, at any depth, first found."""
+    named = data.get(item_key)
+    if isinstance(named, list):
+        return named
+    for v in data.values():
+        found = _named_list(v, item_key) if isinstance(v, dict) else None
+        if found is not None:
+            return found
+    return None
+
+
+def _raw_items(data: object, item_key: str) -> list[object]:
+    """The whole items of one answer, in order, still in their envelopes.
+
+    Handles these shapes, in priority order:
+
+    1. A list -> each element is an item.
+    2. A dict holding the ``item_key`` list (at any depth) -> that
+       list is the items.
+    3. A dict carrying a known id-key / ``raw_configuration`` (the
+       OpenCTI / OpenAEV envelope) -> the dict itself is one item.
+    4. A dict whose values hold items (lists of dicts, envelopes, or
+       dicts wrapping them) -> those values are walked; its other
+       values (counts, summaries) are metadata, never items.
+    5. A dict with a single key wrapping one object
+       (``{"rule": {...}}``) -> that object is the item.
+    6. A text-free dict whose item lists are empty
+       (``{"rules": [], "total": 0}``) -> zero items.
+    7. Otherwise the dict itself IS one item, kept whole: its nested
+       objects are fields of the item, never items of their own.
+    """
+    if isinstance(data, list):
+        return data
+    if not isinstance(data, dict):
+        return []
+    named = _named_list(data, item_key) if item_key else None
+    if named is not None:
+        return named
+    if _is_envelope(data):
+        return [data]
+    holders = [v for v in data.values() if _holds_items(v)]
+    if holders:
+        return [item for v in holders for item in _raw_items(v, item_key)]
+    if _holds_no_items(data):
+        return []
+    if len(data) == 1:
+        only = next(iter(data.values()))
+        if isinstance(only, dict):
+            return [only]
+    return [data]
+
+
+def answer_items(answer: object, item_key: str = "") -> list[dict[str, Any]]:
+    """The items ``collect_task_results`` stores of a parsed *answer*, out of their envelopes.
+
+    Read by the collection and by the check before it, so both see the same items (#7549).
+    """
+    data = answer.get("response", answer) if isinstance(answer, dict) else answer
+    raws = [el.get("raw_configuration", el) for el in _raw_items(data, item_key) if isinstance(el, dict)]
+    return [raw for raw in raws if isinstance(raw, dict)]
+
+
 def _collectable_answer(result: Mapping[str, object] | None) -> str | None:
     """The stored answer ``collect_task_results`` may read, or ``None`` (#7048).
 
     A completed task's, and that of a task stopped before its work was done,
     as ``get_full_task_result`` reads them. The one rule of collection and of
-    the fields protected until it (``_note_uncollected_fields``).
+    the items protected until it (``_note_uncollected``).
     """
     if not result:
         return None
@@ -839,7 +922,6 @@ def build_sub_agent_tools(
 
         from app.services.sub_agent import get_task_result
 
-        _id_keys = ("id", "injector_contract_id", "contract_id", "payload_id")
         item_key = (item_key or "").strip()
 
         ids = [tid.strip() for tid in task_ids.split(",") if tid.strip()]
@@ -858,13 +940,10 @@ def build_sub_agent_tools(
         unfinished_keys: dict[object, str] = {}
         superseded: dict[str, dict[object, None]] = {}
 
-        def _merge_item(item: object) -> None:
+        def _merge_item(raw: dict[str, Any]) -> None:
             nonlocal _seq, _given
-            raw = item.get("raw_configuration", item) if isinstance(item, dict) else item
-            if not isinstance(raw, dict):
-                return
             key: str | None = None
-            for k in _id_keys:
+            for k in _ITEM_ID_KEYS:
                 if k in raw:
                     key = raw[k]
                     break
@@ -882,98 +961,6 @@ def build_sub_agent_tools(
             if _unfinished:
                 unfinished_keys[key] = _task_id
             merged[key] = raw
-
-        def _is_envelope(value: object) -> bool:
-            return isinstance(value, dict) and ("raw_configuration" in value or any(k in value for k in _id_keys))
-
-        def _holds_items(value: object) -> bool:
-            """True for a list of dicts, an envelope, or a wrapper of either.
-
-            A wrapper is a dict with no text value: a dict carrying text (a
-            name, a title) is an item whose nested lists are its own fields.
-            """
-            if isinstance(value, list):
-                return any(isinstance(el, dict) for el in value)
-            if not isinstance(value, dict):
-                return False
-            if _is_envelope(value):
-                return True
-            if any(isinstance(v, str) for v in value.values()):
-                return False
-            return any(_holds_items(v) for v in value.values())
-
-        def _holds_no_items(value: object) -> bool:
-            """True for an item list that is empty (or holds no dict), or a
-            text-free wrapper of one: a result that answers zero items."""
-            if isinstance(value, list):
-                return not any(isinstance(el, dict) for el in value)
-            if not isinstance(value, dict) or _is_envelope(value):
-                return False
-            if any(isinstance(v, str) for v in value.values()):
-                return False
-            return any(_holds_no_items(v) for v in value.values())
-
-        def _named_list(data: dict[str, object]) -> list[object] | None:
-            """The ``item_key`` list of *data*, at any depth, first found."""
-            named = data.get(item_key)
-            if isinstance(named, list):
-                return named
-            for v in data.values():
-                found = _named_list(v) if isinstance(v, dict) else None
-                if found is not None:
-                    return found
-            return None
-
-        def _extract_items(data: object) -> None:
-            """Extract whole item dicts from one task result.
-
-            Handles these shapes, in priority order:
-
-            1. A list -> each element is an item.
-            2. A dict holding the ``item_key`` list (at any depth) -> that
-               list is the items.
-            3. A dict carrying a known id-key / ``raw_configuration`` (the
-               OpenCTI / OpenAEV envelope) -> the dict itself is one item.
-            4. A dict whose values hold items (lists of dicts, envelopes, or
-               dicts wrapping them) -> those values are walked; its other
-               values (counts, summaries) are metadata, never items.
-            5. A dict with a single key wrapping one object
-               (``{"rule": {...}}``) -> that object is the item.
-            6. A text-free dict whose item lists are empty
-               (``{"rules": [], "total": 0}``) -> zero items.
-            7. Otherwise the dict itself IS one item, kept whole: its nested
-               objects are fields of the item, never items of their own.
-            """
-            if isinstance(data, list):
-                for el in data:
-                    _merge_item(el)
-                return
-            if not isinstance(data, dict):
-                return
-            named = _named_list(data) if item_key else None
-            if named is not None:
-                for el in named:
-                    _merge_item(el)
-                return
-            if _is_envelope(data):
-                _merge_item(data)
-                return
-            holders = [v for v in data.values() if _holds_items(v)]
-            if holders:
-                for v in holders:
-                    if _is_envelope(v):
-                        _merge_item(v)
-                    else:
-                        _extract_items(v)
-                return
-            if _holds_no_items(data):
-                return
-            if len(data) == 1:
-                only = next(iter(data.values()))
-                if isinstance(only, dict):
-                    _merge_item(only)
-                    return
-            _merge_item(data)
 
         left_out: list[str] = []
         stopped: dict[str, str] = {}
@@ -997,7 +984,8 @@ def build_sub_agent_tools(
                 left_out.append(f"- {tid}: {state}, its answer is not JSON")
                 continue
             _task_id, _unfinished, _given = tid, result["status"] != "completed", 0
-            _extract_items(parsed.get("response", parsed) if isinstance(parsed, dict) else parsed)
+            for item in answer_items(parsed, item_key):
+                _merge_item(item)
             if not _given:
                 left_out.append(f"- {tid}: {state}, no item in its answer")
             elif _unfinished:
@@ -1404,22 +1392,22 @@ def _register_task_result_readers(
             if status.get("status") in _FILE_HANDOVER_STATUSES:
                 finished_file_ids.extend(file_ids)
             if status.get("status") in ("completed", "incomplete"):
-                await _note_uncollected_fields(tid)
+                await _note_uncollected(tid)
         return await _with_result_files("\n".join(lines), finished_file_ids)
 
-    async def _note_uncollected_fields(task_id: str) -> None:
-        """Record the long text fields of a finished task's structured result (#2686).
+    async def _note_uncollected(task_id: str) -> None:
+        """Record the items of a finished task's structured result (#2686, #7549).
 
-        Until ``collect_task_results`` stores them, a write call that types one
-        of these fields is refused with "collect first" (the loop reads the
-        session key ``UNCOLLECTED_FIELDS_KEY``), so only an answer collection
-        reads is recorded (``_collectable_answer``). Best effort: a result that
-        is not JSON records nothing.
+        Until ``collect_task_results`` stores them, a write call that copies an
+        item's long text, or names the item and types another one, is refused
+        with "collect first" (``uncollected_literal_error``), so only an answer
+        collection reads is recorded (``_collectable_answer``). Best effort: a
+        result that is not JSON records nothing.
         """
         import json as _json
 
         from app.services.sub_agent import get_task_result
-        from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+        from app.tools.agent_loop import note_uncollected_items
 
         if session_vars is None or "$collected" in session_vars:
             return
@@ -1428,10 +1416,7 @@ def _register_task_result_readers(
             if text is None:
                 return
             parsed = _json.loads(text)
-            fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
-            fields.update(long_text_fields(parsed))
-            if fields:
-                session_vars[UNCOLLECTED_FIELDS_KEY] = sorted(fields)
+            note_uncollected_items(session_vars, task_id, parsed, answer_items(parsed))
 
     def _result_file_ids(payload: dict[str, Any] | None) -> list[str]:
         """The produced-file ids a status / result payload carries.

@@ -20,7 +20,12 @@ import pytest
 from app.services import sub_agent
 from app.services.builtin_tools import build_sub_agent_tools
 from app.services.builtin_tools.handover import _collected_summary
-from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY, _resolve_session_reference
+from app.tools.agent_loop import (
+    UNCOLLECTED_FIELDS_KEY,
+    _resolve_session_reference,
+    collected_literal_check,
+    uncollected_literal_error,
+)
 
 _DETAIL = "tools withdrawn after repeated failures of one tool"
 _PERSONAS = Path(__file__).resolve().parents[1] / "app/agents/seed_data/agent_persona"
@@ -232,10 +237,137 @@ async def test_the_fields_protected_are_those_of_a_task_collection_reads(
 ) -> None:
     tid = lab.task({"rules": [{"name": "a", "pattern": "p" * 80}]}, status, metadata_json=meta)
     await lab.tools["check_task_status"](tid)
-    assert (lab.store.get(UNCOLLECTED_FIELDS_KEY) == ["pattern"]) is protected
+    assert (UNCOLLECTED_FIELDS_KEY in lab.store) is protected
+    refusal = uncollected_literal_error("create_opencti_indicator", {"pattern": "p" * 80}, lab.store)
+    assert (refusal is not None) is protected
     await lab.collect(tid)
     assert ("$collected" in lab.store) is protected
     assert UNCOLLECTED_FIELDS_KEY not in lab.store
+
+
+_SCORED = {
+    "case_id": "case-other",
+    "title": "Patch the exposed file transfer gateway before the weekend",
+    "reason": "The gateway is reachable from the internet and its exploit has been public for three weeks.",
+}
+_OWN_REASON = "Closed as a duplicate: both tickets follow one laptop, and the older one carries the work."
+_OWN_TITLE = "Renew the certificates of the staging cluster in January"
+
+
+@pytest.mark.parametrize("answer", [_SCORED, [_SCORED], {"scores": [_SCORED]}])
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("update_ctem_case", {"case_id": "case-mine", "reason": _OWN_REASON}),
+        ("create_work_item", {"title": _OWN_TITLE, "priority": "low"}),
+    ],
+)
+async def test_own_text_passes_before_the_collect(
+    lab: _Lab, answer: object, tool: str, arguments: dict[str, Any]
+) -> None:
+    """#7549: a field that only shares its name with one of the task's fields is the agent's own."""
+    await lab.tools["check_task_status"](lab.task(answer))
+    assert uncollected_literal_error(tool, arguments, lab.store) is None
+
+
+@pytest.mark.parametrize(
+    ("arguments", "matched"),
+    [
+        ({"case_id": "case-mine", "reason": _SCORED["reason"]}, "the text resembles task {tid}.scores[0].reason"),
+        (
+            {"case_id": "case-mine", "reason": _SCORED["reason"].replace("three weeks", "a month")},
+            "the text resembles task {tid}.scores[0].reason",
+        ),
+        (
+            {"case_id": "case-other", "reason": _OWN_REASON},
+            "argument 'case_id' ('case-other') names the uncollected item task {tid}.scores[0]",
+        ),
+        (
+            {"case_id": "case-other", "key": "reason", "value": _OWN_REASON},
+            "argument 'case_id' ('case-other') names the uncollected item task {tid}.scores[0]",
+        ),
+    ],
+)
+async def test_a_copy_or_a_named_item_is_refused_before_the_collect(
+    lab: _Lab, arguments: dict[str, Any], matched: str
+) -> None:
+    tid = lab.task({"scores": [_SCORED]})
+    await lab.tools["check_task_status"](tid)
+    error = uncollected_literal_error("update_ctem_case", arguments, lab.store)
+    assert error is not None and "collect_task_results first" in error
+    assert f"What matched: {matched.format(tid=tid)}." in error
+
+
+async def test_every_finished_task_is_protected_and_a_second_check_adds_nothing(lab: _Lab) -> None:
+    first, second = lab.task({"rules": [{"pattern": "p" * 80}]}), lab.task({"rules": [{"pattern": "q" * 80}]})
+    await lab.tools["check_task_status"](first)
+    await lab.tools["check_task_status"](f"{first},{second}")
+    assert {tid: len(items) for tid, items in lab.store[UNCOLLECTED_FIELDS_KEY].items()} == {first: 1, second: 1}
+    for typed in ("p" * 80, "q" * 80):
+        assert uncollected_literal_error("create_opencti_indicator", {"pattern": typed}, lab.store) is not None
+
+
+async def test_the_last_item_of_a_long_answer_is_protected(lab: _Lab) -> None:
+    """The bound is the one of the check after the collect: 500 items, before the objects nested in them."""
+    rules = [{"name": f"r{i}", "notes": {"text": "n" * 50}, "pattern": f"{i:03d}" * 20} for i in range(500)]
+    await lab.tools["check_task_status"](lab.task({"rules": rules}))
+    [items] = lab.store[UNCOLLECTED_FIELDS_KEY].values()
+    assert len(items) == 500
+    own = "index=main sourcetype=powershell | stats count by host"
+    error = uncollected_literal_error("create_opencti_indicator", {"name": "r499", "pattern": own}, lab.store)
+    assert error is not None and ".rules[499]." in error
+
+
+_LONG = "A long line of metadata that is no item of the answer."
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        lambda rules: {"summary": _LONG, "rules": rules},
+        lambda rules: {"run": {"stats": {"summary": _LONG}}, "response": {"rules": rules}},
+        lambda rules: {"rules": [{"raw_configuration": r, "summary": _LONG} for r in rules]},
+    ],
+)
+async def test_metadata_never_takes_the_room_of_an_item(lab: _Lab, wrapper: Any) -> None:
+    """A call naming item 499 is refused before the collect as it is after it."""
+    rules = [{"name": f"r{i}", "pattern": f"{i:03d}" * 20} for i in range(500)]
+    tid = lab.task(wrapper(rules))
+    await lab.tools["check_task_status"](tid)
+    call = {"name": "r499", "pattern": "index=main sourcetype=powershell | stats count by host"}
+    assert uncollected_literal_error("create_opencti_indicator", call, lab.store) is not None
+    await lab.collect(tid, item_key="")
+    assert collected_literal_check(call, lab.store)[1] is not None
+
+
+async def test_the_metadata_of_one_task_never_takes_the_room_of_another(lab: _Lab) -> None:
+    nested = [{"name": f"a{i}", "pattern": f"a{i:03d}" * 20, "notes": {"text": _LONG}} for i in range(300)]
+    later = [{"name": f"b{i}", "pattern": f"b{i:03d}" * 20} for i in range(200)]
+    await lab.tools["check_task_status"](lab.task({"rules": nested}))
+    await lab.tools["check_task_status"](lab.task({"rules": later}))
+    call = {"name": "b199", "pattern": "index=main sourcetype=powershell | stats count by host"}
+    assert uncollected_literal_error("create_opencti_indicator", call, lab.store) is not None
+    assert sum(len(items) for items in lab.store[UNCOLLECTED_FIELDS_KEY].values()) == 500
+
+
+async def test_a_deep_answer_is_read_to_a_bounded_depth(lab: _Lab) -> None:
+    answer: dict[str, Any] = {"id": "leaf", "reason": _LONG}
+    for level in range(100):
+        answer = {"id": f"n{level}", "reason": _LONG, "child": answer}
+    tid = lab.task(answer)
+    await lab.tools["check_task_status"](tid)
+    kept = lab.store[UNCOLLECTED_FIELDS_KEY][tid]
+    assert len(kept) == 20 and kept[0][1]["id"] == "n99"
+
+
+async def test_what_is_kept_of_an_item_is_bounded(lab: _Lab) -> None:
+    item = {"name": "a", "pattern": "p" * 9000, "source_ids": ["s1", 2], "count": 3, "level": "high"}
+    tid = lab.task([item])
+    await lab.tools["check_task_status"](tid)
+    assert lab.store[UNCOLLECTED_FIELDS_KEY] == {
+        tid: [[f"task {tid}[0]", {"name": "a", "pattern": "p" * 4000, "source_ids": ["s1"]}, True]]
+    }
+    assert uncollected_literal_error("create_opencti_indicator", {"pattern": "p" * 9000}, lab.store) is not None
 
 
 @pytest.mark.parametrize(
