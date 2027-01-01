@@ -100,6 +100,10 @@ RESTORED_CARD_LINE = "The execution fault this re-run waited on ended: the re-ru
 #: The re-run gate once its fault is answered: what the re-run leaves out (#5646), or that it can run (#6099).
 NARROWED_LEAD = "Re-run narrowed:"
 FAULT_FIXED_LEAD = "The execution fault was answered fixed:"
+FAULT_RETRY_LEAD = "The execution fault was answered retry:"
+#: The re-run gate asking a failed step again (#7551), or saying why this card cannot.
+RETRIED_LEAD = "Re-run widened:"
+NOT_RETRIED_LEAD = "Not in this re-run:"
 #: The fault card while it waits on its repair (#5487), and once the repair ended, as written before #5487. The line
 #: written since ("The repair of the ... ended") is not declared: an agent can open its own text with these words.
 WAITS_REPAIR_LEAD = "Waits for the repair "
@@ -140,6 +144,9 @@ PLATFORM_LEADS = (
     RESTORED_CARD_LINE,
     NARROWED_LEAD,
     FAULT_FIXED_LEAD,
+    FAULT_RETRY_LEAD,
+    RETRIED_LEAD,
+    NOT_RETRIED_LEAD,
     WAITS_REPAIR_LEAD,
     REPAIR_ENDED_LEAD,
     FOLDED_CONTEXT_LEAD,

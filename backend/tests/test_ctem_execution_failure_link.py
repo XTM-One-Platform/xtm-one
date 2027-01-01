@@ -279,6 +279,7 @@ def test_the_keys_and_options_are_the_desk_s_own() -> None:
     assert link.EXECUTION_FAILURE_PREFIX == openaev_detection_desk.EXECUTION_FAILURE_PREFIX
     assert link.VALIDATION_GATE_PREFIX in builtin_agents.CTEM_SHARED_GATE_PREFIXES
     assert set(link.RELEASING_ANSWERS) == {
+        openaev_detection_desk.EXECUTION_FAILURE_RETRY,
         openaev_detection_desk.EXECUTION_FAILURE_FIXED,
         openaev_detection_desk.EXECUTION_FAILURE_ACCEPT,
         openaev_detection_desk.EXECUTION_FAILURE_ACCEPT_INJECTOR,
