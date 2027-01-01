@@ -471,6 +471,130 @@ async def test_a_folded_draft_the_case_recorded_as_applied_change_is_not_asked_a
         assert "already applied on the case" in notes and "detection rule applied on the case" in notes
 
 
+def test_a_detection_rule_never_covers_a_missing_prevention_7568() -> None:
+    rule = fold.applied_rule_changes("tags: attack.T1111", "Microsoft Defender")
+    entry = {"key": "k", "technique": "T1111", "root_cause": "no_response", "remediation": "Block it"}
+    assert fold.applied_cover(entry, rule) is None
+    # The rule is still named on the card, and it says no cause it does not know.
+    assert fold.applied_overlaps(entry, rule) == rule
+    line = fold._overlap_line(rule)
+    assert "detection rule applied on the case via Microsoft Defender (T1111)" in line
+    # Any other cause, or none recorded on the draft, reads as before (#6051).
+    for cause in ("no_rule", "no_log", ""):
+        assert fold.applied_cover({**entry, "root_cause": cause}, rule) == rule[0]
+    # The rule never hides the change recorded for the missing prevention itself.
+    own = fold.Applied("T1111", "no_response", "detection gap k answered done")
+    assert fold.applied_cover(entry, [*rule, own]) == own
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("cause", "asked_again"), [("no_response", True), ("no_rule", False)])
+async def test_a_deployed_rule_settles_a_folded_no_rule_card_never_a_no_response_one_7568(
+    monkeypatch: pytest.MonkeyPatch, cause: str, asked_again: bool
+) -> None:
+    """The rule makes the step detected: it is what reveals the missing prevention, not its fix."""
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        await _rule_applied(sessions, world, "title: MFA interception\ntags: attack.T1111")
+        host = await _decision(world, f"ctem:validation:{world['case']}")
+        card = await _gap_card(world, "T1111", cause)
+        assert card["folded_into"] == host["id"]
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="launched", writer=WRITER)
+
+        key = _gap_key(world["asset"], "T1111", cause)
+        notes = await _case_notes(sessions, world)
+        async with sessions() as session:
+            rows = (await session.execute(select(WorkItem).where(WorkItem.correlation_key == key))).scalars().all()
+        if not asked_again:
+            assert rows == []
+            assert f"already applied on the case, not asked again (#5741): {key}" in notes
+            return
+        assert [r.status for r in rows] == ["blocked"] and rows[0].needs_human
+        ask = rows[0].ask or {}
+        assert ask["question"] == "Deploy the drafted detection rule for T1111?"
+        assert [o["key"] for o in ask["options"]] == ["done", "accept_unmet", "declined"]
+        assert "detection rule applied on the case via Microsoft Defender" in ask["context_full"]
+        assert f"re-filed as their own cards: {key}." in notes
+        assert "already applied on the case, not asked again" not in notes
+
+
+@pytest.mark.integration
+async def test_an_open_refiled_no_response_card_outlives_a_rule_on_its_technique_7568(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        host = await _decision(world, f"ctem:validation:{world['case']}")
+        await _gap_card(world, "T1111", "no_response")
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="launched", writer=WRITER)
+        key = _gap_key(world["asset"], "T1111", "no_response")
+        assert key in await _open_cards(sessions)
+        await _rule_applied(sessions, world, "tags: attack.T1111")
+        assert await fold.settle_refiled_after_answer(world["case"], now=NOW) == 0
+        assert key in await _open_cards(sessions)
+        # The gap's own answer still closes it.
+        await _gap_applied(sessions, world, "T1111", "no_response")
+        assert await fold.settle_refiled_after_answer(world["case"], now=NOW) == 1
+        assert key not in await _open_cards(sessions)
+
+
+async def _production_change_applied(sessions: Any, world: dict[str, Any], technique: str, cause: str) -> None:
+    """A production change decision of a rule, answered apply and done, that lists the case's gap."""
+    async with sessions() as session:
+        session.add(
+            WorkItem(
+                id=uuid.uuid4(),
+                user_id=world["user"].id,
+                title="Change the rule",
+                description="brief",
+                payload={
+                    "ctem_case_id": str(world["case"]),
+                    "changes": [{"case_id": str(world["case"]), "technique": technique, "root_cause": cause}],
+                    "answer": {"option": "apply"},
+                },
+                status="done",
+                priority="high",
+                correlation_key=f"{fold.RULE_CHANGE_PREFIX}rule-1",
+                source="agent",
+                last_activity_at=NOW,
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("record", [_gap_applied, _production_change_applied])
+async def test_a_no_response_change_applied_for_that_cause_is_not_asked_again_7568(
+    monkeypatch: pytest.MonkeyPatch, record: Any
+) -> None:
+    async with _database() as sessions:
+        from app.core import database
+
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await _world(sessions)
+        await _rule_applied(sessions, world, "tags: attack.T1111")
+        host = await _decision(world, f"ctem:validation:{world['case']}")
+        await _gap_card(world, "T1111", "no_response")
+        await record(sessions, world, "T1111", "no_response")
+        await _answer(sessions, host["id"], "A")
+        await wi.complete_work_item(host["id"], user_id=str(world["user"].id), result="launched", writer=WRITER)
+
+        key = _gap_key(world["asset"], "T1111", "no_response")
+        assert key not in await _open_cards(sessions)
+        notes = await _case_notes(sessions, world)
+        assert f"already applied on the case, not asked again (#5741): {key}" in notes
+        # The note names the change made for the missing prevention, not the detection rule.
+        assert "detection rule applied on the case" not in notes
+
+
 @pytest.mark.integration
 async def test_a_refiled_card_closes_when_an_applied_change_covers_it_6051(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _database() as sessions:
