@@ -263,6 +263,8 @@ async def test_the_drain_records_one_signal_per_batch_and_counts_the_folds(monke
         return set()
 
     monkeypatch.setattr(database, "async_session", lambda: _Session())
+    # The claim is sized with the process-wide mean recording time, which earlier tests on this worker move.
+    monkeypatch.setattr(inbox, "_record_seconds", inbox.INITIAL_RECORD_SECONDS)
     monkeypatch.setattr(inbox, "claim", claim)
     monkeypatch.setattr(inbox_drain, "record", record)
     monkeypatch.setattr(inbox, "_delete_many", delete_many)

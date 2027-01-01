@@ -132,6 +132,8 @@ _RULE_TEXT_FIELDS: frozenset[str] = frozenset({"rule_draft", _RULE_DRAFTS_FIELD}
 #: The answers of a detection gap that applied its change on the case (``record_ctem_case_detection_gap``
 #: action answer): a folded draft of the same change is covered, never asked again (#5741).
 APPLIED_GAP_OUTCOMES: frozenset[str] = frozenset({"done", "apply", "applied", "deploy", "deployed"})
+#: The root cause of a gap whose detection fired with nothing blocking it: a person's decision, or a control (#7568).
+_NO_RESPONSE = "no_response"
 _ASK_CONTEXT_CHARS = 800
 #: What opens each folded draft in a Full context: written and read back with this one value.
 _FOLDED_DRAFT_LEAD = "Folded draft "
@@ -713,11 +715,15 @@ def _answer_words(decision: Any) -> str:
 
 @dataclass(frozen=True)
 class Applied:
-    """A change the case already applied (#5741): its technique, root cause and the evidence that says so."""
+    """A change the case already applied (#5741): its technique, root cause and the evidence that says so.
+
+    ``detection_only``: a detection rule known from its ``applied_change`` alone, which brings no prevention (#7568).
+    """
 
     technique: str
     root_cause: str
     evidence: str
+    detection_only: bool = False
 
 
 def _technique(value: object) -> str:
@@ -743,6 +749,11 @@ def applied_cover(entry: Mapping[str, Any], applied: Sequence[Applied]) -> Appli
     Same technique (normalised, ``t1059.001 PowerShell`` is ``T1059.001``) or its parent technique
     (#6051), and same root cause, a missing root cause on either side matching, as
     :func:`covered_by_decision` reads a decision's changes.
+
+    A ``no_response`` draft is the exception (#7568): the detection fired and nothing blocked, so a
+    detection rule deployed on the case is what revealed the gap, never its fix. The gap's own
+    answer covers it, or an applied production change (a response action on the rule, whose entry
+    names no root cause, or a prevention control).
     """
     technique = _technique(entry.get("technique"))
     if not technique or not is_drafted_change(entry):
@@ -751,13 +762,15 @@ def applied_cover(entry: Mapping[str, Any], applied: Sequence[Applied]) -> Appli
     for change in applied:
         if not technique_covers(change.technique, technique):
             continue
+        if change.detection_only and cause == _NO_RESPONSE:
+            continue
         if not cause or not change.root_cause or cause == change.root_cause:
             return change
     return None
 
 
 def applied_overlaps(entry: Mapping[str, Any], applied: Sequence[Applied]) -> list[Applied]:
-    """The applied changes of the case on the *entry*'s technique with another root cause (#5741). Pure."""
+    """The applied changes of the case on the *entry*'s technique that do not cover it (#5741). Pure."""
     technique = _technique(entry.get("technique"))
     if not technique:
         return []
@@ -799,8 +812,9 @@ def applied_rule_changes(pushed: object, integration: object = None, at: object 
     """The applied changes one ``applied_change`` detection rule stands for (#6051). Pure.
 
     One per distinct ATT&CK technique its pushed text names (``T1016`` and ``T1016.001`` both kept),
-    no root cause (it matches any, a rule deployed for the technique is the fix whatever the cause);
-    a pushed text naming no technique covers nothing.
+    no root cause: :func:`applied_cover` reads it as the fix of any cause but ``no_response``, the
+    missing prevention a detection rule never brings (#7568). A pushed text naming no technique
+    covers nothing.
     """
     from app.services.ctem.cases.case_facts import normalised_technique
 
@@ -809,7 +823,7 @@ def applied_rule_changes(pushed: object, integration: object = None, at: object 
     via = str(integration or "").strip()
     when = f" at {at.isoformat() if isinstance(at, datetime) else at}" if at else ""
     evidence = "detection rule applied on the case" + (f" via {via}" if via else "") + when
-    return [Applied(technique, "", evidence) for technique in techniques]
+    return [Applied(technique, "", evidence, detection_only=True) for technique in techniques]
 
 
 def _applied_answer(payload: object) -> bool:
@@ -1157,7 +1171,7 @@ async def _refiled_before(db: Any, key: str, case_id: uuid.UUID) -> Any | None:
 def _overlap_line(overlaps: Sequence[Applied]) -> str:
     if not overlaps:
         return ""
-    named = "; ".join(f"{a.evidence} ({a.technique} {a.root_cause or 'any cause'})" for a in overlaps[:5])
+    named = "; ".join(f"{a.evidence} ({' '.join(p for p in (a.technique, a.root_cause) if p)})" for a in overlaps[:5])
     return f" Already applied on this technique on the case: {named}; check the overlap before applying."
 
 
@@ -1255,7 +1269,7 @@ async def _refile_as_control_change(
         production_change_control_key,
     )
 
-    if _lower(payload.get("root_cause") or entry.get("root_cause")) != "no_response":
+    if _lower(payload.get("root_cause") or entry.get("root_cause")) != _NO_RESPONSE:
         return None
     prevention, _why = normalize_prevention_change(payload.get("prevention_change"))
     control_key = production_change_control_key(prevention) if prevention is not None else ""
@@ -1268,7 +1282,7 @@ async def _refile_as_control_change(
         "gap_item_key": key,
         "asset_id": payload.get("asset_id"),
         "technique": payload.get("technique") or entry.get("technique"),
-        "root_cause": "no_response",
+        "root_cause": _NO_RESPONSE,
         "inject_id": payload.get("inject_id"),
         "simulation_id": payload.get("simulation_id"),
         "missing": [str(m) for m in payload.get("missing") or [] if m],
