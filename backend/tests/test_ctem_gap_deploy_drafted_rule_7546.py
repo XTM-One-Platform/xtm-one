@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -24,6 +25,7 @@ import pytest
 from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
 from app.services import work_item_case_decision_fold as fold
+from app.services.ctem.cases import cases_store as store
 from app.services.ctem.cases.detection_gap_merge import RULE_NOT_DEPLOYED, corrected_gap_ask
 from tests import test_case_decision_refile_applied_5741 as pg
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
@@ -274,16 +276,108 @@ async def test_a_case_closed_since_its_read_deploys_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _gate_env(monkeypatch, waits=False)
-    locked: list[object] = []
-
-    async def _refresh(row: Any, **options: object) -> None:
-        locked.append(options.get("with_for_update"))
-        row.state = "resolved"
-
-    monkeypatch.setattr(validated.db, "refresh", _refresh, raising=False)
+    _under_lock(monkeypatch, lambda: setattr(validated.case, "state", "resolved"))
     refused = await _call(validated)
     assert "deploy nothing" in refused and "apply_now" not in refused
-    assert locked == [True] and validated.db.added == [] and cards.stored == {}
+    assert validated.db.added == [] and cards.stored == {}
+
+
+def _under_lock(monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]) -> None:
+    """*change* is what another call committed between this call's read and its case lock."""
+    inner = store.get_case
+
+    async def _get(db: Any, case_id: Any, **options: Any) -> Any:
+        if options.get("for_update"):
+            change()
+        return await inner(db, case_id, **options)
+
+    monkeypatch.setattr(store, "get_case", _get)
+
+
+async def test_a_draft_whose_deploy_passed_is_not_passed_again(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _gate_env(monkeypatch, waits=False)
+    assert (await _propose(validated))["apply_now"] is True
+    written = len(validated.db.added)
+    again = {"simulation_id": "sim-2", "inject_id": "inj-2"}
+    for draft in (RULE, "", RULE.replace("\n", "  \n ")):
+        refused = await _call(validated, rule_draft=draft, **again)
+        assert "never start a second one" in refused and "apply_now" not in refused
+    assert len(validated.db.added) == written and cards.stored == {}
+    landed = await _propose(validated, action="answer", outcome="deployed", **READ_BACK)
+    assert landed["gap"]["answer"]["outcome"] == "deployed"
+
+
+async def test_a_changed_draft_is_asked_while_the_first_deploy_is_not_recorded(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _gate_env(monkeypatch, waits=False)
+    await _propose(validated)
+    changed = await _propose(validated, simulation_id="sim-2", inject_id="inj-2", rule_draft=NEW_RULE)
+    assert "apply_now" not in changed and len(cards.stored) == 1
+
+
+@pytest.mark.parametrize(("draft", "told"), [(RULE, "never start a second one"), (NEW_RULE, "changed meanwhile")])
+async def test_a_proposal_committed_since_the_read_deploys_nothing_more(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    draft: str,
+    told: str,
+) -> None:
+    """Two proposals read the gap before either wrote: the second reads the first under the case lock."""
+    _gate_env(monkeypatch, waits=False)
+    await _propose(validated)
+    first = list(validated.db.added)
+    validated.db.added.clear()
+    _under_lock(monkeypatch, lambda: validated.db.added.extend(first))
+    refused = await _call(validated, rule_draft=draft, simulation_id="sim-2", inject_id="inj-2")
+    assert told in refused and "apply_now" not in refused
+    assert validated.db.added == first and cards.stored == {}
+
+
+async def test_an_approved_draft_is_recorded_before_a_changed_one_is_proposed(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _gate_env(monkeypatch, waits=True)
+    await _propose(validated)
+    [card] = cards.stored.values()
+    cards.answer(card, "deploy")
+    written = len(validated.db.added)
+    again = {"simulation_id": "sim-2", "inject_id": "inj-2"}
+    for recommendation in ("deploy", "done"):
+        refused = await _call(validated, rule_draft=NEW_RULE, recommendation=recommendation, **again)
+        assert "for another draft than this one" in refused and card["id"] in refused
+    assert len(validated.db.added) == written and card["payload"]["rule_draft"] == RULE
+    await _propose(validated, **again)
+    landed = await _propose(validated, action="answer", outcome="deploy", **READ_BACK)
+    assert landed["gap"]["answer"]["outcome"] == "deploy"
+
+
+@pytest.mark.parametrize("field", [{"rule_draft": NEW_RULE}, {"rule_language": "spl"}])
+async def test_an_answer_never_approves_another_draft_or_language(
+    validated: SimpleNamespace,  # noqa: F811
+    cards: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    field: dict[str, str],
+) -> None:
+    """The gap moved on while the card was being answered: the card keeps the rule the person read."""
+    _gate_env(monkeypatch, waits=True)
+    await _propose(validated)
+    [card] = cards.stored.values()
+    card["payload"] = {**card["payload"], **field}
+    cards.answer(card, "deploy")
+    written = len(validated.db.added)
+    refused = await _call(validated, action="answer", outcome="deployed", **READ_BACK)
+    assert "no decision allowed this deploy" in refused and "for another draft" in refused
+    assert len(validated.db.added) == written
 
 
 async def test_a_draft_stored_cut_is_never_deployed(
