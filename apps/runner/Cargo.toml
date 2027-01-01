@@ -164,7 +164,7 @@ self-replace = { version = "1", optional = true }
 # OS-native credential storage (DPAPI / Keychain / libsecret) - one backend per
 # platform so Windows never pulls the Linux secret-service stack, etc.
 [target.'cfg(windows)'.dependencies]
-keyring = { version = "3", features = ["windows-native"] }
+keyring = { version = "4", features = ["windows-native"] }
 # Re-attach the parent console for CLI subcommands (the binary is a windowless
 # GUI app on Windows; see `attach_parent_console` in main.rs), tell a drive
 # mapped to a network share from a link onto one (`local_paths.rs`), and read
@@ -187,7 +187,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3", features = ["apple-native"] }
+keyring = { version = "4", features = ["apple-native"] }
 
 [target.'cfg(unix)'.dependencies]
 # O_NONBLOCK so opening a path a FIFO was swapped onto returns instead of
@@ -198,7 +198,7 @@ keyring = { version = "3", features = ["apple-native"] }
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+keyring = { version = "4", features = ["sync-secret-service", "crypto-rust"] }
 
 # Tauri's build step: processes tauri.conf.json, embeds the app icon + Windows
 # manifest, and prepares `generate_context!`. Runs whether or not the `gui`
