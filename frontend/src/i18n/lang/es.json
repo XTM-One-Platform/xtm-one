@@ -9037,6 +9037,7 @@
   "recorded before continuations existed, so it cannot be re-queried": "registrada antes de que existieran las continuaciones, por lo que no puede volver a consultarse",
   "{n} of {total} sources apply": "{n} de {total} fuentes aplicables",
   "no source applies to this subject": "ninguna fuente aplica a este asunto",
+  "public lookups are off": "consultas públicas desactivadas",
   "1 source will be queried": "se consultará 1 fuente",
   "{n} sources will be queried": "se consultarán {n} fuentes",
   "Start investigation": "Iniciar la investigación",
