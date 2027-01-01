@@ -25,6 +25,7 @@ from app.agents import openaev_detection_desk as desk
 from app.models.ctem_case import CtemCaseEvent
 from app.services import work_item_case_decision_fold as fold
 from app.services.ctem.cases.detection_gap_merge import RULE_NOT_DEPLOYED, corrected_gap_ask
+from tests import test_case_decision_refile_applied_5741 as pg
 from tests.test_ctem_case_tools import env  # noqa: F401 (fixture)
 from tests.test_ctem_gap_card_current_rule_6542 import items as rule_items
 from tests.test_ctem_gap_card_current_rule_6542 import validated  # noqa: F401 (fixture)
@@ -276,6 +277,51 @@ async def test_deploy_is_refused_without_a_whole_rule_or_on_another_cause(
     for bad in ({"rule_draft": ""}, {"rule_draft": "x" * 20001}, {"root_cause": "no_log"}):
         assert "Nothing was written" in await _call(validated, **bad)
     assert cards.stored == {} and validated.db.added == []
+
+
+@pytest.mark.integration
+async def test_an_answer_on_the_card_read_before_a_new_rule_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On PostgreSQL: approving the rule read never approves the one that replaced it."""
+    from app.core import database
+    from app.services import work_item as wi
+
+    async with pg._database() as sessions:
+        monkeypatch.setattr(database, "async_session", sessions)
+        world = await pg._world(sessions)
+        user = str(world["user"].id)
+        ask = {
+            **_old_ask(),
+            "options": [
+                {"key": "deploy", "label": "Deploy the rule", "effect": "The drafted rule is deployed alert-only."},
+                {"key": "declined", "label": "Declined", "effect": "The gap stays open."},
+            ],
+            "recommendation": "deploy",
+        }
+        payload = {"root_cause": "no_rule", "rule_draft": RULE, "ctem_case_id": str(world["case"])}
+        card = await wi.create_work_item(
+            user_id=user,
+            title="Detection gap",
+            correlation_key=f"{desk.REMEDIATION_PREFIX}{world['case']}:host-1:{TECHNIQUE}:no_rule",
+            payload=payload,
+            owner_agent_id=pg.owner_of(world["user"].id),
+            needs_human=True,
+            ask=ask,
+            writer=pg.WRITER,
+        )
+        await wi.update_work_item(
+            card["id"],
+            user_id=user,
+            ask=ask,
+            payload={**payload, "rule_draft": NEW_RULE},
+            revise_card=True,
+            writer=pg.WRITER,
+        )
+        with pytest.raises(wi.WorkItemCardChangedError):
+            await wi.answer_work_item(card["id"], user_id=user, option="deploy", ask_revision=0, writer=pg.WRITER)
+        await wi.answer_work_item(card["id"], user_id=user, option="deploy", ask_revision=1, writer=pg.WRITER)
+        stored = await wi.get_work_item(card["id"], user_id=user)
+        assert stored is not None
+        assert stored["payload"]["answer"]["option"] == "deploy" and stored["payload"]["rule_draft"] == NEW_RULE
 
 
 def _old_ask() -> dict[str, Any]:
