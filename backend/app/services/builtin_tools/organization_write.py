@@ -450,6 +450,46 @@ def build_organization_context_write_tools(
         await db.commit()
         return json.dumps({"applied": True, "rows": done, "notice": SHARED_CONTEXT_NOTICE}, default=str)
 
+    async def _person_writes(db: Any, org: uuid.UUID, refs: list[tuple[str, str]], stored: dict[Any, Any]) -> Any:
+        """How a change of a synced asset is written as the administrator's the agent acts for (#7561)."""
+        from app.services.inventory import asset_records as records
+        from app.services.inventory import rows as org_rows
+        from app.services.inventory.platform_import import person_fields
+
+        if not any(row.get("sync_id") for row in stored.values()):
+            return None
+        ids = await records.record_ids(db, org, refs)
+        found = await records.agent_tags(db, org, {ids[ref]: row for ref, row in stored.items() if ref in ids})
+        loose = {ref: found[record_id] for ref, record_id in ids.items() if record_id in found}
+        precedence = await records.source_precedence(db, org)
+        return org_rows.PersonWrites(
+            fields=frozenset(person_fields("assets")),
+            row=lambda ref, before, changes: records.person_row(before, changes, precedence, loose.get(ref, ())),
+            agent_tags=loose,
+        )
+
+    async def _write_person_changes(db: Any, org: uuid.UUID, plan: Any, actor: str) -> None:
+        """Write the plan's changes of synced assets, one write per distinct change; a refused one leaves ``updated``."""
+        import json
+
+        from app.services.inventory import asset_records as records
+
+        if not plan.by_person:
+            return
+        ids = await records.record_ids(db, org, [ref for ref, _name, _changes in plan.by_person])
+        batches: dict[str, tuple[dict[str, Any], dict[uuid.UUID, str]]] = {}
+        for ref, name, changes in plan.by_person:
+            if ref not in ids:
+                raise records.RecordError(f"'{name}' is gone; read the inventory again")
+            key = json.dumps(changes, sort_keys=True, default=str)
+            batches.setdefault(key, (changes, {}))[1][ids[ref]] = name
+        for changes, names in batches.values():
+            _written, refused = await records.update_records(
+                db, org, list(names), changes, origin=records.AGENT_ORIGIN, actor=actor
+            )
+            for item in refused:
+                plan.refuse_update(names[uuid.UUID(item["id"])], item["reason"])
+
     async def _record_rows(
         db: Any,
         person: Any,
@@ -485,7 +525,17 @@ def build_organization_context_write_tools(
             for row in stored.values():
                 names.pop(org_rows.name_key(row.get("name")), None)
             validate = records.validate_asset if section == "assets" else records.validate_group
-            plan = org_rows.plan_record_upsert(section, src, mapped, validate=validate, stored=stored, names=names)
+            person_writes = await _person_writes(db, org, refs, stored) if section == "assets" else None
+            plan = org_rows.plan_record_upsert(
+                section,
+                src,
+                mapped,
+                validate=validate,
+                stored=stored,
+                names=names,
+                partial=rows_format == "profile",
+                person=person_writes,
+            )
         else:
             ids = [str(i).strip() for i in (external_ids or []) if str(i).strip()]
             org_rows.check_call(section, src, len(ids))
@@ -496,7 +546,7 @@ def build_organization_context_write_tools(
             answer["applied"] = False
             answer["notice"] = SHARED_CONTEXT_NOTICE
             return json.dumps(answer)
-        actor = f"agent:{agent_name}"[:120] if agent_name else f"agent:{person.id}"
+        actor = records.agent_actor(agent_name, person.id)
         origin = f"agent:{src}"[:80]
         try:
             if mode == "upsert":
@@ -504,11 +554,18 @@ def build_organization_context_write_tools(
                     await records.write_rows(
                         db, org, section, plan.writes[start : start + records.MAX_BATCH], origin=origin, actor=actor
                     )
+                await _write_person_changes(db, org, plan, actor)
             else:
                 await records.remove_rows(db, org, section, plan.remove_refs, origin=origin, actor=actor)
         except records.RecordError as exc:
             await db.rollback()
             return f"Not saved: {exc}"
+        answer = plan.as_dict()  # a change the record service refused is counted as refused
+        if not plan.changed:
+            await db.rollback()
+            answer["applied"] = False
+            answer["notice"] = SHARED_CONTEXT_NOTICE
+            return json.dumps(answer)
         from app.services.audit import log_audit
 
         summary = org_rows.basis(plan, agent_name)
@@ -975,9 +1032,9 @@ def build_organization_context_write_tools(
             name=ORGANIZATION_UPSERT_ROWS_TOOL,
             effects=Effects.ASKS,
             description=(
-                "Add or update rows of one profile section without resending the list: assets and asset groups keyed "
-                "on source + external_id (rows a person wrote are never touched), new software as Software "
-                "entities (with asset_id, version or detach: attached by hand). "
+                "Add or update rows of one profile section: assets and asset groups keyed on source + external_id "
+                "(hand rows kept; only sent fields change; tags, criticality, asset_owner or group alone outlive "
+                "syncs), new software (with asset_id, version or detach: attached by hand). "
                 "Preview first (apply false); rows_format maps raw platform objects." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={

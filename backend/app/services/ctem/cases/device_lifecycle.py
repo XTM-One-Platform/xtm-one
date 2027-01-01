@@ -7,17 +7,13 @@ from __future__ import annotations
 import time
 from typing import Any
 
-#: The inventory tags that state a lifecycle end (``case_asset_retire.LIFECYCLE_TAGS``).
-LIFECYCLE_TAGS: frozenset[str] = frozenset({"archived", "decommissioned", "retired"})
+from app.services.inventory import lifecycle
 
 
 def lifecycle_ended(record: Any) -> bool:
     """Whether *record* carries a lifecycle tag (#4186): such a record never raises ``stale_asset``."""
     fields = getattr(record, "fields", None)
-    tags = fields.get("tags") if isinstance(fields, dict) else None
-    if not isinstance(tags, list):
-        return False
-    return any(str(t).strip().lower() in LIFECYCLE_TAGS for t in tags)
+    return bool(lifecycle.marks(fields.get("tags"))) if isinstance(fields, dict) else False
 
 
 def reason(detail: str, evidence: dict[str, Any], stale_days: int) -> str:

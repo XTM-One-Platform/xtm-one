@@ -61,6 +61,7 @@ from app.models.organization_asset_record import (
 )
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services.inventory import asset_identity as identity
+from app.services.inventory import lifecycle
 from app.services.inventory.source_catalog import INVENTORY_SOURCES
 
 logger = logging.getLogger(__name__)
@@ -1918,8 +1919,21 @@ async def get_asset(
     dates = [r.last_seen_at for r in records if r.last_seen_at is not None]
     seen = [((r.fields or {}).get("first_seen"), r.last_seen_at) for r in records]
     firsts = [identity.seen_span([span])[0] for span in seen]
+    sources = [
+        {
+            **ref,
+            "identifiers": r.identifiers or {},
+            "fields": r.fields or {},
+            "first_seen": first.isoformat() if first else None,
+            "last_seen": r.last_seen_at.isoformat() if r.last_seen_at else None,
+        }
+        for r, ref, first in zip(records, detail_refs[asset.id], firsts, strict=True)
+    ]
+    # #7561: a retired, archived or decommissioned asset its sources saw after the mark.
+    seen_again = await lifecycle.seen_after_mark(db, organization_id, sources)
     return {
         **_summary(asset, names, int(soft_total), seen=seen),
+        **({"seen_after_mark": seen_again} if seen_again else {}),
         **({STALE: bool(dates) and max(dates) < stale_since} if stale_since is not None else {}),
         "groups": await asset_groups(db, organization_id, asset.id),
         # #1591 S3: the primary assets the asset supports (directly or through a group), with role and source.
@@ -1929,16 +1943,7 @@ async def get_asset(
             id=asset.canonical_key, records=[], merged_on=list(asset.merged_on or [])
         ).explanation(),
         "possible_matches": asset.possible_matches or [],
-        "records": [
-            {
-                **ref,
-                "identifiers": r.identifiers or {},
-                "fields": r.fields or {},
-                "first_seen": first.isoformat() if first else None,
-                "last_seen": r.last_seen_at.isoformat() if r.last_seen_at else None,
-            }
-            for r, ref, first in zip(records, detail_refs[asset.id], firsts, strict=True)
-        ],
+        "records": sources,
         "software": {
             "items": [
                 {

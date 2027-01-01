@@ -50,7 +50,7 @@ from app.services.ctem.assets import version_verdict as versions_of
 from app.services.ctem.assets.longer_products import EDITION_WORDS
 from app.services.ctem.assets.product_identity import DISTRIBUTION_PREFIXES, Software, platform_of, software_named
 from app.services.ctem.core import cpu_lanes
-from app.services.inventory import systems
+from app.services.inventory import lifecycle, systems
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
 SOURCE_ORDER: tuple[str, ...] = ("manual", "rule", "opencrq")
@@ -1520,6 +1520,11 @@ class Reacher:
     #: (link, through kind ``asset`` or ``asset_group``, through name)
     links: list[tuple[Link, str, str]] = field(default_factory=list)
 
+    @property
+    def ended(self) -> bool:
+        """#7561: whether every record of the asset is marked retired, archived or decommissioned."""
+        return bool(self.memberships) and all(lifecycle.marks(m.tags) for m in self.memberships)
+
     def digest(self) -> bytes:
         """#4152, #6299: a digest of what the asset holds, in no read order."""
         row = (
@@ -1601,6 +1606,8 @@ class PrimaryAssetIndex:
     #: #4409 fifth reopen: subject key -> indexes of the reachers holding it, built once (the reachers are set once).
     _by_key: dict[str, list[int]] | None = field(default=None, repr=False)
     _all_keys: frozenset[str] | None = field(default=None, repr=False)
+    #: #7561: :meth:`ended`, built once.
+    _ended: frozenset[int] | None = field(default=None, repr=False)
     #: #6614: :meth:`_shared`, built once.
     _shared_holders: tuple[dict[str, tuple[int, ...]], dict[str, tuple[int, ...]]] | None = field(
         default=None, repr=False
@@ -1638,6 +1645,12 @@ class PrimaryAssetIndex:
         if self._all_keys is None:
             self._all_keys = frozenset(k for r in self.reachers for k in r.keys)
         return self._all_keys
+
+    def ended(self) -> frozenset[int]:
+        """#7561: the indexes of the reachers whose life ended: what they run reaches nothing for another asset."""
+        if self._ended is None:
+            self._ended = frozenset(i for i, r in enumerate(self.reachers) if r.ended)
+        return self._ended
 
     def _holding(self, keys: set[str]) -> set[int]:
         """#4409 fifth reopen: the indexes of the reachers holding one of *keys*."""
@@ -1818,6 +1831,8 @@ class PrimaryAssetIndex:
                 candidates |= running
             for i in running:
                 runs.setdefault(i, []).append(n)
+        # #7561: a retired asset is reached by its own name alone, never by a product another asset runs.
+        candidates -= self.ended() - by_name
         for i in sorted(candidates):
             reacher = self.reachers[i]
             if keys_only and i not in by_name:
