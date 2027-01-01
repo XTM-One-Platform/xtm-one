@@ -246,9 +246,12 @@ class IntegrationTransport(httpx.AsyncBaseTransport):
         headers = [(k, v) for k, v in request.headers.multi_items() if k.lower() not in _REPLACED_HEADERS]
         if target.connection.token:
             headers.append(("Authorization", f"Bearer {target.connection.token}"))
+        url = _rewrite(request.url, target.connection.base_url)
+        # httpx adds no Host to a request built from a stream.
+        headers.insert(0, ("Host", url.netloc.decode("ascii")))
         routed = httpx.Request(
             request.method,
-            _rewrite(request.url, target.connection.base_url),
+            url,
             headers=headers,
             stream=request.stream,
             extensions=request.extensions,
