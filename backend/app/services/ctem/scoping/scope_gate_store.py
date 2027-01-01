@@ -808,6 +808,7 @@ async def score_criteria(db: AsyncSession) -> dict[str, bool]:
         trigger_path="",
         lens="",
         subject_kind="",
+        subject_ref="",
         score_lookup=how(await ctem_cve_software.opencti_connected(db)),
         opencrq_score_lookup=how(not await _opencrq_absent(db)),
         enrichment_score_lookup=how(await score_enrichment.scoring_connection(db) is not None),
@@ -2181,9 +2182,14 @@ async def _enrichment_scores(
         timeout = ctem_cve_software.read_timeout()
         if timeout is None:
             return None, ctem_cve_software.LOOKUP_NOT_READ
-        return await score_enrichment.read(
-            db, cves, needs=_missing_scores(profile, facts), timeout=timeout, release=release
-        )
+        try:
+            return await score_enrichment.read(
+                db, cves, needs=_missing_scores(profile, facts), timeout=timeout, release=release
+            )
+        except Exception as exc:  # the gate never fails on a score source
+            _raise_if_session_unusable(exc)
+            logger.warning("CTEM scope gate: CVE scores not read from the integration: %s", type(exc).__name__)
+            return None, score_enrichment.LOOKUP_FAILED
 
     return await _software_read(db, _enrichment_key(profile, facts, cves), read, reuse_failure=reuse_failure)
 
@@ -6019,7 +6025,9 @@ async def _screen_enrichment(
     release = not _in_savepoint(db)
     for row, facts, cves in left_over:
         profile = profiles[row.organization_id]
-        known = {name: gate.LOOKUP_NOT_CONNECTED for name, off in absent.items() if off and not getattr(facts, name)}
+        known: dict[str, Any] = {
+            name: gate.LOOKUP_NOT_CONNECTED for name, off in absent.items() if off and not getattr(facts, name)
+        }
         facts = replace(facts, **known) if known else facts
         reserve = 2 * DECIDE_RESERVE_SECONDS if scored else 1.0
         late = deadline is not None and time.monotonic() >= deadline - reserve

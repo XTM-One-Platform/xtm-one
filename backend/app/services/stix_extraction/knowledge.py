@@ -96,6 +96,13 @@ async def attack_connected() -> bool:
     return await _configured_source() is not None
 
 
+async def not_checked_warning() -> str:
+    """What an extraction says when it linked nothing to ATT&CK for lack of a source (#7563); empty when there is one."""
+    if await attack_connected():
+        return ""
+    return "Names and techniques were not checked against MITRE ATT&CK: no MITRE ATT&CK integration is connected"
+
+
 #: Per source (``(source_url, version)``): until when its loading is skipped after a failure.
 _down_until: dict[tuple[str, str], float] = {}
 

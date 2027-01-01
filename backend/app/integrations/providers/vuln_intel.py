@@ -463,7 +463,7 @@ def _nvd_limiter(api_key: str) -> RateLimiter:
     )
 
 
-async def _nvd_json(token: str, url: str, action: str) -> tuple[dict | None, str | None]:
+async def _nvd_json(token: str, url: str, action: str) -> tuple[dict[str, Any] | None, str | None]:
     """Rate-limited NVD GET returning ``(json, error)``."""
     async with (
         _nvd_limiter(resolve_nvd_key(token)).slot(),
@@ -478,7 +478,7 @@ async def _nvd_json(token: str, url: str, action: str) -> tuple[dict | None, str
         return None, (f"Error: {_PROVIDER} (NVD) returned a non-JSON response while trying to {action}.")
 
 
-async def _epss_json(params: dict[str, Any], action: str) -> tuple[dict | None, str | None]:
+async def _epss_json(params: dict[str, Any], action: str) -> tuple[dict[str, Any] | None, str | None]:
     """EPSS GET returning ``(json, error)``."""
     async with egress_client(timeout=_DEFAULT_TIMEOUT, follow_redirects=False) as client:
         resp, err = await safe_request(

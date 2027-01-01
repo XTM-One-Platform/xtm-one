@@ -88,7 +88,8 @@ def _with(facts: gate.SignalFacts, opencti: str = OFF, opencrq: str = OFF, enric
 
 
 def _check(decision: gate.Decision, rule: str) -> dict[str, Any]:
-    return next(c for c in decision.record["policy_checks"] if c["rule"] == rule)
+    checks: list[dict[str, Any]] = decision.record["policy_checks"]
+    return next(c for c in checks if c["rule"] == rule)
 
 
 def _platform(
@@ -196,8 +197,8 @@ async def test_the_model_catalog_is_read_on_the_schedule_only_once_a_source_is_n
 
     monkeypatch.setattr("app.core.database.async_session", session)
     monkeypatch.setattr(model_catalog, "load_row", load_row)
-    monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_url", url)
-    monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_enabled", sync)
+    monkeypatch.setattr(settings, "model_prices_git_sync_url", url)
+    monkeypatch.setattr(settings, "model_prices_git_sync_enabled", sync)
     assert await model_catalog.source_configured() is read
     row = SimpleNamespace(source_url=model_catalog.DEFAULT_SOURCE_URL)
     assert await model_catalog.source_configured() is True
@@ -296,6 +297,19 @@ async def test_the_integration_gives_only_what_is_missing_and_is_named(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_an_integration_that_fails_holds_the_signal_and_raises_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _platform(monkeypatch, scoring=True)
+
+    async def down(*_a: Any, **_kw: Any) -> Any:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(vuln_intel, "signal_scores", down)
+    facts = await _read(_facts(cvss=9.0))
+    assert facts.enrichment_score_lookup == score_enrichment.LOOKUP_FAILED
+    assert gate.decide(_profile(**DEFAULT), facts, today=TODAY).record["reason_code"] == "score_missing"
+
+
+@pytest.mark.asyncio
 async def test_connected_with_the_switch_off_is_asked_nothing(
     monkeypatch: pytest.MonkeyPatch, asked: list[str]
 ) -> None:
@@ -325,6 +339,21 @@ async def test_the_integration_reads_the_scores_asked_once(monkeypatch: pytest.M
         scores, complete = await vuln_intel.signal_scores("", [CVE, "CVE-2026-1001"], needs=("epss",), timeout=5)
         assert complete is True and scores.epss == 0.42 and scores.cvss is None
     assert calls == [f"{CVE},CVE-2026-1001"]
+
+
+@pytest.mark.parametrize(
+    ("opencti", "scoring", "given"),
+    [(None, False, False), (((None, None, False), "read"), False, True), (None, True, True)],
+    ids=["nothing", "opencti", "integration"],
+)
+@pytest.mark.asyncio
+async def test_the_policy_page_says_which_scores_a_source_can_give(
+    monkeypatch: pytest.MonkeyPatch, asked: list[str], opencti: Any, scoring: bool, given: bool
+) -> None:
+    needed = _platform(monkeypatch, opencti=opencti, scoring=scoring)
+    db: Any = _Db()
+    assert await store.score_criteria(db) == {"cvss": given, "epss": given}
+    assert needed == [] and asked == []
 
 
 # ── The upgrade re-decides nothing ──────────────────────────────────────────

@@ -3305,7 +3305,7 @@ def decide(
                     continue
                 read = True
                 passed = value >= minimum
-                check = {
+                weighed: dict[str, Any] = {
                     "rule": rule,
                     "value": value,
                     "threshold": minimum,
@@ -3313,10 +3313,10 @@ def decide(
                     "source": scores[f"{name}_source"],
                 }
                 if name == "cvss" and scores.get("cvss_version"):
-                    check["version"] = scores["cvss_version"]  # #4442
-                if check["source"] == PUBLIC_SCORES and facts.public_scores_at:
-                    check["read_at"] = facts.public_scores_at
-                checks.append(check)
+                    weighed["version"] = scores["cvss_version"]  # #4442
+                if weighed["source"] == PUBLIC_SCORES and facts.public_scores_at:
+                    weighed["read_at"] = facts.public_scores_at
+                checks.append(weighed)
                 if not passed:
                     return done(
                         "watchlist",

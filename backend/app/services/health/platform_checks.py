@@ -986,7 +986,7 @@ async def version_behind(db: AsyncSession, now: datetime) -> list[CheckResult]:
             False,
             not_read=True,
             subject={"setting": "version_check_enabled"},
-            evidence={"values": {"enabled": False}},
+            evidence={},
             recommendation="Turn the version check on in Settings > Security to know when a newer release is published.",
         )
         # A finding an earlier read opened is closed: nothing says any more that it still holds.

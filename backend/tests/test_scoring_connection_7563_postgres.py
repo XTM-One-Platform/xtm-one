@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy import Table
 
 from app.core.security import encrypt_value
 from app.models.integration import Integration
@@ -38,7 +39,7 @@ def _connection(**fields: Any) -> Integration:
 
 @pytest.mark.asyncio
 async def test_only_a_connected_company_connection_turned_on_is_read() -> None:
-    tables = with_referenced_tables([User.__table__, Integration.__table__, PlatformSettings.__table__])
+    tables = with_referenced_tables([cast(Table, model.__table__) for model in (User, Integration, PlatformSettings)])
     async with scratch_database("scoring_connection_7563", tables=tables) as scratch, scratch.sessions() as db:
         db.add(User(id=USER, email="admin@example.com", full_name="Admin", hashed_password="x", role="admin"))
         platform = PlatformSettings(disabled_integration_providers=[])
