@@ -98,6 +98,12 @@ from app.services.ctem.scoping import (
 )
 from app.services.ctem.scoping import exposure_hold as ctem_exposure_hold
 from app.services.ctem.scoping import scope_gate as gate
+from app.services.ctem.scoping.dismissal_codes import (
+    DISMISSED_CODE,
+    HELD_CODES,
+    SET_ASIDE_CODE,
+    held_until_restored,
+)
 from app.services.ctem.scoping.same_finding import FindingMarks
 from app.services.ctem.signals import gate_clock, signals
 from app.services.ctem.signals.rollback import ROLLED_BACK_EVIDENCE, seen_since_rollback
@@ -106,12 +112,12 @@ logger = logging.getLogger(__name__)
 
 #: The states the gate may move (``case_opened`` belongs to the case step).
 GATED_STATES: tuple[str, ...] = ("new", "confirmed", "to_validate", "watchlist", "discarded")
-#: The ``reason_code`` of a signal a person dismissed (#1505): the gate leaves it alone until it is restored.
-DISMISSED_CODE = "dismissed_by_user"
 #: #4205: the ``reason_code`` of a GitHub signal whose fork or archived repository the sync left out.
 REPOSITORY_NOT_IMPORTED_CODE = "repository_not_imported"
 #: The states a new sighting of a known signal decides again (#1505 unmatched, #2581 watchlist).
 RE_DECIDED_ON_SIGHTING: tuple[str, ...] = ("to_validate", "watchlist")
+#: Who sets a signal aside when no person did (#5600, #7548).
+PLATFORM = "the platform"
 #: What a person may do to signals from the Signals page (#1505).
 TRIAGE_ACTIONS: tuple[str, ...] = ("dismiss", "restore", "recheck")
 #: Signals one bulk evaluation reads at most.
@@ -532,8 +538,9 @@ async def _read_related_bounded(
 
 
 def _not_dismissed() -> Any:
-    """#7007: a signal no person dismissed (:func:`dismissed`); the decision is read only when no key was derived."""
-    return or_(CtemSignal.state != "discarded", signals.reason_code_column().is_distinct_from(DISMISSED_CODE))
+    """#7007: a signal not :func:`dismissed`; the decision is read only when no key was derived."""
+    code = func.coalesce(signals.reason_code_column(), "")
+    return or_(CtemSignal.state != "discarded", code.not_in(sorted(HELD_CODES)))
 
 
 def _may_be_same_finding(marks: list[FindingMarks]) -> Any:
@@ -3515,8 +3522,8 @@ def _seed_read(db: AsyncSession, key: tuple[Any, ...], found: Any, failed: Any) 
 
 
 def dismissed(row: CtemSignal) -> bool:
-    """A signal a person dismissed (#1505): no pass of the gate moves it back, only a restore."""
-    return row.state == "discarded" and (row.decision or {}).get("reason_code") == DISMISSED_CODE
+    """A signal a person dismissed (#1505) or the platform set aside (#7548): only a restore moves it back."""
+    return row.state == "discarded" and held_until_restored(row.decision)
 
 
 def version_not_affected(row: CtemSignal) -> bool:
@@ -6585,6 +6592,22 @@ def dismissal_record(row: CtemSignal, *, by: str, at: datetime) -> dict[str, Any
     }
 
 
+def set_aside_record(
+    row: CtemSignal, *, reason: str, why: str | None, case_id: uuid.UUID | None, at: datetime
+) -> dict[str, Any]:
+    """The decision record of a signal the platform sets aside (#7548): a dismissal no person made.
+
+    *reason* is the English line agents read; *why* (its key) and *case_id* are what a page words it from.
+    """
+    params = {"why": why, "case_id": str(case_id) if case_id else None}
+    return {
+        **dismissal_record(row, by=PLATFORM, at=at),
+        "reason": f"set aside by {PLATFORM}: {reason}"[:300],
+        "reason_code": SET_ASIDE_CODE,
+        "reason_params": {key: value for key, value in params.items() if value},
+    }
+
+
 async def triage(
     db: AsyncSession,
     rows: list[CtemSignal],
@@ -6612,8 +6635,8 @@ async def triage(
     actor's name; ``restore`` decides a dismissed one again; ``recheck`` runs the
     gate again on the others (a dismissed one stays dismissed). A signal that
     opened a case is skipped: the case step owns it, an open or a closed case alike
-    (#5600: a closed case already decided its members; a closed coverage roll-up
-    sets aside its cause's waiting signals itself). A signal the gate confirms
+    (#5600: a closed case already decided its members; a coverage roll-up a person
+    closed sets aside its cause's waiting signals itself). A signal the gate confirms
     opens its case at the next sweep, never one per signal here.
     """
     if action not in TRIAGE_ACTIONS:

@@ -65,6 +65,7 @@ import { ListPageHeader } from "@/components/ui/list-page-header";
 import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
 import { OpenCaseFromSignalsDialog } from "./ctem/OpenCaseDialog";
 import { DecisionReason, decisionSentence, SIGNAL_STATE_LABEL } from "./ctem/loop/DecisionReason";
+import { heldUntilRestored } from "./ctem/loop/held-decision";
 import { configurationHref, configurationStatus } from "./ctem/loop/signals-configuration";
 import { SignalsPurgeAction } from "./ctem/loop/SignalsPurgeAction";
 import { signalProviderName } from "./ctem/loop/SignalLoopTrace";
@@ -221,8 +222,8 @@ function SignalsTab() {
     setAllMatching(false);
   }, [view.state, view.recordedSince, scopeKey]);
   const selectedRows = signals.filter((s) => selected.includes(s.id));
-  const anyDismissed = selectedRows.some((s) => s.decision?.reason_code === "dismissed_by_user");
-  const anyOpen = allMatching ? view.state !== "discarded" : selectedRows.some((s) => s.decision?.reason_code !== "dismissed_by_user");
+  const anyDismissed = selectedRows.some((s) => heldUntilRestored(s.decision));
+  const anyOpen = allMatching ? view.state !== "discarded" : selectedRows.some((s) => !heldUntilRestored(s.decision));
   const runTriage = (action: CtemSignalTriageAction) => {
     const body: CtemSignalTriage = allMatching && matchingFilter ? { action, filter: matchingFilter } : { action, ids: selected };
     triage.mutate(body, {

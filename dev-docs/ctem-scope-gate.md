@@ -192,6 +192,12 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   `POST /api/v1/ctem-signals/triage` dismisses (state `discarded`, reason
   `dismissed_by_user`, kept out of every pass until restored), restores or
   re-checks the selected signals or every signal a state filter matches.
+  What the platform sets aside itself (#7548) has its own code,
+  `set_aside_by_platform`, with `why` in `reason_params` (`case_closed` and its
+  `case_id`, `covered_by_inventory`, `version_read`). Both codes are
+  `dismissal_codes.HELD_CODES`, the one set every pass, sweep and repair reads
+  (`held_until_restored`, `scope_gate_store.dismissed`): never compare to one of
+  them alone to know whether a signal may be decided, merged or deleted.
   `dry_run: true` (route and `triage_ctem_signals`, #2341) runs the same
   selection and decisions, answers `signals` (id, state before and after,
   `changed`, `unchanged` or `skipped`) with the counts, and rolls back: nothing

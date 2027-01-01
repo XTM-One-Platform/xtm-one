@@ -518,7 +518,7 @@ export default function CtemCaseDetail() {
         )}
         {e.to && e.kind === "state" && <span>{t_i18n(CASE_STATE_LABEL[e.to as keyof typeof CASE_STATE_LABEL] ?? e.to)}</span>}
         {e.kind === "retargeted" && keyVersion(e.to) && <span>{keyVersion(e.to)}</span>}
-        {e.kind === "fixed_version" && <span className="min-w-0 break-words font-medium">{caseEventSubject(e, t_i18n)}</span>}
+        {(e.kind === "fixed_version" || e.kind === "signals_set_aside") && <span className="min-w-0 break-words font-medium">{caseEventSubject(e, t_i18n)}</span>}
         {e.to && e.kind === "validation" && <span>{t_i18n(VALIDATION_RESULT_LABEL[e.to] ?? e.to)}</span>}
         {e.to && e.kind === "source_event" && (
           <span data-testid="ctem-case-source-event">{isRetestFinished(e) ? retestPlatform(e) : t_i18n(SOURCE_EVENT_LABEL[e.to] ?? e.to)}</span>

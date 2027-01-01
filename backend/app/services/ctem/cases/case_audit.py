@@ -145,6 +145,8 @@ CARRY_KINDS: frozenset[str] = frozenset(
         "issue_added",
         "issue_closed",
         "issue_reopened",
+        # The waiting signals of its cause a closed coverage case set aside (#7548).
+        "signals_set_aside",
         # An accepted case's reason edited in a person's words (#6126): reason the new words, evidence the old.
         "accepted_reason",
         # The fixed version a person recorded (#7345).

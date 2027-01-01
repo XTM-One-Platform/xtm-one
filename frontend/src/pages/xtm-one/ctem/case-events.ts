@@ -38,6 +38,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   accepted_reason: "Edited the accepted reason",
   // A fixed version a person read where no connected source did (#7345).
   fixed_version: "Recorded the fixed version",
+  // The signals of its cause that waited for a case, set aside with a close a person decided (#7548).
+  signals_set_aside: "Set aside the waiting signals of the same cause",
   // A post-quantum compliance deadline the case covers is at risk or passed (#3975).
   deadline_risk: "Compliance deadline at risk",
   // How the CVE would be exploited, read from OpenCRQ by triage (CTEM-24-UI, #936).
@@ -201,6 +203,8 @@ export function caseEventSubject(event: CtemCaseEvent, t: Translate): string | n
   if (isRetestFinished(event)) return retestPlatform(event);
   // The product and the version a person recorded (#7345): the first one has no from -> to to say it.
   if (event.kind === "fixed_version") return [event.evidence, event.to].filter(Boolean).join(" ") || null;
+  // How many signals the close set aside (#7548); none of them was on the case.
+  if (event.kind === "signals_set_aside") return t("{count, plural, one {# signal} other {# signals}}", { count: Number(event.to) || 0 });
   const step = evidenceRequestStep(event);
   if (step === "closed") return t("Case closed by the platform");
   if (step) return (event.reason ?? "").trim() || null;

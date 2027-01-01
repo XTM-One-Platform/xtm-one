@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import primary_assets
+from app.services.ctem.scoping.dismissal_codes import held_until_restored
 from app.services.ctem.signals import signals
 
 logger = logging.getLogger(__name__)
@@ -89,8 +90,7 @@ def _with_versions(row: CtemSignal) -> dict[str, Any]:
 
 
 def _movable(row: CtemSignal) -> bool:
-    reason = (row.decision or {}).get("reason_code") if isinstance(row.decision, dict) else None
-    return row.state in MERGEABLE_STATES and row.case_id is None and reason != "dismissed_by_user"
+    return row.state in MERGEABLE_STATES and row.case_id is None and not held_until_restored(row.decision)
 
 
 async def repair_split_family_keys(

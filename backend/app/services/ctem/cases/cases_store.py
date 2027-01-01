@@ -1186,9 +1186,12 @@ async def update_case(
         await _write_accepted_risk(db, case, was_accepted, accepted, actor=actor, proven=proven, now=now)
         if closing:
             await close_cancel.cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
-            if state == "resolved" and case.resolution_kind in (same_upgrade.NOT_RELEVANT, rules.DISMISSED):
-                # #5600: a coverage roll-up closed with no action takes its cause's waiting blind spots
-                # with it, else the next case-opening pass opens the cause's case again.
+            person_decided = actor_kind == "user" or dismissal is not None or bool(decided_in_words_by)
+            no_action = state == "resolved" and case.resolution_kind in (same_upgrade.NOT_RELEVANT, rules.DISMISSED)
+            if no_action and person_decided:
+                # #5600: a coverage roll-up a person closed with no action takes its cause's waiting blind spots
+                # with it, else the next case-opening pass opens the cause's case again. #7548: an agent's own
+                # close, one its autonomy level allows included, settles the signals of the case alone.
                 await coverage_cases.settle_waiting_of_closed_cause(db, case, now=now)
         if reopening:
             # A person's or an agent's reopen is a reopen for the loop (#4231): ``ctem_case.reopened``

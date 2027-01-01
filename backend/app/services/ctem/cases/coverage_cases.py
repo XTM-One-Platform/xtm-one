@@ -50,16 +50,24 @@ COVERAGE_MERGE_BATCH = 500
 REPLACED_BY_NEWER_READING = "replaced by a newer reading of the same device"
 
 
-#: #5600: who settles a waiting coverage signal on the decision record (never a person's name).
-COVERAGE_SETTLED_BY = "the platform"
-
-
 #: #5600: the gate states of a blind-spot signal still waiting for a case (no case id yet).
 WAITING_SIGNAL_STATES: tuple[str, ...] = ("new", "confirmed", "to_validate", "watchlist")
 
 
 #: #5600: why the waiting blind spots of a cause closed not relevant were set aside with it.
 COVERAGE_CAUSE_CLOSED = "its coverage case was closed with no action"
+
+
+#: #7548: the key a page words each reason from (``reason_params.why``).
+SET_ASIDE_WHY: dict[str, str] = {
+    COVERAGE_CAUSE_CLOSED: "case_closed",
+    case_events.COVERED_BY_INVENTORY: "covered_by_inventory",
+    case_events.VERSION_READ_BY_SOURCE: "version_read",
+}
+
+
+#: #7548: the case event of the waiting signals its close set aside: from the cause, to how many.
+SIGNALS_SET_ASIDE = "signals_set_aside"
 
 
 def _coverage_reading(signal: CaseSignal, devices: CaseDevices) -> tuple[str, tuple[str, ...]] | None:
@@ -200,13 +208,14 @@ async def settle_waiting_coverage(
     reason: str,
     asset_ids: set[str] | None = None,
     cause: tuple[str, str] | None = None,
+    case_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> int:
     """Set aside the blind-spot signals of one cause still waiting for a case (#5600); how many.
 
     A waiting signal (a gate state, no case id) of the ``(provider, state)`` cause is moved to
-    ``discarded`` with a dismissal record by the platform and *reason*, so no case-opening pass
-    opens its case again; a restore decides it again. With *asset_ids*, only the signals whose
+    ``discarded`` with the platform's own record (#7548: *reason*, and *case_id* when a close did it), so no
+    case-opening pass opens its case again; a restore decides it again. With *asset_ids*, only the signals whose
     measured assets are all among them; with *cause* (#7326), only those of that very cause, so a tenant's
     closed case never sets aside another tenant's blind spots. A signal already in a case is the case's to
     close. The caller commits.
@@ -240,9 +249,9 @@ async def settle_waiting_coverage(
             assets = first_measurement.first_measured_asset_ids(signal)
             if not assets or not set(assets) <= asset_ids:
                 continue
-        record = scope_gate_store.dismissal_record(signal, by=COVERAGE_SETTLED_BY, at=now)
-        record["reason"] = f"dismissed by {COVERAGE_SETTLED_BY}: {reason}"[:300]
-        signal.decision = record
+        signal.decision = scope_gate_store.set_aside_record(
+            signal, reason=reason, why=SET_ASIDE_WHY.get(reason), case_id=case_id, at=now
+        )
         signal.state = "discarded"
         signal.updated_at = now
         settled += 1
@@ -250,22 +259,36 @@ async def settle_waiting_coverage(
 
 
 async def settle_waiting_of_closed_cause(db: AsyncSession, case: CtemCase, *, now: datetime) -> int:
-    """#5600: a coverage roll-up closed with no action sets aside its cause's waiting blind spots; how many.
+    """#5600: a coverage roll-up a person closed with no action sets aside its cause's waiting blind spots; how many.
 
-    Any other case is left as is (0), a stand-in without keys included.
+    The case history gives their number (#7548). Any other case is left as is (0), a stand-in without keys included.
+    Never for an agent's own close: it read the devices of the case, not those still waiting.
     """
     cause = coverage_case.cause_of_key(getattr(case, "keys", None) or [])
     if cause is None:
         return 0
-    return await settle_waiting_coverage(
+    settled = await settle_waiting_coverage(
         db,
         organization_id=case.organization_id,
         provider=coverage_causes.source_of(cause[0]),
         state=cause[1],
         reason=COVERAGE_CAUSE_CLOSED,
         cause=cause,
+        case_id=case.id,
         now=now,
     )
+    if settled:
+        db.add(
+            case_events.case_event(
+                case.id,
+                SYSTEM_ACTOR,
+                SIGNALS_SET_ASIDE,
+                now,
+                from_value="/".join(cause)[: case_events.COLUMN_MAX],
+                to_value=str(settled),
+            )
+        )
+    return settled
 
 
 async def merge_coverage_cases(

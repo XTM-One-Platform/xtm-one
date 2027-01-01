@@ -22,8 +22,8 @@ will act on. Three windows, keys of ``platform_settings.coordination_retention``
 
 0 turns a rule off. A signal is never deleted when:
 
-- a person dismissed it (``decision.reason_code`` ``dismissed_by_user``): deleting
-  it would bring it back at its next sighting;
+- a person dismissed it or the platform set it aside (``dismissal_codes.HELD_CODES``,
+  #7548): deleting it would bring it back at its next sighting;
 - it is a watched finding that is or may be a weakness and names nothing of the
   inventory (#7317): it was parked, so never deleted, before it was watched;
 - it is linked to a case: it names one (``case_id``) or a case holds it as a
@@ -48,6 +48,7 @@ from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.cases import intake_pause
 from app.services.ctem.scoping import catalogue_vulnerabilities, watched_findings
+from app.services.ctem.scoping.dismissal_codes import HELD_CODES
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +58,6 @@ SIGNAL_RETENTION_BATCH = 1000
 MAX_BATCHES_PER_PASS = 5
 #: The ``system:<actor>`` the audit row of a pass names.
 SIGNAL_RETENTION_AUDIT_ACTOR = "ctem_signal_retention"
-#: The ``decision.reason_code`` of a signal a person dismissed (``scope_gate_store.DISMISSED_CODE``).
-DISMISSED_CODE = "dismissed_by_user"
 #: The states the sweep deletes, and the window key of each.
 #: #4282: never ``to_validate``: a parked signal is kept until the gate places it (no event lost).
 STATE_WINDOWS: dict[str, str] = {
@@ -67,14 +66,14 @@ STATE_WINDOWS: dict[str, str] = {
 }
 #: #4282: the states the sweep never deletes, whatever a window says.
 NEVER_DELETED: frozenset[str] = frozenset({"to_validate"})
-#: The states whose rule keeps a signal a person dismissed.
+#: The states whose rule keeps a signal only a restore lifts.
 _DISMISSAL_GUARDED: frozenset[str] = frozenset({"discarded"})
 
 
 def _not_dismissed() -> Any:
-    """SQL: the signal is not one a person dismissed (no decision, or another reason)."""
+    """SQL: the signal is not one only a restore lifts (no decision, or another reason)."""
     reason = CtemSignal.decision["reason_code"].as_string()
-    return or_(CtemSignal.decision.is_(None), reason.is_(None), reason != DISMISSED_CODE)
+    return or_(CtemSignal.decision.is_(None), reason.is_(None), reason.not_in(sorted(HELD_CODES)))
 
 
 def _not_in_a_case() -> Any:
@@ -87,7 +86,7 @@ def _not_in_a_case() -> Any:
 
 
 def expired_rules(state: str, cutoff: datetime) -> list[Any]:
-    """SQL: a *state* signal not seen since *cutoff*, neither dismissed by a person nor in a case."""
+    """SQL: a *state* signal not seen since *cutoff*, neither dismissed, set aside nor in a case."""
     if state in NEVER_DELETED:
         raise ValueError(f"CTEM signals in {state} are never deleted by retention (#4282)")
     rules = [CtemSignal.state == state, CtemSignal.last_seen_at < cutoff, _not_in_a_case()]

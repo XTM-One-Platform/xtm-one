@@ -23,6 +23,7 @@ from app.models.ctem_signal import CtemSignal
 from app.services.ctem.core import clock
 from app.services.ctem.core.system_actor import SYSTEM_ACTOR
 from app.services.ctem.risks import case_events
+from app.services.ctem.scoping.dismissal_codes import held_until_restored
 from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.case_link import SIGNAL_SOURCE
 
@@ -31,7 +32,7 @@ GAP_PATHS: tuple[str, ...] = ("control_decay", "blind_spot")
 _OPEN, _CLOSED = "open", "closed"
 #: Why the member of an earlier copy closes: the gap keeps one signal, whose member stays open.
 FOLDED = "the same gap, now kept as one signal"
-#: The states of an earlier copy the fold may delete; one a person dismissed is kept as it is.
+#: The states of an earlier copy the fold may delete; one only a restore lifts is kept as it is.
 _FOLDABLE: frozenset[str] = frozenset({"new", "confirmed", "to_validate", "watchlist", "discarded"})
 
 
@@ -169,8 +170,7 @@ async def _held_open(db: AsyncSession, signals: Sequence[CtemSignal]) -> dict[st
 
 
 def _deletable(signal: CtemSignal) -> bool:
-    reason = signal.decision.get("reason_code") if isinstance(signal.decision, dict) else None
-    return signal.case_id is None and signal.state in _FOLDABLE and reason != "dismissed_by_user"
+    return signal.case_id is None and signal.state in _FOLDABLE and not held_until_restored(signal.decision)
 
 
 async def fold_copies(

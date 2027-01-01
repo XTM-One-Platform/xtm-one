@@ -337,8 +337,9 @@ describe("Signals page", () => {
 
   // UX round 1 on #1521, B2: a dismissed signal stays dismissed on a re-check, so a selection of
   // dismissed signals alone is offered Restore, never Check again or Dismiss.
-  it("offers only Restore for a selection of dismissed signals", async () => {
-    const dismissed = { state: "discarded" as const, decision: { reason_code: "dismissed_by_user" } as CtemSignal["decision"] };
+  // #7548: what the platform set aside is held the same way.
+  it.each(["dismissed_by_user", "set_aside_by_platform"])("offers only Restore for a selection of %s signals", async (reason_code) => {
+    const dismissed = { state: "discarded" as const, decision: { reason_code } as CtemSignal["decision"] };
     const signals = Array.from({ length: 2 }, (_, i) => signal(i + 1, dismissed));
     renderPage("/ctem/signals?state=discarded", { total: 2, counts: { discarded: 2 }, signals });
     await screen.findAllByTestId("ctem-signal-row");

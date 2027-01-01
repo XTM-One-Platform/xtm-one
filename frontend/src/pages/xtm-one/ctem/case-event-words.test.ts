@@ -1,6 +1,7 @@
 // The History words of a case event name what it is about (#4352): a member event its member, an
 // evidence request what it asked, and a request the platform closed reads as closed, never asked.
 
+import { createIntl } from "react-intl";
 import { describe, expect, it } from "vitest";
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
 import en from "@/i18n/lang/en.json";
@@ -100,6 +101,22 @@ describe("a set-apart note reads from its content (#7056)", () => {
   it("leaves any other note to its own words", () => {
     expect(setApartNoteText(ev({ kind: "note", to: "none", reason: "Patch window agreed" }), t)).toBeNull();
     expect(setApartNoteText(ev({ kind: "state", to: "resolved", reason: REASON }), t)).toBeNull();
+  });
+});
+
+describe("the signals a close set aside (#7548)", () => {
+  const event = (to: string | null) => ev({ kind: "signals_set_aside", from: "opencrq/no_source", to });
+
+  it("gives how many, in each language, never the stored cause key", () => {
+    expect(caseEventLabel(event("20"))).toBe("Set aside the waiting signals of the same cause");
+    for (const [catalog, one, many] of [[en, "1 signal", "20 signals"], [fr, "1 signal", "20 signaux"]] as [Record<string, string>, string, string][]) {
+      const intl = createIntl({ locale: catalog === fr ? "fr-fr" : "en-us", messages: catalog });
+      const said = (id: string, values?: Record<string, string | number>) => intl.formatMessage({ id }, values);
+      expect(caseEventSubject(event("1"), said)).toBe(one);
+      expect(caseEventSubject(event("20"), said)).toBe(many);
+    }
+    for (const catalog of [en, es, fr, ja] as Record<string, string>[]) expect(catalog["Set aside the waiting signals of the same cause"]).toBeTruthy();
+    expect(caseEventIcon("signals_set_aside")).not.toBe(caseEventIcon("unheard of"));
   });
 });
 

@@ -296,6 +296,8 @@ class CtemCaseEvent(Base):
     #:   JSON, never served, #6862)
     #: | fixed_version (the fix a person recorded: from the one held, to the version, reason where they read it,
     #:   evidence the product, #7345)
+    #: | signals_set_aside (the signals of its cause that waited for a case, set aside with the close a person
+    #:   decided: from the cause ``provider/state``, to how many, #7548)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)

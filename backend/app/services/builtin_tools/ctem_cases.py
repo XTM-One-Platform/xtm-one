@@ -1980,6 +1980,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services.ctem.cases import patch_case_title as case_title
         from app.services.ctem.cases import signals_read as reads
         from app.services.ctem.cases import threat_package as ctem_threat_package
+        from app.services.ctem.cases.coverage_cases import SIGNALS_SET_ASIDE
         from app.services.ctem.core import check_results
         from app.services.ctem.core.system_actor import SYSTEM_ACTOR
         from app.services.ctem.reporting import cases_view as view_of
@@ -2543,10 +2544,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # (300k characters and a view build on a 700-issue case); get_ctem_case reads it.
                 written: list[dict[str, Any]] = []
                 others: list[dict[str, Any]] = []
+                set_aside: int | None = None
                 try:
                     after = (await ctem_case_history.events_of(db, [case.id])).get(case.id, [])
                     new = [e for e in after if e.id not in known]
                     written = [_written(e) for e in new]
+                    # #7548: the waiting signals of the cause this close set aside, none of them on the case.
+                    set_aside = next((int(e.to_value or 0) for e in new if e.kind == SIGNALS_SET_ASIDE), None)
                     applied = next((str(e.id) for e in new if e.kind == "applied_change"), None)
                     if applied:
                         others = view_of.same_technique_changes(view_of.applied_detection_changes_of(after), applied)
@@ -2617,6 +2621,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 if reads.is_close(state_before, case.state)
                                 else {}
                             ),
+                            **({"signals_set_aside": set_aside} if set_aside else {}),
                             "history_written": written,
                             # #6430: the request's asset parts not read as hosts, never dropped silently.
                             **({"evidence_assets_not_read": not_read_parts} if not_read_parts else {}),
