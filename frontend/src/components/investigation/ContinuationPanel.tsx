@@ -95,6 +95,7 @@ const WITHHELD_MESSAGES: Record<string, string> = {
   no_address:
     "recorded before continuations existed, so it cannot be re-queried",
   unreadable_address: "its stored address cannot be read",
+  public_lookups_off: "public lookups are off",
   no_longer_permitted: "you no longer have access to it",
 };
 

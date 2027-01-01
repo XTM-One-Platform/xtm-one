@@ -366,7 +366,8 @@ class ContinuationOfferResponse(BaseModel):
     pack_labels: dict[str, str] = {}
     steps: list[ContinuationStepOption] = []
     #: Sources that cannot be offered, as ``[name, reason]`` — reason being
-    #: ``no_address`` / ``unreadable_address`` / ``no_longer_permitted``.
+    #: ``no_address`` / ``unreadable_address`` / ``public_lookups_off`` /
+    #: ``no_longer_permitted``.
     #: Named rather than dropped: a remainder that silently shrinks is exactly
     #: the coverage gap this design exists to prevent.
     withheld: list[list[str]] = []

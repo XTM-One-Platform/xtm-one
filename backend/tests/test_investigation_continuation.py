@@ -29,6 +29,7 @@ from app.services.investigation_continuation import (
     MAX_CHAIN_DEPTH,
     UNQUERIED_STEP_STATUSES,
     ContinuableStep,
+    ContinuationOffer,
     analyse_coverage,
     pack_from_steps,
 )
@@ -260,6 +261,90 @@ def test_a_stored_lead_to_a_public_lookup_is_offered_only_when_they_are_on(
     )
 
     assert _is_followable_lead(cast(Any, _Namespace(lead_from_step_id=_uuid.uuid4())), rdap) is enabled
+
+
+def _stored(source: SourceDefinition, *, status: str = "skipped", lead: bool = False, **ref: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        status=status,
+        source_name=source.name,
+        source_pack_slug="reputation",
+        findings_count=0,
+        position=0,
+        source_ref=source.to_ref() | ref,
+        lead_from_step_id=uuid.uuid4() if lead else None,
+    )
+
+
+async def _offer(
+    monkeypatch: pytest.MonkeyPatch, *runs: list[SimpleNamespace], allowed: set[tuple[object, ...]]
+) -> ContinuationOffer:
+    """``build_offer`` over a chain of finished runs holding these steps."""
+    from typing import Any, cast
+
+    from app.services import investigation_continuation as continuation
+
+    chain = [
+        SimpleNamespace(id=uuid.uuid4(), status="completed", subject_type="ip", subject_value="192.0.2.1") for _ in runs
+    ]
+
+    async def chain_of(*_a: object) -> list[SimpleNamespace]:
+        return chain
+
+    async def steps_by_run(*_a: object) -> dict[uuid.UUID, list[SimpleNamespace]]:
+        return {run.id: steps for run, steps in zip(chain, runs, strict=True)}
+
+    async def identities(*_a: object) -> tuple[set[tuple[object, ...]], dict[str, str]]:
+        return allowed, {}
+
+    monkeypatch.setattr(continuation, "chain_of", chain_of)
+    monkeypatch.setattr(continuation, "_steps_by_run", steps_by_run)
+    monkeypatch.setattr(continuation, "_addressable_identities", identities)
+    return await continuation.build_offer(cast(Any, None), cast(Any, chain[0]), None)
+
+
+_RDAP = SourceDefinition(
+    name="RDAP registration (IP)", subject_types=("ip",), url_template="https://rdap.org/ip/{value}"
+)
+
+
+@pytest.mark.parametrize("lead", [False, True], ids=["planned", "lead"])
+@pytest.mark.parametrize("enabled", [False, True], ids=["off", "on"])
+@pytest.mark.asyncio
+async def test_a_public_lookup_is_withheld_because_they_are_off(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool, lead: bool
+) -> None:
+    """#7579: the reason is the setting, not an address that cannot be read."""
+    from app.services import investigation_packs as packs
+
+    monkeypatch.setattr(packs, "public_lookups_enabled", lambda: enabled)
+    offer = await _offer(monkeypatch, [_stored(_RDAP, lead=lead)], allowed=set() if lead else {_RDAP.access_identity()})
+
+    assert [step.source_name for step in offer.steps] == ([_RDAP.name] if enabled else [])
+    assert offer.withheld == (() if enabled else ((_RDAP.name, "public_lookups_off"),))
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_address_is_still_unreadable_while_lookups_are_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import investigation_packs as packs
+
+    monkeypatch.setattr(packs, "public_lookups_enabled", lambda: False)
+    offer = await _offer(monkeypatch, [_stored(_RDAP, url_template="file:///etc/hosts")], allowed=set())
+
+    assert offer.withheld == ((_RDAP.name, "unreadable_address"),)
+
+
+@pytest.mark.parametrize(("later", "named"), [("completed", 0), ("skipped", 1)])
+@pytest.mark.asyncio
+async def test_a_switched_off_lookup_is_named_once_and_only_while_unqueried(
+    monkeypatch: pytest.MonkeyPatch, later: str, named: int
+) -> None:
+    from app.services import investigation_packs as packs
+
+    monkeypatch.setattr(packs, "public_lookups_enabled", lambda: False)
+    offer = await _offer(monkeypatch, [_stored(_RDAP)], [_stored(_RDAP, status=later)], allowed=set())
+
+    assert offer.withheld == ((_RDAP.name, "public_lookups_off"),) * named
 
 
 # ── What counts as "never ran" ──────────────────────────────────────────────
