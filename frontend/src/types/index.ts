@@ -15063,8 +15063,9 @@ export interface ContinuationOffer {
   pack_labels: Record<string, string>;
   steps: ContinuationStepOption[];
   /** `[name, reason]` for sources that cannot be offered — `no_address`,
-   *  `unreadable_address`, `no_longer_permitted`. Named rather than dropped: a
-   *  remainder that silently shrinks is the gap this feature exists to close. */
+   *  `unreadable_address`, `public_lookups_off`, `no_longer_permitted`. Named
+   *  rather than dropped: a remainder that silently shrinks is the gap this
+   *  feature exists to close. */
   withheld: string[][];
   coverage: ContinuationCoverage;
 }

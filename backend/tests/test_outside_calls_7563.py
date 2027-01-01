@@ -32,6 +32,7 @@ from app.services.ctem.scoping import scope_gate as gate
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.signals import signals as ctem_signals
 from app.services.health import platform_checks
+from app.services.investigation_continuation import ContinuableStep, pack_from_steps
 from app.services.investigation_public_lookups import PUBLIC_LOOKUPS
 from app.services.organization import profile as oc
 from app.services.stix_extraction import knowledge
@@ -216,11 +217,14 @@ def test_an_investigation_queries_no_public_service_until_it_is_turned_on(monkey
 
 def test_a_continued_investigation_does_not_bring_a_public_lookup_back(monkeypatch: pytest.MonkeyPatch) -> None:
     (source, *_) = [s for s in packs.WEB_GENERAL.sources if s.is_public_lookup]
-    ref = source.to_ref()
-    with pytest.raises(ValueError, match="public lookups are off"):
-        packs.SourceDefinition.from_ref(ref, subject_types=("domain",))
+    rebuilt = packs.SourceDefinition.from_ref(source.to_ref(), subject_types=("domain",))
+    step = ContinuableStep(
+        step_id=uuid.uuid4(), source_name=rebuilt.name, source_pack_slug=None, position=0, source=rebuilt
+    )
+    pack = pack_from_steps((step,), subject_type="domain", allowance=1)
+    assert rebuilt.is_switched_off and pack.sources_for("domain") == ()
     monkeypatch.setattr(packs, "public_lookups_enabled", lambda: True)
-    assert packs.SourceDefinition.from_ref(ref, subject_types=("domain",)).url_template == source.url_template
+    assert pack.sources_for("domain") == (rebuilt,)
 
 
 def test_every_switch_is_off_by_default() -> None:

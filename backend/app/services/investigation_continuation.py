@@ -411,6 +411,10 @@ async def build_offer(db: AsyncSession, investigation: Investigation, user: User
         for step, source in candidates:
             if source.identity() in queried:
                 continue
+            if source.is_switched_off:
+                # Its address is fine: no administrator has the lookups on (#7579).
+                withheld.append((step.source_name, "public_lookups_off"))
+                continue
             if (
                 allowed is not None
                 and source.access_identity() not in allowed

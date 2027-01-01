@@ -1141,16 +1141,13 @@ class SourceDefinition:
             # check is the one that decides.
             if not template.lower().startswith(("http://", "https://")):
                 raise ValueError(f"source ref {name!r} carries a non-http url_template")
-            source = cls(
+            return cls(
                 **common,
                 # A free source stays pinned when it is continued.
                 pinned=ref.get("pinned") is True,
                 url_template=template,
                 value_transform=ref.get("value_transform") or None,
             )
-            if source.is_switched_off:
-                raise ValueError(f"source ref {name!r} is a public lookup, and public lookups are off")
-            return source
         if kind == "knowledge_base":
             floor = ref.get("min_similarity")
             if floor is not None and not isinstance(floor, (int, float)):
