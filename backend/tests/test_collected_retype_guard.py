@@ -5,16 +5,16 @@ by path (``$collected.rules[i].pattern``), by ``collected_ref``, or through a
 bulk tool that reads them server side. A byte-identical literal is bound to the
 path it copies and reported; any other literal on a collected field (a near
 copy, an unrelated rewrite, the target's current text) is refused with the
-candidate paths by index. Before the collect, a long argument on a field of a
-completed task is refused.
+candidate paths by index. Before the collect, the same rule reads the items of
+the completed tasks and the refusal asks for the collect.
 """
 
 import pytest
 
-from app.services.builtin_tools.handover import _collected_summary, long_text_fields
+from app.services.builtin_tools.handover import _collected_summary
 from app.tools.agent_loop import (
-    UNCOLLECTED_FIELDS_KEY,
     collected_literal_check,
+    note_uncollected_items,
     resolve_collected_ref_object,
     uncollected_literal_error,
 )
@@ -174,9 +174,16 @@ def test_collected_ref_object_names_a_path() -> None:
 
 
 def test_write_before_collect_is_refused() -> None:
-    session = {UNCOLLECTED_FIELDS_KEY: sorted(long_text_fields({"rules": [{"pattern": _PATTERN, "name": "x"}]}))}
-    error = uncollected_literal_error("create_opencti_indicator", {"pattern": _PATTERN}, session)
-    assert error is not None and "collect_task_results first" in error
+    session: dict[str, object] = {}
+    note_uncollected_items(session, "t1", {"rules": [{"pattern": _PATTERN, "name": "x"}]})
+    rewritten = "index=main sourcetype=powershell | search CommandLine=*DownloadString* | stats count by host"
+    for arguments in (
+        {"pattern": _PATTERN},
+        {"pattern": _PATTERN.replace("Suspicious", "Malicious")},
+        {"name": "x", "pattern": rewritten},
+    ):
+        error = uncollected_literal_error("create_opencti_indicator", arguments, session)
+        assert error is not None and "collect_task_results first" in error
     assert uncollected_literal_error("create_opencti_indicator", {"name": "x"}, session) is None
     assert uncollected_literal_error("create_opencti_indicator", {"pattern": _PATTERN}, {}) is None
 

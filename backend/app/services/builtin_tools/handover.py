@@ -112,23 +112,6 @@ def _collected_index(items: list[object]) -> list[str]:
     return lines
 
 
-def long_text_fields(data: object, depth: int = 0) -> set[str]:
-    """The keys of the dicts in *data* holding a string of 40+ characters (#2686)."""
-    found: set[str] = set()
-    if depth > 4:
-        return found
-    if isinstance(data, list):
-        for el in data[:200]:
-            found |= long_text_fields(el, depth + 1)
-    elif isinstance(data, dict):
-        for key, value in data.items():
-            if isinstance(value, str) and len(value) >= 40:
-                found.add(str(key))
-            elif isinstance(value, (dict, list)):
-                found |= long_text_fields(value, depth + 1)
-    return found
-
-
 def _path_segment(key: str) -> str:
     """One session-path segment for *key*: ``.key``, or ``["key"]`` when it needs quoting."""
     if key.isidentifier():
@@ -293,7 +276,7 @@ def _collectable_answer(result: Mapping[str, object] | None) -> str | None:
 
     A completed task's, and that of a task stopped before its work was done,
     as ``get_full_task_result`` reads them. The one rule of collection and of
-    the fields protected until it (``_note_uncollected_fields``).
+    the items protected until it (``_note_uncollected``).
     """
     if not result:
         return None
@@ -1404,22 +1387,22 @@ def _register_task_result_readers(
             if status.get("status") in _FILE_HANDOVER_STATUSES:
                 finished_file_ids.extend(file_ids)
             if status.get("status") in ("completed", "incomplete"):
-                await _note_uncollected_fields(tid)
+                await _note_uncollected(tid)
         return await _with_result_files("\n".join(lines), finished_file_ids)
 
-    async def _note_uncollected_fields(task_id: str) -> None:
-        """Record the long text fields of a finished task's structured result (#2686).
+    async def _note_uncollected(task_id: str) -> None:
+        """Record the items of a finished task's structured result (#2686, #7549).
 
-        Until ``collect_task_results`` stores them, a write call that types one
-        of these fields is refused with "collect first" (the loop reads the
-        session key ``UNCOLLECTED_FIELDS_KEY``), so only an answer collection
-        reads is recorded (``_collectable_answer``). Best effort: a result that
-        is not JSON records nothing.
+        Until ``collect_task_results`` stores them, a write call that copies an
+        item's long text, or names the item and types another one, is refused
+        with "collect first" (``uncollected_literal_error``), so only an answer
+        collection reads is recorded (``_collectable_answer``). Best effort: a
+        result that is not JSON records nothing.
         """
         import json as _json
 
         from app.services.sub_agent import get_task_result
-        from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
+        from app.tools.agent_loop import note_uncollected_items
 
         if session_vars is None or "$collected" in session_vars:
             return
@@ -1427,11 +1410,7 @@ def _register_task_result_readers(
             text = _collectable_answer(await get_task_result(db, task_id, user_id))
             if text is None:
                 return
-            parsed = _json.loads(text)
-            fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
-            fields.update(long_text_fields(parsed))
-            if fields:
-                session_vars[UNCOLLECTED_FIELDS_KEY] = sorted(fields)
+            note_uncollected_items(session_vars, task_id, _json.loads(text))
 
     def _result_file_ids(payload: dict[str, Any] | None) -> list[str]:
         """The produced-file ids a status / result payload carries.

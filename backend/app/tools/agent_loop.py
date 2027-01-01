@@ -1744,8 +1744,9 @@ _COLLECTED_GUARD_MIN_CHARS = 40
 _COLLECTED_GUARD_MAX_ITEMS = 500
 _COLLECTED_GUARD_LISTED = 20
 _COLLECTED_ID_KEYS = ("name", "title", "rule_name", "id")
-#: Session key (no ``$``: never a reference) of the long fields of completed
-#: background tasks not collected yet, written by the task tools.
+#: Session key (no ``$``: never a reference) of what completed background tasks
+#: not collected yet answered, as ``{task id: [[path, item], ...]}``: written by
+#: the task tools (``note_uncollected_items``).
 UNCOLLECTED_FIELDS_KEY = "_uncollected_fields"
 
 
@@ -1768,11 +1769,16 @@ def _collected_item_lists(collected: Any) -> list[tuple[str, list[tuple[int, dic
     return lists
 
 
+def _is_identity_key(key: str) -> bool:
+    """Whether *key* names an item: a name-like key, ``*_id`` or ``*_ids``."""
+    return key in _COLLECTED_ID_KEYS or key.endswith(("_id", "_ids"))
+
+
 def _item_identity(item: dict[str, Any]) -> str:
     """The short identifying fields of a collected item: name-like keys and ``*_id`` / ``*_ids``."""
     parts: list[str] = []
     for key, value in item.items():
-        if key in _COLLECTED_ID_KEYS or key.endswith(("_id", "_ids")):
+        if _is_identity_key(key):
             text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
             parts.append(f"{key}={text[:80]}")
     return "; ".join(parts)
@@ -1811,13 +1817,15 @@ def _with_receipts(content: str, receipts: list[str] | None) -> str:
 _COLLECTED_RESEMBLANCE = 0.6
 #: Characters compared for resemblance (bounds the difflib cost).
 _COLLECTED_RESEMBLANCE_CHARS = 4000
+#: Levels of an answer read for the check before the collect.
+_UNCOLLECTED_DEPTH = 5
 
 
 def _identity_values(item: dict[str, Any]) -> set[str]:
     """The identifying string values of a collected item (name-like keys, ``*_id`` / ``*_ids``)."""
     values: set[str] = set()
     for key, value in item.items():
-        if key not in _COLLECTED_ID_KEYS and not key.endswith(("_id", "_ids")):
+        if not _is_identity_key(key):
             continue
         for one in value if isinstance(value, list) else [value]:
             if isinstance(one, str) and one:
@@ -1846,18 +1854,37 @@ def _resembles(typed: str, stored: str) -> bool:
 
 
 def _target_match(
-    typed: str, others: dict[str, str], candidates: list[tuple[str, dict[str, Any], str]], segment: str
+    typed: str,
+    others: dict[str, str],
+    candidates: list[tuple[str, dict[str, Any], str]],
+    segment: str,
+    kind: str = "collected",
 ) -> str | None:
-    """Why a typed text targets one of the *candidates* (the argument that names it, or the resemblance), or None."""
+    """Why a typed text targets one of the *candidates* (the argument that names it, or the resemblance), or None.
+
+    The one rule of the checks before and after the collect; *kind* only words the answer.
+    """
     for path, item, stored in candidates:
         item_path = path[: -len(segment)]
         identity = _identity_values(item)
         for arg, value in others.items():
             if value in identity or (value.startswith("$collected") and value.startswith(item_path)):
-                return f"argument '{arg}' ({value[:80]!r}) names the collected item {item_path}"
+                return f"argument '{arg}' ({value[:80]!r}) names the {kind} item {item_path}"
         if _resembles(typed, stored):
             return f"the text resembles {path}"
     return None
+
+
+def _field_candidates(
+    items: Iterable[tuple[str, dict[str, Any]]], field: str
+) -> tuple[list[tuple[str, dict[str, Any], str]], str]:
+    """The items holding a long text in *field* as ``(field path, item, text)``, and the field's path segment."""
+    segment = f".{field}" if field.isidentifier() else _quote_session_key(field)
+    return [
+        (f"{path}{segment}", item, stored)
+        for path, item in items
+        if isinstance(stored := item.get(field), str) and len(stored) >= _COLLECTED_GUARD_MIN_CHARS
+    ], segment
 
 
 def _guarded_fields(argument: str, arguments: dict[str, Any]) -> str | None:
@@ -1888,8 +1915,12 @@ def collected_literal_check(
     bound: dict[str, tuple[str, Any]] = {}
     if not arguments or not session_vars or "$collected" not in session_vars:
         return bound, None
-    lists = _collected_item_lists(session_vars["$collected"])
-    if not lists:
+    held = [
+        (f"{base}[{index}]", item)
+        for base, items in _collected_item_lists(session_vars["$collected"])
+        for index, item in items
+    ]
+    if not held:
         return bound, None
     for arg, typed in arguments.items():
         if arg in resolved_keys or not isinstance(typed, str) or len(typed) < _COLLECTED_GUARD_MIN_CHARS:
@@ -1897,13 +1928,7 @@ def collected_literal_check(
         field = _guarded_fields(arg, arguments)
         if not field:
             continue
-        candidates: list[tuple[str, dict[str, Any], str]] = []
-        for base, items in lists:
-            segment = f".{field}" if field.isidentifier() else _quote_session_key(field)
-            for index, item in items:
-                stored = item.get(field)
-                if isinstance(stored, str) and len(stored) >= _COLLECTED_GUARD_MIN_CHARS:
-                    candidates.append((f"{base}[{index}]{segment}", item, stored))
+        candidates, segment = _field_candidates(held, field)
         if not candidates:
             continue
         same = next((path for path, _item, stored in candidates if stored == typed), None)
@@ -1934,24 +1959,84 @@ def collected_literal_check(
     return bound, None
 
 
+def _guarded_item(data: dict[str, Any]) -> dict[str, Any] | None:
+    """What the guard compares of an item: its long texts, cut, and its identifying values; None without a long text."""
+    kept: dict[str, Any] = {}
+    has_text = False
+    for key, value in data.items():
+        if isinstance(value, str) and len(value) >= _COLLECTED_GUARD_MIN_CHARS:
+            kept[key] = value[:_COLLECTED_RESEMBLANCE_CHARS]
+            has_text = True
+        elif _is_identity_key(key) and isinstance(value, str):
+            kept[key] = value
+        elif _is_identity_key(key) and isinstance(value, list):
+            kept[key] = [one for one in value[:_COLLECTED_GUARD_MAX_ITEMS] if isinstance(one, str)]
+    return kept if has_text else None
+
+
+def note_uncollected_items(session_vars: dict[str, Any], task_id: str, answer: Any) -> None:
+    """Keep what ``uncollected_literal_error`` compares of a finished task's *answer* (#7549).
+
+    Every object of the answer that holds a long text, outer objects first, to
+    the item bound of the check after the collect, over all the tasks noted. A
+    task read again replaces what it had noted.
+    """
+    pending = session_vars.get(UNCOLLECTED_FIELDS_KEY)
+    noted = {k: v for k, v in pending.items() if k != task_id} if isinstance(pending, dict) else {}
+    room = _COLLECTED_GUARD_MAX_ITEMS - sum(len(items) for items in noted.values())
+    found: list[list[Any]] = []
+    level: list[tuple[str, Any]] = [(f"task {task_id}", answer)]
+    for _depth in range(_UNCOLLECTED_DEPTH):
+        below: list[tuple[str, Any]] = []
+        for path, value in level:
+            if len(found) >= room:
+                break
+            if isinstance(value, list):
+                below += [(f"{path}[{i}]", one) for i, one in enumerate(value[:_COLLECTED_GUARD_MAX_ITEMS])]
+            elif isinstance(value, dict):
+                item = _guarded_item(value)
+                if item is not None:
+                    found.append([path, item])
+                below += [
+                    (f"{path}.{key}" if key.isidentifier() else f"{path}{_quote_session_key(key)}", one)
+                    for key, one in value.items()
+                    if isinstance(one, (dict, list))
+                ]
+        level = below
+    if found:
+        noted[task_id] = found
+    if noted:
+        session_vars[UNCOLLECTED_FIELDS_KEY] = noted
+
+
 def uncollected_literal_error(
     tool_name: str, arguments: dict[str, Any] | None, session_vars: dict[str, Any] | None
 ) -> str | None:
-    """The refusal for a long write argument on a field of a completed, not yet collected task."""
+    """The refusal for a long write argument that targets an item of a completed, not yet collected task.
+
+    The same rule as after the collect (``_target_match``): the call names the
+    item, or the text resembles the item's. A text on a field that merely
+    shares its name with one of the task's fields passes (#7549).
+    """
     if not arguments or not session_vars:
         return None
     pending = session_vars.get(UNCOLLECTED_FIELDS_KEY)
-    if not isinstance(pending, (list, tuple, set)) or not pending:
+    if not isinstance(pending, dict) or not pending:
         return None
-    fields = {str(f) for f in pending}
+    held = [(path, item) for items in pending.values() for path, item in items]
     for arg, typed in arguments.items():
         if not isinstance(typed, str) or len(typed) < _COLLECTED_GUARD_MIN_CHARS:
             continue
         field = _guarded_fields(arg, arguments)
-        if field in fields:
+        if not field:
+            continue
+        candidates, segment = _field_candidates(held, field)
+        matched = _target_match(typed, _call_values(arguments, arg), candidates, segment, "uncollected")
+        if matched is not None:
             return (
                 f"Argument '{arg}' of {tool_name} carries the field '{field}' of a completed "
-                f"background task that is not collected yet. The tool was NOT executed. Call "
+                f"background task that is not collected yet. The tool was NOT executed. "
+                f"What matched: {matched}. Call "
                 f"collect_task_results first, then pass the item path "
                 f"(e.g. $collected.rules[3].{field}) or use the bulk tool."
             )
@@ -16754,8 +16839,9 @@ async def run_agent_loop(
             # A write call in a run holding $collected passes a long collected
             # field by reference only (#2686): an identical literal is bound
             # to the path it copies and reported, any other literal on such a
-            # field is refused before the tool runs. Before the collect, a long
-            # argument on a field of a completed, uncollected task is refused.
+            # field is refused before the tool runs when it targets an item.
+            # Before the collect, the same rule reads the items of the
+            # completed tasks and asks for the collect (#7549).
             # ``collected_free_text`` (the agent's opt-out) skips both.
             if session_vars and not collected_free_text:
                 for tc in tool_calls:
