@@ -21890,6 +21890,7 @@
   "Open in Signals": "シグナルで開く",
   "Open case": "ケースを開く",
   "{count, plural, one {# signal} other {# signals}}": "{count, plural, other {# 件のシグナル}}",
+  "{count, plural, one {{shown} signal} other {{shown} signals}}": "{count, plural, other {{shown} 件のシグナル}}",
   "First seen {first}, last seen {last}": "初回検出 {first}、最終検出 {last}",
   "Filter the signals": "シグナルを絞り込む",
   "No signal matches the filter.": "条件に一致するシグナルはありません。",
