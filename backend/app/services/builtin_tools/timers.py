@@ -18,7 +18,9 @@ A run arms a timer for a date; the platform raises ``timer.due`` then, to the
 ``services/platform_timers.py``. No model call at arm time, no approval: the
 tools write only the calling agent's own timers. The three tools read an
 agent's keys in one scope, by agent, the scope ``arm_timer`` replaces in
-(#5995): a run sees and may cancel the timer its arm would replace.
+(#5995): a run sees and may cancel the timer its arm would replace. The
+reminder of a CTEM case takes the right a change of the case takes, read for
+the person the turn or run acts for (``case_stall.reminder_change_refusal``).
 """
 
 from __future__ import annotations
@@ -82,6 +84,8 @@ def build_timer_tools(
             )
         except pt.TimerExistsError as exc:
             return f"Not armed: {exc}"
+        except pt.TimerRefusedError as exc:
+            return f"Refused: {exc} Nothing was changed."
         except pt.TimerError as exc:
             return f"Error: {exc} Nothing was armed."
         except Exception as exc:
@@ -109,6 +113,8 @@ def build_timer_tools(
             timer = await pt.cancel_timer(
                 user_id=user_id, agent_id=agent_id, correlation_key=correlation_key or None, timer_id=timer_id or None
             )
+        except pt.TimerRefusedError as exc:
+            return f"Refused: {exc} Nothing was changed."
         except pt.TimerError as exc:
             return f"Error: {exc}"
         if timer is None:

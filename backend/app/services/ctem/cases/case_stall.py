@@ -138,6 +138,20 @@ def reminder_keys(case_id: str) -> list[str]:
     return [prefix + case_id for prefix in REMINDER_PREFIXES]
 
 
+async def reminder_change_refusal(db: Any, user: object, key: str | None) -> str | None:
+    """Why *user* may not arm, move or cancel the timer *key*, ``None`` when they may.
+
+    A case reminder is part of its case: it takes the right a change of the case takes
+    (``access.refusal``), read for the person the turn or run acts for, whatever agent, fleet or
+    assignment holds the tool. Any other timer key is not a case's and is never refused here.
+    """
+    if not key or not key.startswith(REMINDER_PREFIXES):
+        return None
+    from app.services.ctem.core import access
+
+    return await access.refusal(db, user, write=True)
+
+
 def waiting_on(case_id: str, gate_keys: Iterable[str], timer_keys: Iterable[str]) -> str:
     """``person`` when an open gate item of the case waits, ``time`` when a reminder is armed, else ``nobody``."""
     if any(key.startswith(ctem_gate_keys.GATE_KEY_PREFIX) and key.endswith(case_id) for key in gate_keys):
