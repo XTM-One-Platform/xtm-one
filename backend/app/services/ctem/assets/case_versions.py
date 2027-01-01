@@ -744,7 +744,10 @@ def patch_read_plan(
     carried = [(plain_name(product), fixed) for product, fixed in given if not systems.named(product)]
     for name in named:
         label = " ".join(str(name or "").replace("_", " ").split())
-        if label and not systems.named(label) and (fix := gate_products.fix_of(label, False, carried)) is not None:
+        if not label or systems.named(label):
+            continue
+        # #7547: the case or a signal names it, so a longer name is compared too.
+        if (fix := gate_products.fix_of(label, False, carried, named=[label])) is not None:
             add(label, fix)
     return plan
 

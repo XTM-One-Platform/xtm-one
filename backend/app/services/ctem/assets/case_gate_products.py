@@ -18,6 +18,9 @@ scope gate had opened the case on that very row. This module reads the members u
 - A product with no fix of the case that applies to it says nothing against the products that have one (#6757): it
   is listed on the member and decides only when nothing else does (``defers``). Unless a hop proved its installed
   version affected (:data:`_AFFECTED_VERSION`): the member is then never on the fix, and the row names the product.
+- A hop on a longer product name than its reference (``Edge Game Assist`` for ``Edge``) proved nothing on it unless a
+  source names that product (#7547): the gate no longer verifies one, and a stored one reads the same way. The label
+  is a product with no fix of the case (:attr:`GateProducts.others`): listed, it never decides beside another.
 - A hop whose reference is an operating system proved that system, whatever installed product it cites: a device's
   OS build is no version of an application whose name holds the word (:func:`_proved`).
 - A member a kept hop cites, on which nothing is found, is a disagreement between the two reads: it is
@@ -73,6 +76,10 @@ class GateProducts:
     cited: Mapping[str, Mapping[str, datetime | None]] = field(default_factory=dict)
     #: The labels a hop proved at an affected version (#6757).
     affected: frozenset[str] = frozenset()
+    #: The labels that are another product than the one a hop compared them with, and that no source names (#7547).
+    others: frozenset[str] = frozenset()
+    #: The products the signals name, their CVEs' included.
+    named: tuple[str, ...] = ()
 
 
 def _key(value: Any) -> str:
@@ -116,26 +123,41 @@ def _proved(hop: Mapping[str, Any]) -> str:
     return label
 
 
+def _software_refs(decision: Mapping[str, Any]) -> list[str]:
+    """The software a decision was taken on: what its signal and the CVE's record name."""
+    reconcile = decision.get("reconcile")
+    refs = reconcile.get("software_refs") if isinstance(reconcile, Mapping) else None
+    return [str(ref) for ref in refs if ref] if isinstance(refs, list) else []
+
+
 def verified_products(decisions: Iterable[Any]) -> GateProducts:
     """The products and assets the version-verified hops of *decisions* name (pure)."""
+    decisions = [d for d in decisions if isinstance(d, Mapping)]
+    named = tuple(dict.fromkeys(ref for decision in decisions for ref in _software_refs(decision)))
+    sources = primary_assets.NamedProducts(named)
+    others: set[str] = set()
+    own: set[str] = set()
     affected: set[str] = set()
     labels: dict[str, bool] = {}
     cited: dict[str, dict[str, datetime | None]] = {}
     for decision in decisions:
-        if not isinstance(decision, Mapping):
-            continue
         at = _aware(decision.get("decided_at"))
         for hop in _hops(decision):
             if hop.get("version_verified") is not True or not (label := _proved(hop)):
                 continue
-            if hop.get("version_basis") in _AFFECTED_VERSION:
-                affected.add(label)
-            labels[label] = labels.get(label, False) or hop.get("version_basis") == _BELOW_FIX
+            labels.setdefault(label, False)
+            if primary_assets.another_product(str(hop.get("reference") or ""), label) and label not in sources:
+                others.add(label)
+            else:
+                own.add(label)
+                if hop.get("version_basis") in _AFFECTED_VERSION:
+                    affected.add(label)
+                labels[label] = labels[label] or hop.get("version_basis") == _BELOW_FIX
             if asset := _key(hop.get("asset")):
                 held = cited.setdefault(asset, {})
                 known = held.get(label)
                 held[label] = max(known, at) if known and at else at or known
-    return GateProducts(labels, cited, frozenset(affected))
+    return GateProducts(labels, cited, frozenset(affected), frozenset(others - own), named)
 
 
 async def of_case(db: AsyncSession, case: Any) -> GateProducts:
@@ -152,16 +174,30 @@ def is_distribution_build(version: Any) -> bool:
     return _PACKAGE_BUILD.search(str(version or "").strip().lower()) is not None
 
 
-def fix_of(label: str, below_fix: bool, products: Iterable[tuple[str, str | list[str]]]) -> str | list[str] | None:
+def is_another_product(label: str, products: Iterable[str], named: Iterable[str]) -> bool:
+    """Whether *label* is a longer name of one of *products* that none of them nor of *named* gives whole (#7547, pure)."""
+    products = list(products)
+    return any(primary_assets.another_product(product, label) for product in products) and (
+        label not in primary_assets.NamedProducts([*products, *named])
+    )
+
+
+def fix_of(
+    label: str, below_fix: bool, products: Iterable[tuple[str, str | list[str]]], *, named: Iterable[str] = ()
+) -> str | list[str] | None:
     """The fix of the case that applies to a product the gate names *label*, ``None`` when none is known to (pure).
 
     The one product of the fix map that names it; else the case's only fix, when the gate verified *label*
-    against the CVE's fix (*below_fix*).
+    against the CVE's fix (*below_fix*). None applies to a longer name that is another product, unless the sources
+    name it (*named*, #7547); the fix of that very product comes before the one of a shorter name.
     """
     pairs = list(products)
-    named = [fixed for product, fixed in pairs if primary_assets.names_product(product, label)]
-    if len(named) == 1:
-        return named[0]
+    if is_another_product(label, [product for product, _fixed in pairs], named):
+        return None
+    carried = [(product, fixed) for product, fixed in pairs if primary_assets.names_product(product, label)]
+    whole = [fixed for product, fixed in carried if not primary_assets.another_product(product, label)]
+    if len(whole) == 1 or len(carried) == 1:
+        return whole[0] if len(whole) == 1 else carried[0][1]
     return pairs[0][1] if below_fix and len(pairs) == 1 else None
 
 

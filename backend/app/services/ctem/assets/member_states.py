@@ -88,6 +88,15 @@ async def read_on_members(
     #: Asset id -> the gate's labels the inventory lists on it.
     found_on: dict[str, set[str]] = {}
     out: list[tuple[str, str | list[str] | None, dict[str, ctem_case_gate_products.State]]] = []
+    # #7547: a longer name is another product unless a source names it: the fix of the shorter one is not its own.
+    sources, mapped = [*gate.named, *covered], [product for product, _fix in pairs]
+    spoken = primary_assets.NamedProducts([*covered, *mapped])
+    others = {
+        label
+        for label in gate.labels
+        if (label in gate.others and label not in spoken)
+        or ctem_case_gate_products.is_another_product(label, mapped, sources)
+    }
     # An operating system is read on the assets' OS build, never as an installed product.
     installed = [label for label in sorted(gate.labels) if not product_keys.os_family_of(label)]
     async with db.begin_nested():
@@ -105,8 +114,9 @@ async def read_on_members(
             )
             for name in member_of.get(str(row.get("asset_id")), ())
         ]
-        fixed = ctem_case_gate_products.fix_of(label, gate.labels[label], pairs)
-        affected = label in gate.affected
+        below = gate.labels[label]
+        fixed = None if label in others else ctem_case_gate_products.fix_of(label, below, pairs, named=sources)
+        affected = label in gate.affected and label not in others
         if states := await asyncio.to_thread(member_states, label, fixed, kept, flaw, affected=affected):
             out.append((label, fixed, states))
     # #6757: the products that have a fix first, so one that only defers never dates nor decides before them.
@@ -117,12 +127,16 @@ async def read_on_members(
         asset = str(hit["asset_id"])
         # A hop cites the asset by its inventory name, which may not be the name the case knows it by.
         cited = {**gate.cited.get(ctem_case_gate_products._key(hit["name"]), {}), **gate.cited.get(name, {})}
-        # An OS family stays on the device's record whatever is patched: a product read on the member answers it.
+        # An OS family stays on the device's record whatever is patched: a product read on the member answers it. So it
+        # does for a product that is not the case's.
         labels = {
             label: at
             for label, at in cited.items()
             if label not in found_on.get(asset, ())
-            and not (asset in already and (product_keys.os_family_of(label) or primary_assets.is_family_word(label)))
+            and not (
+                asset in already
+                and (label in others or product_keys.os_family_of(label) or primary_assets.is_family_word(label))
+            )
         }
         if labels:
             lost[name] = labels
