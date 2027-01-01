@@ -20,7 +20,12 @@ import pytest
 from app.services import sub_agent
 from app.services.builtin_tools import build_sub_agent_tools
 from app.services.builtin_tools.handover import _collected_summary
-from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY, _resolve_session_reference, uncollected_literal_error
+from app.tools.agent_loop import (
+    UNCOLLECTED_FIELDS_KEY,
+    _resolve_session_reference,
+    collected_literal_check,
+    uncollected_literal_error,
+)
 
 _DETAIL = "tools withdrawn after repeated failures of one tool"
 _PERSONAS = Path(__file__).resolve().parents[1] / "app/agents/seed_data/agent_persona"
@@ -303,7 +308,7 @@ async def test_every_finished_task_is_protected_and_a_second_check_adds_nothing(
 
 
 async def test_the_last_item_of_a_long_answer_is_protected(lab: _Lab) -> None:
-    """The bound is the one of the check after the collect: 500 items, outer items before nested ones."""
+    """The bound is the one of the check after the collect: 500 items, before the objects nested in them."""
     rules = [{"name": f"r{i}", "notes": {"text": "n" * 50}, "pattern": f"{i:03d}" * 20} for i in range(500)]
     await lab.tools["check_task_status"](lab.task({"rules": rules}))
     [items] = lab.store[UNCOLLECTED_FIELDS_KEY].values()
@@ -313,12 +318,44 @@ async def test_the_last_item_of_a_long_answer_is_protected(lab: _Lab) -> None:
     assert error is not None and ".rules[499]." in error
 
 
+_LONG = "A long line of metadata that is no item of the answer."
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        lambda rules: {"summary": _LONG, "rules": rules},
+        lambda rules: {"run": {"stats": {"summary": _LONG}}, "response": {"rules": rules}},
+        lambda rules: {"rules": [{"raw_configuration": r, "summary": _LONG} for r in rules]},
+    ],
+)
+async def test_metadata_never_takes_the_room_of_an_item(lab: _Lab, wrapper: Any) -> None:
+    """A call naming item 499 is refused before the collect as it is after it."""
+    rules = [{"name": f"r{i}", "pattern": f"{i:03d}" * 20} for i in range(500)]
+    tid = lab.task(wrapper(rules))
+    await lab.tools["check_task_status"](tid)
+    call = {"name": "r499", "pattern": "index=main sourcetype=powershell | stats count by host"}
+    assert uncollected_literal_error("create_opencti_indicator", call, lab.store) is not None
+    await lab.collect(tid, item_key="")
+    assert collected_literal_check(call, lab.store)[1] is not None
+
+
+async def test_the_metadata_of_one_task_never_takes_the_room_of_another(lab: _Lab) -> None:
+    nested = [{"name": f"a{i}", "pattern": f"a{i:03d}" * 20, "notes": {"text": _LONG}} for i in range(300)]
+    later = [{"name": f"b{i}", "pattern": f"b{i:03d}" * 20} for i in range(200)]
+    await lab.tools["check_task_status"](lab.task({"rules": nested}))
+    await lab.tools["check_task_status"](lab.task({"rules": later}))
+    call = {"name": "b199", "pattern": "index=main sourcetype=powershell | stats count by host"}
+    assert uncollected_literal_error("create_opencti_indicator", call, lab.store) is not None
+    assert sum(len(items) for items in lab.store[UNCOLLECTED_FIELDS_KEY].values()) == 500
+
+
 async def test_what_is_kept_of_an_item_is_bounded(lab: _Lab) -> None:
     item = {"name": "a", "pattern": "p" * 9000, "source_ids": ["s1", 2], "count": 3, "level": "high"}
     tid = lab.task([item])
     await lab.tools["check_task_status"](tid)
     assert lab.store[UNCOLLECTED_FIELDS_KEY] == {
-        tid: [[f"task {tid}[0]", {"name": "a", "pattern": "p" * 4000, "source_ids": ["s1"]}]]
+        tid: [[f"task {tid}[0]", {"name": "a", "pattern": "p" * 4000, "source_ids": ["s1"]}, True]]
     }
     assert uncollected_literal_error("create_opencti_indicator", {"pattern": "p" * 9000}, lab.store) is not None
 

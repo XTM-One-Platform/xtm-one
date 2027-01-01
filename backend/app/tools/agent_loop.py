@@ -1745,8 +1745,8 @@ _COLLECTED_GUARD_MAX_ITEMS = 500
 _COLLECTED_GUARD_LISTED = 20
 _COLLECTED_ID_KEYS = ("name", "title", "rule_name", "id")
 #: Session key (no ``$``: never a reference) of what completed background tasks
-#: not collected yet answered, as ``{task id: [[path, item], ...]}``: written by
-#: the task tools (``note_uncollected_items``).
+#: not collected yet answered, as ``{task id: [[path, item, collected], ...]}``:
+#: *collected* marks an object the collect would store. Written by the task tools (``note_uncollected_items``).
 UNCOLLECTED_FIELDS_KEY = "_uncollected_fields"
 
 
@@ -1817,8 +1817,6 @@ def _with_receipts(content: str, receipts: list[str] | None) -> str:
 _COLLECTED_RESEMBLANCE = 0.6
 #: Characters compared for resemblance (bounds the difflib cost).
 _COLLECTED_RESEMBLANCE_CHARS = 4000
-#: Levels of an answer read for the check before the collect.
-_UNCOLLECTED_DEPTH = 5
 
 
 def _identity_values(item: dict[str, Any]) -> set[str]:
@@ -1974,39 +1972,44 @@ def _guarded_item(data: dict[str, Any]) -> dict[str, Any] | None:
     return kept if has_text else None
 
 
-def note_uncollected_items(session_vars: dict[str, Any], task_id: str, answer: Any) -> None:
+def note_uncollected_items(
+    session_vars: dict[str, Any], task_id: str, answer: Any, items: list[dict[str, Any]]
+) -> None:
     """Keep what ``uncollected_literal_error`` compares of a finished task's *answer* (#7549).
 
-    Every object of the answer that holds a long text, outer objects first, to
-    the item bound of the check after the collect, over all the tasks noted. A
-    task read again replaces what it had noted.
+    Every object of the answer that holds a long text, to the item bound of the
+    check after the collect, over all the tasks noted. *items* are the objects
+    the collect would store: they take the room first, whatever metadata or
+    nested objects surround them. A task read again replaces what it had noted.
     """
     pending = session_vars.get(UNCOLLECTED_FIELDS_KEY)
     noted = {k: v for k, v in pending.items() if k != task_id} if isinstance(pending, dict) else {}
-    room = _COLLECTED_GUARD_MAX_ITEMS - sum(len(items) for items in noted.values())
+    collected = {id(item) for item in items}
     found: list[list[Any]] = []
     level: list[tuple[str, Any]] = [(f"task {task_id}", answer)]
-    for _depth in range(_UNCOLLECTED_DEPTH):
+    while level:
         below: list[tuple[str, Any]] = []
         for path, value in level:
-            if len(found) >= room:
-                break
             if isinstance(value, list):
                 below += [(f"{path}[{i}]", one) for i, one in enumerate(value[:_COLLECTED_GUARD_MAX_ITEMS])]
             elif isinstance(value, dict):
                 item = _guarded_item(value)
                 if item is not None:
-                    found.append([path, item])
+                    found.append([path, item, id(value) in collected])
                 below += [
                     (f"{path}.{key}" if key.isidentifier() else f"{path}{_quote_session_key(key)}", one)
                     for key, one in value.items()
                     if isinstance(one, (dict, list))
                 ]
         level = below
-    if found:
-        noted[task_id] = found
-    if noted:
-        session_vars[UNCOLLECTED_FIELDS_KEY] = noted
+    noted[task_id] = found
+    entries = [(tid, entry) for tid, kept in noted.items() for entry in kept]
+    entries.sort(key=lambda one: not one[1][2])
+    room: dict[str, list[list[Any]]] = {}
+    for tid, entry in entries[:_COLLECTED_GUARD_MAX_ITEMS]:
+        room.setdefault(tid, []).append(entry)
+    if room:
+        session_vars[UNCOLLECTED_FIELDS_KEY] = room
 
 
 def uncollected_literal_error(
@@ -2023,7 +2026,7 @@ def uncollected_literal_error(
     pending = session_vars.get(UNCOLLECTED_FIELDS_KEY)
     if not isinstance(pending, dict) or not pending:
         return None
-    held = [(path, item) for items in pending.values() for path, item in items]
+    held = [(path, item) for entries in pending.values() for path, item, _collected in entries]
     for arg, typed in arguments.items():
         if not isinstance(typed, str) or len(typed) < _COLLECTED_GUARD_MIN_CHARS:
             continue

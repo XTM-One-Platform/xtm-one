@@ -175,7 +175,8 @@ def test_collected_ref_object_names_a_path() -> None:
 
 def test_write_before_collect_is_refused() -> None:
     session: dict[str, object] = {}
-    note_uncollected_items(session, "t1", {"rules": [{"pattern": _PATTERN, "name": "x"}]})
+    rule = {"pattern": _PATTERN, "name": "x"}
+    note_uncollected_items(session, "t1", {"rules": [rule]}, [rule])
     rewritten = "index=main sourcetype=powershell | search CommandLine=*DownloadString* | stats count by host"
     for arguments in (
         {"pattern": _PATTERN},
