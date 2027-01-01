@@ -188,7 +188,8 @@ async def test_a_slow_failure_does_not_keep_the_others_from_being_reached(monkey
         raise RuntimeError("canceling statement due to statement timeout")
 
     monkeypatch.setattr(workset_service, "_purge_if_due", _fails)
-    hour = datetime(2027, 1, 1, tzinfo=UTC)
+    # The worksets are seeded from the real date: a fixed hour would stop finding them due once past.
+    hour = datetime.now(UTC)
 
     class _Clock(datetime):
         @classmethod
