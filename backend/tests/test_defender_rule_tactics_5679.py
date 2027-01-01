@@ -192,23 +192,37 @@ async def test_without_the_catalogue_the_check_is_skipped(monkeypatch):
     [{"mitre_techniques": ["T1105"], "category": "CommandAndControl"}, {"alert_title": "Renamed"}],
     ids=["requested", "stored"],
 )
-@pytest.mark.parametrize("connected", [False, True])
+@pytest.mark.parametrize(
+    ("connected", "readable", "said"),
+    [
+        (False, False, "no MITRE ATT&CK integration is connected"),
+        (True, False, "integration could not be read"),
+        (True, True, None),
+    ],
+    ids=["not-connected", "unreadable", "checked"],
+)
 async def test_validate_of_an_update_says_when_the_techniques_were_not_checked(
-    monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], connected: bool
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], connected: bool, readable: bool, said: str | None
 ) -> None:
-    """#7563: without a MITRE ATT&CK integration nothing is downloaded, and the answer says so."""
+    """#7563: without a MITRE ATT&CK catalogue the check is skipped, and the answer says why."""
     graph = _Graph((200, _STORED_BAD))
     executor = _executor(monkeypatch, graph)
 
     async def _connected() -> bool:
         return connected
 
+    async def _unreadable() -> None:
+        return None
+
     monkeypatch.setattr("app.services.stix_extraction.knowledge.attack_connected", _connected)
+    if not readable:
+        monkeypatch.setattr(df, "_technique_tactics", _unreadable)
 
     answer = await _call(executor, "update_defender_detection_rule", rule_id="72", validate=True, **change)
 
     assert answer.startswith("Applicable"), answer
-    assert ("were not checked against the category" in answer) is not connected
+    assert ("were not checked against the category" in answer) is (said is not None)
+    assert said is None or said in answer
 
 
 @pytest.mark.asyncio

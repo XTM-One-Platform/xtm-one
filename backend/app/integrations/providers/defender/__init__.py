@@ -1226,13 +1226,19 @@ async def _technique_tactics() -> dict[str, frozenset[str]] | None:
 
 async def _techniques_unchecked(category: str, techniques: list[str]) -> str:
     """The sentence of a rule whose techniques were not checked against ATT&CK, because no MITRE ATT&CK
-    integration is connected (#7563: nothing is downloaded without one); empty when they were."""
+    integration is connected (#7563: nothing is downloaded without one) or its catalogue could not be
+    read; empty when they were."""
     if _tactic_key(category) not in _ATTACK_TACTICS or not techniques:
         return ""
     from app.services.stix_extraction.knowledge import attack_connected
 
     if await attack_connected():
-        return ""
+        if await _technique_tactics() is not None:
+            return ""
+        return (
+            " The MITRE techniques were not checked against the category: the catalogue of the connected "
+            "MITRE ATT&CK integration could not be read."
+        )
     return (
         " The MITRE techniques were not checked against the category: no MITRE ATT&CK integration is connected. "
         "An administrator can connect one in Integrations."
