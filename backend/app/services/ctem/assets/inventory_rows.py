@@ -15,7 +15,7 @@ from sqlalchemy import ColumnElement, Select, and_, false, func, literal_column,
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
-from app.services.ctem.assets import case_flaw, primary_assets, product_identity
+from app.services.ctem.assets import case_flaw, longer_products, primary_assets, product_identity
 from app.services.ctem.assets import fixed_version as fixed_versions
 from app.services.ctem.assets import product_keys as ctem_product_keys
 from app.services.ctem.assets import version_verdict as verdicts
@@ -134,27 +134,6 @@ def publisher_key(value: str | None) -> str:
     return " ".join(words)
 
 
-#: Architecture words a device inventory appends to a product name (``Mozilla Firefox (x64 en-US)``, #2748).
-_ARCH_WORDS: frozenset[str] = frozenset(
-    {
-        "x64",
-        "x86",
-        "x86_64",
-        "x86-64",
-        "amd64",
-        "arm64",
-        "aarch64",
-        "ia64",
-        "win32",
-        "win64",
-        "32-bit",
-        "64-bit",
-        "32bit",
-        "64bit",
-    }
-)
-
-
 #: A dotted version (``7.2.6``), never a bare integer: ``Windows 11`` or ``Office 2019`` name a product (#2748).
 _DOTTED_VERSION = re.compile(r"^v?\d+(?:\.\d+){1,3}$")
 
@@ -179,7 +158,7 @@ _PLATFORM_SUFFIX = re.compile(r"^(.*[^\s_])[\s_]+for[\s_]+(?:" + "|".join(system
 
 def _trailing_qualifier(word: str) -> bool:
     """A last word dropped outside a group: an architecture or a dotted version."""
-    return word in _ARCH_WORDS or bool(_DOTTED_VERSION.match(word))
+    return word in longer_products.ARCHITECTURE_WORDS or bool(_DOTTED_VERSION.match(word))
 
 
 #: The word a source writes before the version it puts in a product name (``Ollama version 0.40.21``, #5870).

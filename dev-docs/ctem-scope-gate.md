@@ -373,6 +373,27 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
     rule again, known exploited first, 25 per commit. One that loses its verdict goes to
     `to_validate`, never to a case by that loss. A signal already in a case is not moved: a
     case opened on such a match stays open until a person or its own checks close it.
+- A longer product name (#7547, version rule 7547, `another_product`, `longer_products.py`): a
+  label that carries the reference's product and goes on with other product words is another
+  product (`Microsoft Edge Game Assist` for `Microsoft Edge`, `Visual Studio Code` for `Visual
+  Studio`). It keeps the name match and gives no version verdict, neither below the fix nor not
+  affected, unless a source names it whole (`NamedProducts`: the signal's software, a stated fix
+  or range, the CVE's Software).
+  - What is no other product: a version, an architecture, an edition, a channel, a language, a
+    platform, `Server`, an aside that names no add-on, and what follows a dotted version
+    (`ASP.NET Core 7.0.7 - Shared Framework`). No product is listed.
+  - A word between two words of the product counts too (`Edge Game WebView2` for `Edge WebView2`),
+    except after the first one when it opens the label: a vendor is followed by its company form or
+    its suite (`Google LLC Google Chrome`, `Microsoft Office Word`).
+  - A source naming a still longer product (`Visual Studio Code Extensions`) does not name this one.
+  - An endpoint finding on the same CVE (#5700) still verifies the hop: its source read that version
+    for that flaw on the device, whatever the label.
+  - Beside a longer product no source names, a fixed product is not `version_not_affected`: the
+    other may ship the same flaw under the same numbering. The signal goes to `to_validate`.
+  - Not caught: `Desktop`, `Client`, `Agent` and the like name another product, so a source that
+    writes the short name alone gets no verdict on them.
+  - Upgrade: the `version_not_affected` discards are decided again, as for #7466. The held signals
+    are not (`HELD_VERSION_RULE`): the rule only takes a verdict away.
 - Every affected range of a product (#7491, version rule 7491, `_Judge`): a CVE often states one
   range per release branch (`< 6.2.9`, `>= 8.0.0, < 8.23.4`). An installed version is affected
   when any reference of the product covers it, and not affected only when every one excludes

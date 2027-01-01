@@ -139,9 +139,10 @@ SAME_VULNERABILITY_CODE = "same_vulnerability"
 #: asset or not, and no device the signal names is missing from it.
 #: 7466: an installed product known to be another one that shares the CVE product's name gives no version verdict.
 #: 7491: a product the CVE lists several versions or ranges of is judged on all of them, never on the first one alone.
-VERSION_RULE = 7491
-#: The newest rule that can change a signal held ``version_not_verified``: 7269 and 7466 only take a verdict away, so
-#: raising them does not decide the held signals again. 7491 gives one to an asset on another listed version.
+#: 7547: a longer product name no source names (``Edge Game Assist`` for ``Edge``) gives no version verdict, neither way.
+VERSION_RULE = 7547
+#: The newest rule that can change a signal held ``version_not_verified``: 7269, 7466 and 7547 only take a verdict
+#: away, so raising them does not decide the held signals again. 7491 gives one to an asset on another listed version.
 HELD_VERSION_RULE = 7491
 #: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
 VERSION_NOT_AFFECTED_CODE = "version_not_affected"

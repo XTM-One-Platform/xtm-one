@@ -725,6 +725,19 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
     "the names of the operating systems a device reports, written once: every system then follows one rule": {
         "services/inventory/systems.py": frozenset({"SYSTEMS"}),
     },
+    "what an inventory writes after a product's name (architecture, edition, channel, language): it says the name ends, "
+    "never which product it is, and no product is listed (#7547)": {
+        "services/ctem/assets/longer_products.py": frozenset(
+            {
+                "EDITION_WORDS",
+                "_ADD_ON_WORDS",
+                "_CHANNEL_WORDS",
+                "_JOINING_WORDS",
+                "_LANGUAGE_WORDS",
+                "_OTHER_EDITION_WORDS",
+            }
+        ),
+    },
     "parts of a model id, read only for an id the model catalog does not list: a fact it holds wins": {
         "llm/router.py": frozenset({"_NON_CHAT_MODEL_MARKERS"}),
     },
