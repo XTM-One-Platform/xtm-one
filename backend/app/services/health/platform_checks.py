@@ -107,6 +107,8 @@ from app.services.health.engine import (
 )
 
 MODULE = "xtm_one"
+#: The security option that switches the version check on (#7563).
+VERSION_CHECK_OPTION = "version_check_enabled"
 #: How often the platform checks run (section 3, "Scheduling": aligned on the registration heartbeat).
 PLATFORM_CHECK_INTERVAL = timedelta(minutes=5)
 #: A validated licence expiring sooner than this raises a warning.
@@ -978,14 +980,14 @@ async def version_behind(db: AsyncSession, now: datetime) -> list[CheckResult]:
     from app.core.security_options import security_option
     from app.services.xtm_hub_registration import registration_platform_version
 
-    if not security_option("version_check_enabled"):
+    if not security_option(VERSION_CHECK_OPTION):
         off = _result(
             "xtm_one.version_behind",
             "info",
             "configuration",
             False,
             not_read=True,
-            subject={"setting": "version_check_enabled"},
+            subject={"setting": VERSION_CHECK_OPTION},
             evidence={},
             recommendation="Turn the version check on in Settings > Security to know when a newer release is published.",
         )
@@ -1261,11 +1263,19 @@ for _check_id, _run in (
         Check(check_id=_check_id, module=MODULE, interval=PLATFORM_CHECK_INTERVAL, run=_platform_check(_run))
     )
 
-for _check_id, _run in (
-    ("xtm_one.version_behind", version_behind),
-    ("xtm_one.certificate_expiry", certificate_expiry),
+for _check_id, _run, _option in (
+    ("xtm_one.version_behind", version_behind, VERSION_CHECK_OPTION),
+    ("xtm_one.certificate_expiry", certificate_expiry, ""),
 ):
-    register_check(Check(check_id=_check_id, module=MODULE, interval=DAILY_CHECK_INTERVAL, run=_platform_check(_run)))
+    register_check(
+        Check(
+            check_id=_check_id,
+            module=MODULE,
+            interval=DAILY_CHECK_INTERVAL,
+            run=_platform_check(_run),
+            option=_option,
+        )
+    )
 
 register_check(
     Check(

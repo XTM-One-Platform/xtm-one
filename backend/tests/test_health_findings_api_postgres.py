@@ -180,6 +180,29 @@ async def test_a_manager_reads_the_checks_only_when_an_agent_they_manage_is_enro
 
 
 @pytest.mark.asyncio
+async def test_the_card_names_the_check_an_option_switches_off(
+    xtm_one_mode: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#7563: the release check is off by default: the XTM One card names it, until its option is on."""
+    async with _scratch("hf_off") as sessions:
+        admin, owner, _mine = await _seed(sessions)
+        async with sessions() as db:
+            db.add(HealthCheckRun(check_id="xtm_one.version_behind", module="xtm_one", state="not_read"))
+            db.add(HealthCheckRun(check_id="xtm_one.licence", module="xtm_one", state="not_read"))
+            await db.commit()
+
+        async def off(user: User) -> dict[str, list[str]]:
+            async with _client(sessions, user) as client:
+                cards = (await client.get("/api/v1/health/overview")).json()["modules"]
+            return {card["module"]: card["checks_off"] for card in cards if card["checks_off"]}
+
+        assert await off(admin) == {"xtm_one": ["xtm_one.version_behind"]}
+        assert await off(owner) == {}
+        monkeypatch.setattr(settings, "version_check_enabled", True)
+        assert await off(admin) == {}
+
+
+@pytest.mark.asyncio
 async def test_a_manager_sees_only_the_findings_of_the_agents_they_manage(xtm_one_mode):
     async with _scratch("hf_owner") as sessions:
         _admin, owner, _mine = await _seed(sessions)

@@ -17664,6 +17664,8 @@ export interface HealthModuleCard {
   /** The checks behind the score, of those that had something to read; 0 of 0 when none ever ran. */
   checks_run: number;
   checks_total: number;
+  /** The checks not run because their security option is off (#7563); absent from an older backend. */
+  checks_off?: string[];
   critical: number;
   warning: number;
   info: number;

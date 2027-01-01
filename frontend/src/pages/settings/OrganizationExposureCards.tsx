@@ -452,6 +452,7 @@ export function OrganizationExposureCards({
   const criteria = useScoreCriteria(cards.includes("prioritization_policy")).data;
   const epssUnchecked = criteria?.epss === false && policy.epss_min !== null;
   const cvssUnchecked = criteria?.cvss === false && policy.cvss_min !== null;
+  const scoringOff = criteria?.scoring_off;
   const knowledge = current.enterprise_knowledge ?? [];
   const knowledgeBases = useBindableKnowledgeBases();
   const linked = useEnterpriseKnowledge(!knowledgeEditing && knowledge.length > 0);
@@ -959,7 +960,18 @@ export function OrganizationExposureCards({
           <p className="mb-4 content-compact text-default-secondary" data-testid="settings.organization.policy-not-evaluated">
             {epssUnchecked && <>{t_i18n("No connected source gives an EPSS: a signal that carries none is not checked against the EPSS minimum, and the other rules decide.")} </>}
             {cvssUnchecked && <>{t_i18n("No connected source gives a CVSS: a signal that carries none is compared through the severity its source gives.")} </>}
-            {readOnly ? (
+            {scoringOff ? (
+              <>
+                {t_i18n("{name} is connected, but its option \"Use for signal scoring\" is off.", { name: scoringOff.name })}{" "}
+                {readOnly ? (
+                  t_i18n("An administrator can turn it on in the integration.")
+                ) : (
+                  <Link to={`/integrations/${scoringOff.id}/config`} className="text-accent hover:underline">
+                    {t_i18n("Turn it on in the integration")}
+                  </Link>
+                )}
+              </>
+            ) : readOnly ? (
               t_i18n("An administrator can connect OpenCTI, OpenCRQ or Vulnerability Intelligence to read these scores.")
             ) : (
               <>

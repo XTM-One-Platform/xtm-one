@@ -33,8 +33,8 @@ class ScoringConnection:
     integration: Any
 
 
-async def scoring_connection(db: AsyncSession) -> ScoringConnection | None:
-    """The connection an administrator turned signal scoring on for, ``None`` when there is none."""
+async def _company_connections(db: AsyncSession) -> list[tuple[Any, bool]]:
+    """The connected company-managed connections that may score signals, and whether each is turned on, newest first."""
     from app.models.integration import Integration
     from app.models.platform_settings import PlatformSettings
     from app.services.integration_state import INTEGRATION_CONNECTED
@@ -49,7 +49,7 @@ async def scoring_connection(db: AsyncSession) -> ScoringConnection | None:
     ).scalar_one_or_none()
     providers = [p for p in score_sources.score_source_providers() if p not in set(disabled or [])]
     if not providers:
-        return None
+        return []
     rows = await db.execute(
         select(Integration)
         # access_restricted: bypass - a platform setting an administrator turned on, read for no acting user.
@@ -57,14 +57,32 @@ async def scoring_connection(db: AsyncSession) -> ScoringConnection | None:
             Integration.provider.in_(providers),
             Integration.status == INTEGRATION_CONNECTED,
             Integration.is_company_managed.is_(True),
-            Integration.extra_config_enc.is_not(None),
         )
         .order_by(Integration.updated_at.desc(), Integration.id)
     )
-    for integration in rows.scalars().all():
-        if score_sources.turned_on(await reveal_json_field(integration, "extra_config_enc")):
-            return ScoringConnection(provider=integration.provider, integration=integration)
+    return [
+        (
+            row,
+            bool(row.extra_config_enc) and score_sources.turned_on(await reveal_json_field(row, "extra_config_enc")),
+        )
+        for row in rows.scalars().all()
+    ]
+
+
+async def scoring_connection(db: AsyncSession) -> ScoringConnection | None:
+    """The connection an administrator turned signal scoring on for, ``None`` when there is none."""
+    for row, turned_on in await _company_connections(db):
+        if turned_on:
+            return ScoringConnection(provider=row.provider, integration=row)
     return None
+
+
+async def switched_off_connection(db: AsyncSession) -> ScoringConnection | None:
+    """A connection that could score signals once its option is turned on; ``None`` when one already is, or none exists."""
+    found = await _company_connections(db)
+    if not found or any(turned_on for _row, turned_on in found):
+        return None
+    return ScoringConnection(provider=found[0][0].provider, integration=found[0][0])
 
 
 async def read(

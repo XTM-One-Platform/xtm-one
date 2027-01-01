@@ -46,24 +46,31 @@ async def test_only_a_connected_company_connection_turned_on_is_read() -> None:
         db.add(platform)
         await db.flush()
         assert await score_enrichment.scoring_connection(db) is None
+        assert await score_enrichment.switched_off_connection(db) is None
 
         row = _connection(extra_config_enc=None)  # connected before the option existed
         db.add(row)
         await db.flush()
         assert await score_enrichment.scoring_connection(db) is None
+        off = await score_enrichment.switched_off_connection(db)
+        assert off is not None and off.integration.id == row.id
 
         row.extra_config_enc = encrypt_value(json.dumps({"use_for_signal_scoring": "off"}))
         await db.flush()
         assert await score_enrichment.scoring_connection(db) is None
+        off = await score_enrichment.switched_off_connection(db)
+        assert off is not None and off.integration.id == row.id
 
         row.extra_config_enc = encrypt_value(json.dumps({"use_for_signal_scoring": "on"}))
         await db.flush()
         chosen = await score_enrichment.scoring_connection(db)
         assert chosen is not None and chosen.provider == "vuln_intel" and chosen.integration.id == row.id
+        assert await score_enrichment.switched_off_connection(db) is None
 
         row.is_company_managed = False  # a person's own connection never scores the platform's signals
         await db.flush()
         assert await score_enrichment.scoring_connection(db) is None
+        assert await score_enrichment.switched_off_connection(db) is None
 
         row.is_company_managed, row.status = True, "disconnected"
         await db.flush()

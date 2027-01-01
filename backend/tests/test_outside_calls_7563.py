@@ -341,6 +341,16 @@ async def test_the_integration_reads_the_scores_asked_once(monkeypatch: pytest.M
     assert calls == [f"{CVE},CVE-2026-1001"]
 
 
+def test_every_scoring_option_says_what_it_does_under_its_field() -> None:
+    """The option does nothing on a personal integration and sends CVE ids out: the form says both, always visible."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+
+    for provider in score_sources.score_source_providers():
+        entry: Any = PROVIDER_CATALOG[provider]
+        help_line = entry["extra_field_inputs"][score_sources.SIGNAL_SCORING_FIELD]["help"]
+        assert "company-managed" in help_line and "CVE ids" in help_line
+
+
 @pytest.mark.parametrize(
     ("opencti", "scoring", "given"),
     [(None, False, False), (((None, None, False), "read"), False, True), (None, True, True)],
@@ -351,8 +361,18 @@ async def test_the_policy_page_says_which_scores_a_source_can_give(
     monkeypatch: pytest.MonkeyPatch, asked: list[str], opencti: Any, scoring: bool, given: bool
 ) -> None:
     needed = _platform(monkeypatch, opencti=opencti, scoring=scoring)
+    row = SimpleNamespace(id=uuid.UUID(int=1), name="Vulnerability Intelligence")
+    off: list[Any] = [None, score_enrichment.ScoringConnection("vuln_intel", row)]
+
+    async def switched_off(_db: Any) -> Any:
+        return off[0]
+
+    monkeypatch.setattr(score_enrichment, "switched_off_connection", switched_off)
     db: Any = _Db()
-    assert await store.score_criteria(db) == {"cvss": given, "epss": given}
+    assert await store.score_criteria(db) == {"cvss": given, "epss": given, "scoring_off": None}
+    del off[0]
+    named = {"id": str(row.id), "name": row.name}
+    assert await store.score_criteria(db) == {"cvss": given, "epss": given, "scoring_off": named}
     assert needed == [] and asked == []
 
 

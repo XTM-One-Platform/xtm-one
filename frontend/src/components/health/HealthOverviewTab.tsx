@@ -65,6 +65,7 @@ import {
   evidenceLabel,
   evidenceTime,
   findingTenant,
+  checksOffLines,
   moduleCardSubtitle,
   moduleCardValue,
   offlineServers,
@@ -72,7 +73,7 @@ import {
   periodLabel,
 } from "@/lib/health-modules";
 import { isCompacted } from "@/lib/number-format";
-import type { HealthFinding, HealthModule, HealthSeverity } from "@/types";
+import type { HealthFinding, HealthModule, HealthModuleCard, HealthSeverity } from "@/types";
 
 /** The health glyph, rendered by the library <Icon name> (no direct lucide-react import). */
 const HealthGlyph = (({ className }: { className?: string }) => (
@@ -568,6 +569,25 @@ type FindingsView = "open" | "dismissed" | "resolved";
 /** Rows read per status: the endpoint's page cap (``MAX_PAGE`` in platform_health_findings.py). */
 const FINDINGS_PAGE = 200;
 
+/** A module card's subtitle, then the checks that are off, each named, with the way to turn them on (#7563). */
+export function ModuleCardSubtitle({ card }: { card: HealthModuleCard }) {
+  const { t_i18n } = useFormatter();
+  const off = checksOffLines(card, t_i18n);
+  return (
+    <>
+      {moduleCardSubtitle(card, t_i18n)}
+      {off.length > 0 && (
+        <span className="mt-0.5 block" data-testid="health-checks-off">
+          {off.join(" ")}{" "}
+          <Link to="/settings/security/options" className="text-accent hover:underline">
+            {t_i18n("Turn it on in the security options")}
+          </Link>
+        </span>
+      )}
+    </>
+  );
+}
+
 export function HealthOverviewTab() {
   const { t_i18n } = useFormatter();
   const overview = useHealthOverview();
@@ -855,7 +875,7 @@ export function HealthOverviewTab() {
             icon={HealthGlyph}
             label={t_i18n(HEALTH_MODULE_LABELS[card.module])}
             value={moduleCardValue(card, t_i18n)}
-            subtitle={moduleCardSubtitle(card, t_i18n)}
+            subtitle={<ModuleCardSubtitle card={card} />}
             iconClassName={card.critical ? "text-feedback-error-primary" : card.warning ? "text-feedback-warning-primary" : undefined}
             footer={moduleFooter(card)}
           />

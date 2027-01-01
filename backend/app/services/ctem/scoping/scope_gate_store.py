@@ -795,10 +795,11 @@ async def _opencrq_absent(db: AsyncSession) -> bool:
     return not await module_account.module_connected(db, "opencrq")
 
 
-async def score_criteria(db: AsyncSession) -> dict[str, bool]:
+async def score_criteria(db: AsyncSession) -> dict[str, Any]:
     """#7563: whether a configured source can answer each score criterion, by the gate's own rule (``no_score_source``).
 
-    Read for the policy page; nothing is asked of any source.
+    ``scoring_off`` is the connected integration, ``{id, name}``, that could answer once its signal scoring is turned
+    on; ``None`` when there is none. Read for the policy page; nothing is asked of any source.
     """
 
     def how(connected: bool) -> str:
@@ -813,7 +814,11 @@ async def score_criteria(db: AsyncSession) -> dict[str, bool]:
         opencrq_score_lookup=how(not await _opencrq_absent(db)),
         enrichment_score_lookup=how(await score_enrichment.scoring_connection(db) is not None),
     )
-    return {name: not gate.no_score_source(facts, name) for name in ("cvss", "epss")}
+    off = await score_enrichment.switched_off_connection(db)
+    return {
+        **{name: not gate.no_score_source(facts, name) for name in ("cvss", "epss")},
+        "scoring_off": {"id": str(off.integration.id), "name": off.integration.name} if off else None,
+    }
 
 
 async def read_scenarios(

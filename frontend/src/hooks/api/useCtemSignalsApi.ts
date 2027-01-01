@@ -989,12 +989,17 @@ export interface ExposureDestination {
   last_success_at: string | null;
 }
 
-/** Whether a configured source can give each score the policy may ask for (#7563): `false` is not evaluated. */
+/**
+ * Whether a configured source can give each score the policy may ask for (#7563): `false` is not evaluated.
+ * `scoring_off`: the company-managed integration connected with its signal scoring off, null when there is none.
+ */
 export function useScoreCriteria(enabled = true) {
-  return useQuery<{ cvss: boolean; epss: boolean }>({
+  return useQuery<{ cvss: boolean; epss: boolean; scoring_off?: { id: string; name: string } | null }>({
     queryKey: ["ctem-signals", "score-criteria"],
     queryFn: () => api.get("/ctem-signals/score-criteria"),
     enabled,
+    // Read again on each visit: the note sends the administrator to change what it says.
+    staleTime: 0,
     retry: false,
     throwOnError: false,
   });

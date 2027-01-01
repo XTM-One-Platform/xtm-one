@@ -182,6 +182,7 @@ export function ExtraFieldInputs<T extends Record<string, unknown>>({
               {choices ? (
                 <SearchableSelect
                   aria-label={name}
+                  aria-describedby={help ? `${idBase}-${key}-help` : undefined}
                   searchable="auto"
                   sort={false}
                   options={choices}
@@ -201,7 +202,7 @@ export function ExtraFieldInputs<T extends Record<string, unknown>>({
                   onChange={(e) => set(key, e.target.value)}
                 />
               )}
-              {help && <p className="content-compact text-default-secondary">{help}</p>}
+              {help && <p id={`${idBase}-${key}-help`} className="content-compact text-default-secondary">{help}</p>}
             </div>
           );
         })}

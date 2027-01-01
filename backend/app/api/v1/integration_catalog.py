@@ -4820,7 +4820,13 @@ PROVIDER_CATALOG = {
         # #7563: off until an administrator turns it on, on a connection made before this option too
         # (``app.integrations.score_sources``).
         "extra_fields": {
-            "use_for_signal_scoring": "Use for signal scoring (on a company-managed integration)",
+            "use_for_signal_scoring": "Use for signal scoring",
+        },
+        "extra_field_inputs": {
+            "use_for_signal_scoring": {
+                "kind": "choice",
+                "help": "Works only on a company-managed integration. Sends the CVE ids of signals to NVD and FIRST.",
+            },
         },
         "extra_field_options": {
             "use_for_signal_scoring": [

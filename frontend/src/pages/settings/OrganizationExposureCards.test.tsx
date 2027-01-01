@@ -94,6 +94,16 @@ describe("Scores no configured source gives (#7563)", () => {
     await waitFor(() => expect(get).toHaveBeenCalledWith("/ctem-signals/score-criteria"));
     expect(screen.queryByTestId("settings.organization.policy-not-evaluated")).toBeNull();
   });
+
+  it("names the option that is off on a connected integration and links to it", async () => {
+    const scoring_off = { id: "int-1", name: "Vulnerability Intelligence" };
+    get.mockImplementation(async (path: string) => (path === "/ctem-signals/score-criteria" ? { cvss: false, epss: false, scoring_off } : []));
+    renderWithProviders(<Harness initial={policy} editing={false} />);
+    const note = await screen.findByTestId("settings.organization.policy-not-evaluated");
+    expect(note).toHaveTextContent('Vulnerability Intelligence is connected, but its option "Use for signal scoring" is off.');
+    expect(within(note).getByRole("link", { name: "Turn it on in the integration" })).toHaveAttribute("href", "/integrations/int-1/config");
+    expect(within(note).queryByRole("link", { name: "Connect a source" })).toBeNull();
+  });
 });
 
 describe("OrganizationExposureCards (#11543 S3)", () => {

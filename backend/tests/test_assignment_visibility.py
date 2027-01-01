@@ -451,6 +451,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "picks the company-wide OpenCTI whose identities the scope gate tries for a system signal (#7323); each "
         "identity is then checked against its own access, and the row lists nothing to a caller"
     ),
+    ("services/ctem/assets/score_enrichment.py", "_company_connections"): (
+        "the company-wide connections an administrator may turn signal scoring on for, read by the scope gate for no "
+        "acting user (#7563); the policy page names the one whose option is off, never a caller tier"
+    ),
     ("services/ctem/validation/validation_healthcheck.py", "_configured_tenant"): (
         "the Tenant field of the company-managed OpenAEV row user_creds picks (#5552), ANDed with "
         "integration_visible_filter for the item's user; a system credential lookup, lists nothing to a caller"
