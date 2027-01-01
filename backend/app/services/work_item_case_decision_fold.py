@@ -715,11 +715,15 @@ def _answer_words(decision: Any) -> str:
 
 @dataclass(frozen=True)
 class Applied:
-    """A change the case already applied (#5741): its technique, root cause and the evidence that says so."""
+    """A change the case already applied (#5741): its technique, root cause and the evidence that says so.
+
+    ``detection_only``: a detection rule known from its ``applied_change`` alone, which brings no prevention (#7568).
+    """
 
     technique: str
     root_cause: str
     evidence: str
+    detection_only: bool = False
 
 
 def _technique(value: object) -> str:
@@ -747,8 +751,9 @@ def applied_cover(entry: Mapping[str, Any], applied: Sequence[Applied]) -> Appli
     :func:`covered_by_decision` reads a decision's changes.
 
     A ``no_response`` draft is the exception (#7568): the detection fired and nothing blocked, so a
-    change recorded with no root cause (a deployed detection rule) is what revealed the gap, never
-    its fix. Only a change recorded for ``no_response`` covers it.
+    detection rule deployed on the case is what revealed the gap, never its fix. The gap's own
+    answer covers it, or an applied production change (a response action on the rule, whose entry
+    names no root cause, or a prevention control).
     """
     technique = _technique(entry.get("technique"))
     if not technique or not is_drafted_change(entry):
@@ -757,7 +762,7 @@ def applied_cover(entry: Mapping[str, Any], applied: Sequence[Applied]) -> Appli
     for change in applied:
         if not technique_covers(change.technique, technique):
             continue
-        if not change.root_cause and cause == _NO_RESPONSE:
+        if change.detection_only and cause == _NO_RESPONSE:
             continue
         if not cause or not change.root_cause or cause == change.root_cause:
             return change
@@ -818,7 +823,7 @@ def applied_rule_changes(pushed: object, integration: object = None, at: object 
     via = str(integration or "").strip()
     when = f" at {at.isoformat() if isinstance(at, datetime) else at}" if at else ""
     evidence = "detection rule applied on the case" + (f" via {via}" if via else "") + when
-    return [Applied(technique, "", evidence) for technique in techniques]
+    return [Applied(technique, "", evidence, detection_only=True) for technique in techniques]
 
 
 def _applied_answer(payload: object) -> bool:

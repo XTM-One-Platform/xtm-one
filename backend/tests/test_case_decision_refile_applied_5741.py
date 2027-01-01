@@ -12,6 +12,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -27,6 +28,13 @@ from app.services import work_item as wi
 from app.services import work_item_case_decision_fold as fold
 from app.services.company_managed_writes import person_writer
 from tests.scratch_database import ALL_TABLES, scratch_database
+from tests.test_ctem_case_tools import env  # noqa: F401 (env: fixture)
+from tests.test_detection_desk_no_response_production_change_5530 import (  # noqa: F401 (desk_env: fixture)
+    SIM_X,
+    _gate_env,
+    _propose,
+    desk_env,
+)
 from tests.work_item_owner import add_owner, owner_of
 
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
@@ -76,8 +84,6 @@ def test_an_applied_detection_rule_names_the_techniques_of_its_pushed_text_6051(
 
 
 def test_a_redrafted_folded_card_replaces_its_superseded_draft_6051() -> None:
-    from types import SimpleNamespace
-
     decision = SimpleNamespace(id=uuid.uuid4(), title="D", status="blocked", payload={}, ask=None, description="")
     first = {"technique": "T1016.001", "root_cause": "no_rule", "severity": "medium"}
     fold.note_folded_card(decision, key="k", payload=first, title="Gap", description="level: medium", now=NOW)
@@ -570,8 +576,48 @@ async def _production_change_applied(sessions: Any, world: dict[str, Any], techn
         await session.commit()
 
 
+async def _response_action_applied(sessions: Any, world: dict[str, Any], technique: str, _cause: str) -> None:
+    """A response action on the existing rule (#5530): its ``changes`` entry names no root cause."""
+    await _production_change_applied(sessions, world, technique, "")
+
+
 @pytest.mark.integration
-@pytest.mark.parametrize("record", [_gap_applied, _production_change_applied])
+async def test_the_response_action_the_desk_files_covers_its_no_response_gap_7568(
+    desk_env: SimpleNamespace,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The payload ``record_ctem_case_detection_gap`` writes, read back by ``applied_on_case`` once applied."""
+    _gate_env(monkeypatch, waits=True)
+    await _propose(desk_env, SIM_X, "T1111")
+    [filed] = desk_env.items.values()
+    async with _database() as sessions:
+        world = await _world(sessions)
+        payload = json.loads(json.dumps(filed["payload"]).replace(str(desk_env.case.id), str(world["case"])))
+        await _rule_applied(sessions, world, "tags: attack.T1111")
+        async with sessions() as session:
+            session.add(
+                WorkItem(
+                    id=uuid.uuid4(),
+                    user_id=world["user"].id,
+                    title=filed["title"],
+                    description="brief",
+                    payload={**payload, "answer": {"option": "apply"}},
+                    status="done",
+                    priority="high",
+                    correlation_key=filed["correlation_key"],
+                    source="agent",
+                    last_activity_at=NOW,
+                )
+            )
+            await session.commit()
+            applied = await fold.applied_on_case(session, world["case"])
+        entry = {"key": "k", "technique": "T1111", "root_cause": "no_response", "remediation": "Block it"}
+        cover = fold.applied_cover(entry, applied)
+        assert cover is not None and "rule change decision" in cover.evidence
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("record", [_gap_applied, _production_change_applied, _response_action_applied])
 async def test_a_no_response_change_applied_for_that_cause_is_not_asked_again_7568(
     monkeypatch: pytest.MonkeyPatch, record: Any
 ) -> None:
