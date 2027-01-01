@@ -53,6 +53,7 @@ from app.services.ctem.assets import (
     member_states,
     primary_assets,
     product_identity,
+    repository_branches,
     running_reads,
     signal_assets,
     signal_facts,
@@ -65,6 +66,7 @@ from app.services.ctem.assets import fixed_version as fixed_versions
 from app.services.ctem.assets import product_fixes as ctem_product_fixes
 from app.services.ctem.assets import product_keys as ctem_product_keys
 from app.services.ctem.assets import version_verdict as verdicts
+from app.services.ctem.core import relevance_records
 from app.services.ctem.core.program_names import program_key
 from app.services.inventory import systems
 from app.services.inventory.asset_platforms import asset_platforms
@@ -1136,6 +1138,8 @@ UNVERIFIED_IMAGE_NOT_READ = "image_not_read"
 UNVERIFIED_AMBIGUOUS = "ambiguous"
 UNVERIFIED_PRODUCT_NOT_COMPARED = "product_not_compared"
 UNVERIFIED_PRODUCT_NOT_READ = "product_not_read_on_asset"
+#: #7569: a repository the inventory reads on its default branch, while the scoping names other branches of it.
+UNVERIFIED_BRANCH_NOT_READ = "branch_not_read"
 #: The most unverified rows an answer lists; the count stays whole.
 MAX_UNVERIFIED = 50
 
@@ -1165,12 +1169,13 @@ def patch_unverified(
 
     *answer* is the ``with_devices`` read of the case's products (:func:`patch_versions`), *products*
     the products the member signals name, *compared* the products the case holds a fix for, *rows*
-    the member rows ``{name, asset_id?, ambiguous?, asset_ids?, image?}`` as the name lookup resolved them.
+    the member rows ``{name, asset_id?, ambiguous?, asset_ids?, image?, branches?}`` of :func:`patch_member_rows`.
     A named product without a fix is ``product_not_compared``; a row with no inventory asset is
     ``not_in_inventory``, or ``image_not_read`` for a finding's container image (#6672); a name
     several records carry is ``ambiguous`` unless exactly one of them holds a reading of the case's
     products (then that record is used, ``chosen_asset_id``); an asset absent from the product read is
-    ``product_not_read_on_asset``. Installs of the product outside
+    ``product_not_read_on_asset``; a repository with ``branches`` the inventory did not read is
+    ``branch_not_read`` and names them (#7569). Installs of the product outside
     the members never decide alone: a case whose members all have an asset and none is in the read
     is unverified on every member. ``{count, assets, chosen}``; ``count`` 0 keeps today's closure.
     """
@@ -1198,6 +1203,8 @@ def patch_unverified(
             out.append({"name": name, "reason": reason})
         elif str(row["asset_id"]) not in devices:
             out.append({"name": name, "reason": UNVERIFIED_PRODUCT_NOT_READ, "asset_id": str(row["asset_id"])})
+        if row.get("branches"):
+            out.append({"name": name, "reason": UNVERIFIED_BRANCH_NOT_READ, "branches": list(row["branches"])})
     return {"count": len(out), "assets": out[:MAX_UNVERIFIED], "chosen": chosen[:MAX_UNVERIFIED]}
 
 
@@ -1209,28 +1216,41 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
     does. ``None`` when the signals or the inventory cannot be read: the caller never closes then.
     #6672: the container image of an Aikido finding whose repository is held is a row too (``image``) until
     the inventory reads it or its source closes the finding: it may still ship the old package.
+    #7569: a repository row lists in ``branches`` the ones the case's newest relevance record names that the
+    inventory did not read (:mod:`app.services.ctem.assets.repository_branches`).
     """
+    from app.models.ctem_case import CtemCaseEvent
     from app.models.ctem_signal import CtemSignal
 
-    case_id = getattr(case, "id", None)
+    case_id, kind = getattr(case, "id", None), relevance_records.RELEVANCE_KIND
     if case_id is None:
         return None
     try:
         async with db.begin_nested():
             signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars())
             named = await signal_names.signal_names(db, getattr(case, "organization_id", None), signals, strict=True)
+            scored = await db.execute(
+                select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == kind)
+            )
+            newest = relevance_records.newest_record(scored.scalars())
     except Exception:  # the signals never break a case read
         logger.info("CTEM patch case signals unavailable", exc_info=True)
         return None
     products = list(dict.fromkeys(p for s in signals for p in signal_facts.signal_products(s)))
     names: list[str] = []
     images: list[str] = []
+    about: dict[str, list[Any]] = {}
     for s in signals:
         names += named.of(s)
+        for name in named.of(s):
+            about.setdefault(name, []).append(s)
         decision = getattr(s, "decision", None)
         if named.asset_of(s) is None:  # else every name it gives is that one device
-            names += [asset_keys.asset_key(n) for n in primary_assets.decision_unmatched_assets(decision, s)]
-        if not (isinstance(decision, dict) and decision.get(signal_facts.CLOSED_AT_SOURCE)):
+            unmatched = [asset_keys.asset_key(n) for n in primary_assets.decision_unmatched_assets(decision, s)]
+            names += unmatched
+            for name in unmatched:
+                about.setdefault(name, []).append(s)
+        if not signal_facts.closed_at_source(s):
             images += [asset_keys.asset_key(n) for n in primary_assets.decision_images_not_read(decision, s)]
     unread = set(images) - set(names)
     names = list(dict.fromkeys(n for n in [*images, *names] if n))[:MAX_ASSETS]
@@ -1251,6 +1271,24 @@ async def patch_member_rows(db: AsyncSession, case: Any) -> tuple[list[str], lis
             rows.append({"name": name, "ambiguous": True, "asset_ids": ambiguous[key]["asset_ids"]})
         else:
             rows.append({"name": name, "image": True} if name in unread else {"name": name})
+    if newest is None:
+        return products, rows
+    held = [[str(i) for i in row.get("asset_ids") or [row.get("asset_id")] if i] for row in rows]
+    on_asset: dict[str, list[Any]] = {}
+    for row, ids in zip(rows, held, strict=True):
+        for asset_id in ids:
+            on_asset.setdefault(asset_id, []).extend(about.get(row["name"], ()))
+    try:
+        async with db.begin_nested():
+            left = await repository_branches.unread_branches(
+                db, getattr(case, "organization_id", None), newest[1], on_asset
+            )
+    except Exception:  # a repository that cannot be read never lets the case close
+        logger.info("CTEM patch case repositories unavailable", exc_info=True)
+        return None
+    for row, ids in zip(rows, held, strict=True):
+        if branches := sorted({b for asset_id in ids for b in left.get(asset_id, ())}):
+            row["branches"] = branches
     return products, rows
 
 

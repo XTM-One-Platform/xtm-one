@@ -45,6 +45,7 @@ from app.services.ctem.cases import scoping_verdicts
 from app.services.ctem.cases.decision_recheck import NOT_APPLIED_KEY
 from app.services.ctem.core import system_actor
 from app.services.ctem.core.card_leads import PREVIOUS_ANSWER_LEAD
+from app.services.ctem.core.relevance_records import counted_signals, covered_branches
 from app.services.ctem.decisions import decision_retarget
 from app.services.ctem.decisions.decision_retarget import NOT_APPLIED_EVIDENCE
 from app.services.ctem.risks import case_events, close_reasons, new_facts
@@ -181,19 +182,6 @@ def signal_changes(signal: Any, earlier: Sequence[Any]) -> list[str]:
     if file not in {_text(_evidence(s).get("affected_file")) for s in earlier}:
         changes.append(f"new file {file}" if file else "a file that is not known")
     return [*changes, fact] if fact else changes
-
-
-def counted_signals(record: object) -> dict[str, str]:
-    """``{signal id: branch}`` of the signals a relevance record names, ``""`` for a branch it does not (pure)."""
-    rows = record.get("signals") if isinstance(record, dict) else None
-    return {str(r["id"]): _text(r.get("branch")) for r in rows or [] if isinstance(r, dict) and r.get("id")}
-
-
-def covered_branches(record: object) -> set[str]:
-    """Every branch a relevance record says its score covers (pure)."""
-    named = record.get("branches") if isinstance(record, dict) else None
-    listed = {_text(b) for b in named} if isinstance(named, list) else set()
-    return {b for b in (*listed, *counted_signals(record).values()) if b}
 
 
 def _history_changes(history: Iterable[Any], *, since: datetime) -> list[str]:
@@ -497,8 +485,6 @@ __all__ = [
     "applied_words",
     "apply_held_answers",
     "assess",
-    "counted_signals",
-    "covered_branches",
     "held_close_of",
     "is_not_relevant_close",
     "previous_answer_line",
