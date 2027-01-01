@@ -9,6 +9,7 @@ import logging
 import time
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -91,6 +92,36 @@ def control_devices(evidence: Any, depth: int = 0) -> list[str]:
     return []
 
 
+@dataclass(frozen=True)
+class MemberMoves:
+    """How many devices one control read brought into a case and took out of it (#7550)."""
+
+    joined: int = 0
+    #: Recorded as findings of the case, their signal not in it yet (held by the gate, case opening paused).
+    recorded: int = 0
+    reopened: int = 0
+    left: int = 0
+
+    @property
+    def came(self) -> int:
+        """The devices a decision has to count anew: a device that only left is none of them."""
+        return self.joined + self.recorded + self.reopened
+
+    @property
+    def total(self) -> int:
+        return self.came + self.left
+
+    def words(self) -> str:
+        """What happened, as the case history says it; empty when nothing did."""
+        said = (
+            (self.joined, "joined"),
+            (self.recorded, "recorded, not in the case yet"),
+            (self.reopened, "reopened"),
+            (self.left, "left"),
+        )
+        return ", ".join(f"{count} device(s) {what}" for count, what in said if count)
+
+
 #: #5584 reopen: most loose control signals one control fold reads to join its case.
 LOOSE_CONTROL_BATCH = 500
 
@@ -108,8 +139,8 @@ async def join_loose_control_signals(
     *,
     events: pending_events.PendingEvents | None,
     now: datetime,
-) -> int:
-    """Join to *case* the confirmed ``control_decay`` signals of other devices naming its control; how many.
+) -> set[str]:
+    """Join to *case* the confirmed ``control_decay`` signals of other devices naming its control; the devices joined.
 
     #5584 reopen: a device whose signal waits outside any case (opening paused, a drain not run yet)
     becomes a member of the control's case at the fold, as a new signal would by the case key. The
@@ -134,23 +165,23 @@ async def join_loose_control_signals(
             .scalars()
             .all()
         )
-        joined = 0
+        joined: set[str] = set()
         matching = [
             s
             for s in rows
             if (named := control_signals.control_fix_of(s)) is not None and _same_fix(named.key, fix.key)
         ]
         if not matching:
-            return 0
+            return joined
         ended = await silence_ended.ended(db, matching, now=now)
         async with db.begin_nested():
             for signal in matching:
                 if await case_open.join_case(db, signal, case, events=events, now=now, ended=ended):
-                    joined += 1
+                    joined.add(str(signal.subject_ref or "").strip().lower())
         return joined
     except Exception:
         logger.warning("CTEM case %s: loose control signals not joined (#5584)", case.id, exc_info=True)
-        return 0
+        return set()
 
 
 #: #5584 reopen 2: the source of the member signals a control reading's device list records.
@@ -241,8 +272,10 @@ CONTROL_MEMBER_SECONDS = 4.0
 
 async def record_control_members(
     db: AsyncSession, case: CtemCase, fix: case_fix.CaseFix, *, now: datetime, deadline: float | None = None
-) -> int:
-    """Record one member signal per device the control reading of *case* lists as failing; how many (#5584 reopen 2).
+) -> MemberMoves:
+    """Record one member signal per device the control reading of *case* lists as failing (#5584 reopen 2).
+
+    Answers the devices that came apart from those that left (#7550): a leave alone is nothing to decide.
 
     The reading is the evidence of a signal of the case, or of a side finding in its history, that
     names *fix* (:func:`control_fix_of`) and lists devices (:func:`control_devices`). Each device
@@ -299,7 +332,7 @@ async def record_control_members(
         members -= await _members_held_elsewhere(db, case, fix, elsewhere)
         from types import SimpleNamespace
 
-        changed = 0
+        reopened = left = 0
         details: dict[str, dict[str, str]] = {}
         listed: list[tuple[list[str], dict[str, Any]]] = []
         for evidence in readings:
@@ -329,16 +362,18 @@ async def record_control_members(
                 if source_control_reads.silence_not_read(answer, key):
                     # #7531: no activity read, no silence: nobody joins or reopens, and the open members stay.
                     if len(read_keys(fix.key)) == 1:
-                        changed += await _reconcile_control_members(db, case, key, answer, now=now)
+                        moved = await _reconcile_control_members(db, case, key, answer, now=now)
+                        reopened, left = reopened + moved.reopened, left + moved.left
                     continue
                 if len(read_keys(fix.key)) > 1:
                     # #7319: the daily evaluation ends a silent sensor; the read lists the devices and brings one back.
                     devices = await _not_replaced(db, case, answer, now=now)
-                    changed += await _reopen_silent_members(db, case, key, devices, answer, now=now)
-                    changed += await _leave_never_silent(db, case, key, devices, answer, now=now)
+                    reopened += await _reopen_silent_members(db, case, key, devices, answer, now=now)
+                    left += await _leave_never_silent(db, case, key, devices, answer, now=now)
                 else:
                     # #5987: the read is the members' truth: recovered members close, returning ones reopen.
-                    changed += await _reconcile_control_members(db, case, key, answer, now=now)
+                    moved = await _reconcile_control_members(db, case, key, answer, now=now)
+                    reopened, left = reopened + moved.reopened, left + moved.left
                 if key in case_keys.SENSOR_STATE_CONTROLS and devices:
                     followed = await silent_sensor_cases.followed_devices(db, case.organization_id)
                     devices = [d for d in devices if d.strip().lower() not in followed]
@@ -346,20 +381,21 @@ async def record_control_members(
                 if devices and source_evidence is not None:
                     listed.append((devices, source_evidence))
                     details.update(getattr(answer, "details", None) or {})
-        recorded = 0
+        recorded: set[str] = set()
+        outcomes: list[dict[str, Any]] = []
         tried = 0
         # A source read can spend the fold's floor waiting: the members get a short floor of their own.
         members_deadline = None if deadline is None else max(deadline, time.monotonic() + CONTROL_MEMBER_SECONDS)
         for devices, member_evidence in listed:
             for device in devices:
-                if recorded >= CONTROL_MEMBERS_PER_FOLD:
+                if len(recorded) >= CONTROL_MEMBERS_PER_FOLD:
                     break
                 if tried >= CONTROL_MEMBERS_PAST_DEADLINE and past_deadline(members_deadline):
                     logger.info(
                         "CTEM case %s: %s member device(s) recorded before the fold deadline; the next sweep "
                         "records the rest (#5584)",
                         case.id,
-                        recorded,
+                        len(recorded),
                     )
                     break
                 if device.lower() in members or refused.get(device.lower(), 0) >= CONTROL_MEMBER_RETRIES:
@@ -373,16 +409,19 @@ async def record_control_members(
                     source=CONTROL_MEMBER_SOURCE,
                     evidence=control_device_facts(member_evidence, details.get(device.lower()), now=now),
                 )
-                _event_row, why = await side_finding_record.record(db, case, finding, actor=SYSTEM_ACTOR, now=now)
+                _event_row, why = await side_finding_record.record(
+                    db, case, finding, actor=SYSTEM_ACTOR, now=now, report=outcomes
+                )
                 if why is None:
-                    recorded += 1
+                    recorded.add(device.lower())
+        joined = {str(o["subject"]).lower() for o in outcomes if o["recorded"] and o.get("case_id") == str(case.id)}
         if recorded:
             # #5987: a device newly listed joins the case now (the gate confirmed it), not only as a side finding.
-            changed += await join_loose_control_signals(db, case.organization_id, case, fix, events=None, now=now)
-        return recorded + changed
+            joined |= await join_loose_control_signals(db, case.organization_id, case, fix, events=None, now=now)
+        return MemberMoves(joined=len(joined), recorded=len(recorded - joined), reopened=reopened, left=left)
     except Exception:
         logger.warning("CTEM case %s: control reading members not recorded (#5584)", case.id, exc_info=True)
-        return 0
+        return MemberMoves()
 
 
 #: #5584 reopen 4: how many times a member the intake refused is recorded again before it is left out.
@@ -679,8 +718,10 @@ async def _leave_never_silent(
     return len(leaving)
 
 
-async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime) -> int:
-    """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many (#5987).
+async def _reconcile_control_members(
+    db: AsyncSession, case: CtemCase, key: str, answer: Any, *, now: datetime
+) -> MemberMoves:
+    """Close the members *answer* (a control read) shows healthy, reopen those it lists again; how many of each (#5987).
 
     A member is an asset signal of *case* the read measures (``member_ends.control_read_measures``, #6544): a
     coverage gap or a signal of another control that joined by scope is left to its own source or a
@@ -733,10 +774,9 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
         )
         read_at = getattr(answer, "tried_at", "") or now.isoformat()
         left_out = {d.strip().lower() for d in answer.left_out}
-        changed = 0
+        reopened = 0
         for signal, member in recovered:
             member.open = False
-            changed += 1
             name = str(signal.subject_ref or "").strip().lower()
             read = f"{source_control_reads.SOURCE_LABEL} read at {read_at}"
             if name in left_out:
@@ -775,7 +815,7 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
             if f"{SIGNAL_SOURCE}:{signal.id}" not in reopenable:
                 continue
             member.open = True
-            changed += 1
+            reopened += 1
             reason = (
                 f"{COVERAGE_GAP_NOT_MEASURED}: the {source_control_reads.SOURCE_LABEL} read of {control} that closed "
                 f"this issue says nothing about the coverage gap of {signal.subject_ref}"
@@ -801,7 +841,7 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
             if member.open or f"{SIGNAL_SOURCE}:{signal.id}" not in reopenable:
                 continue
             member.open = True
-            changed += 1
+            reopened += 1
             reason = f"{CONTROL_MEMBER_FAILING_AGAIN}: {source_control_reads.SOURCE_LABEL} read at {read_at} lists {signal.subject_ref} for {control}"
             db.add(
                 case_events.case_event(
@@ -813,14 +853,13 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
                     reason=reason[:300],
                 )
             )
-        if changed:
-            logger.info(
-                "CTEM case %s: %s member(s) reconciled with the control read of %s (#5987)", case.id, changed, control
-            )
-        return changed
+        moves = MemberMoves(reopened=reopened, left=len(recovered))
+        if moves.total:
+            logger.info("CTEM case %s: %s on the control read of %s (#5987)", case.id, moves.words(), control)
+        return moves
     except Exception:
         logger.warning("CTEM case %s: control members not reconciled (#5987)", case.id, exc_info=True)
-        return 0
+        return MemberMoves()
 
 
 #: #5584 reopen 4: the ``from_value`` of the one note a control case keeps about its source read.

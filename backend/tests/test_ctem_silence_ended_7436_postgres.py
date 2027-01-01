@@ -312,7 +312,7 @@ async def test_the_fold_of_a_control_joins_no_recovered_device() -> None:
                 session, world.org, case, _fix(), events=None, now=NOW
             )
             await session.commit()
-        assert joined == 1 and await world.open_members() == {member, str(silent)}
+        assert joined == {"mac-3"} and await world.open_members() == {member, str(silent)}
         await _refused(world, gone, NOW - 2 * HOUR)
 
 

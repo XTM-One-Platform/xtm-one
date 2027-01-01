@@ -161,7 +161,7 @@ async def test_every_failing_device_of_the_reading_becomes_a_member(monkeypatch:
     monkeypatch.setattr(control_members, "CONTROL_MEMBERS_PER_FOLD", 1000)
     count = await control_members.record_control_members(session, case, fix, now=NOW)  # type: ignore[arg-type]
     # mac-1 is the case's own device and mac-2 already recorded: 163 new members, one per device.
-    assert count == 163
+    assert count.came == 163
     assert [f.subject for f in recorded] == macs[2:]
     for finding in recorded:
         assert finding.trigger_path == "control_decay" and finding.subject_kind == "asset"
@@ -180,7 +180,7 @@ async def test_members_are_bounded_per_fold(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(side_finding_record, "record", record)
     monkeypatch.setattr(control_members, "CONTROL_MEMBERS_PER_FOLD", 4)
-    assert await control_members.record_control_members(session, case, fix, now=NOW) == 4  # type: ignore[arg-type]
+    assert (await control_members.record_control_members(session, case, fix, now=NOW)).came == 4  # type: ignore[arg-type]
 
 
 async def test_a_reading_of_another_control_or_a_count_alone_adds_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -194,7 +194,7 @@ async def test_a_reading_of_another_control_or_a_count_alone_adds_nobody(monkeyp
         raise AssertionError("nothing to record")
 
     monkeypatch.setattr(side_finding_record, "record", record)
-    assert await control_members.record_control_members(session, case, fix, now=NOW) == 0  # type: ignore[arg-type]
+    assert (await control_members.record_control_members(session, case, fix, now=NOW)).came == 0  # type: ignore[arg-type]
 
 
 async def test_a_refused_member_is_not_counted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -207,7 +207,7 @@ async def test_a_refused_member_is_not_counted(monkeypatch: pytest.MonkeyPatch) 
         return object(), ("intake paused" if finding.subject == "mac-1" else None)
 
     monkeypatch.setattr(side_finding_record, "record", record)
-    assert await control_members.record_control_members(session, case, fix, now=NOW) == 1  # type: ignore[arg-type]
+    assert (await control_members.record_control_members(session, case, fix, now=NOW)).came == 1  # type: ignore[arg-type]
 
 
 # --- 3. The sweep reaches a case already keyed on its control (review of #5634) ---
@@ -230,14 +230,14 @@ async def test_the_sweep_records_the_members_of_a_case_already_keyed_on_its_cont
     # The scid-5091 case re-keyed by #5612 with one member: no per-device case is left to fold.
     case = _case(["restore_control:control/scid-5091", "restore_control:asset/mac-1"])
     calls: list[tuple[Any, str]] = []
-    superseded: list[int] = []
+    superseded: list[tuple[int, str, bool]] = []
 
-    async def record_members(_db: Any, on: Any, fix: Any, **_k: Any) -> int:
+    async def record_members(_db: Any, on: Any, fix: Any, **_k: Any) -> control_members.MemberMoves:
         calls.append((on, fix.key))
-        return 163
+        return control_members.MemberMoves(joined=163)
 
-    async def supersede(_db: Any, _case: Any, folded: int, *_a: Any, **_k: Any) -> int:
-        superseded.append(folded)
+    async def supersede(_db: Any, _case: Any, folded: int, *_a: Any, **k: Any) -> int:
+        superseded.append((folded, k["moved"], k["only_open"]))
         return 1
 
     monkeypatch.setattr(control_members, "record_control_members", record_members)
@@ -254,14 +254,14 @@ async def test_the_sweep_records_the_members_of_a_case_already_keyed_on_its_cont
     )
     assert done == 1
     assert calls == [(case, "restore_control:control/scid-5091")]
-    assert superseded == [163]
+    assert superseded == [(0, "163 device(s) joined", False)]
 
 
 async def test_a_keyed_case_with_every_member_recorded_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     case = _case(["restore_control:control/scid-5091"])
 
-    async def record_members(*_a: Any, **_k: Any) -> int:
-        return 0
+    async def record_members(*_a: Any, **_k: Any) -> control_members.MemberMoves:
+        return control_members.MemberMoves()
 
     async def supersede(*_a: Any, **_k: Any) -> int:
         raise AssertionError("no new member, no new decision")
@@ -295,8 +295,8 @@ async def test_the_next_sweep_records_the_members_the_bound_left(monkeypatch: py
     monkeypatch.setattr(side_finding_record, "record", record)
     monkeypatch.setattr(control_members, "CONTROL_MEMBERS_PER_FOLD", 6)
     first = _Session([[(reading, None)], []])
-    assert await control_members.record_control_members(first, case, fix, now=NOW) == 6  # type: ignore[arg-type]
+    assert (await control_members.record_control_members(first, case, fix, now=NOW)).came == 6  # type: ignore[arg-type]
     history = [(json.dumps({"source": control_members.CONTROL_MEMBER_SOURCE, "subject": s}),) for s in recorded]
     second = _Session([[(reading, None)], history])
-    assert await control_members.record_control_members(second, case, fix, now=NOW) == 4  # type: ignore[arg-type]
+    assert (await control_members.record_control_members(second, case, fix, now=NOW)).came == 4  # type: ignore[arg-type]
     assert recorded == macs

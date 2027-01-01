@@ -126,9 +126,9 @@ async def _org(session: Any) -> uuid.UUID:
 
 async def _sweep(session: Any, case: CtemCase, *, at: datetime = NOW) -> int:
     fix = case_fix.CaseFix(key=case.keys[0], kind="restore_control", title=case.title)
-    done = await control_members.record_control_members(session, case, fix, now=at)
+    moves = await control_members.record_control_members(session, case, fix, now=at)
     await session.flush()
-    return done
+    return moves.total
 
 
 async def _signals(session: Any) -> list[CtemSignal]:

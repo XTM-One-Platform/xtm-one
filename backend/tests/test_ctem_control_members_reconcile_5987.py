@@ -122,7 +122,7 @@ async def test_members_the_read_shows_healthy_close_with_the_read_as_evidence() 
     db = _Session(signals, issues)
     answer = _read([*names[:3], "mac-5.corp", "mac-6.corp"])
     changed = await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, answer, now=NOW)  # type: ignore[arg-type]
-    assert changed == 2
+    assert changed == ctem_control_members.MemberMoves(left=2)
     assert [m.open for m in issues] == [True, True, True, False, False]
     closed = [e for e in db.added if e.kind == "issue_closed"]
     assert len(closed) == 2
@@ -140,7 +140,7 @@ async def test_a_closed_member_the_read_lists_again_reopens() -> None:
     issue = f"{SIGNAL_SOURCE}:{signals[1].id}"
     db.answers.append([(issue, f"{ctem_control_members.CONTROL_MEMBER_RECOVERED}: an earlier read")])
     changed = await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, _read(names), now=NOW)  # type: ignore[arg-type]
-    assert changed == 1 and all(m.open for m in issues)
+    assert changed == ctem_control_members.MemberMoves(reopened=1) and all(m.open for m in issues)
     assert [e.kind for e in db.added] == ["issue_reopened"]
 
 
@@ -157,7 +157,7 @@ async def test_a_member_another_pass_closed_stays_closed_when_the_read_lists_it(
         ]
     )
     changed = await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, _read(names), now=NOW)  # type: ignore[arg-type]
-    assert changed == 0
+    assert changed.total == 0
     assert [m.open for m in issues] == [True, False, False]
     assert db.added == []
 
@@ -181,7 +181,7 @@ async def test_a_read_that_lists_nobody_closes_nobody() -> None:
     signals, issues = _members(["mac-0.corp", "mac-1.corp"])
     db = _Session(signals, issues)
     changed = await ctem_control_members._reconcile_control_members(db, _case(), HEALTH_KEY, _read([]), now=NOW)  # type: ignore[arg-type]
-    assert changed == 0 and all(m.open for m in issues)
+    assert changed.total == 0 and all(m.open for m in issues)
 
 
 async def test_a_read_cut_at_the_page_cap_closes_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -191,7 +191,7 @@ async def test_a_read_cut_at_the_page_cap_closes_nobody(monkeypatch: pytest.Monk
     changed = await ctem_control_members._reconcile_control_members(
         cast("Any", db), _case(), HEALTH_KEY, _read(["mac-0.corp", "mac-1.corp"]), now=NOW
     )
-    assert changed == 0 and all(m.open for m in issues)
+    assert changed.total == 0 and all(m.open for m in issues)
 
 
 async def test_the_case_ends_with_exactly_the_failing_devices(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -218,9 +218,9 @@ async def test_the_case_ends_with_exactly_the_failing_devices(monkeypatch: pytes
         recorded.append(finding)
         return None, None
 
-    async def join(_db: Any, _org: Any, _case: Any, _fix: Any, **_k: Any) -> int:
+    async def join(_db: Any, _org: Any, _case: Any, _fix: Any, **_k: Any) -> set[str]:
         joined.append(len(recorded))
-        return len(recorded)
+        return {f.subject for f in recorded}
 
     async def nothing(*_a: Any, **_k: Any) -> None:
         return None
@@ -238,7 +238,7 @@ async def test_the_case_ends_with_exactly_the_failing_devices(monkeypatch: pytes
     # The new devices join the case in the same pass, not only as side findings.
     assert joined == [2]
     assert {f.evidence["device_id"] for f in recorded} == {IDS["mac-5.corp"], IDS["mac-6.corp"]}
-    assert moved == 2 + 2 + 2
+    assert moved == ctem_control_members.MemberMoves(joined=2, left=2), "each device counted once"
 
 
 # --- The EDR telemetry cross-check -----------------------------------------------------
