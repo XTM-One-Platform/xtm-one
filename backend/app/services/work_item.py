@@ -2955,11 +2955,15 @@ async def create_work_item(
             from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
             group_case = ctem_decision_groups.case_id_of(key)
-            # A re-run of a case with an open injector fault is parked behind it (#4682), never grouped.
+            # A re-run of a case with an open injector fault is parked behind it (#4682), never grouped; one that
+            # asks for a failed step again (#7551) keeps the card that says so.
             if (
                 group_case is not None
                 and ctem_execution_failure_link.gate_case(key) is not None
-                and await ctem_execution_failure_link.open_failure_ids(db, group_case)
+                and (
+                    await ctem_execution_failure_link.open_failure_ids(db, group_case)
+                    or await ctem_execution_failure_link.asks_failed_steps_again(db, group_case)
+                )
             ):
                 group_case = None
             if group_case is not None and not in_partner:
@@ -3079,10 +3083,17 @@ async def create_work_item(
             # One OpenAEV execution fault, one decision (#4334): a case's re-run gate and the
             # injector fault of the same case name each other, and the gate waits on the fault.
             linked = await ctem_execution_failure_link.link_at_create(
-                db, correlation_key=key, payload=payload, new_item_id=new_item_id, now=now
+                db,
+                correlation_key=key,
+                payload=payload,
+                new_item_id=new_item_id,
+                now=now,
+                ask=structured_ask if needs_human else None,
             )
             if linked is not None:
                 payload = linked.payload
+                if linked.ask is not None:
+                    structured_ask = linked.ask
                 line = linked.note_for(bool(needs_human))
                 description = f"{line}\n\n{description}" if description else line
                 if linked.park_on and needs_human:
@@ -7135,7 +7146,7 @@ async def answer_work_item(
             if not group_answer:
                 from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
-                # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
+                # An injector fault answered retry, fixed or accept gives the CTEM re-run gate it held its card (#4334, #7551).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
                 # A repair item answered repaired or cannot repair ends, and its fault card is back (#5486).
                 repaired_fault = await ctem_execution_failure_link.end_repair_on_answer(db, item, option=key, now=now)

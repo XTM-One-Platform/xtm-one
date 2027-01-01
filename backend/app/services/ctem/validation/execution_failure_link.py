@@ -33,7 +33,11 @@ The platform links them where the items are written, whichever comes first:
   the gate its card back; ``accept`` records the failed steps in the gate's
   ``excluded_inject_ids`` (#5646), ``accept_injector`` the whole injector in
   ``excluded_injectors``; the card says how many injects leave the re-run, and a
-  gate with nothing left to run is closed, never offered.
+  gate with nothing left to run is closed, never offered. ``retry`` and ``fixed``
+  (#7551) put the failed steps the gate was not filed for in its question and its
+  ``approved_inject_ids`` (:func:`ask_failed_steps`): one approval covers both, and
+  nothing runs before it. A card that cannot take them, or none waiting, leaves them
+  to the case's next validation card (:func:`_pending_retries`).
 - :func:`restore_parked`: the backstop of the dependency sweep: a parked gate
   whose faults were all finished another way (done, cancelled) gets its card
   back instead of reopening to its owner with no card.
@@ -57,7 +61,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -71,12 +75,15 @@ from app.agents.openaev_detection_desk import (
     EXECUTION_FAILURE_FIXED,
     EXECUTION_FAILURE_PREFIX,
     EXECUTION_FAILURE_REPAIR_PAYLOAD,
+    EXECUTION_FAILURE_RETRY,
     EXECUTION_FAILURE_ROUTE,
     FAULT_KIND_EXECUTOR,
     FAULT_KIND_KEY,
     FAULT_KIND_PAYLOAD,
     FAULT_KINDS,
     PAYLOAD_CHANGE_KEY,
+    RETRY_EVIDENCE,
+    RETRY_EVIDENCE_KEY,
 )
 from app.core.config import settings
 from app.core.json_sql import when_json_parseable
@@ -88,15 +95,27 @@ from app.services.ctem.core.card_leads import (
     CASES_LINE_LEAD,
     DRAFTED_CHANGE_LEAD,
     NARROWED_LEAD,
+    NOT_RETRIED_LEAD,
     REPAIR_ENDED_LEAD,
     RESTORED_CARD_LINE,
+    RETRIED_LEAD,
     ROUTE_UNAVAILABLE_LINE,
     WAITS_REPAIR_LEAD,
 )
 from app.services.ctem.decisions import execution_failure_cases
+from app.services.ctem.decisions.validation_leads import LAUNCH_KEY
 from app.services.ctem.scoping import case_history
-from app.services.ctem.validation import validation_scenario
-from app.services.decision_ask import normalize_ask, unreadable_reasons
+from app.services.ctem.validation import copy_simulation, validation_scenario
+from app.services.decision_ask import (
+    MAX_EFFECT_CHARS,
+    MAX_OPTIONS,
+    MAX_QUESTION_CHARS,
+    REVISION_FIELD,
+    card_revision,
+    fit,
+    normalize_ask,
+    unreadable_reasons,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -145,12 +164,25 @@ ASSET_SCOPE = "asset:"
 _ASSET_CHARS = 200
 #: The answers to an execution fault that release the re-run gate.
 RELEASING_ANSWERS: tuple[str, ...] = (
+    EXECUTION_FAILURE_RETRY,
     EXECUTION_FAILURE_FIXED,
     EXECUTION_FAILURE_ACCEPT,
     EXECUTION_FAILURE_ACCEPT_INJECTOR,
 )
 #: The answers that narrow the re-run (#5646): the failed steps, or the whole injector.
 ACCEPT_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_ACCEPT, EXECUTION_FAILURE_ACCEPT_INJECTOR)
+#: The answers after which the re-run asks for the failed steps too (#7551).
+RETRYING_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_RETRY, EXECUTION_FAILURE_FIXED)
+#: The payload key of a fault naming its failed injects in words, by scenario inject id (#7551).
+FAILED_NAMES_KEY = "failed_inject_names"
+ASSET_NAME_KEY = "asset_name"
+#: The failed steps of the filings that joined a fault, by case (#7551): each case has its own scenario.
+JOINED_STEPS_KEY = "joined_failed_steps"
+#: The payload key of an answered fault listing the cases whose re-run must ask for its failed steps (#7551).
+RETRY_CASES_KEY = "retry_case_ids"
+#: The payload key of a re-run gate naming the faults whose failed steps it asks for (#7551): once such a gate
+#: is answered, no later card asks for them again.
+RETRIED_FAULTS_KEY = "retried_execution_failure_item_ids"
 #: The correlation key prefix of the repair item a ``route`` answer files (#5447), followed by the fault id.
 REPAIR_KEY_PREFIX = "openaev:detection-desk:execution-repair:"
 #: The payload key of a fault naming its repair item, and of the repair naming its fault.
@@ -187,6 +219,8 @@ class CreateLink:
     #: What the caller is told about the link (#4682): the case, the gate linked (or ``None``) and
     #: whether the case's next validation waits on the new fault.
     report: dict[str, Any] | None = None
+    #: The card of a new re-run gate that also asks for earlier failed steps (#7551), else ``None``.
+    ask: dict[str, Any] | None = None
 
     def note_for(self, parked: bool) -> str:
         """The line the new item's description opens with: a gate that runs without a person is linked, not parked."""
@@ -354,7 +388,7 @@ def parked_reason(failure_ids: Sequence[str]) -> str:
     """The blocked reason of a re-run gate waiting on *failure_ids*. Pure."""
     return (
         f"{decision_notes.PARKED_REASON_LEAD}{', '.join(failure_ids)}: a re-run now would fail on the same injector; "
-        "the re-run is asked once the fault is answered fixed or accepted."
+        "the re-run is asked once the fault is answered retry, fixed or accepted."
     )
 
 
@@ -505,6 +539,54 @@ def _readable_name(text: str) -> bool:
 
 
 def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> tuple[Any, Any, list[str]]:
+    """The card of a new execution fault: shaped by what failed (:func:`_shaped_fault_card`), then ``retry`` (#7551). Pure.
+
+    An executor fault whose failed steps are all known in its case's scenario offers
+    ``retry``, its effect written here. It is recommended on the evidence the desk wrote
+    (``retry_evidence``) and never without it. Any other fault never offers it: the answer
+    could not put the step back in a re-run.
+    """
+    ask, data, warnings = _shaped_fault_card(correlation_key, ask, payload)
+    if not str(correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX) or not isinstance(ask, Mapping):
+        return ask, data, warnings
+    options = list(ask.get("options") or [])
+    own = next((o for o in options if _option_key(o) == EXECUTION_FAILURE_RETRY), None)
+    others = [o for o in options if o is not own]
+    keys = {_option_key(o): o.get("key") for o in others if isinstance(o, Mapping)}
+    recommended = str(ask.get("recommendation") or "").strip().casefold()
+    effect = retry_effect(correlation_key, data) if fault_kind(data) == FAULT_KIND_EXECUTOR else ""
+    if not effect or (own is None and len(options) >= MAX_OPTIONS):
+        if own is None:
+            return ask, data, warnings
+        warnings.append(
+            f"Option {EXECUTION_FAILURE_RETRY} dropped (#7551): it needs an executor fault of a case whose every "
+            "failed step is found in the case scenario."
+        )
+        out = {**ask, "options": others}
+        if recommended == EXECUTION_FAILURE_RETRY:
+            out["recommendation"] = (
+                keys.get(EXECUTION_FAILURE_REPAIR_PAYLOAD)
+                or keys.get(EXECUTION_FAILURE_ROUTE)
+                or keys.get(EXECUTION_FAILURE_ACCEPT)
+            )
+        return out, data, warnings
+    retry = {"key": EXECUTION_FAILURE_RETRY, "label": "Run the failed step again", **(own or {}), "effect": effect}
+    at = next((n + 1 for n, o in enumerate(others) if _option_key(o) == EXECUTION_FAILURE_ROUTE), 0)
+    out = {**ask, "options": [*others[:at], retry, *others[at:]]}
+    if str(data.get(RETRY_EVIDENCE_KEY) or "").strip().casefold() in RETRY_EVIDENCE:
+        # An accept the desk recommends beside a route is its own judgement; any other one only replaced a route.
+        if recommended not in ACCEPT_ANSWERS or EXECUTION_FAILURE_ROUTE not in keys:
+            out["recommendation"] = retry["key"]
+    elif recommended == EXECUTION_FAILURE_RETRY:
+        out["recommendation"] = keys.get(EXECUTION_FAILURE_ROUTE) or keys.get(EXECUTION_FAILURE_ACCEPT)
+        warnings.append(
+            f"Recommendation {EXECUTION_FAILURE_RETRY} rewritten to {out['recommendation']} (#7551): nothing in the "
+            f"payload shows the executor works again; write {RETRY_EVIDENCE_KEY} ({' or '.join(RETRY_EVIDENCE)})."
+        )
+    return out, data, warnings
+
+
+def _shaped_fault_card(correlation_key: object, ask: Any, payload: object) -> tuple[Any, Any, list[str]]:
     """*ask* and *payload* of a new execution fault shaped by what failed (#5724), and the warnings. Pure.
 
     The payload gains ``fault_kind``. A ``payload`` fault carrying its drafted change
@@ -594,6 +676,231 @@ def fault_card_at_create(correlation_key: object, ask: Any, payload: object) -> 
     return out, data, warnings
 
 
+@dataclass(frozen=True)
+class FailedSteps:
+    """The failed steps of a fault for one case, in the id space of that case's scenario (#7551)."""
+
+    ids: tuple[str, ...] = ()
+    names: Mapping[str, str] = field(default_factory=dict)
+    #: The scenario injects the filing read: an id outside them is the simulation's own.
+    known: frozenset[str] = frozenset()
+    scenario: str = ""
+    #: Whether a failed step matched no scenario inject.
+    unmatched: bool = False
+
+
+def _filed_steps(payload: Mapping[str, Any]) -> FailedSteps:
+    """The failed steps one filing names, as :func:`resolve_failed_injects_at_create` resolved them. Pure."""
+    raw = payload.get(FAILED_NAMES_KEY)
+    names = {str(k): str(v) for k, v in raw.items()} if isinstance(raw, Mapping) else {}
+    return FailedSteps(
+        ids=tuple(_ids(payload.get(FAILED_INJECTS_KEY))),
+        names=names,
+        known=frozenset([*names, *_ids(payload.get(SCENARIO_INJECTS_KEY))]),
+        scenario=str(payload.get(SCENARIO_ID_KEY) or "").strip(),
+        unmatched=bool(_ids(payload.get(UNRESOLVED_INJECTS_KEY))),
+    )
+
+
+def failed_steps(correlation_key: object, payload: object, case_id: str) -> FailedSteps:
+    """The steps a fault failed for *case_id*: its own filing's, and those of the filings that joined it (#7551). Pure."""
+    data = payload if isinstance(payload, Mapping) else {}
+    own = _filed_steps(data) if failure_case(correlation_key, data) == case_id else FailedSteps()
+    stored = data.get(JOINED_STEPS_KEY)
+    joined = stored.get(case_id) if isinstance(stored, Mapping) else None
+    if not isinstance(joined, Mapping):
+        return own
+    more = _filed_steps(joined)
+    return FailedSteps(
+        ids=tuple(dict.fromkeys([*own.ids, *more.ids])),
+        names={**own.names, **more.names},
+        known=own.known | more.known,
+        scenario=own.scenario or more.scenario,
+        unmatched=own.unmatched or more.unmatched,
+    )
+
+
+def _with_joined_steps(
+    correlation_key: object, stored: Mapping[str, Any], payload: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """*stored* keeping the failed steps a deduplicated filing names for its own case (#7551). Pure."""
+    out = dict(stored)
+    case_id = _payload_case(payload)
+    if case_id is None or payload is None:
+        return out
+    have, new = failed_steps(correlation_key, stored, case_id), _filed_steps(payload)
+    if set(new.ids) <= set(have.ids) and (have.unmatched or not new.unmatched):
+        return out
+    raw = stored.get(JOINED_STEPS_KEY)
+    joined = dict(raw) if isinstance(raw, Mapping) else {}
+    before = _filed_steps(joined.get(case_id) or {})
+    joined[case_id] = {
+        FAILED_INJECTS_KEY: list(dict.fromkeys([*before.ids, *new.ids])),
+        FAILED_NAMES_KEY: {**before.names, **new.names},
+        SCENARIO_INJECTS_KEY: sorted(before.known | new.known),
+        SCENARIO_ID_KEY: before.scenario or new.scenario,
+        UNRESOLVED_INJECTS_KEY: _merged(
+            (joined.get(case_id) or {}).get(UNRESOLVED_INJECTS_KEY), _ids(payload.get(UNRESOLVED_INJECTS_KEY))
+        ),
+    }
+    out[JOINED_STEPS_KEY] = joined
+    return out
+
+
+#: The failed steps a card names before it counts the rest, and the room one name takes.
+_MAX_STEP_NAMES = 3
+_STEP_NAME_CHARS = 80
+
+
+def _steps_words(ids: Sequence[str], names: Mapping[str, str]) -> str:
+    """The failed steps as a person reads them: their names quoted, else how many. Pure."""
+    said = [" ".join(str(names.get(i) or "").replace('"', "").replace("`", "").split()) for i in ids]
+    if not said or not all(_readable_name(name) for name in said):
+        return "the failed step" if len(ids) < 2 else f"the {len(ids)} failed steps"
+    quoted = [f'"{fit(name, _STEP_NAME_CHARS)}"' for name in said[:_MAX_STEP_NAMES]]
+    if len(said) > _MAX_STEP_NAMES:
+        quoted.append(f"{len(said) - _MAX_STEP_NAMES} more")
+    return quoted[0] if len(quoted) == 1 else f"{', '.join(quoted[:-1])} and {quoted[-1]}"
+
+
+def _on_asset(payload: object) -> str:
+    """`` on <asset>`` when the fault names its asset in words, else ``""``. Pure."""
+    name = " ".join(str(payload.get(ASSET_NAME_KEY) or "").split()) if isinstance(payload, Mapping) else ""
+    return f" on {fit(name, _STEP_NAME_CHARS)}" if _readable_name(name) else ""
+
+
+def retry_effect(correlation_key: object, payload: object) -> str:
+    """What ``retry`` does, or ``""`` when it could not put every failed step back in a re-run (#7551). Pure."""
+    cases = execution_failure_cases.failure_cases(correlation_key, payload)
+    steps = [s for s in (failed_steps(correlation_key, payload, case) for case in cases) if s.ids or s.unmatched]
+    if not steps or any(s.unmatched or not set(s.ids) <= s.known for s in steps):
+        return ""
+    ids = list(dict.fromkeys(i for s in steps for i in s.ids))
+    words = _steps_words(ids, {k: v for s in steps for k, v in s.names.items()})
+    where = "the re-run card of each case listed" if len(cases) > 1 else "the case's re-run card"
+    return fit(
+        f"Adds {words}{_on_asset(payload)} to the question of {where}. Nothing runs until that card is approved.",
+        MAX_EFFECT_CHARS,
+    )
+
+
+def _with_retry_effect(correlation_key: object, ask: Any, payload: object) -> Any:
+    """*ask* whose ``retry`` option names the steps the fault holds now, kept as written when it cannot. Pure."""
+    effect = retry_effect(correlation_key, payload)
+    if not effect or not isinstance(ask, Mapping):
+        return ask
+    options = [
+        {**o, "effect": effect} if isinstance(o, Mapping) and _option_key(o) == EXECUTION_FAILURE_RETRY else o
+        for o in ask.get("options") or []
+    ]
+    return {**ask, "options": options}
+
+
+def _not_asked_because(payload: Mapping[str, Any], ask: object, injector: str | None, ids: Sequence[str]) -> str:
+    """Why a re-run gate cannot ask for the failed steps *ids*, else ``""`` (#7551). Pure.
+
+    An explicit accept is never undone by another fault's answer. A gate naming no inject
+    plays the whole scenario, unless its scope says otherwise or the step is disabled there.
+    """
+    if set(ids) & set(_ids(payload.get(EXCLUDED_INJECTS_KEY))) or injector in _ids(payload.get(EXCLUDED_INJECTORS_KEY)):
+        return "an earlier answer left it out"
+    if validation_scenario.approved_inject_ids(payload) is not None:
+        return ""
+    activations = validation_scenario.filed_activations_of(payload) or {}
+    other = validation_scenario.is_atomic_gate(payload) or validation_scenario.is_scoped_gate(payload, ask)
+    if other or payload.get(LAUNCH_KEY) or any(activations.get(i) is False for i in ids):
+        return "this card does not launch it"
+    return ""
+
+
+def ask_failed_steps(ask: Any, payload: object, failure: Any, case_id: str) -> tuple[Any, dict[str, Any], bool]:
+    """A waiting re-run gate's (*ask*, *payload*) asking for the failed steps of *failure* too (#7551), and whether it does. Pure.
+
+    Steps the gate already runs change nothing on the card. Missing ones join its question and
+    its ``approved_inject_ids``, with a higher revision: an answer on the card as it was before
+    is refused. Steps the card cannot take are said, never silently left out. Nothing is
+    launched, and a gate with no question or already answered is never widened.
+    """
+    stored = dict(payload) if isinstance(payload, Mapping) else {}
+    fault = failure.payload if isinstance(getattr(failure, "payload", None), Mapping) else {}
+    steps = failed_steps(failure.correlation_key, fault, case_id)
+    answered = copy_simulation.is_answered("blocked", None, stored)
+    if not isinstance(ask, Mapping) or answered or not (steps.ids or steps.unmatched):
+        return ask, stored, False
+    if str(failure.id) in _ids(stored.get(RETRIED_FAULTS_KEY)):
+        return ask, stored, True
+    gate_scenario = validation_scenario.gate_scenario_id(stored)
+    another = bool(gate_scenario and steps.scenario and gate_scenario.casefold() != steps.scenario.casefold())
+    known = frozenset(validation_scenario.filed_activations_of(stored) or ()) or steps.known
+    ids = [] if another else [i for i in steps.ids if i in known]
+    if len(ids) < len(steps.ids) or steps.unmatched:
+        lost = [i for i in steps.ids if i not in ids]
+        line = (
+            f"{NOT_RETRIED_LEAD} {_steps_words(lost, steps.names)}, whose execution failed: no matching step in the "
+            "scenario of this re-run, so ask for it separately."
+        )
+        ask = _with_context_line(ask, line)
+    if not ids:
+        return ask, stored, False
+    why = _not_asked_because(stored, ask, injector_of(failure.correlation_key), ids)
+    if why:
+        line = (
+            f"{NOT_RETRIED_LEAD} {_steps_words(ids, steps.names)}, whose execution failed: {why}. The case's next "
+            "validation card asks for it."
+        )
+        return _with_context_line(ask, line), stored, False
+    stored[RETRIED_FAULTS_KEY] = _merged(stored.get(RETRIED_FAULTS_KEY), [str(failure.id)])
+    approved = validation_scenario.approved_inject_ids(stored)
+    missing = [i for i in ids if i not in approved] if approved is not None else []
+    if approved is None or not missing:
+        return ask, stored, True
+    stored[APPROVED_INJECTS_KEY] = [*approved, *missing]
+    words = _steps_words(missing, steps.names)
+    more = f"Also run again {words}, whose execution failed{_on_asset(fault)}?"
+    question = fit(str(ask.get("question") or ""), MAX_QUESTION_CHARS - len(more) - 1)
+    runs = len(set(stored[APPROVED_INJECTS_KEY]) - set(_ids(stored.get(EXCLUDED_INJECTS_KEY))))
+    line = (
+        f"{RETRIED_LEAD} {words} added, so one approval runs {runs} {'step' if runs == 1 else 'steps'}. "
+        "Nothing runs before it."
+    )
+    widened: Any = _with_context_line({**ask, "question": f"{question} {more}".strip()}, line)
+    return {**widened, REVISION_FIELD: card_revision(dict(ask)) + 1}, stored, True
+
+
+async def _pending_retries(db: AsyncSession, case_id: str) -> list[Any]:
+    """The faults answered ``retry`` or ``fixed`` whose failed steps *case_id* still has to ask for (#7551).
+
+    A gate filed again after a cancelled one asks again: only an answered gate that asked for
+    them settles a fault.
+    """
+    asked = cast(WorkItem.payload, JSONB)[RETRY_CASES_KEY].astext
+    rows = await db.execute(
+        select(WorkItem)
+        .where(
+            WorkItem.correlation_key.like(f"{EXECUTION_FAILURE_PREFIX}%"),
+            when_json_parseable(WorkItem.payload, asked.contains(case_id, autoescape=True)),
+        )
+        .order_by(WorkItem.created_at.asc())
+    )
+    faults = [f for f in rows.scalars().all() if case_id in _ids((f.payload or {}).get(RETRY_CASES_KEY))]
+    if not faults:
+        return []
+    gates = await db.execute(select(WorkItem).where(WorkItem.correlation_key == f"{VALIDATION_GATE_PREFIX}{case_id}"))
+    settled = {
+        fault_id
+        for gate in gates.scalars().all()
+        if copy_simulation.is_answered(str(gate.status or ""), gate.needs_human, gate.payload)
+        for fault_id in _ids((gate.payload or {}).get(RETRIED_FAULTS_KEY))
+    }
+    return [f for f in faults if str(f.id) not in settled]
+
+
+async def asks_failed_steps_again(db: AsyncSession, case_id: object) -> bool:
+    """Whether the next re-run card of *case_id* asks for earlier failed steps (#7551): it keeps its own card."""
+    case = execution_failure_cases.uuid_text(case_id)
+    return case is not None and bool(await _pending_retries(db, case))
+
+
 async def _open_failures(db: AsyncSession, case_id: str) -> list[Any]:
     rows = await db.execute(
         select(WorkItem).where(
@@ -632,7 +939,7 @@ def next_validation_note(case_id: str) -> str:
     """The line of a fault filed while no re-run gate of its case waits (#4682). Pure."""
     return (
         f"No re-run gate of case {case_id} waits now: the case's next validation is parked behind this fault "
-        "until it is answered fixed or accepted (#4682)."
+        "until it is answered retry, fixed or accepted (#4682)."
     )
 
 
@@ -643,20 +950,33 @@ async def link_at_create(
     payload: Mapping[str, Any] | None,
     new_item_id: uuid.UUID,
     now: datetime,
+    ask: Mapping[str, Any] | None = None,
 ) -> CreateLink | None:
     """Link a re-run gate and an execution-failure item of the same case at the write, else ``None``.
 
     The caller writes the returned payload and note on the new item and, when
     ``park_on`` is set, files the new gate blocked on those items with
     :func:`parked_reason` and no card. The other side's rows are changed in
-    *db*, committed with the new item.
+    *db*, committed with the new item. *ask* is the card of a gate a person answers
+    (``None`` for one that waits for nobody): it also asks for the steps of an earlier
+    fault answered ``retry`` or ``fixed`` (#7551).
     """
     new_id = str(new_item_id)
     case_id = gate_case(correlation_key)
     if case_id is not None:
+        gate_payload: dict[str, Any] = dict(payload or {})
+        card: Any = None
+        if ask is not None:
+            card = ask
+            for fault in await _pending_retries(db, case_id):
+                card, gate_payload, _ = ask_failed_steps(card, gate_payload, fault, case_id)
         failures = await _open_failures(db, case_id)
         if not failures:
-            return None
+            if card is ask and gate_payload == dict(payload or {}):
+                return None
+            return CreateLink(
+                payload=gate_payload, note="An earlier step of this case failed to execute (#7551).", ask=card
+            )
         ids = tuple(str(f.id) for f in failures)
         for failure in failures:
             stored = failure.payload or {}
@@ -664,10 +984,11 @@ async def link_at_create(
             failure.last_activity_at = now
             _prepend(failure, f"The re-run gate {new_id} of case {case_id} waits on this fault (#4334).")
         return CreateLink(
-            payload={**(payload or {}), FAILURE_IDS_KEY: list(ids)},
+            payload={**gate_payload, FAILURE_IDS_KEY: list(ids)},
             note=f"Parked behind the execution fault {', '.join(ids)}: one decision for one fault (#4334).",
             park_on=ids,
             report={"case_id": case_id, "execution_failure_item_ids": list(ids)},
+            ask=card,
         )
     cases = execution_failure_cases.failure_cases(correlation_key, payload)
     if not cases:
@@ -702,7 +1023,7 @@ def joined_case_line(case_id: str, gate_ids: Sequence[str]) -> str:
         if gate_ids
         else "its next validation waits on this fault"
     )
-    return f"Also fails the validation of case {case_id} (#5558): {waits}, asked once it is answered fixed or accepted."
+    return f"Also fails the validation of case {case_id} (#5558): {waits}, asked once it is answered retry, fixed or accepted."
 
 
 async def join_case(
@@ -724,9 +1045,18 @@ async def join_case(
         return None
     have = execution_failure_cases.failure_cases(failure.correlation_key, failure.payload)
     new_cases = [c for c in execution_failure_cases.payload_cases(payload) if c not in have]
-    if execution_failure_cases.key_parts(failure.correlation_key) is None or not new_cases:
+    if execution_failure_cases.key_parts(failure.correlation_key) is None:
         return None
-    stored = dict(failure.payload or {})
+    before = dict(failure.payload or {})
+    stored = _with_joined_steps(failure.correlation_key, before, payload)
+    if not new_cases:
+        if stored == before:
+            return None
+        # The same fault failed another step of a case already listed (#7551): a retry asks for it too.
+        failure.payload = stored
+        failure.ask = _with_retry_effect(failure.correlation_key, failure.ask, stored)
+        failure.last_activity_at = now
+        return {"case_ids": have, "joined_case_ids": [], GATE_IDS_KEY: []}
     stored[execution_failure_cases.CASE_IDS_KEY] = [*have, *new_cases]
     asset = _payload_asset(payload)
     if asset is not None and _payload_asset(stored) is None:
@@ -749,7 +1079,8 @@ async def join_case(
     rekeyed = asset_key(failure.correlation_key, stored)
     if rekeyed is not None and rekeyed != failure.correlation_key:
         failure.correlation_key = rekeyed
-    failure.ask = with_cases_line(failure.ask, len(stored[execution_failure_cases.CASE_IDS_KEY]))
+    asked = _with_retry_effect(failure.correlation_key, failure.ask, stored)
+    failure.ask = with_cases_line(asked, len(stored[execution_failure_cases.CASE_IDS_KEY]))
     failure.payload = stored
     failure.last_activity_at = now
     return {
@@ -1004,6 +1335,9 @@ def with_resolved_injects(
         simulation = [i for i in given if mapping.get(i) != i]
         if simulation:
             out[FAILED_SIMULATION_INJECTS_KEY] = _merged(payload.get(FAILED_SIMULATION_INJECTS_KEY), simulation)
+        titles = {str(r.get("inject_id")): " ".join(str(r.get("inject_title") or "").split()) for r in scenario_rows}
+        if named := {i: titles[i] for i in out[FAILED_INJECTS_KEY] if i in titles}:
+            out[FAILED_NAMES_KEY] = named
         unresolved = [i for i in given if i in mapping and not mapping[i]]
         if unresolved:
             out[UNRESOLVED_INJECTS_KEY] = unresolved
@@ -1140,7 +1474,11 @@ def _close_empty(gate: Any, line: str, now: datetime) -> None:
 
 
 async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, now: datetime) -> int:
-    """Release the re-run gates parked behind *failure* when it is answered fixed or accepted; how many.
+    """Release the re-run gates parked behind *failure* when it is answered retry, fixed or accepted; how many.
+
+    ``retry`` and ``fixed`` (#7551): each gate also asks for the failed steps of its case
+    (:func:`ask_failed_steps`), and the fault keeps the cases still to ask, for the next
+    validation card when none waits now.
 
     ``accept`` (#5646): the gate's ``excluded_inject_ids`` gains the failed steps the
     fault names, the injector's other steps stay in the re-run; ``accept_injector``
@@ -1156,6 +1494,10 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
     injector = injector_of(failure.correlation_key)
     name = injector_label(failure)
     fault_payload = failure.payload if isinstance(failure.payload, Mapping) else {}
+    if answer in RETRYING_ANSWERS:
+        cases = execution_failure_cases.failure_cases(failure.correlation_key, fault_payload)
+        if retried := [c for c in cases if failed_steps(failure.correlation_key, fault_payload, c).ids]:
+            failure.payload = {**fault_payload, RETRY_CASES_KEY: retried}
     released = 0
     for gate in await _parked_on(db, failure_id):
         stored = gate.payload or {}
@@ -1185,7 +1527,10 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
                     f"{what}: {_injects_word(removed)} removed, {tail}."
                 )
         else:
-            line = f"The execution fault {failure_id} was answered fixed: the re-run can run."
+            line = f"The execution fault {failure_id} was answered {answer}: the re-run can run."
+            case = gate_case(gate.correlation_key)
+            if case is not None:
+                gate.ask, gate.payload, _ = ask_failed_steps(gate.ask, stored, failure, case)
         remaining = [str(b) for b in gate.blocked_on or [] if str(b) != failure_id]
         if empty:
             _close_empty(gate, f"{NOTHING_LEFT_LEAD}: {line}", now)
@@ -1808,6 +2153,10 @@ async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now
     gate = await db.get(WorkItem, item_id)
     if gate is None or gate.status != "blocked" or not is_parked(gate.blocked_reason):
         return False
+    if (case := gate_case(gate.correlation_key)) is not None:
+        # A gate filed while its fault was being answered asks for the failed steps like any other (#7551).
+        for fault in await _pending_retries(db, case):
+            gate.ask, gate.payload, _ = ask_failed_steps(gate.ask, gate.payload, fault, case)
     _restore(
         gate,
         f"The execution fault this re-run waited on ended ({note}): the re-run is asked again.",
@@ -1821,11 +2170,13 @@ __all__ = [
     "ACCEPT_ANSWERS",
     "APPROVED_INJECTS_KEY",
     "ASSET_ID_KEY",
+    "ASSET_NAME_KEY",
     "ASSET_SCOPE",
     "CANNOT_REPAIR",
     "EXCLUDED_INJECTORS_KEY",
     "EXCLUDED_INJECTS_KEY",
     "FAILED_INJECTS_KEY",
+    "FAILED_NAMES_KEY",
     "FAILED_SIMULATION_INJECTS_KEY",
     "FAILURE_IDS_KEY",
     "FILED_ASK_KEY",
@@ -1833,6 +2184,7 @@ __all__ = [
     "GATE_ID_KEY",
     "INJECTOR_INJECTS_KEY",
     "INJECTOR_NAME_KEY",
+    "JOINED_STEPS_KEY",
     "NEXT_VALIDATION_KEY",
     "NOTHING_LEFT_LEAD",
     "RELEASING_ANSWERS",
@@ -1840,6 +2192,9 @@ __all__ = [
     "REPAIR_ITEM_KEY",
     "REPAIR_KEY_PREFIX",
     "REPAIR_WAITS_LEAD",
+    "RETRIED_FAULTS_KEY",
+    "RETRYING_ANSWERS",
+    "RETRY_CASES_KEY",
     "ROUTE_TARGET_LEAD",
     "SCENARIO_ID_KEY",
     "SCENARIO_INJECTS_KEY",
@@ -1847,13 +2202,17 @@ __all__ = [
     "UNRESOLVED_INJECTS_KEY",
     "VALIDATION_GATE_PREFIX",
     "CreateLink",
+    "FailedSteps",
     "accept_effect",
     "accept_effects_at_create",
     "accept_exclusion",
+    "ask_failed_steps",
+    "asks_failed_steps_again",
     "asset_of",
     "drafted_change",
     "end_repair_on_answer",
     "exclusion_counts",
+    "failed_steps",
     "failure_case",
     "fault_card_at_create",
     "fault_kind",
@@ -1886,6 +2245,7 @@ __all__ = [
     "resolve_simulation_injects",
     "restore_after_repair",
     "restore_parked",
+    "retry_effect",
     "rewrite_routed_contexts",
     "route_on_answer",
     "route_unrouted_answers",

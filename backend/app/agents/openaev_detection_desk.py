@@ -238,6 +238,14 @@ EXECUTION_FAILURE_ACCEPT_INJECTOR = "accept_injector"
 #: recommendation at filing of an executor fault: the fault was just seen, so it is never fixed yet.
 #: Its effect names the target in words (the injector or integration as OpenAEV shows it, #5724).
 EXECUTION_FAILURE_ROUTE = "route"
+#: Run the failed step again (#7551), an executor fault only: the failed steps join the question of the case's
+#: re-run gate. Nothing runs on this answer alone; the person approves the re-run on that gate.
+EXECUTION_FAILURE_RETRY = "retry"
+#: The payload key saying why a retry can work now, and its values: the only ground to recommend ``retry``.
+RETRY_EVIDENCE_KEY = "retry_evidence"
+RETRY_LATER_STEP_RAN = "later_step_ran"
+RETRY_TRACE_ASKS = "trace_asks_relaunch"
+RETRY_EVIDENCE: tuple[str, ...] = (RETRY_LATER_STEP_RAN, RETRY_TRACE_ASKS)
 #: The option of a payload fault (#5724): the desk applies the payload change it drafted (the fault's
 #: ``payload_change``) under ``ctem.production_change``, then completes the fault, which gives the case's
 #: re-run gate its card back on the corrected payload. Recommended for a payload fault.
@@ -762,8 +770,11 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"{EXECUTION_FAULT_KIND_RULE} The card of an executor fault has the options "
             f"{EXECUTION_FAILURE_ROUTE} (keeps_waiting true: the repair goes to the owner of the injector "
             "or EDR integration the card names in words; this card stays open and the case's re-run stays "
-            f"parked until the answer is {EXECUTION_FAILURE_FIXED}), {EXECUTION_FAILURE_FIXED} (answer only once "
-            "the repair is done: the case re-runs as planned), "
+            f"parked until the answer is {EXECUTION_FAILURE_RETRY} or {EXECUTION_FAILURE_FIXED}), "
+            f"{EXECUTION_FAILURE_RETRY} (run the failed step again: the platform adds the failed steps to the "
+            "question of the case's re-run gate, writes the effect, and nothing runs until a person approves that "
+            f"gate), {EXECUTION_FAILURE_FIXED} (answer only once "
+            "the repair is done: the case's re-run is asked, the failed steps included), "
             f"{EXECUTION_FAILURE_ACCEPT} (the re-run excludes the failed steps only, and the controls "
             "they measure stay unmeasured for this case's validation; its effect states how many enabled "
             "injects of the case scenario it removes, and 'nothing left to run' when that is all of them) and "
@@ -784,7 +795,14 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "payload as injector_name (the platform names the injector in words on the card, never by id). "
             "The fault was just seen, so it is not repaired: for an executor fault "
             f"recommend {EXECUTION_FAILURE_ROUTE}, never {EXECUTION_FAILURE_FIXED} (the platform rewrites "
-            f"a {EXECUTION_FAILURE_FIXED} recommendation at filing); for a payload fault recommend "
+            f"a {EXECUTION_FAILURE_FIXED} recommendation at filing). Recommend {EXECUTION_FAILURE_RETRY} instead, "
+            f"and write {RETRY_EVIDENCE_KEY} in the payload, only on evidence read in this simulation: "
+            f"{RETRY_LATER_STEP_RAN} when a later step executed on the same asset through the same injector after "
+            f"the failure, {RETRY_TRACE_ASKS} when the OpenAEV trace itself asks to relaunch the inject; quote that "
+            f"evidence in the context. An agent still offline, or a fault that only looks temporary, keeps "
+            f"{EXECUTION_FAILURE_ROUTE} and no {RETRY_EVIDENCE_KEY}. Write the asset's name as asset_name in the "
+            "payload. A fault with no case, or whose failed step is not found in the case scenario, has no "
+            f"{EXECUTION_FAILURE_RETRY} option; for a payload fault recommend "
             f"{EXECUTION_FAILURE_REPAIR_PAYLOAD}. "
             "A failure already filed on the same asset (the answer says deduplicated) gets a note naming "
             "this simulation, the inject, its status and its trace, never a second item. The same "
@@ -942,7 +960,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"recommending {EXECUTION_FAILURE_ACCEPT}), never completed done and never a second card. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered otherwise: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
-            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed to "
+            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, asking for the "
+            f"failed steps too on {EXECUTION_FAILURE_RETRY} and {EXECUTION_FAILURE_FIXED} (with no gate waiting, the "
+            "case's next validation card asks for them: launch nothing and file no re-run yourself), narrowed to "
             f"the failed steps on {EXECUTION_FAILURE_ACCEPT} and to the whole injector on "
             f"{EXECUTION_FAILURE_ACCEPT_INJECTOR}, or closed when nothing is left to run. "
             f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}; a remediation "

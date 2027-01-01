@@ -2527,6 +2527,25 @@ unanswered) gives the card back through the dependency sweep
 gate as a decision the case waits on, like a grouped one. Tests:
 `tests/test_ctem_execution_failure_link.py`.
 
+An executor fault also offers `retry` (#7551, `EXECUTION_FAILURE_RETRY`, added by
+`fault_card_at_create`, its effect naming the steps and the asset): run the
+failed step again. It is recommended only when the desk wrote
+`retry_evidence` in the payload (`later_step_ran` or `trace_asks_relaunch`);
+else `route` stays recommended. It is not offered on a payload fault, on a
+fault with no case, or when a failed step is not found in the case scenario.
+Answered `retry` or `fixed`, the gate that comes back also asks for the failed
+steps (`ask_failed_steps`): the missing ones join its question and its
+`approved_inject_ids` with a higher `ask.revision`, so an answer on the older
+card is refused. The answer launches nothing, and a gate already answered, or
+one that waits for nobody, is never widened. A card that cannot take a step (a
+build, an atomic test, a step an accept left out) says so. The fault keeps the
+cases still to ask in `retry_case_ids`, and every next `ctem:validation:` card
+of the case asks for the steps until one that did
+(`retried_execution_failure_item_ids`) is answered. Each case of a shared fault
+keeps its own failed steps (`joined_failed_steps`), since each has its own
+scenario. A free-text answer is recorded as before and adds no step. Tests:
+`tests/test_execution_fault_retry_7551.py`.
+
 A `route` answer routes (#5447): the option keeps its card (`keeps_waiting`),
 and `answer_work_item` calls `route_on_answer`, which files the repair item
 (key `openaev:detection-desk:execution-repair:<fault id>`, owned by the
