@@ -837,6 +837,12 @@ assets running a product.
   once the filters are left out; `operating_system` gives the family the text names, the number of assets holding it
   in `os_family` (every release and edition) and the `os_family` values to pass to `search_assets`. A product that
   is neither keeps the plain hint.
+  When neither explains the zero, this search and `find_assets_running` on a product name look for the product in the
+  asset names (#7562): `assets_named` gives the exact `total`, the count per category, the `words` found and the
+  first five assets (id, name, category; code repositories, identities and SaaS applications last). The whole text
+  is looked for first, then each of its words that no recorded software carries: `VMware ESXi` finds `esxi-001`
+  through `esxi`, and `Server` is no lead where another product is named so. The owner and the device user are never
+  read. A name is a lead: `total` stays 0, and the threat relevance check reads the call as no row.
   The name `tech_stack` is retired with no alias (Sam, 24 Nov 2026): the category, the rows section, the
   import and sync section and the outbound pairing are all `software`. `s1495swprofile01` turned each profile
   tech stack row into a hand-typed Software (a hand CPE kept as the override) and renamed stored category
