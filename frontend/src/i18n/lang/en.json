@@ -9038,6 +9038,7 @@
   "recorded before continuations existed, so it cannot be re-queried": "recorded before continuations existed, so it cannot be re-queried",
   "{n} of {total} sources apply": "{n} of {total} sources apply",
   "no source applies to this subject": "no source applies to this subject",
+  "public lookups are off": "public lookups are off",
   "1 source will be queried": "1 source will be queried",
   "{n} sources will be queried": "{n} sources will be queried",
   "Start investigation": "Start investigation",

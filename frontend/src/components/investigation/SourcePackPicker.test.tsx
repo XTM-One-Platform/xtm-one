@@ -46,10 +46,15 @@ async function row(label: string): Promise<HTMLElement> {
 
 describe("SourcePackPicker", () => {
   it("names the public lookups an administrator has not turned on (#7563)", async () => {
-    serve([pack("web-general", { applicable_source_count: 0, public_lookups_off: ["RDAP", "crt.sh"] }), pack("pack:4", { origin: "mine" })]);
+    serve([pack("web-general", { recommended: true, applicable_source_count: 0, public_lookups_off: ["RDAP", "crt.sh"] }), pack("pack:4", { origin: "mine" })]);
     const note = await screen.findByTestId("public-lookups-off");
     expect(note).toHaveTextContent("these services are not queried: RDAP and crt.sh.");
     expect(note).toHaveTextContent("An administrator can turn them on in the security options.");
+    // Its sources do apply to the subject: the row says they are off, and does not recommend what cannot be picked.
+    const off = await row("web-general");
+    expect(off).toHaveTextContent("public lookups are off");
+    expect(off).not.toHaveTextContent("no source applies to this subject");
+    expect(off).not.toHaveTextContent("recommended");
   });
 
   it("names a colleague's pack's owner and hosts, and a link cannot tick it", async () => {

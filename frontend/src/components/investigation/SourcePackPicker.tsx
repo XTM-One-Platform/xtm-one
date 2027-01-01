@@ -242,7 +242,7 @@ export function SourcePackPicker({
                               name is the owner's own, so shown whole. */}
                           {pack.origin === "shared" && <SharedBadge ownerName={pack.owner_name} full />}
                           {pack.origin === "company" && <CompanyManagedBadge />}
-                          {pack.recommended && (
+                          {usable && pack.recommended && (
                             <Badge variant="cyan" className="px-1.5 py-0 text-[9px]">
                               {t_i18n("recommended")}
                             </Badge>
@@ -262,7 +262,9 @@ export function SourcePackPicker({
                                   n: pack.applicable_source_count,
                                   total: pack.total_source_count,
                                 })
-                              : t_i18n("no source applies to this subject")}
+                              : pack.public_lookups_off?.length
+                                ? t_i18n("public lookups are off")
+                                : t_i18n("no source applies to this subject")}
                           </span>
                         </div>
                         <div className="mt-0.5 content-caption break-words text-default-secondary">
