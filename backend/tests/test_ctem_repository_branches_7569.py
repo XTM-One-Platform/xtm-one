@@ -14,6 +14,7 @@ import pytest
 from app.integrations.providers.github import code_host
 from app.services.ctem.assets import case_versions as versions
 from app.services.ctem.assets import repository_branches
+from app.services.ctem.cases import case_asset_table
 from app.services.ctem.core import relevance_records
 
 AT = datetime(2026, 12, 20, tzinfo=UTC)
@@ -85,6 +86,32 @@ def test_the_default_branch_is_read_as_the_code_host_import_writes_it() -> None:
     repository = {"category": {"value": "source_code"}, "subcategory": {"value": "code_repository"}}
     assert repository_branches.default_branches(repository) == set()
     assert repository_branches.default_branches({"os_family": {"value": "Linux"}}) is None
+
+
+def test_a_branch_that_shares_a_long_prefix_with_the_default_one_is_not_read() -> None:
+    stem = "release/" + "x" * 120
+    row = code_host.github_repo_row({"full_name": "acme/portal", "default_branch": f"{stem}-main"})
+    defaults = repository_branches.default_branches({k: {"value": v} for k, v in row.items()})
+    assert defaults == {f"{stem}-main"}
+    signals = {A: [_signal("s")]}
+    assert repository_branches.branches_not_read(_record(f"{stem}-main"), {A: defaults}, signals) == {}
+    assert repository_branches.branches_not_read(_record(f"{stem}-lts"), {A: defaults}, signals) == {A: [f"{stem}-lts"]}
+
+
+def test_a_default_branch_the_inventory_may_have_cut_reads_no_branch() -> None:
+    tag = (repository_branches.DEFAULT_BRANCH_TAG + "x" * 200)[: repository_branches.TAG_CHARS]
+    assert repository_branches.default_branches({"tags": {"value": [tag]}}) == set()
+
+
+@pytest.mark.parametrize("state", ["investigating", "resolved"])
+def test_branches_that_could_not_be_read_keep_an_open_case_open(state: str) -> None:
+    affected: dict[str, list[str]] = {"assets": [], "versions": []}
+    closing = case_asset_table.fold(affected=affected, findings=[], branches=None, case_state=state)["closing"]
+    is_open = state != "resolved"
+    assert closing["branches_unread"] is is_open
+    assert (case_asset_table.BRANCHES_UNREAD_BLOCKER in closing["blockers"]) is is_open
+    assert closing["branches_not_read"] == []
+    assert "closes at its next check" not in closing["text"]
 
 
 def test_the_record_that_holds_is_the_newest_of_the_case_then_of_a_merge() -> None:

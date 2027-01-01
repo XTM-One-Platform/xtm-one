@@ -1033,6 +1033,8 @@ interface CtemCaseAssetClosing {
   asked_no_data?: number;
   /** #7569: the repository branches the scoping names that the inventory did not read. Absent on an older API. */
   branches_not_read?: string[];
+  /** #7569: those branches could not be read, so the case stays open. Absent on an older API. */
+  branches_unread?: boolean;
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */

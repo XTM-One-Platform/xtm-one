@@ -329,7 +329,8 @@ function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetT
   const notListed = table.closing?.not_listed ?? 0;
   // #7569: the inventory reads a repository on its default branch alone: the other branches the scoping names stay to check.
   const branches = table.closing?.branches_not_read ?? [];
-  const holds = asked + fixUnknown + noData + notProven + oldReading + notListed + branches.length > 0;
+  const branchesUnread = table.closing?.branches_unread ?? false;
+  const holds = branchesUnread || asked + fixUnknown + noData + notProven + oldReading + notListed + branches.length > 0;
   // #6724: the devices that are not on the case, named after the case's own: the ones the close waits for, or not.
   const waits = table.closing?.added_holding ?? 0;
   const free = table.closing?.added_free ?? 0;
@@ -400,8 +401,8 @@ function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetT
       );
     if (branches.length > 0)
       blockers.push(t_i18n("the scoping names repository branches the inventory does not read ({branches})", { branches: formatList(branches, intl.locale) }));
-    // Nothing else is left on the rows: the devices past the read's cap alone keep the case open (#6385).
-    const unreadAlone = notListed > 0 && conditions.length === 0 && blockers.length === 0;
+    // Nothing else is left on the rows: what was not read alone keeps the case open (#6385, #7569).
+    const unreadAlone = (notListed > 0 || branchesUnread) && conditions.length === 0 && blockers.length === 0;
     if (notListed > 0)
       blockers.push(
         t_i18n("{count, plural, one {{shown} device is not listed here and was not read} other {{shown} devices are not listed here and were not read}}", {
@@ -409,6 +410,7 @@ function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetT
           shown: n(notListed),
         }),
       );
+    if (branchesUnread) blockers.push(t_i18n("the repository branches the scoping names could not be read"));
     let text: string;
     if (conditions.length === 0 && blockers.length === 0)
       text =
@@ -428,7 +430,7 @@ function ClosingLine({ table, onRecordFix, fixMissing }: { table: CtemCaseAssetT
       text = t_i18n(alone ? "Closes by itself when {conditions}." : "Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
       // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
       if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
-    } else if (unreadAlone) text = t_i18n("No device listed here is left to fix, but {blockers}: the case stays open.", { blockers: blockers[0] });
+    } else if (unreadAlone) text = t_i18n("No device listed here is left to fix, but {blockers}: the case stays open.", { blockers: formatList(blockers, intl.locale) });
     else if (checks || asked > 0) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     if (released === 0) return withAdded(n, text);

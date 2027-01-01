@@ -25420,6 +25420,7 @@
   "No device is left to fix, but {blockers}: a person decides.": "No device is left to fix, but {blockers}: a person decides.",
   "No device listed here is left to fix, but {blockers}: the case stays open.": "No device listed here is left to fix, but {blockers}: the case stays open.",
   "the scoping names repository branches the inventory does not read ({branches})": "the scoping names repository branches the inventory does not read ({branches})",
+  "the repository branches the scoping names could not be read": "the repository branches the scoping names could not be read",
   "Set the fixed version of the product, or accept the risk on those devices.": "Set the fixed version of the product, or accept the risk on those devices.",
   "Give what the state of each device says is missing, or accept the risk on those devices.": "Give what the state of each device says is missing, or accept the risk on those devices.",
   "Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices.": "Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices.",

@@ -142,7 +142,7 @@ def asset_row(project: Mapping[str, Any], *, org_slug: str = "") -> dict[str, An
     kind = _text(attrs.get("type"), 60).lower()
     tags = [f"snyk_org:{org_slug}" if org_slug else "", f"origin:{origin}" if origin else ""]
     tags.append(f"project_type:{kind}" if kind else "")
-    branch = _text(attrs.get("target_reference"), 100)
+    branch = _text(attrs.get("target_reference"), 200)
     if branch and not image:
         tags.append(f"default-branch:{branch}")
     active = _text(attrs.get("status"), 20).lower() != "inactive"

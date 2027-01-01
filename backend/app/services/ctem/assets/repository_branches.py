@@ -22,26 +22,24 @@ from app.services.ctem.assets import signal_facts
 from app.services.ctem.core import relevance_records
 from app.services.inventory.asset_identity import is_code_repository
 
-#: The tag the code host imports write on a repository, and the characters of the branch they keep.
+#: The tag the code host imports write on a repository, and the characters an asset keeps of a tag
+#: (``organization.profile``): a tag that long may be cut, so the branch it names is not known.
 DEFAULT_BRANCH_TAG = "default-branch:"
-DEFAULT_BRANCH_CHARS = 100
-
-
-def _compared(key: str) -> str:
-    return key[:DEFAULT_BRANCH_CHARS].rstrip()
+TAG_CHARS = 200
 
 
 def default_branches(fields: Mapping[str, Any]) -> set[str] | None:
     """The default branches the merged *fields* of an asset name, ``None`` when it is no code repository (pure).
 
-    Empty for a repository whose default branch no source gave: then no branch of it is known to be read.
+    Empty for a repository whose default branch no source gave whole: then no branch of it is known to be read.
     """
     values = {k: v.get("value") if isinstance(v, Mapping) else v for k, v in fields.items()}
     tags = values.get("tags")
     named = [str(t) for t in tags if str(t).startswith(DEFAULT_BRANCH_TAG)] if isinstance(tags, list) else []
     if not named and not is_code_repository(values):
         return None
-    keys = (_compared(relevance_records.branch_key(t.removeprefix(DEFAULT_BRANCH_TAG))) for t in named)
+    whole = (t.removeprefix(DEFAULT_BRANCH_TAG) for t in named if len(t) < TAG_CHARS)
+    keys = (relevance_records.branch_key(branch) for branch in whole)
     return {key for key in keys if key}
 
 
@@ -69,8 +67,7 @@ def branches_not_read(
         own = {counted.get(str(s.id), "") for s in still_open}
         if "" in own:
             own = {counted.get(str(s.id), "") for s in about} - {""}
-        left = {key for key in own if _compared(key) not in defaults}
-        left |= {key for key in loose if _compared(key) not in every_default}
+        left = (own - defaults) | (loose - every_default)
         if left:
             out[asset_id] = sorted(listed.get(key, key) for key in left)
     return out

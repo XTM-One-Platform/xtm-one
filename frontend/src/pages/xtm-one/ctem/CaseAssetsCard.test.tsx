@@ -582,6 +582,17 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     );
   });
 
+  it("says the case stays open when the repository branches could not be read (#7569)", () => {
+    const counts = { exposed: 0, fix_unknown: 0, no_data: 0, accepted: 0, fixed: 1, not_affected: 0 };
+    draw(table([row("acme/portal", "fixed")], { closing: { counts, closable: false, branches_unread: true } }));
+    const closing = screen.getByTestId("ctem-case-asset-closing");
+    expect(closing).toHaveAttribute("data-closable", "false");
+    expect(closing.textContent).toContain(
+      "No device listed here is left to fix, but the repository branches the scoping names could not be read: the case stays open.",
+    );
+    expect(closing.textContent).not.toMatch(/closes at its next check/);
+  });
+
   it("asks for the step of the devices before the one of the branches (#7569)", () => {
     const counts = { exposed: 0, fix_unknown: 1, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
     draw(table([row("acme/portal", "fix_unknown")], { closing: { counts, closable: false, branches_not_read: ["lts/1"] } }));

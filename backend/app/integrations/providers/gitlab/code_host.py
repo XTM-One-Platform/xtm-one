@@ -78,7 +78,7 @@ def gitlab_project_row(project: dict[str, Any], *, host: str, observed_at: str =
     group = _text(namespace.get("full_path"), 200)
     if group:
         tags.insert(0, f"owner:{group.lower()}")
-    branch = _text(project.get("default_branch"), 100)
+    branch = _text(project.get("default_branch"), 200)
     if branch:
         tags.append(f"default-branch:{branch}")
     activity = _activity_tag(project.get("last_activity_at"))

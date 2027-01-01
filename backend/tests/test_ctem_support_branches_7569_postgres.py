@@ -125,6 +125,21 @@ async def test_the_case_page_names_the_branches_and_what_settles_them(session: A
     assert (await _closing(session, case))["branches_not_read"] == []
 
 
+async def test_branches_that_cannot_be_read_never_let_the_case_page_say_it_closes(
+    session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = await _flaw(session)
+    _scope(session, case, "proven affected", branches=["main"])
+
+    async def unread(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("no inventory")
+
+    monkeypatch.setattr(versions, "branches_not_read", unread)
+    closing = await _closing(session, case)
+    assert closing["closable"] is False and closing["branches_unread"] is True
+    assert closing["text"].endswith(f"{case_asset_table.BRANCHES_UNREAD_BLOCKER}: the case stays open.")
+
+
 async def test_the_case_page_of_the_default_branch_alone_says_the_case_closes(session: Any) -> None:
     case = await _flaw(session)
     _scope(session, case, "proven affected", branches=["main"])
