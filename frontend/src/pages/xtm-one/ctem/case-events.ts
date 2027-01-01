@@ -197,14 +197,18 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
  * What an event is about, in words, after its label (#4352): a member event names its member
  * (the CVE, the signal's name, else "Signal: <path>"; never an id), an evidence request names
  * what it asked, and a request the platform closed says so. Null when nothing nameable remains.
+ * `count` writes a figure: compact where it is drawn, exact in the tooltip, the dialog and the CSV.
  */
-export function caseEventSubject(event: CtemCaseEvent, t: Translate): string | null {
+export function caseEventSubject(event: CtemCaseEvent, t: Translate, count: (value: number) => string): string | null {
   if (MEMBER_EVENT_KINDS.has(event.kind)) return eventIssueLabel(event, t);
   if (isRetestFinished(event)) return retestPlatform(event);
   // The product and the version a person recorded (#7345): the first one has no from -> to to say it.
   if (event.kind === "fixed_version") return [event.evidence, event.to].filter(Boolean).join(" ") || null;
   // How many signals the close set aside (#7548); none of them was on the case.
-  if (event.kind === "signals_set_aside") return t("{count, plural, one {# signal} other {# signals}}", { count: Number(event.to) || 0 });
+  if (event.kind === "signals_set_aside") {
+    const signals = Number(event.to) || 0;
+    return t("{count, plural, one {{shown} signal} other {{shown} signals}}", { count: signals, shown: count(signals) });
+  }
   const step = evidenceRequestStep(event);
   if (step === "closed") return t("Case closed by the platform");
   if (step) return (event.reason ?? "").trim() || null;

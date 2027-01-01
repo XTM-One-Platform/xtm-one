@@ -21890,6 +21890,7 @@
   "Open in Signals": "Open in Signals",
   "Open case": "Open case",
   "{count, plural, one {# signal} other {# signals}}": "{count, plural, one {# signal} other {# signals}}",
+  "{count, plural, one {{shown} signal} other {{shown} signals}}": "{count, plural, one {{shown} signal} other {{shown} signals}}",
   "First seen {first}, last seen {last}": "First seen {first}, last seen {last}",
   "Filter the signals": "Filter the signals",
   "No signal matches the filter.": "No signal matches the filter.",

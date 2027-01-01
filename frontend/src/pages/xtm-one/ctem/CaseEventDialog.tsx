@@ -34,7 +34,7 @@ interface CaseEventDialogProps {
   renderEvent: (event: CtemCaseEvent) => React.ReactNode;
   renderRun: (run: CtemCaseRun) => React.ReactNode;
   actorName: (row: AuditRow) => string;
-  actionText: (row: AuditRow) => string;
+  actionText: (row: AuditRow, exact?: boolean) => string;
   changeText: (event: CtemCaseEvent) => { from: string; to: string } | null;
   personName: (id: string | null | undefined) => string | null;
   /** The case's resolved gate records: a gate row shows the record of its key. */
@@ -212,7 +212,7 @@ export function CaseEventDialog({
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
                 <CaseIcon name={row.kind === "run" ? caseEventIcon("run") : caseEventIcon(row.event.kind, row.event.to)} className="text-default-secondary" />
-                <span className="min-w-0">{isNote ? t_i18n("Added a note") : actionText(row)}</span>
+                <span className="min-w-0">{isNote ? t_i18n("Added a note") : actionText(row, true)}</span>
               </DialogTitle>
               <DialogDescription>{when(row.at) ?? t_i18n("Not dated")}</DialogDescription>
             </DialogHeader>
