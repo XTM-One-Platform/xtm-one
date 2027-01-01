@@ -1817,6 +1817,8 @@ def _with_receipts(content: str, receipts: list[str] | None) -> str:
 _COLLECTED_RESEMBLANCE = 0.6
 #: Characters compared for resemblance (bounds the difflib cost).
 _COLLECTED_RESEMBLANCE_CHARS = 4000
+#: Levels of an answer read for the check before the collect (bounds the paths built on a deep one).
+_UNCOLLECTED_DEPTH = 20
 
 
 def _identity_values(item: dict[str, Any]) -> set[str]:
@@ -1987,7 +1989,7 @@ def note_uncollected_items(
     collected = {id(item) for item in items}
     found: list[list[Any]] = []
     level: list[tuple[str, Any]] = [(f"task {task_id}", answer)]
-    while level:
+    for _depth in range(_UNCOLLECTED_DEPTH):
         below: list[tuple[str, Any]] = []
         for path, value in level:
             if isinstance(value, list):

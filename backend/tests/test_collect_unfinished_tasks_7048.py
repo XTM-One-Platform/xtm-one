@@ -350,6 +350,16 @@ async def test_the_metadata_of_one_task_never_takes_the_room_of_another(lab: _La
     assert sum(len(items) for items in lab.store[UNCOLLECTED_FIELDS_KEY].values()) == 500
 
 
+async def test_a_deep_answer_is_read_to_a_bounded_depth(lab: _Lab) -> None:
+    answer: dict[str, Any] = {"id": "leaf", "reason": _LONG}
+    for level in range(100):
+        answer = {"id": f"n{level}", "reason": _LONG, "child": answer}
+    tid = lab.task(answer)
+    await lab.tools["check_task_status"](tid)
+    kept = lab.store[UNCOLLECTED_FIELDS_KEY][tid]
+    assert len(kept) == 20 and kept[0][1]["id"] == "n99"
+
+
 async def test_what_is_kept_of_an_item_is_bounded(lab: _Lab) -> None:
     item = {"name": "a", "pattern": "p" * 9000, "source_ids": ["s1", 2], "count": 3, "level": "high"}
     tid = lab.task([item])
