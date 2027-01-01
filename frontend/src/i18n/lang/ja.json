@@ -9037,6 +9037,7 @@
   "recorded before continuations existed, so it cannot be re-queried": "継続機能が導入される前に記録されたため、再照会できません",
   "{n} of {total} sources apply": "{total} 件中 {n} 件が該当",
   "no source applies to this subject": "この対象に該当するソースはありません",
+  "public lookups are off": "公開サービスの照会はオフです",
   "1 source will be queried": "1 件のソースを照会します",
   "{n} sources will be queried": "{n} 件のソースを照会します",
   "Start investigation": "調査を開始",
