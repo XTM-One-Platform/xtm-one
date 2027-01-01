@@ -86,6 +86,8 @@ _AVAILABILITY_VIEW_LABELS = {
 _CALENDAR_EVENTS_MAX = 250
 # Same bound for ``list_microsoft_event_occurrences``: paging stops past it.
 _OCCURRENCES_MAX = 250
+# Characters of an event's description one read shows; ``full_lists`` lifts it.
+_EVENT_DESCRIPTION_MAX = 1000
 # A time zone name the ``Prefer: outlook.timezone`` header may carry (Windows
 # names like "W. Europe Standard Time" and IANA names like "Europe/Paris").
 _PREFER_TIME_ZONE_RE = re.compile(r"[A-Za-z0-9 _/+\-().,]{1,100}")
@@ -694,8 +696,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         Pass ``calendar_id`` to read an event from a specific calendar
         (including one shared with you); omit it to use your default calendar.
         A Teams meeting's options (recording, transcription, lobby, presenters)
-        are read from its onlineMeeting. ``full_lists`` lists every link and
-        every inline image, as ``get_microsoft_email`` does.
+        are read from its onlineMeeting. Every attendee is listed: an update
+        replaces the attendees, so a partial list sent back would remove
+        people. A long description says how many characters it leaves out.
+        ``full_lists`` gives it whole, and lists every link and every inline
+        image, as ``get_microsoft_email`` does.
         """
         async with _client() as client:
             resp, err = await _throttled_request(
@@ -733,12 +738,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         + "\n"
                     )
             organizer = (e.get("organizer") or {}).get("emailAddress") or {}
-            attendees = e.get("attendees", [])
             attendee_lines = []
-            for a in attendees[:10]:
-                addr = (a.get("emailAddress") or {}).get("address", "")
-                status = a.get("status", {}).get("response", "none")
-                attendee_lines.append(f"  {addr} ({status})")
+            for a in e.get("attendees") or []:
+                who = a.get("emailAddress") or {}
+                status = (a.get("status") or {}).get("response") or "none"
+                attendee_lines.append(f"  {who.get('address') or who.get('name') or '(no address)'} ({status})")
             body_content = _strip_html(e.get("body", {}).get("content", ""))
             result = (
                 f"Subject: {e.get('subject', 'Untitled')}\n"
@@ -776,9 +780,15 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         f"  {line}\n" for line in _format_meeting_options(meeting)
                     )
             if attendee_lines:
-                result += f"Attendees ({len(attendees)}):\n" + "\n".join(attendee_lines) + "\n"
+                result += f"Attendees ({len(attendee_lines)}):\n" + "\n".join(attendee_lines) + "\n"
             if body_content:
-                result += f"\nDescription:\n{body_content[:1000]}\n"
+                shown = body_content if full_lists else body_content[:_EVENT_DESCRIPTION_MAX]
+                result += f"\nDescription:\n{shown}\n"
+                if left := len(body_content) - len(shown):
+                    result += (
+                        f"[{left} more character{'s' if left > 1 else ''} left out; "
+                        "call again with full_lists=true for all]\n"
+                    )
             web_link = e.get("webLink", "")
             if web_link:
                 result += f"Link: {web_link}\n"
@@ -810,9 +820,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
         Only the fields you provide will be updated; omitted fields
         remain unchanged.  ``attendees`` is a comma-separated list of
-        email addresses (replaces existing attendees). Pass ``calendar_id``
-        to target an event on a specific calendar (including one shared with
-        you); omit it to use your default calendar.
+        email addresses (replaces existing attendees: anyone left out is
+        removed). Pass ``calendar_id`` to target an event on a specific
+        calendar (including one shared with you); omit it to use your default
+        calendar.
 
         ``attachment_file_ids`` adds files of this conversation. Graph
         sends nothing to the attendees when a file is attached; the event
@@ -1689,7 +1700,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         "description": "Optional calendar id (from list_microsoft_calendars) when the event lives on a specific (including shared) calendar. Omit to use your default calendar.",
                         "default": "",
                     },
-                    "full_lists": _FULL_LISTS_PROPERTY,
+                    "full_lists": {
+                        **_FULL_LISTS_PROPERTY,
+                        "description": (
+                            "Give the whole description, every link in it and every inline image with its "
+                            "attachment_id, instead of the first ones; off by default. "
+                            "Attendees are always all listed."
+                        ),
+                    },
                 },
                 "required": ["event_id"],
             },
@@ -1739,7 +1757,10 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     },
                     "attendees": {
                         "type": "string",
-                        "description": "Comma-separated email addresses (replaces existing attendees)",
+                        "description": (
+                            "Comma-separated email addresses. Replaces the existing attendees: give the complete "
+                            "list (get_microsoft_calendar_event lists them all), anyone left out is removed"
+                        ),
                         "default": "",
                     },
                     "sensitivity": {

@@ -25,6 +25,9 @@ from ._meetings import (
     _meeting_id_from_join_url,
 )
 
+#: Attendee names one listed meeting shows; the event's own read lists them all.
+_LISTED_ATTENDEES = 10
+
 
 def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[ToolDefinition]:
     """Register the meetings tools on *executor* and return their definitions."""
@@ -58,7 +61,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     "startDateTime": start_iso,
                     "endDateTime": end_iso,
                     "$top": "50",
-                    "$select": "subject,start,end,organizer,isOnlineMeeting,onlineMeeting,attendees",
+                    "$select": "id,subject,start,end,organizer,isOnlineMeeting,onlineMeeting,attendees",
                 },
             )
             if err:
@@ -94,7 +97,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 end_dt = end_dt.replace("T", " ").split(".")[0]
             organizer_name = ((event.get("organizer") or {}).get("emailAddress") or {}).get("name", "?")
             attendees = event.get("attendees") or []
-            attendee_names = [(a.get("emailAddress") or {}).get("name", "?") for a in attendees[:10]]
+            attendee_names = [(a.get("emailAddress") or {}).get("name", "?") for a in attendees[:_LISTED_ATTENDEES]]
 
             # The onlineMeeting id is constructed from the join URL — works for
             # the organizer and invited attendees alike, no organizer-only filter.
@@ -108,7 +111,13 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 f"  Organizer: {organizer_name}",
             ]
             if attendee_names:
-                parts.append(f"  Attendees: {', '.join(attendee_names)}")
+                left = len(attendees) - len(attendee_names)
+                more = (
+                    f" [{left} more left out; get_microsoft_calendar_event with event_id {event.get('id', '')} lists all]"
+                    if left
+                    else ""
+                )
+                parts.append(f"  Attendees ({len(attendees)}): {', '.join(attendee_names)}{more}")
             parts.append(f"  Join URL: {join_url}")
             results.append("\n".join(parts))
             records.append(
