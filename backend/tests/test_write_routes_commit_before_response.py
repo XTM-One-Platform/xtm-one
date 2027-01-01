@@ -185,7 +185,8 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "reconcile runs them in a session of its own (version_match._open_session), never the "
         "request's, and a write route reaching it writes nothing there"
     ),
-    r"depth limit at stored_keys_of in app\.services\.ctem\.assets\.inventory_rows\.read_(asset_rows|platforms|rows)"
+    r"depth limit at stored_keys_of in app\.services\.ctem\.assets\."
+    r"(inventory_rows\.read_(asset_rows|platforms|rows)|running_reads\.covered_products)"
     r"|depth limit at stored_product_keys in app\.services\.inventory\.software_store\.stored_product_keys": (
         "#6303: the organization's distinct stored product keys, one SELECT DISTINCT kept per cache window "
         "(software_store.stored_product_keys, #6248); a read only, nothing written through the session"
