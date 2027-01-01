@@ -43,7 +43,10 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     async def _list(**kwargs: Any) -> list[dict[str, Any]]:
         seen.append(kwargs)
         wanted = set(kwargs["correlation_keys"])
-        return [item for item in stored if item["correlation_key"] in wanted]
+        found = [item for item in stored if item["correlation_key"] in wanted]
+        if kwargs.get("open_only"):
+            found = [item for item in found if item["status"] != "done"]
+        return found[: kwargs["limit"]]
 
     monkeypatch.setattr(work_item_service, "list_work_items", _list)
     return seen
@@ -71,18 +74,30 @@ async def test_gate_items_read_once_and_keep_five_per_key(calls: list[dict[str, 
     assert cards.others == []
 
 
-async def test_the_other_decisions_come_from_the_same_read_open_and_waiting_alone(calls: list[dict[str, Any]]) -> None:
-    """#6303: one read for both lists; a finished item, or one that asks nobody, is no open decision."""
+async def test_the_other_decisions_are_open_and_waiting_alone(calls: list[dict[str, Any]]) -> None:
+    """A finished item, or one that asks nobody, is no open decision; the viewer's workspaces are read once (#6303)."""
     evidence = f"ctem:evidence:{_CASE}"
     readable = [uuid.UUID(int=7)]
     cards = await view.read_cards(
         _DB, _CASE, viewer_id=_VIEWER, open_keys={evidence, f"ctem:review:{_CASE}"}, readable=readable
     )
-    assert len(calls) == 1
-    assert set(calls[0]["correlation_keys"]) == {*gate_keys.item_keys(_CASE), evidence}
-    assert calls[0]["readable_workspaces"] is readable
+    assert len(calls) == 2
+    assert set(calls[0]["correlation_keys"]) == set(gate_keys.item_keys(_CASE))
+    assert calls[1]["correlation_keys"] == [evidence] and calls[1]["open_only"] is True
+    assert all(call["readable_workspaces"] is readable for call in calls)
     assert [item["id"] for item in cards.others] == ["e1"]
     assert {item["id"] for item in cards.gates} == {"r1", "v0", "v1", "v2", "v3", "v4"}
+
+
+async def test_finished_gate_cards_never_hide_an_open_decision_of_another_key(
+    calls: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each list has its own limit: gate cards that fill theirs leave the open decision of another key in place."""
+    monkeypatch.setattr(view, "CASE_ITEMS_MAX", 3)
+    evidence = f"ctem:evidence:{_CASE}"
+    cards = await view.read_cards(_DB, _CASE, viewer_id=_VIEWER, open_keys={evidence})
+    assert len(cards.gates) == 3
+    assert [item["id"] for item in cards.others] == ["e1"]
 
 
 def test_the_keys_clause_is_an_exact_in_on_the_key() -> None:

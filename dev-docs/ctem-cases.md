@@ -804,10 +804,12 @@ the inventory reads (`running_versions`, `affected_assets`) and the settings
 reads (`ticketing`, `owner_fleet`) each on a session of their own. Its
 `Server-Timing` header names each group (`details-trail`, `details-inventory`,
 `details-settings`) beside the total `details` phase. The gate records and
-the other open decisions read the viewer's work items once, every `ctem:`
-item naming the case (`case_gate_records_view.read_cards`, at most 5
-per key), never one `list_work_items` per gate key (#3164: ten reads, each on a
-session of its own, were about 0.6 s of `details-trail` on ctem.one).
+the other open decisions read the viewer's work items by exact key
+(`case_gate_records_view.read_cards`, at most 5 per key): one read for the
+gate keys, and one for the open items of the other keys when there are any,
+each with its own limit, never one `list_work_items` per gate key (#3164: ten
+reads, each on a session of its own, were about 0.6 s of `details-trail` on
+ctem.one).
 
 **The case read after a generation bump (#3164).** An older generation's view
 answers a case read when it judged every product member of the case: read,

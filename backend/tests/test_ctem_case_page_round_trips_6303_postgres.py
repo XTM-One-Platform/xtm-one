@@ -54,7 +54,7 @@ ROUND_TRIP_SECONDS = 0.03
 REPEAT_STATEMENTS = {
     "case": 7,
     "viewer": 2,
-    "details-trail": 4,
+    "details-trail": 5,
     "decisions": 1,
     "decision-route": 6,
     "fleets": 2,

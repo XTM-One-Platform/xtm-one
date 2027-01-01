@@ -21,7 +21,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.decision import Decision
-from app.models.work_item import WORK_ITEM_OPEN_STATUSES
 from app.services.ctem.cases import case_audit, gate_keys
 from app.services.ctem.decisions import case_gate_records as gates
 from app.services.ctem.decisions import gate_order as ctem_gate_order
@@ -55,7 +54,7 @@ def _row(decision: Decision) -> dict[str, Any]:
 
 #: The most items of one key a case read serves (the newest first), as each key's own read did.
 PER_KEY = 5
-#: The most items of one case the single read below fetches.
+#: The most items of one case each read below fetches.
 CASE_ITEMS_MAX = 500
 
 
@@ -88,10 +87,12 @@ async def read_cards(
     open_keys: set[str],
     readable: list[uuid.UUID] | None = None,
 ) -> CaseCards:
-    """The case's decision items this viewer may read, in two statements (#6303).
+    """The case's decision items this viewer may read, and their decisions (#6303).
 
-    One read of the viewer's items by their exact keys (#3164): the gate catalog's, whatever their status, and those
-    of *open_keys* (``open_gates.open_gate_item_keys``: whoever reads them) keyed outside it, while they are open.
+    The viewer's items by their exact keys (#3164): the gate catalog's, whatever their status, then those of
+    *open_keys* (``open_gates.open_gate_item_keys``: whoever reads them) keyed outside it, while they are open. Each
+    read has its own limit, so the finished cards of the gates never hide an open card of another key; the second is
+    sent only when such a key exists.
     Each item is read with the viewer's own work-item visibility, so a decision the viewer may not read is never
     served. *readable* is ``work_item.readable_workspaces_of`` of the viewer when the caller read it already.
     """
@@ -101,12 +102,20 @@ async def read_cards(
     other_keys = sorted(k for k in open_keys if gates.other_key(k, case_id) and k not in gate_of)
     items = await work_item_service.list_work_items(
         user_id=str(viewer_id),
-        correlation_keys=sorted({*gate_of, *other_keys}),
+        correlation_keys=sorted(gate_of),
         limit=CASE_ITEMS_MAX,
         readable_workspaces=readable,
     )
+    still_open: list[dict[str, Any]] = []
+    if other_keys:
+        still_open = await work_item_service.list_work_items(
+            user_id=str(viewer_id),
+            correlation_keys=other_keys,
+            open_only=True,
+            limit=CASE_ITEMS_MAX,
+            readable_workspaces=readable,
+        )
     of_gates = [{**item, "_gate": gate_of[str(item["correlation_key"])]} for item in _by_key(items, gate_of)]
-    still_open = [item for item in items if item.get("status") in WORK_ITEM_OPEN_STATUSES]
     others = [item for item in _by_key(still_open, other_keys) if item.get("needs_human")]
     ids = [ident for item in (*of_gates, *others) if (ident := _uuid(item.get("id")))]
     decisions: dict[str, list[dict[str, Any]]] = {}
