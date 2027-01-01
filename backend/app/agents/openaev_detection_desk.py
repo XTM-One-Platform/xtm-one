@@ -238,6 +238,14 @@ EXECUTION_FAILURE_ACCEPT_INJECTOR = "accept_injector"
 #: recommendation at filing of an executor fault: the fault was just seen, so it is never fixed yet.
 #: Its effect names the target in words (the injector or integration as OpenAEV shows it, #5724).
 EXECUTION_FAILURE_ROUTE = "route"
+#: Run the failed step again (#7551), an executor fault only: the failed steps join the question of the case's
+#: re-run gate. Nothing runs on this answer alone; the person approves the re-run on that gate.
+EXECUTION_FAILURE_RETRY = "retry"
+#: The payload key saying why a retry can work now, and its values: the only ground to recommend ``retry``.
+RETRY_EVIDENCE_KEY = "retry_evidence"
+RETRY_LATER_STEP_RAN = "later_step_ran"
+RETRY_TRACE_ASKS = "trace_asks_relaunch"
+RETRY_EVIDENCE: tuple[str, ...] = (RETRY_LATER_STEP_RAN, RETRY_TRACE_ASKS)
 #: The option of a payload fault (#5724): the desk applies the payload change it drafted (the fault's
 #: ``payload_change``) under ``ctem.production_change``, then completes the fault, which gives the case's
 #: re-run gate its card back on the corrected payload. Recommended for a payload fault.
@@ -286,7 +294,7 @@ EXECUTION_FAULT_KIND_RULE = (
     "(the injector or integration as OpenAEV shows it) and whose context says so when an open product fault "
     f"matches it; never a {EXECUTION_FAILURE_ROUTE} option that names no target."
 )
-#: The option of a gap card whose rule a member can deploy (#5180): the deploy is the gate.
+#: The option of a caseless gap card whose rule a member can deploy (#5180): the deploy is the gate.
 GAP_DEPLOY = "deploy"
 #: A no_rule gap with no CTEM case (#5180, 12 Dec 2026): when a member holds the EDR / XDR or SIEM of
 #: the rule's platform, the rule is deployed alert-only under ctem.production_change and re-tested in
@@ -306,19 +314,6 @@ CASELESS_DEPLOY_RULE = (
     f"{RETEST_PREFIX} followed by the same ids, owned by you, with rule_ids and rollback in its payload. A "
     "deploy that returns no rule id (a read-only binding, no deploy tool) is said on the item, which keeps "
     "the card a person answers."
-)
-#: #7546: the same deploy for a gap on a CTEM case, filed by the case tool under ctem.production_change.
-CASE_DEPLOY_RULE = (
-    "A no_rule gap on a CTEM case whose drafted rule a member of the fleet can deploy (same test) is a "
-    "production change too, never a person's fix: propose it with record_ctem_case_detection_gap with "
-    f"rule_draft (the exact rule) and recommendation {GAP_DEPLOY}. The tool reads the gate "
-    "ctem.production_change; only its answer allows a deploy. It answers apply_now: delegate the deploy of "
-    f"exactly the rule_draft it returns to the {RULE_DEPLOYER} (alert-only, read back), record it with action "
-    "answer, outcome deployed, rule_id, evidence (what was read back) and rollback, and create the one "
-    f"re-test item keyed {RETEST_PREFIX} followed by the same ids, with rule_ids and rollback in its payload. "
-    f"It files or joins a decision instead: that card offers {GAP_DEPLOY}, and nothing is deployed before a "
-    "person answers it. No member can deploy the rule: propose the gap without that recommendation; its card "
-    "asks the person whether the rule is now deployed."
 )
 #: #5649: a change is checked applicable before its gate, so nobody approves a change the platform
 #: refuses; a refused change never becomes a card, at any autonomy level.
@@ -752,8 +747,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
             f"inject and the evidence, never a second item), owned by you. {CASELESS_CARD_RULE} "
-            f"{CASELESS_DEPLOY_RULE} {CASE_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {RULE_DEFECT_RULE} "
-            f"{NO_RESPONSE_CONTROL_RULE} "
+            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {RULE_DEFECT_RULE} {NO_RESPONSE_CONTROL_RULE} "
             f"{APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
             "such gap is needs_human with an ask card: a person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
@@ -776,8 +770,11 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"{EXECUTION_FAULT_KIND_RULE} The card of an executor fault has the options "
             f"{EXECUTION_FAILURE_ROUTE} (keeps_waiting true: the repair goes to the owner of the injector "
             "or EDR integration the card names in words; this card stays open and the case's re-run stays "
-            f"parked until the answer is {EXECUTION_FAILURE_FIXED}), {EXECUTION_FAILURE_FIXED} (answer only once "
-            "the repair is done: the case re-runs as planned), "
+            f"parked until the answer is {EXECUTION_FAILURE_RETRY} or {EXECUTION_FAILURE_FIXED}), "
+            f"{EXECUTION_FAILURE_RETRY} (run the failed step again: the platform adds the failed steps to the "
+            "question of the case's re-run gate, writes the effect, and nothing runs until a person approves that "
+            f"gate), {EXECUTION_FAILURE_FIXED} (answer only once "
+            "the repair is done: the case's re-run is asked, the failed steps included), "
             f"{EXECUTION_FAILURE_ACCEPT} (the re-run excludes the failed steps only, and the controls "
             "they measure stay unmeasured for this case's validation; its effect states how many enabled "
             "injects of the case scenario it removes, and 'nothing left to run' when that is all of them) and "
@@ -798,7 +795,14 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "payload as injector_name (the platform names the injector in words on the card, never by id). "
             "The fault was just seen, so it is not repaired: for an executor fault "
             f"recommend {EXECUTION_FAILURE_ROUTE}, never {EXECUTION_FAILURE_FIXED} (the platform rewrites "
-            f"a {EXECUTION_FAILURE_FIXED} recommendation at filing); for a payload fault recommend "
+            f"a {EXECUTION_FAILURE_FIXED} recommendation at filing). Recommend {EXECUTION_FAILURE_RETRY} instead, "
+            f"and write {RETRY_EVIDENCE_KEY} in the payload, only on evidence read in this simulation: "
+            f"{RETRY_LATER_STEP_RAN} when a later step executed on the same asset through the same injector after "
+            f"the failure, {RETRY_TRACE_ASKS} when the OpenAEV trace itself asks to relaunch the inject; quote that "
+            f"evidence in the context. An agent still offline, or a fault that only looks temporary, keeps "
+            f"{EXECUTION_FAILURE_ROUTE} and no {RETRY_EVIDENCE_KEY}. Write the asset's name as asset_name in the "
+            "payload. A fault with no case, or whose failed step is not found in the case scenario, has no "
+            f"{EXECUTION_FAILURE_RETRY} option; for a payload fault recommend "
             f"{EXECUTION_FAILURE_REPAIR_PAYLOAD}. "
             "A failure already filed on the same asset (the answer says deduplicated) gets a note naming "
             "this simulation, the inject, its status and its trace, never a second item. The same "
@@ -924,13 +928,7 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "(alert-only, read back), note the rule ids and the rollback on the item and create the re-test "
             f"item keyed {RETEST_PREFIX} followed by the same ids with rule_ids and rollback in its payload; a "
             "deploy that returns no rule id is noted on the item and the decision is filed again as the card "
-            f"a person answers (done, accept_unmet, declined). Answered {GAP_DEPLOY} on a gap of a CTEM case "
-            "(#7546): deploy the same way exactly the rule_draft of its payload, and each rule of its rule_drafts "
-            "for its own technique; then, for each technique deployed, record action answer on the case with "
-            f"outcome {GAP_DEPLOY}, rule_id, evidence (what was read back) and rollback, and create its one re-test "
-            "item. A rule not deployed or not read back is never recorded as deployed: end the item with the reason, "
-            f"then propose that gap again without recommendation {GAP_DEPLOY}, so a person is asked. "
-            f"{FOLDED_ANSWER_RULE}"
+            f"a person answers (done, accept_unmet, declined). {FOLDED_ANSWER_RULE}"
             f"A rule change ({RULE_CHANGE_PREFIX}, #5530) answered {GAP_APPLY}: delegate to the {RULE_DEPLOYER} "
             "the response action on the rule (read back, rollback: remove the action; when the integration "
             "refuses it, note the reason on the item and record the gap without the action, never a new card "
@@ -962,7 +960,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"recommending {EXECUTION_FAILURE_ACCEPT}), never completed done and never a second card. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered otherwise: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
-            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed to "
+            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, asking for the "
+            f"failed steps too on {EXECUTION_FAILURE_RETRY} and {EXECUTION_FAILURE_FIXED} (with no gate waiting, the "
+            "case's next validation card asks for them: launch nothing and file no re-run yourself), narrowed to "
             f"the failed steps on {EXECUTION_FAILURE_ACCEPT} and to the whole injector on "
             f"{EXECUTION_FAILURE_ACCEPT_INJECTOR}, or closed when nothing is left to run. "
             f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}; a remediation "

@@ -2955,11 +2955,15 @@ async def create_work_item(
             from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
             group_case = ctem_decision_groups.case_id_of(key)
-            # A re-run of a case with an open injector fault is parked behind it (#4682), never grouped.
+            # A re-run of a case with an open injector fault is parked behind it (#4682), never grouped; one that
+            # asks for a failed step again (#7551) keeps the card that says so.
             if (
                 group_case is not None
                 and ctem_execution_failure_link.gate_case(key) is not None
-                and await ctem_execution_failure_link.open_failure_ids(db, group_case)
+                and (
+                    await ctem_execution_failure_link.open_failure_ids(db, group_case)
+                    or await ctem_execution_failure_link.asks_failed_steps_again(db, group_case)
+                )
             ):
                 group_case = None
             if group_case is not None and not in_partner:
@@ -3079,10 +3083,17 @@ async def create_work_item(
             # One OpenAEV execution fault, one decision (#4334): a case's re-run gate and the
             # injector fault of the same case name each other, and the gate waits on the fault.
             linked = await ctem_execution_failure_link.link_at_create(
-                db, correlation_key=key, payload=payload, new_item_id=new_item_id, now=now
+                db,
+                correlation_key=key,
+                payload=payload,
+                new_item_id=new_item_id,
+                now=now,
+                ask=structured_ask if needs_human else None,
             )
             if linked is not None:
                 payload = linked.payload
+                if linked.ask is not None:
+                    structured_ask = linked.ask
                 line = linked.note_for(bool(needs_human))
                 description = f"{line}\n\n{description}" if description else line
                 if linked.park_on and needs_human:
@@ -3419,12 +3430,8 @@ async def update_work_item(
     remove_attachment_file_ids: Sequence[str] | None = None,
     require_person_ask: bool = False,
     expect_updated_at: str | None = None,
-    revise_card: bool = False,
 ) -> dict | None:
     """Update a work item's fields.
-
-    *revise_card* (platform code only, with *ask*): what the waiting card approves changed, so its
-    revision goes up and an answer given on the card read before is refused (#7131, #7546).
 
     *expect_updated_at* (the ``updated_at`` the caller read, ISO-8601) makes
     the write conditional: the row is locked and, when the item moved since
@@ -4033,10 +4040,6 @@ async def update_work_item(
             ask_warnings += covers
             # The agent is told when the platform's lines left none of its own text on the card (#6185).
             ask_warnings += hidden_context_warning(new_ask, completed)
-            if revise_card and waited and completed:
-                from app.services.decision_ask import REVISION_FIELD, card_revision
-
-                completed = {**completed, REVISION_FIELD: card_revision(asked_before) + 1}
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
                 # A new ask is a new question: the answer recorded on the previous one
@@ -7143,7 +7146,7 @@ async def answer_work_item(
             if not group_answer:
                 from app.services.ctem.validation import execution_failure_link as ctem_execution_failure_link
 
-                # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
+                # An injector fault answered retry, fixed or accept gives the CTEM re-run gate it held its card (#4334, #7551).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
                 # A repair item answered repaired or cannot repair ends, and its fault card is back (#5486).
                 repaired_fault = await ctem_execution_failure_link.end_repair_on_answer(db, item, option=key, now=now)
