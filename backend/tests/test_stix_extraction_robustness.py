@@ -235,11 +235,10 @@ def test_attack_is_read_from_the_configured_mirror(monkeypatch: pytest.MonkeyPat
         seen.append((source_url, version))
         return {}
 
-    async def configured() -> tuple[str, str]:
-        return "https://mirror.internal/attack", "17.1"
+    async def configured() -> tuple[str, str, None]:
+        return "https://mirror.internal/attack", "17.1", None
 
     monkeypatch.setattr(knowledge, "_configured_source", configured)
-    monkeypatch.setattr(knowledge, "_source", None)
     monkeypatch.setattr(knowledge, "_down_until", {})
     monkeypatch.setattr(mitre_attack, "lookup_attack_names", lookup)
     assert asyncio.run(knowledge.attack_knowledge(["APT28"])) == {}
@@ -260,11 +259,10 @@ def test_the_runs_bound_attack_integration_is_read_through_its_relay(monkeypatch
         seen.append((source_url, version, current_route()))
         return None if "down" in source_url else {}
 
-    async def configured() -> tuple[str, str]:
+    async def configured() -> tuple[str, str, None]:
         raise AssertionError("the deployment's source is not read when the run has one")
 
     monkeypatch.setattr(knowledge, "_configured_source", configured)
-    monkeypatch.setattr(knowledge, "_source", None)
     monkeypatch.setattr(knowledge, "_down_until", {})
     monkeypatch.setattr(mitre_attack, "lookup_attack_names", lookup)
     route = EgressRoute(group_id="relay-group-1")

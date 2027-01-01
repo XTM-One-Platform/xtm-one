@@ -5661,6 +5661,8 @@ interface ModelCatalogSourceStatus {
   /** Whether the scheduler also syncs the file's prices. */
   periodic_price_sync: boolean;
   interval_minutes: number;
+  /** Whether the scheduler reads the file: false until somebody names a source or syncs one. */
+  scheduled?: boolean;
 }
 
 export interface ModelPricingStatus {
@@ -15254,6 +15256,8 @@ export interface SourcePackOption {
   owner_name?: string | null;
   /** Hosts a user typed that the run sends the subject to (free HTTP sources). */
   destinations?: string[];
+  /** Public lookups of the pack that apply and are not queried: an administrator has not turned them on. */
+  public_lookups_off?: string[];
 }
 
 /** Server-side classification plus the packs that could investigate a subject. */
@@ -17660,6 +17664,8 @@ export interface HealthModuleCard {
   /** The checks behind the score, of those that had something to read; 0 of 0 when none ever ran. */
   checks_run: number;
   checks_total: number;
+  /** The checks not run because their security option is off (#7563); absent from an older backend. */
+  checks_off?: string[];
   critical: number;
   warning: number;
   info: number;

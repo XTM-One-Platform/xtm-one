@@ -217,6 +217,22 @@ async def list_ctem_signal_paths(
     }
 
 
+@router.get("/score-criteria")
+async def read_ctem_score_criteria(
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """#7563: ``{cvss, epss, scoring_off}``: whether a configured source can give each score the policy may ask for.
+
+    A criterion read ``false`` is not evaluated: the other ones decide the signal. ``scoring_off`` names the
+    company-managed integration, ``{id, name}``, that is connected with its signal scoring off.
+    """
+    _require_xtm_one()
+    from app.services.ctem.scoping import scope_gate_store
+
+    return await scope_gate_store.score_criteria(db)
+
+
 class SignalSourceEnable(BaseModel):
     """Switch one platform signal source on (#2434): its integration and the user it provisions as."""
 

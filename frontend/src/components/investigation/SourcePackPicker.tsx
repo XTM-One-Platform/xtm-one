@@ -35,6 +35,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Globe, Search } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,8 +48,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { SharedBadge } from "@/components/ui/shared-badge";
+import { useMe } from "@/hooks/api/useAuthApi";
 import { useSubjectPlan } from "@/hooks/api/useInvestigationApi";
 import { useFormatter } from "@/i18n";
+import { formatList } from "@/lib/format-list";
 import { cn } from "@/lib/utils";
 import type { SourcePackOptions } from "@/types";
 
@@ -70,8 +73,10 @@ export function SourcePackPicker({
   onConfirm: (slugs: string[], options: SourcePackOptions) => void;
   onCancel: () => void;
 }) {
-  const { t_i18n, t_text } = useFormatter();
+  const { t_i18n, t_text, intl } = useFormatter();
   const { data: plan, isLoading, isError } = useSubjectPlan(subject);
+  const isAdmin = useMe(!!subject).data?.role === "admin";
+  const lookupsOff = [...new Set((plan?.packs ?? []).flatMap((pack) => pack.public_lookups_off ?? []))];
   const [selected, setSelected] = useState<string[] | null>(null);
   // The choices made under each pack (a pivot's depth), seeded with the
   // defaults the server sends, once per subject like the selection.
@@ -237,7 +242,7 @@ export function SourcePackPicker({
                               name is the owner's own, so shown whole. */}
                           {pack.origin === "shared" && <SharedBadge ownerName={pack.owner_name} full />}
                           {pack.origin === "company" && <CompanyManagedBadge />}
-                          {pack.recommended && (
+                          {usable && pack.recommended && (
                             <Badge variant="cyan" className="px-1.5 py-0 text-[9px]">
                               {t_i18n("recommended")}
                             </Badge>
@@ -257,7 +262,9 @@ export function SourcePackPicker({
                                   n: pack.applicable_source_count,
                                   total: pack.total_source_count,
                                 })
-                              : t_i18n("no source applies to this subject")}
+                              : pack.public_lookups_off?.length
+                                ? t_i18n("public lookups are off")
+                                : t_i18n("no source applies to this subject")}
                           </span>
                         </div>
                         <div className="mt-0.5 content-caption break-words text-default-secondary">
@@ -338,6 +345,22 @@ export function SourcePackPicker({
               );
             })}
           </ul>
+        )}
+
+        {lookupsOff.length > 0 && (
+          <div className="flex min-w-0 items-start gap-2 rounded-sm border border-elevation-subtle px-3 py-2.5" data-testid="public-lookups-off">
+            <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-default-secondary" />
+            <span className="min-w-0 content-compact break-words text-default-secondary">
+              {t_i18n("Public lookups are off, so these services are not queried: {names}.", { names: formatList(lookupsOff, intl.locale) })}{" "}
+              {isAdmin ? (
+                <Link to="/settings/security/options" onClick={onCancel} className="text-accent hover:underline">
+                  {t_i18n("Turn them on in the security options")}
+                </Link>
+              ) : (
+                t_i18n("An administrator can turn them on in the security options.")
+              )}
+            </span>
+          </div>
         )}
 
         {/* Plain footer row: this repo's dialog primitive exports no

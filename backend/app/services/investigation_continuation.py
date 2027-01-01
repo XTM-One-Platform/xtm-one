@@ -470,9 +470,10 @@ def _is_followable_lead(step: InvestigationStep, source: SourceDefinition) -> bo
 
     What authorises it is not "nothing": the run that discovered it was
     permitted to query the source that cited it, and the address still has to
-    survive `validate_outbound_url` at query time.
+    survive `validate_outbound_url` at query time. A public lookup is the
+    exception: its service is asked only while an administrator has them on.
     """
-    return step.lead_from_step_id is not None and source.kind == "http"
+    return step.lead_from_step_id is not None and source.kind == "http" and not source.is_switched_off
 
 
 async def _addressable_identities(db: AsyncSession, user: User | None) -> tuple[set[tuple] | None, dict[str, str]]:

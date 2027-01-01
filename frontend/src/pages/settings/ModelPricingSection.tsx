@@ -535,7 +535,9 @@ export function ModelPricingSection() {
                 <div className="space-y-1">
                   <p className="content-compact font-medium">{t_i18n("LiteLLM model catalog")}</p>
                   <p className="content-compact text-default-secondary">
-                    {t_i18n("Model types, context windows and prices, read from a GitHub file and refreshed every {count, plural, one {# minute} other {# minutes}}.", { count: catalog.interval_minutes })}
+                    {catalog.scheduled === false
+                      ? t_i18n("Model types, context windows and prices, read from a GitHub file. Nothing is read until you choose Sync now; the file is then refreshed on a schedule.")
+                      : t_i18n("Model types, context windows and prices, read from a GitHub file and refreshed every {count, plural, one {# minute} other {# minutes}}.", { count: catalog.interval_minutes })}
                   </p>
                 </div>
                 {catalog.last_error ? (

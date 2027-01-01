@@ -55,6 +55,8 @@ export const SECURITY_OPTION_LABELS = {
   video_public_links_enabled: "Public video links",
   dashboard_public_links_enabled: "Published dashboard links",
   browser_private_targets: "Browser profiles on private networks",
+  investigation_public_lookups_enabled: "Public lookups in Deep Investigation",
+  version_check_enabled: "Check for new XTM One releases",
   web_fetch_trusted_ca_certificates: "Trusted certificates for web fetches",
   scheduled_work_items_enabled: "Scheduled work items",
   phone_notification_content: "Phone notification content",
@@ -142,6 +144,10 @@ export const SECURITY_OPTION_DESCRIPTIONS = {
     "Let the people who manage a custom dashboard publish it as a link anyone can open without an account, showing a snapshot of its data read with the publisher's access. Off by default; off, every published link stops working at once and none can be published, and turning it back on restores them.",
   browser_private_targets:
     "Let a browser profile open an application on a private network, on the hosts it declares: its sign-in, the agents browsing with it and Video Studio recordings. Loopback, link-local and cloud metadata addresses stay refused. Off, browser profiles reach public addresses only, like the agent browser tool.",
+  investigation_public_lookups_enabled:
+    "Let a Deep Investigation send its subject to public services: NVD, CVE.org, RDAP, crt.sh, Shodan InternetDB and Malpedia. Off by default; off, an investigation reads only the knowledge bases, tools and integrations chosen for it.",
+  version_check_enabled:
+    "Read the published XTM One releases on GitHub once a day, so Platform Health says when a newer one exists. Off by default; off, Platform Health does not check the version.",
   web_fetch_trusted_ca_certificates:
     "PEM certificates added to the verification of web page fetches (web_fetch, the knowledge base URL crawl, Deep Investigation): a private certificate authority, or a host's self-signed certificate. Verification stays on and the host name must still match. Empty trusts the system store alone.",
   scheduled_work_items_enabled:

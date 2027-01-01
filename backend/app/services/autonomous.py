@@ -2784,9 +2784,9 @@ async def _run_autonomous_tick_inner() -> int:
 
         _tick_clock.mark("5e")
         # --- 5e. Model catalog read from its GitHub file (+ prices, optional) ---
-        # LiteLLM's model map is not shipped: the first tick reads it, then
-        # every interval. Its prices are synced into llm_model_prices only when
-        # MODEL_PRICES_GIT_SYNC_ENABLED; the runtime fields (modes, token
+        # LiteLLM's model map is not shipped. Once somebody named a source (#7563:
+        # never before), the first tick reads it, then every interval. Its prices
+        # are synced into llm_model_prices only when MODEL_PRICES_GIT_SYNC_ENABLED; the runtime fields (modes, token
         # limits) are always kept (``app.llm.model_catalog``).
         _catalog_claim = await wall_clock_schedule.claim(
             wall_clock_schedule.model_catalog_sync(settings.model_prices_git_sync_interval_minutes)
@@ -2794,11 +2794,18 @@ async def _run_autonomous_tick_inner() -> int:
         if _catalog_claim is not None:
             _catalog_read = True
             try:
-                from app.llm.model_catalog import ModelCatalogSourceError, current_sha256, pull_model_catalog
+                from app.llm.model_catalog import (
+                    ModelCatalogSourceError,
+                    current_sha256,
+                    pull_model_catalog,
+                    source_configured,
+                )
 
                 _catalog_known = current_sha256() is not None
                 try:
-                    if settings.model_prices_git_sync_enabled:
+                    if not await source_configured():
+                        logger.debug("Model catalog not read: nobody named a source")
+                    elif settings.model_prices_git_sync_enabled:
                         from app.services.tracing.price_loader import sync_model_catalog_prices
 
                         result = await sync_model_catalog_prices(db)

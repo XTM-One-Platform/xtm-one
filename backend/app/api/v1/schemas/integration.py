@@ -133,7 +133,8 @@ class ExtraFieldInput(BaseModel):
     """The control and rule of one extra field (catalog ``extra_field_inputs``).
 
     ``domains``: a list of domain names, drawn as tags; ``integer``: a whole
-    number within ``minimum`` and ``maximum``, prefilled with ``default``. The
+    number within ``minimum`` and ``maximum``, prefilled with ``default``;
+    ``choice``: the select of its ``extra_field_options``, with a help line. The
     create and update routes refuse a value outside the rule (422).
     """
 

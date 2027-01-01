@@ -231,6 +231,7 @@ async def plan_source_packs(
                 origin=origin,
                 owner_name=pack.owner.name if origin == "shared" else None,
                 destinations=pack.destinations_for(subject_type, cleaned),
+                public_lookups_off=list(pack.public_lookups_off(subject_type)),
             )
         )
     # Recommended first, then the widest match — the picker renders the order

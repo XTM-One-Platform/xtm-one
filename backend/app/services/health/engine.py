@@ -204,6 +204,8 @@ class Check:
     module: str
     interval: timedelta
     run: CheckFunction
+    #: The security option that switches the check on; ``""`` when it always runs. Off, its card names it (#7563).
+    option: str = ""
 
 
 #: Every registered check, by id. Module slices (S3 onward) register theirs
@@ -549,6 +551,25 @@ async def check_coverage(
         if members if agents is None else members & set(agents):
             coverage["fleets"] = coverage["agents"]
     return {**coverage, **await last_round_coverage(db)}
+
+
+async def checks_off(db: AsyncSession) -> dict[str, list[str]]:
+    """The checks each module did not run because their security option is off (``Check.option``), by module."""
+    from app.core.security_options import security_option
+    from app.services.health import platform_checks  # noqa: F401  (the process serving the page may run no pass)
+
+    off = [c.check_id for c in registered_checks() if c.option and not security_option(c.option)]
+    if not off:
+        return {}
+    rows = await db.execute(
+        select(HealthCheckRun.module, HealthCheckRun.check_id)
+        .where(HealthCheckRun.check_id.in_(off), HealthCheckRun.state == RUN_NOT_READ)
+        .order_by(HealthCheckRun.check_id)
+    )
+    found: dict[str, list[str]] = {}
+    for module, check_id in rows.all():
+        found.setdefault(module, []).append(check_id)
+    return found
 
 
 async def module_states(db: AsyncSession) -> dict[str, ModuleState]:

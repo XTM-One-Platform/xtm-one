@@ -481,6 +481,20 @@ export function moduleCardValue(card: HealthModuleCard, t: (key: string) => stri
 }
 
 /**
+ * What a card says of a check not run because its security option is off (#7563), by check id.
+ * @i18n-keys
+ */
+const HEALTH_CHECK_OFF_LINES = {
+  "xtm_one.version_behind": "Not checked: new XTM One releases (off).",
+} as const satisfies Record<string, string>;
+
+/** The lines naming the checks a card did not run because they are off; an id with no line is left out. */
+export function checksOffLines(card: HealthModuleCard, t: (key: string) => string): string[] {
+  const lines: Record<string, string> = HEALTH_CHECK_OFF_LINES;
+  return (card.checks_off ?? []).filter((id) => Object.prototype.hasOwnProperty.call(lines, id)).map((id) => t(lines[id]));
+}
+
+/**
  * The card's subtitle: the checks behind the score, the open counts by severity, then the week's change
  * when known. A module not checked says only that: counts of 0 would read as a clean result.
  */

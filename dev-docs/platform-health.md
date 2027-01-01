@@ -267,7 +267,9 @@ migration, 2.3). `backend/tests/test_health_built_in.py` pins the built-in behav
   (`check_reports.last_round_coverage`), else the deterministic checks
   (`health_check_runs`, one row per check: `read`, `not_read`, `failed`, `no_subject`; a
   check with no subject is not counted). With no check run and no open finding the score is
-  `null` ("Not checked") and the overall score leaves the module out.
+  `null` ("Not checked") and the overall score leaves the module out. A check a security
+  option switches on declares it (`Check.option`); while the option is off the card names
+  the check (`checks_off`, `engine.checks_off`) with a link to the security options.
 - **Product not connected (#7330).** With no `platform_registrations` row a product has no
   card, no score, no analysis and no finding; the pass resolves the findings it left.
 - **History.** Daily rollup of score and counts per scored module, kept 90 days (7/30/90 d views).

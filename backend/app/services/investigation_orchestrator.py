@@ -612,6 +612,10 @@ class DeepInvestigationOrchestrator:
             end_reason = f"no source in the selected packs covers subject type {resolved_type!r}"
             reason_code = "run.no_covering_source"
             reason_params = {"subject_type": resolved_type}
+            if any(pack.public_lookups_off(resolved_type) for pack in packs):
+                end_reason += (
+                    "; the public lookups are off, an administrator turns them on in Settings > Access and security"
+                )
 
         # Positions of the queue entries not reached yet, picked by `_rank`.
         remaining: list[int] = list(range(len(queue)))
@@ -674,6 +678,9 @@ class DeepInvestigationOrchestrator:
                 if lead.subject is not None and lead.subject == investigation.subject_value:
                     lead = dataclasses.replace(lead, subject=None)
                 if not lead.can_query(lead.subject_for(investigation.subject_value)):
+                    continue
+                # A pivot builds its leads itself, past `sources_for`.
+                if lead.is_switched_off:
                     continue
                 lead_url = lead.identity()
                 if lead_url in enqueued:

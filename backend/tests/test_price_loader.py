@@ -140,10 +140,10 @@ async def test_sync_model_catalog_prices_syncs_the_prices_of_the_file_read(monke
         },
         "text-embedding-3-small": {"litellm_provider": "openai", "mode": "embedding", "input_cost_per_token": 2e-8},
     }
-    pulled: list[str | None] = []
+    pulled: list[tuple[str | None, bool]] = []
 
-    async def _pull(url=None):
-        pulled.append(url)
+    async def _pull(url=None, *, chosen=False):
+        pulled.append((url, chosen))
         return model_catalog.CatalogPull(
             raw=raw,
             sha256="abc",
@@ -161,9 +161,11 @@ async def test_sync_model_catalog_prices_syncs_the_prices_of_the_file_read(monke
     monkeypatch.setattr(model_catalog, "pull_model_catalog", _pull)
     monkeypatch.setattr(price_loader, "sync_model_prices", _sync)
 
-    result = await price_loader.sync_model_catalog_prices(object(), url="https://github.com/o/r/blob/main/f.json")
+    result = await price_loader.sync_model_catalog_prices(
+        object(), url="https://github.com/o/r/blob/main/f.json", chosen=True
+    )
 
-    assert pulled == ["https://github.com/o/r/blob/main/f.json"]
+    assert pulled == [("https://github.com/o/r/blob/main/f.json", True)]
     # Only chat models are priced; the embedding model stays in the catalog only.
     assert [seed.model_id for seed in synced[0].prices] == ["gpt-4o-mini"]
     assert (result.synced_count, result.model_count, result.changed) == (1, 2, True)

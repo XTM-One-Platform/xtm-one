@@ -103,19 +103,19 @@ OFFICIAL = "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/mast
 @pytest.mark.parametrize(
     ("row", "extra", "expected"),
     [
-        (None, None, (OFFICIAL, "")),
-        (object(), {}, (OFFICIAL, "")),
+        (None, None, None),  # #7563: no integration, no download
+        (object(), {}, (OFFICIAL, "", None)),
         (
             object(),
             {"domains": "ics", "version": "v17.1", "source_url": "https://mirror.internal/attack"},
-            ("https://mirror.internal/attack", "17.1"),
+            ("https://mirror.internal/attack", "17.1", None),
         ),
-        (object(), {"version": "latest", "source_url": "file:///etc/passwd"}, (OFFICIAL, "")),
-        (RuntimeError("down"), None, (OFFICIAL, "")),
+        (object(), {"version": "latest", "source_url": "file:///etc/passwd"}, (OFFICIAL, "", None)),
+        (RuntimeError("down"), None, None),
     ],
 )
 def test_the_attack_source_is_the_one_the_deployment_configures(
-    monkeypatch: pytest.MonkeyPatch, row: Any, extra: Any, expected: tuple[str, str]
+    monkeypatch: pytest.MonkeyPatch, row: Any, extra: Any, expected: tuple[str, str, None] | None
 ) -> None:
     from app.services.stix_extraction import knowledge
 
@@ -123,6 +123,8 @@ def test_the_attack_source_is_the_one_the_deployment_configures(
 
     class _Db:
         async def execute(self, statement: Any) -> Any:
+            if "platform_settings" in str(statement):
+                return SimpleNamespace(scalar_one_or_none=lambda: [])
             asked.extend(str(v) for v in statement.compile().params.values())
             if isinstance(row, Exception):
                 raise row
@@ -137,7 +139,12 @@ def test_the_attack_source_is_the_one_the_deployment_configures(
         return extra
 
     monkeypatch.setattr("app.core.database.async_session", session)
+
+    async def direct(_db: Any, _row: Any) -> None:
+        return None
+
     monkeypatch.setattr("app.services.vault.reveal_json_field", reveal)
+    monkeypatch.setattr("app.services.relays.integration_egress_route", direct)
     assert asyncio.run(knowledge._configured_source()) == expected
     assert "mitre_attack" in asked
 

@@ -242,6 +242,26 @@ def test_only_a_discovered_lead_escapes_the_pack_gate() -> None:
     )
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_a_stored_lead_to_a_public_lookup_is_offered_only_when_they_are_on(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    """#7563: a lead stored before the setting was turned off is not queried by a continuation."""
+    import uuid as _uuid
+    from types import SimpleNamespace as _Namespace
+    from typing import Any, cast
+
+    from app.services import investigation_packs as packs
+    from app.services.investigation_continuation import _is_followable_lead
+
+    monkeypatch.setattr(packs, "public_lookups_enabled", lambda: enabled)
+    rdap = SourceDefinition(
+        name="RDAP registration (IP)", subject_types=("ip",), url_template="https://rdap.org/ip/{value}"
+    )
+
+    assert _is_followable_lead(cast(Any, _Namespace(lead_from_step_id=_uuid.uuid4())), rdap) is enabled
+
+
 # ── What counts as "never ran" ──────────────────────────────────────────────
 
 

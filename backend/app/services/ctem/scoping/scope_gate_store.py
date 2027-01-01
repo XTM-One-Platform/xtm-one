@@ -76,7 +76,7 @@ from app.services.ctem.assets import (
     opencti_reader,
     product_identity,
     product_rows,
-    public_scores,
+    score_enrichment,
 )
 from app.services.ctem.assets import primary_assets as ctem_primary_assets
 from app.services.ctem.assets import threat_software as ctem_threat_software
@@ -138,7 +138,7 @@ _SHAREABLE_REMOTE_READS = frozenset(
         "cve_fixes",
         "cve_scores",
         "opencrq_scores",
-        "public_scores",
+        "enrichment_scores",
         "vulnerability_record",
     }
 )
@@ -793,6 +793,32 @@ OPENCRQ_ABSENT = "OpenCRQ is not connected"
 async def _opencrq_absent(db: AsyncSession) -> bool:
     """#7338: whether OpenCRQ is not connected on the platform (``module_account.module_connected``)."""
     return not await module_account.module_connected(db, "opencrq")
+
+
+async def score_criteria(db: AsyncSession) -> dict[str, Any]:
+    """#7563: whether a configured source can answer each score criterion, by the gate's own rule (``no_score_source``).
+
+    ``scoring_off`` is the connected integration, ``{id, name}``, that could answer once its signal scoring is turned
+    on; ``None`` when there is none. Read for the policy page; nothing is asked of any source.
+    """
+
+    def how(connected: bool) -> str:
+        return gate.LOOKUP_READ if connected else gate.LOOKUP_NOT_CONNECTED
+
+    facts = gate.SignalFacts(
+        trigger_path="",
+        lens="",
+        subject_kind="",
+        subject_ref="",
+        score_lookup=how(await ctem_cve_software.opencti_connected(db)),
+        opencrq_score_lookup=how(not await _opencrq_absent(db)),
+        enrichment_score_lookup=how(await score_enrichment.scoring_connection(db) is not None),
+    )
+    off = await score_enrichment.switched_off_connection(db)
+    return {
+        **{name: not gate.no_score_source(facts, name) for name in ("cvss", "epss")},
+        "scoring_off": {"id": str(off.integration.id), "name": off.integration.name} if off else None,
+    }
 
 
 async def read_scenarios(
@@ -1802,7 +1828,10 @@ _RESOLVE_IGNORED_FACTS: dict[str, Any] = {
     "cve_epss_source": "",
     "score_lookup": "",
     "opencrq_score_lookup": "",
+    "enrichment_score_lookup": "",
+    "cve_kev_source": "",
     "public_score_lookup": "",
+    "public_scores_at": "",
     "fix_lookup": "",
     "product_lookup": "",
     "vulnerability_lookup": "",
@@ -2044,8 +2073,9 @@ async def _with_cve_scores(
     Read only when the policy sets a score minimum, or weighs a vulnerability's severity or
     dependency scope (#4125), and the evidence lacks a score,
     with the recorder's own OpenCTI access, once per session, reader and CVE list.
-    A score OpenCTI does not hold is read from OpenCRQ (#2966), then from the public data (#7338).
-    Never raises. *remote*, *release* and *reuse_failure* as :func:`_with_cve_software`.
+    A score OpenCTI does not hold is read from OpenCRQ (#2966), then from the integration an administrator chose
+    for signal scoring (#7563, none by default: nothing else is asked). A public score the last decision was taken
+    on is kept where none of them holds one. Never raises. *remote*, *release* and *reuse_failure* as :func:`_with_cve_software`.
     """
     cves = _needs_scores(profile, facts)
     if not cves:
@@ -2078,8 +2108,10 @@ async def _with_cve_scores(
         crq = _software_hit(db, ("opencrq_scores", risk_reader, tuple(cves)))
         if crq is not None:
             out = with_opencrq_scores(out, *crq)
-        public = _software_hit(db, ("public_scores", tuple(cves))) if _asks_public(profile, out) else None
-        return out if public is None else with_public_scores(out, *public)
+        if not _asks_enrichment(profile, out):
+            return out
+        enriched = _software_hit(db, _enrichment_key(profile, out, cves))
+        return out if enriched is None else with_kept_scores(row, profile, with_enrichment_scores(out, *enriched))
     try:
         reader = await _opencti_reader(db, row, release=release)
         found, how = await _software_read(
@@ -2113,38 +2145,58 @@ async def _with_cve_scores(
         logger.warning("CTEM scope gate: OpenCRQ CVE scores not read for %s", getattr(row, "id", "?"), exc_info=True)
         crq, crq_how = (None, None), OPENCRQ_SCORES_FAILED
     out = with_opencrq_scores(out, crq, crq_how)
-    if not _asks_public(profile, out):
+    if not _asks_enrichment(profile, out):
         return out
-    return with_public_scores(out, *await _public_scores(db, cves, release=release, reuse_failure=reuse_failure))
+    found, how = await _enrichment_scores(db, profile, out, cves, release=release, reuse_failure=reuse_failure)
+    return with_kept_scores(row, profile, with_enrichment_scores(out, found, how))
 
 
-def _asks_public(profile: Any, facts: gate.SignalFacts) -> bool:
-    """#7338: whether a score the policy needs is held by no connected module, so the public data is read (pure)."""
-    return gate.scores_settled(facts) and _scores_missing(profile, facts)
+def _asks_enrichment(profile: Any, facts: gate.SignalFacts) -> bool:
+    """#7563: whether a score the policy needs is held by no connected module, so the integration chosen for signal
+    scoring is the next source (pure)."""
+    return gate.modules_settled(facts) and _scores_missing(profile, facts)
 
 
-async def _public_scores(
-    db: AsyncSession, cves: list[str], *, release: bool = False, reuse_failure: bool = False
+def _missing_scores(profile: Any, facts: gate.SignalFacts) -> tuple[str, ...]:
+    """#7563: the criteria the policy sets a minimum for and *facts* hold no score on (pure)."""
+    policy = getattr(profile, "prioritization_policy", None)
+    if policy is None:
+        return ()
+    scores = gate.signal_scores(facts)
+    minimums = (("cvss", policy.cvss_min), ("epss", policy.epss_min))
+    return tuple(name for name, minimum in minimums if minimum is not None and scores[name] is None)
+
+
+def _enrichment_key(profile: Any, facts: gate.SignalFacts, cves: list[str]) -> tuple[Any, ...]:
+    return ("enrichment_scores", _missing_scores(profile, facts), tuple(cves))
+
+
+async def _enrichment_scores(
+    db: AsyncSession,
+    profile: Any,
+    facts: gate.SignalFacts,
+    cves: list[str],
+    *,
+    release: bool = False,
+    reuse_failure: bool = False,
 ) -> tuple[Any, str]:
-    """#7338: the public KEV and EPSS of *cves* (``public_scores``), once per session and CVE list; never raises."""
+    """#7563: the scores missing on *cves* from the integration chosen for signal scoring, once per session, criteria
+    and CVE list; ``not connected`` with nothing asked when none was chosen. Never raises."""
 
-    async def read() -> tuple[tuple[float | None, bool], str]:
+    async def read() -> tuple[Any, str]:
         timeout = ctem_cve_software.read_timeout()
         if timeout is None:
-            return (None, False), ctem_cve_software.LOOKUP_NOT_READ
-        if release:
-            from app.core.database import release_db_connection_before_loop
+            return None, ctem_cve_software.LOOKUP_NOT_READ
+        try:
+            return await score_enrichment.read(
+                db, cves, needs=_missing_scores(profile, facts), timeout=timeout, release=release
+            )
+        except Exception as exc:  # the gate never fails on a score source
+            _raise_if_session_unusable(exc)
+            logger.warning("CTEM scope gate: CVE scores not read from the integration: %s", type(exc).__name__)
+            return None, score_enrichment.LOOKUP_FAILED
 
-            await release_db_connection_before_loop(db)
-        # Bounded whole: the client's own timeout is per call.
-        return await asyncio.wait_for(public_scores.public_scores(cves, timeout=timeout), timeout=timeout)
-
-    try:
-        return await _software_read(db, ("public_scores", tuple(cves)), read, reuse_failure=reuse_failure)
-    except Exception as exc:  # the gate never fails on a public feed
-        _raise_if_session_unusable(exc)
-        logger.warning("CTEM scope gate: public CVE scores not read: %s", type(exc).__name__)
-        return (None, False), public_scores.LOOKUP_FAILED
+    return await _software_read(db, _enrichment_key(profile, facts, cves), read, reuse_failure=reuse_failure)
 
 
 #: #2966: why the OpenCRQ CVE score read did not answer when the read itself failed.
@@ -2153,13 +2205,7 @@ OPENCRQ_SCORES_FAILED = "OpenCRQ not read: the read failed"
 
 def _scores_missing(profile: Any, facts: gate.SignalFacts) -> bool:
     """#2966: whether a score the policy sets a minimum for is in neither the evidence nor OpenCTI."""
-    policy = getattr(profile, "prioritization_policy", None)
-    if policy is None:
-        return False
-    scores = gate.signal_scores(facts)
-    return (policy.cvss_min is not None and scores["cvss"] is None) or (
-        policy.epss_min is not None and scores["epss"] is None
-    )
+    return bool(_missing_scores(profile, facts))
 
 
 def with_opencrq_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.SignalFacts:
@@ -2173,13 +2219,37 @@ def with_opencrq_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.S
     return replace(facts, **changes)
 
 
-def with_public_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.SignalFacts:
-    """#7338: *facts* with the public EPSS where no module holds one, and the public KEV listing (pure)."""
-    epss, kev = found if isinstance(found, tuple) and len(found) == 2 else (None, False)
-    changes: dict[str, Any] = {"public_score_lookup": how, "cve_kev": facts.cve_kev or bool(kev)}
-    if facts.cve_epss is None and epss is not None:
-        changes.update(cve_epss=epss, cve_epss_source=public_scores.SOURCE)
+def with_enrichment_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.SignalFacts:
+    """#7563: *facts* with what the integration chosen for signal scoring holds, filling only what no module does; each
+    score names that integration's provider (pure)."""
+    changes: dict[str, Any] = {"enrichment_score_lookup": how}
+    provider, scores = found if isinstance(found, tuple) and len(found) == 2 else ("", None)
+    if scores is None:
+        return replace(facts, **changes)
+    if scores.kev and not facts.cve_kev:
+        changes.update(cve_kev=True, cve_kev_source=provider)
+    if facts.cve_cvss is None and scores.cvss is not None:
+        changes.update(cve_cvss=scores.cvss, cve_cvss_source=provider, cve_cvss_version=scores.cvss_version)
+    if facts.cve_epss is None and scores.epss is not None:
+        changes.update(cve_epss=scores.epss, cve_epss_source=provider)
     return replace(facts, **changes)
+
+
+def with_kept_scores(row: Any, profile: Any, facts: gate.SignalFacts) -> gate.SignalFacts:
+    """#7563: *facts* with the public EPSS and KEV the last decision of *row* was taken on, where no source holds one.
+
+    The public data is no longer read. A signal it scored keeps that score, with its source and the date it was
+    read, until a connected source gives a newer one, so no decision changes because the read was removed (pure).
+    """
+    epss, kev, at = gate.kept_public_scores(getattr(row, "decision", None))
+    changes: dict[str, Any] = {}
+    if epss is not None and "epss" in _missing_scores(profile, facts):
+        changes.update(cve_epss=epss, cve_epss_source=gate.PUBLIC_SCORES)
+    if kev and not facts.cve_kev and facts.enrichment_score_lookup != gate.LOOKUP_READ:
+        changes.update(cve_kev=True, cve_kev_source=gate.PUBLIC_SCORES)
+    if not changes:
+        return facts
+    return replace(facts, **changes, public_score_lookup=gate.PUBLIC_SCORES_KEPT, public_scores_at=at)
 
 
 def _highest(values: list[Any]) -> float | None:
@@ -2894,9 +2964,10 @@ def _reads_answered(
             crq = _session_hit(db, ("opencrq_scores", risk_reader, tuple(scored)))
             if crq is None:
                 return risk_reader is None
-            # #7338: what no module holds is read from the public data.
-            if _asks_public(profile, with_opencrq_scores(out, *crq)):
-                return _session_hit(db, ("public_scores", tuple(scored))) is not None
+            # #7563: what no module holds is asked of the integration chosen for signal scoring.
+            asked = with_opencrq_scores(out, *crq)
+            if _asks_enrichment(profile, asked):
+                return _session_hit(db, _enrichment_key(profile, asked, scored)) is not None
     return True
 
 
@@ -3561,14 +3632,14 @@ def _scores_unread(profile: Any, facts: gate.SignalFacts) -> bool:
     """#6539: whether a score the policy needs on *facts* was not asked for (pure).
 
     A read that was taken, answered or not, is no unread score: only OpenCTI not asked, OpenCRQ not asked for
-    what OpenCTI answered without, or the public data not asked for what neither holds (#7338).
+    what OpenCTI answered without, or the integration chosen for signal scoring not asked for what neither holds (#7563).
     """
     if not _needs_scores(profile, facts):
         return False
     if not facts.score_lookup:
         return True
-    if _asks_public(profile, facts):
-        return not facts.public_score_lookup
+    if _asks_enrichment(profile, facts):
+        return not facts.enrichment_score_lookup
     answered = facts.score_lookup in (gate.LOOKUP_READ, gate.LOOKUP_NOT_CONNECTED)
     return answered and not facts.opencrq_score_lookup and _scores_missing(profile, facts)
 
@@ -5881,6 +5952,7 @@ async def _screen_scores(
     scored: list[CtemSignal] = []
     unscored: list[CtemSignal] = []
     asked: dict[uuid.UUID, list[tuple[CtemSignal, gate.SignalFacts, list[str]]]] = {}
+    left_over: list[tuple[CtemSignal, gate.SignalFacts, list[str]]] = []
     started = time.monotonic()
     for index, (reader, group) in enumerate(by_reader.items()):
         now = time.monotonic()
@@ -5907,7 +5979,7 @@ async def _screen_scores(
             elif cves and (risk_reader := scenario_reader(row, fallback)) is not None:
                 asked.setdefault(risk_reader, []).append((row, facts, cves))
             else:
-                unscored.append(row)
+                left_over.append((row, facts, cves))
     phases["scores"] = round(time.monotonic() - started, 3)
     started = time.monotonic()
     for reader, left in asked.items():
@@ -5925,9 +5997,51 @@ async def _screen_scores(
             found_crq = (_highest([k.get("cvss") for k in known]), _highest([k.get("epss") for k in known]))
             facts = with_opencrq_scores(facts, found_crq, gate.LOOKUP_READ)
             policy = getattr(profiles[row.organization_id], "prioritization_policy", None)
-            (unscored if gate.held_for_missing_score(policy, facts) else scored).append(row)
+            if gate.held_for_missing_score(policy, facts):
+                left_over.append((row, facts, cves))
+            else:
+                scored.append(row)
     phases["scores_opencrq"] = round(time.monotonic() - started, 3)
+    if left_over:
+        started = time.monotonic()
+        await _screen_enrichment(db, left_over, profiles, scored, unscored, deadline=deadline)
+        phases["scores_enrichment"] = round(time.monotonic() - started, 3)
     return scored, unscored
+
+
+async def _screen_enrichment(
+    db: AsyncSession,
+    left_over: list[tuple[CtemSignal, gate.SignalFacts, list[str]]],
+    profiles: dict[uuid.UUID, Any],
+    scored: list[CtemSignal],
+    unscored: list[CtemSignal],
+    *,
+    deadline: float | None,
+) -> None:
+    """#7563: the rows no module scored, as the gate goes on with them: the integration chosen for signal scoring is
+    asked for what is missing, and a criterion no configured source can answer no longer holds a row.
+
+    A module that is connected but was not read keeps its rows unscored: they wait for it, and nothing is asked.
+    """
+    absent = {
+        "score_lookup": not await ctem_cve_software.opencti_connected(db),
+        "opencrq_score_lookup": await _opencrq_absent(db),
+    }
+    release = not _in_savepoint(db)
+    for row, facts, cves in left_over:
+        profile = profiles[row.organization_id]
+        known: dict[str, Any] = {
+            name: gate.LOOKUP_NOT_CONNECTED for name, off in absent.items() if off and not getattr(facts, name)
+        }
+        facts = replace(facts, **known) if known else facts
+        reserve = 2 * DECIDE_RESERVE_SECONDS if scored else 1.0
+        late = deadline is not None and time.monotonic() >= deadline - reserve
+        if cves and _asks_enrichment(profile, facts) and not late:
+            with ctem_cve_software.read_deadline(None if deadline is None else deadline - reserve):
+                found, how = await _enrichment_scores(db, profile, facts, cves, release=release, reuse_failure=True)
+            facts = with_kept_scores(row, profile, with_enrichment_scores(facts, found, how))
+        policy = getattr(profile, "prioritization_policy", None)
+        (unscored if gate.held_for_missing_score(policy, facts) else scored).append(row)
 
 
 async def _read_opencrq_scores_of(

@@ -107,6 +107,8 @@ from app.services.health.engine import (
 )
 
 MODULE = "xtm_one"
+#: The security option that switches the version check on (#7563).
+VERSION_CHECK_OPTION = "version_check_enabled"
 #: How often the platform checks run (section 3, "Scheduling": aligned on the registration heartbeat).
 PLATFORM_CHECK_INTERVAL = timedelta(minutes=5)
 #: A validated licence expiring sooner than this raises a warning.
@@ -971,9 +973,26 @@ async def _released_versions() -> list[str] | None:
 
 
 async def version_behind(db: AsyncSession, now: datetime) -> list[CheckResult]:
-    """A newer XTM One release is published: its fixes and features are not running here."""
+    """A newer XTM One release is published: its fixes and features are not running here.
+
+    Off until an administrator turns it on (#7563): the version is then not checked, neither up to date nor behind.
+    """
+    from app.core.security_options import security_option
     from app.services.xtm_hub_registration import registration_platform_version
 
+    if not security_option(VERSION_CHECK_OPTION):
+        off = _result(
+            "xtm_one.version_behind",
+            "info",
+            "configuration",
+            False,
+            not_read=True,
+            subject={"setting": VERSION_CHECK_OPTION},
+            evidence={},
+            recommendation="Turn the version check on in Settings > Access and security to know when a newer release is published.",
+        )
+        # A finding an earlier read opened is closed: nothing says any more that it still holds.
+        return [off, *await close_out(db, "xtm_one.version_behind", [])]
     current = registration_platform_version()
     running = _version_core(current)
     if running is None or running == (0, 0, 0):  # a local build has no release to compare
@@ -1244,11 +1263,19 @@ for _check_id, _run in (
         Check(check_id=_check_id, module=MODULE, interval=PLATFORM_CHECK_INTERVAL, run=_platform_check(_run))
     )
 
-for _check_id, _run in (
-    ("xtm_one.version_behind", version_behind),
-    ("xtm_one.certificate_expiry", certificate_expiry),
+for _check_id, _run, _option in (
+    ("xtm_one.version_behind", version_behind, VERSION_CHECK_OPTION),
+    ("xtm_one.certificate_expiry", certificate_expiry, ""),
 ):
-    register_check(Check(check_id=_check_id, module=MODULE, interval=DAILY_CHECK_INTERVAL, run=_platform_check(_run)))
+    register_check(
+        Check(
+            check_id=_check_id,
+            module=MODULE,
+            interval=DAILY_CHECK_INTERVAL,
+            run=_platform_check(_run),
+            option=_option,
+        )
+    )
 
 register_check(
     Check(

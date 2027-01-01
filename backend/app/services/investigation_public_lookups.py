@@ -13,6 +13,10 @@
 
 """The public, keyless lookups of the ``web-general`` investigation pack.
 
+Off until an administrator turns them on (#7563): each one sends the subject to
+a third-party service. ``investigation_packs`` leaves them out of every pack, a
+built one included, while :func:`public_lookups_enabled` is false.
+
 A catalog: each service is described by the address it answers at and the
 subjects it answers for, and read the same way (``investigation_packs``). A new
 service is a new row.
@@ -21,6 +25,13 @@ service is a new row.
 from __future__ import annotations
 
 from typing import NamedTuple
+
+
+def public_lookups_enabled() -> bool:
+    """Whether an administrator lets investigations query these services."""
+    from app.core.security_options import security_option
+
+    return bool(security_option("investigation_public_lookups_enabled"))
 
 
 class PublicLookup(NamedTuple):
@@ -75,3 +86,6 @@ PUBLIC_LOOKUPS: tuple[PublicLookup, ...] = (
     ),
     PublicLookup("Malpedia family", "https://malpedia.caad.fkie.fraunhofer.de/details/{value}", ("malware",), "slug"),
 )
+
+#: The addresses above: what tells one of these lookups from a URL somebody typed in a pack.
+PUBLIC_LOOKUP_TEMPLATES: frozenset[str] = frozenset(lookup.url_template for lookup in PUBLIC_LOOKUPS)

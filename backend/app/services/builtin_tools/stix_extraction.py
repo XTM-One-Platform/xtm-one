@@ -301,7 +301,7 @@ def build_stix_extraction_tool(
             extract_stix,
             provider_structured_call,
         )
-        from app.services.stix_extraction.knowledge import attack_functions
+        from app.services.stix_extraction.knowledge import attack_functions, not_checked_warning
 
         usage = Usage()
         call = provider_structured_call(llm, model, usage)
@@ -311,6 +311,9 @@ def build_stix_extraction_tool(
         platform = platform_names[0] if platform_names is not None and len(platform_names) == 1 else None
         bound = attack_sources[0] if attack_sources is not None and len(attack_sources) == 1 else None
         attack_knowledge, attack_catalogue = attack_functions(bound)  # type: ignore[arg-type]
+        # #7563: nothing is downloaded without the integration, and the result says what it did not check.
+        if bound is None and (not_checked := await not_checked_warning()):
+            warnings.append(not_checked)
         # The call's own deadline, before the tool's timeout: a report not finished in time is
         # given up, and the reports extracted so far are answered (a timeout would lose them all).
         applied = tool_call_timeout()

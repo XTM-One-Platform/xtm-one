@@ -22,9 +22,10 @@ The platform ships no copy of the file. An administrator names a GitHub file in
 Settings > Usage and quotas > Model pricing (``model_catalog.source_url``;
 NULL: ``MODEL_PRICES_GIT_SYNC_URL``, else :data:`DEFAULT_SOURCE_URL`), as GitHub
 shows it (``https://github.com/<owner>/<repo>/blob/<ref>/<path>``) or as its raw
-URL. :func:`pull_model_catalog` reads it - on the scheduler's first tick, every
-``MODEL_PRICES_GIT_SYNC_INTERVAL_MINUTES`` after, and on "Sync now" - and keeps
-the projection in the ``model_catalog`` row. Only GitHub hosts are read: the URL
+URL. :func:`pull_model_catalog` reads it on "Sync now" and, once somebody named a
+source (:func:`source_configured`, #7563: nothing is downloaded before), on the
+scheduler's first tick and every ``MODEL_PRICES_GIT_SYNC_INTERVAL_MINUTES`` after -
+and keeps the projection in the ``model_catalog`` row. Only GitHub hosts are read: the URL
 is an administrator's, fetched by the server.
 
 Per-process snapshot
@@ -156,6 +157,18 @@ def default_source_url() -> str:
     return (settings.model_prices_git_sync_url or "").strip() or DEFAULT_SOURCE_URL
 
 
+async def source_configured() -> bool:
+    """Whether somebody chose to have the catalog read: an administrator who named a file or synced the
+    default one, or the deployment (``MODEL_PRICES_GIT_SYNC_URL`` or ``MODEL_PRICES_GIT_SYNC_ENABLED``)."""
+    from app.core.database import async_session
+
+    if settings.model_prices_git_sync_enabled or (settings.model_prices_git_sync_url or "").strip():
+        return True
+    async with async_session() as db:
+        row = await load_row(db)
+    return bool(row is not None and row.source_url)
+
+
 def raw_file_url(url: str) -> str:
     """The raw URL of a GitHub file, given as GitHub shows it or as its raw URL.
 
@@ -268,7 +281,7 @@ class CatalogPull:
     changed: bool
 
 
-async def pull_model_catalog(url: str | None = None) -> CatalogPull:
+async def pull_model_catalog(url: str | None = None, *, chosen: bool = False) -> CatalogPull:
     """Read the source, store its projection and install it in this process.
 
     *url* given (an administrator's "Sync now" with a new URL): it becomes the
@@ -276,6 +289,11 @@ async def pull_model_catalog(url: str | None = None) -> CatalogPull:
     saved. Without one, the stored source is read and a failure is recorded in
     ``last_error``. The download runs outside any database session; each write
     is its own short transaction.
+
+    *chosen*: an administrator asked for this read. With no source stored nor set
+    by the deployment, LiteLLM's file is then stored as the source, so the
+    schedule reads it again. ``fetched_from`` cannot say it: the reads made before
+    #7563, which nobody asked for, filled it too.
     """
     from app.core.database import async_session
 
@@ -294,8 +312,12 @@ async def pull_model_catalog(url: str | None = None) -> CatalogPull:
         changed = row.content_sha256 != sha256
         now = datetime.now(UTC)
         if url is not None:
-            # The default is stored as NULL, so a later change of the default follows.
-            row.source_url = None if source in (DEFAULT_SOURCE_URL, default_source_url()) else source
+            # The deployment's own file is stored as NULL, so a later change of it follows. LiteLLM's is
+            # stored as named: that is what has it read again on the schedule (:func:`source_configured`).
+            deployment = (settings.model_prices_git_sync_url or "").strip()
+            row.source_url = None if deployment and source == deployment else source
+        elif chosen and not row.source_url and not (settings.model_prices_git_sync_url or "").strip():
+            row.source_url = DEFAULT_SOURCE_URL
         if changed:
             row.entries = projected
             row.content_sha256 = sha256

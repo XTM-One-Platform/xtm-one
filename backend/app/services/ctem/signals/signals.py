@@ -1099,8 +1099,12 @@ def merge_evidence(
     *,
     keep_first_summary: bool = False,
     fresh_claim: str | None = None,
+    read_at: str = "",
 ) -> dict[str, Any]:
     """The evidence a known signal keeps after a new sighting (#2543). Pure.
+
+    #7563: a KEV flag or an EPSS the new sighting does not state stays, with the date it was read (*read_at*, when
+    the stored evidence was last seen), unless the sighting names another CVE (:func:`evidence_scores.carry`).
 
     #6416: with *keep_first_summary* (a finding an agent or a person claimed, under a subject key) the
     first sighting's ``summary`` stays and a different later one is appended to
@@ -1151,6 +1155,9 @@ def merge_evidence(
         merged.pop(INTEGRATIONS_EVIDENCE, None)
     # #5572: a CVE an earlier sighting named is never taken away by a later one naming another.
     earlier = evidence_cves(before)
+    same_cves = not set(evidence_cves(incoming)) - set(earlier)
+    if same_cves:
+        evidence_scores.carry(before, merged, read_at=read_at)
     if earlier:
         seen = list(dict.fromkeys([*earlier, *evidence_cves(incoming)]))
         if seen != evidence_cves(incoming):
@@ -1165,6 +1172,8 @@ def merge_evidence(
     if len(repr(merged)) > MAX_EVIDENCE_CHARS:
         merged = dict(incoming)
         listed_assets.carry(before, merged)
+        if same_cves:
+            evidence_scores.carry(before, merged, read_at=read_at)
         if PIR_FLOOR_EVIDENCE in before or PIR_FLOOR_EVIDENCE in incoming:
             merged[PIR_FLOOR_EVIDENCE] = (
                 before.get(PIR_FLOOR_EVIDENCE) is True or incoming.get(PIR_FLOOR_EVIDENCE) is True

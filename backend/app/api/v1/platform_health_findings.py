@@ -111,6 +111,8 @@ class ModuleCard(BaseModel):
     #: The checks behind the score, of those that had something to read (``engine.check_coverage``).
     checks_run: int = 0
     checks_total: int = 0
+    #: The ids of the checks not run because their security option is off (``engine.checks_off``).
+    checks_off: list[str] = []
     critical: int
     warning: int
     info: int
@@ -419,6 +421,7 @@ async def health_overview(user: User = Depends(get_current_user), db: AsyncSessi
     managed = await _scope(db, user)
     modules = await shown_modules(db) if user.is_admin else GENERIC_MODULES
     coverage = await engine.check_coverage(db, agents=None if user.is_admin else await _enrolled_in_scope(db, user))
+    switched_off = await engine.checks_off(db) if user.is_admin else {}
     counts = {module: dict.fromkeys(SEVERITIES, 0) for module in modules}
     rows: Iterable[HealthCheckFinding] = (
         await db.execute(_visible_query(user, managed, modules).where(HealthCheckFinding.status == STATUS_OPEN))
@@ -440,6 +443,7 @@ async def health_overview(user: User = Depends(get_current_user), db: AsyncSessi
             score=state.score,
             checks_run=state.checks_run,
             checks_total=state.checks_total,
+            checks_off=switched_off.get(module, []),
             previous_score=previous.get(module),
             last_investigation=investigations.get(module),
             **state.counts,

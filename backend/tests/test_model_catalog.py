@@ -267,13 +267,90 @@ async def test_a_scheduled_read_that_fails_is_recorded_and_keeps_the_catalog(mon
 
 
 @pytest.mark.asyncio
-async def test_choosing_the_default_file_stores_no_url(monkeypatch, stored):
+async def test_choosing_the_default_file_is_what_has_it_read_on_the_schedule(
+    monkeypatch: pytest.MonkeyPatch, stored: Any
+) -> None:
+    """#7563: LiteLLM's file is stored as named, so the scheduler reads it; the deployment's own stays NULL."""
     monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_url", "")
     _serve(monkeypatch, lambda request: httpx.Response(200, content=json.dumps(_MAP).encode()))
 
     await model_catalog.pull_model_catalog(model_catalog.DEFAULT_SOURCE_URL)
+    assert stored.row.source_url == model_catalog.DEFAULT_SOURCE_URL
 
+    own = "https://github.com/acme/prices/blob/main/prices.json"
+    monkeypatch.setattr("app.llm.model_catalog.settings.model_prices_git_sync_url", own)
+    await model_catalog.pull_model_catalog(own)
     assert stored.row.source_url is None
+
+
+@pytest.mark.asyncio
+async def test_sync_now_without_an_address_has_the_default_file_read_on_the_schedule(
+    monkeypatch: pytest.MonkeyPatch, stored: Any
+) -> None:
+    """#7563: an administrator's read stores LiteLLM's file as the source; a read nobody chose does not."""
+    monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_url", "")
+    _serve(monkeypatch, lambda request: httpx.Response(200, content=json.dumps(_MAP).encode()))
+
+    await model_catalog.pull_model_catalog()
+    assert stored.row.source_url is None
+    assert await model_catalog.source_configured() is False
+
+    await model_catalog.pull_model_catalog(chosen=True)
+    assert stored.row.source_url == model_catalog.DEFAULT_SOURCE_URL
+    assert await model_catalog.source_configured() is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored_url", "shown"),
+    [
+        (None, None),
+        (model_catalog.DEFAULT_SOURCE_URL, None),
+        ("https://github.com/acme/p/blob/main/m.json", "https://github.com/acme/p/blob/main/m.json"),
+    ],
+    ids=["none", "default", "own"],
+)
+async def test_the_status_names_a_source_only_when_it_is_not_the_default(
+    monkeypatch: pytest.MonkeyPatch, stored_url: str | None, shown: str | None
+) -> None:
+    """#7563: after Sync now on the default file, the page has no other file to go back from."""
+    from app.api.v1 import settings as settings_api
+
+    row = SimpleNamespace(
+        source_url=stored_url, fetched_from=None, fetched_at=None, model_count=0, last_attempt_at=None, last_error=None
+    )
+
+    async def _row(_db: Any) -> Any:
+        return row
+
+    async def _configured() -> bool:
+        return stored_url is not None
+
+    monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_url", "")
+    monkeypatch.setattr(model_catalog, "load_row", _row)
+    monkeypatch.setattr(model_catalog, "source_configured", _configured)
+
+    db: Any = object()
+    status = await settings_api._model_catalog_status(db)
+
+    assert status.source_url == shown
+    assert status.default_source_url == model_catalog.DEFAULT_SOURCE_URL
+    assert status.scheduled is (stored_url is not None)
+
+
+@pytest.mark.asyncio
+async def test_sync_now_keeps_the_source_already_there(monkeypatch: pytest.MonkeyPatch, stored: Any) -> None:
+    own = "https://github.com/acme/prices/blob/main/prices.json"
+    _serve(monkeypatch, lambda request: httpx.Response(200, content=json.dumps(_MAP).encode()))
+
+    monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_url", own)
+    await model_catalog.pull_model_catalog(chosen=True)
+    assert stored.row.source_url is None
+
+    monkeypatch.setattr(model_catalog.settings, "model_prices_git_sync_url", "")
+    stored.row.source_url = own
+    await model_catalog.pull_model_catalog(chosen=True)
+    assert stored.row.source_url == own
 
 
 @pytest.mark.asyncio
@@ -345,11 +422,11 @@ async def test_sync_now_reads_the_file_syncs_its_prices_and_audits(monkeypatch):
     from app.api.v1 import settings as settings_api
     from app.services.tracing.price_loader import CatalogPriceSync
 
-    calls: list[str | None] = []
+    calls: list[tuple[str | None, bool]] = []
     audits: list[str] = []
 
-    async def _sync(db, *, url=None):
-        calls.append(url)
+    async def _sync(db, *, url=None, chosen=False):
+        calls.append((url, chosen))
         return CatalogPriceSync(
             fetched_from="https://raw.githubusercontent.com/acme/p/main/m.json",
             model_count=7,
@@ -376,7 +453,7 @@ async def test_sync_now_reads_the_file_syncs_its_prices_and_audits(monkeypatch):
         db=db,
     )
 
-    assert calls == ["https://github.com/acme/p/blob/main/m.json"]
+    assert calls == [("https://github.com/acme/p/blob/main/m.json", True)]
     assert (response.synced_count, response.skipped_custom_count) == (5, 1)
     assert response.source_path.endswith("/m.json")
     assert "7 models" in audits[0] and db.commits == 1
@@ -388,7 +465,7 @@ async def test_sync_now_answers_400_with_why_the_file_could_not_be_read(monkeypa
 
     from app.api.v1 import settings as settings_api
 
-    async def _sync(db, *, url=None):
+    async def _sync(db, *, url=None, chosen=False):
         raise model_catalog.ModelCatalogSourceError("GitHub has no file at x (404).")
 
     monkeypatch.setattr(settings_api, "sync_model_catalog_prices", _sync)

@@ -233,8 +233,16 @@ class SignalFacts:
     score_lookup: str = ""
     #: #2966: how the OpenCRQ score read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     opencrq_score_lookup: str = ""
-    #: #7338: how the read of the public KEV and EPSS data went, taken for a score no connected module holds.
+    #: #7563: how the read of the integration an administrator chose for signal scoring went: ``"not connected"`` when
+    #: none was chosen, so nothing is asked; ``""`` while a module may still hold the score.
+    enrichment_score_lookup: str = ""
+    #: #7563: where ``cve_kev`` was read when neither the evidence nor OpenCTI says it (the integration's provider key,
+    #: or ``"public"``), ``""`` otherwise.
+    cve_kev_source: str = ""
+    #: #7563: ``"kept"`` when a score of the last decision, read from the public data before that read was removed, is
+    #: weighed again, with the date it was read.
     public_score_lookup: str = ""
+    public_scores_at: str = ""
     #: #2829: the fixed versions OpenCTI holds on the signal's CVEs (one per release branch), read by the
     #: store when the evidence names none and a CVE reached inventory software with no version proven.
     cve_fixes: tuple[str, ...] = ()
@@ -610,13 +618,70 @@ def dependency_scope(evidence: dict[str, Any]) -> str:
     return str(evidence.get("scope") or evidence.get("dependency_scope") or "").strip().lower()
 
 
-def scores_settled(facts: SignalFacts) -> bool:
+#: #7563: the sources a score may come from beside the evidence, by the fact saying how each was read, with the
+#: criteria it can answer. A source not configured reads ``LOOKUP_NOT_CONNECTED``; nothing else is ever asked.
+SCORE_SOURCES: dict[str, frozenset[str]] = {
+    "score_lookup": frozenset({"cvss", "epss"}),
+    "opencrq_score_lookup": frozenset({"cvss", "epss"}),
+    "enrichment_score_lookup": frozenset({"cvss", "epss"}),
+}
+#: #7563: the source of a score read from the public KEV and EPSS data before that read was removed (#7338), and how
+#: such a score is marked: kept with its date, never read again.
+PUBLIC_SCORES = "public"
+PUBLIC_SCORES_KEPT = "kept"
+
+
+def kept_public_scores(record: Any) -> tuple[float | None, bool, str]:
+    """#7563: the public EPSS, KEV listing and read date the decision *record* was taken on (pure).
+
+    ``(None, False, "")`` for a decision no public score weighed in.
+    """
+    if not isinstance(record, dict):
+        return None, False, ""
+    reconcile = record.get("reconcile")
+    how = reconcile.get("score_lookup_public") if isinstance(reconcile, dict) else None
+    if how not in (LOOKUP_READ, PUBLIC_SCORES_KEPT):
+        return None, False, ""
+    epss: float | None = None
+    kev = False
+    at = ""
+    for check in record.get("policy_checks") or ():
+        if not isinstance(check, dict):
+            continue
+        if check.get("rule") == "kev_always_in" and check.get("source", PUBLIC_SCORES) == PUBLIC_SCORES:
+            kev = check.get("value") is True
+        elif check.get("rule") == "epss_min" and check.get("source") == PUBLIC_SCORES:
+            epss = evidence_scores.score({"epss": check.get("value")}, evidence_scores.EPSS_KEYS)
+        else:
+            continue
+        at = str(check.get("read_at") or at)
+    if epss is None and not kev:
+        return None, False, ""
+    return epss, kev, at or str(record.get("decided_at") or "")
+
+
+def modules_settled(facts: SignalFacts) -> bool:
     """#7338: whether OpenCTI and OpenCRQ have each said what they hold, or are not connected (pure).
 
-    A module that did not answer may still hold the score: it is waited for, as before.
+    A module that did not answer may still hold the score: it is waited for, and nothing else is asked.
     """
     settled = (LOOKUP_READ, LOOKUP_NOT_CONNECTED)
     return facts.score_lookup in settled and facts.opencrq_score_lookup in settled
+
+
+def scores_settled(facts: SignalFacts) -> bool:
+    """#7563: whether every source of scores has said what it holds, or is not configured (pure)."""
+    return all(getattr(facts, lookup) in (LOOKUP_READ, LOOKUP_NOT_CONNECTED) for lookup in SCORE_SOURCES)
+
+
+def no_score_source(facts: SignalFacts, name: str) -> bool:
+    """#7563: whether no configured source can answer the criterion *name* (``cvss``, ``epss``; pure).
+
+    Such a criterion is not evaluated and holds nothing; a source that was read, or did not answer, is configured.
+    """
+    return all(
+        getattr(facts, lookup) == LOOKUP_NOT_CONNECTED for lookup, answers in SCORE_SOURCES.items() if name in answers
+    )
 
 
 def severity_for_cvss(facts: SignalFacts, minimum: float) -> tuple[str, bool] | None:
@@ -639,26 +704,31 @@ def held_for_missing_score(policy: Any, facts: SignalFacts) -> bool:
 
     The same order as :func:`decide`: KEV first, then the CVSS and the EPSS minimum. A score under its minimum
     ends the hold too (the signal is then ``score_below_policy``), so only a missing score met before any
-    other answer keeps it.
+    other answer keeps it. #7563: a criterion no configured source can answer holds nothing, unless no criterion
+    could be read at all.
     """
     if policy is None or policy.missing_score != "hold":
         return False
     scores = signal_scores(facts)
     if scores["kev"] and policy.kev_always_in:
         return False
+    read = skipped = False
     for name, minimum in (("cvss", policy.cvss_min), ("epss", policy.epss_min)):
         if minimum is None:
             continue
         if scores[name] is None:
             stated = severity_for_cvss(facts, minimum) if name == "cvss" else None
             if stated is None:
+                if no_score_source(facts, name):
+                    skipped = True
+                    continue
                 return True
             if not stated[1]:
                 return False
-            continue
-        if scores[name] < minimum:
+        elif scores[name] < minimum:
             return False
-    return False
+        read = True
+    return skipped and not read
 
 
 def score_cve_ids(facts: SignalFacts) -> list[str]:
@@ -3143,9 +3213,10 @@ def decide(
             )
 
     # CVE-bearing signals: the score thresholds of the policy, read from the evidence first, then
-    # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966), then from the public KEV and
-    # EPSS data (#7338); a CVSS read nowhere is weighed on the source's severity, and a score still
-    # unknown follows ``missing_score``.
+    # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966), then from the integration an
+    # administrator chose for signal scoring (#7563); a CVSS read nowhere is weighed on the source's severity, a
+    # criterion no configured source can answer is not evaluated, and a score still unknown follows
+    # ``missing_score``.
     scores = signal_scores(facts)
     vulnerability_path = facts.trigger_path in VULNERABILITY_PATHS
     # #4125: a dependency alert names its advisory CVE as ``cve_id`` only; its scores are weighed too.
@@ -3158,11 +3229,20 @@ def decide(
         )
         if facts.opencrq_score_lookup:
             record["reconcile"]["score_lookup_opencrq"] = facts.opencrq_score_lookup
+        if facts.enrichment_score_lookup:
+            record["reconcile"]["score_lookup_enrichment"] = facts.enrichment_score_lookup
         if facts.public_score_lookup:
             record["reconcile"]["score_lookup_public"] = facts.public_score_lookup
         if scores["kev"] and policy.kev_always_in:
-            checks.append({"rule": "kev_always_in", "value": True, "passed": True})
+            listed: dict[str, Any] = {"rule": "kev_always_in", "value": True, "passed": True}
+            if facts.cve_kev_source and not evidence_scores.known_exploited(facts.evidence):
+                listed["source"] = facts.cve_kev_source
+                if facts.cve_kev_source == PUBLIC_SCORES and facts.public_scores_at:
+                    listed["read_at"] = facts.public_scores_at
+            checks.append(listed)
         else:
+            read = False
+            unanswerable: list[tuple[str, float]] = []
             for rule, name, minimum in (("cvss_min", "cvss", policy.cvss_min), ("epss_min", "epss", policy.epss_min)):
                 if minimum is None:
                     continue
@@ -3187,6 +3267,21 @@ def decide(
                             code="score_below_policy",
                             params={"score": score, "value": severity, "minimum": minimum},
                         )
+                    read = True
+                    continue
+                if value is None and no_score_source(facts, name):
+                    # #7563: nothing connected can give this score: the other criteria decide.
+                    unanswerable.append((score, minimum))
+                    checks.append(
+                        {
+                            "rule": rule,
+                            "value": None,
+                            "threshold": minimum,
+                            "passed": True,
+                            "evaluated": False,
+                            "note": "not evaluated: no source connected",
+                        }
+                    )
                     continue
                 if value is None:
                     hold_missing = policy.missing_score == "hold"
@@ -3208,8 +3303,9 @@ def decide(
                             params={"score": score, "minimum": minimum},
                         )
                     continue
+                read = True
                 passed = value >= minimum
-                check = {
+                weighed: dict[str, Any] = {
                     "rule": rule,
                     "value": value,
                     "threshold": minimum,
@@ -3217,8 +3313,10 @@ def decide(
                     "source": scores[f"{name}_source"],
                 }
                 if name == "cvss" and scores.get("cvss_version"):
-                    check["version"] = scores["cvss_version"]  # #4442
-                checks.append(check)
+                    weighed["version"] = scores["cvss_version"]  # #4442
+                if weighed["source"] == PUBLIC_SCORES and facts.public_scores_at:
+                    weighed["read_at"] = facts.public_scores_at
+                checks.append(weighed)
                 if not passed:
                     return done(
                         "watchlist",
@@ -3226,6 +3324,15 @@ def decide(
                         code="score_below_policy",
                         params={"score": score, "value": value, "minimum": minimum},
                     )
+            if unanswerable and not read and policy.missing_score == "hold":
+                # #7563: no criterion could be read at all, so ``missing_score`` decides.
+                score, minimum = unanswerable[0]
+                return done(
+                    "watchlist",
+                    f"no score read: {score} held for validation (policy minimum {minimum})",
+                    code="score_missing",
+                    params={"score": score, "minimum": minimum},
+                )
     # A test that proved the exposure skips the flaw checks; KEV alone does not (``kev_always_in`` decides it).
     tested = (
         facts.trigger_path in PROVING_PATHS

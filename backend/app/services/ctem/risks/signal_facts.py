@@ -26,13 +26,18 @@ _SEVERITY_WORDS: dict[str, str] = {
 }
 
 
-def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
-    """#5323: the CVSS and EPSS the scope gate read from OpenCRQ, or publicly (#7338), as case member fields (pure).
+#: The sources of a gate check the case reads itself, or that are no score.
+_CASE_READS_ITSELF: frozenset[str] = frozenset({"evidence", "opencti", "severity"})
 
-    Read from the ``cvss_min`` / ``epss_min`` checks of the recorded decision whose ``source`` is
-    ``opencrq`` or ``public`` (``scope_gate_store.with_opencrq_scores``, #2966, ``with_public_scores``): the
-    gate already took them in its order (evidence, OpenCTI, OpenCRQ, public), so the case never reads them again.
-    A check of another source is left out (the case reads the evidence and OpenCTI itself); a field
+
+def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
+    """#5323: the CVSS and EPSS the scope gate read from OpenCRQ, or from the integration an administrator chose
+    for signal scoring (#7563), as case member fields (pure).
+
+    Read from the ``cvss_min`` / ``epss_min`` checks of the recorded decision, each with its ``source``
+    (``scope_gate_store.with_opencrq_scores``, #2966, ``with_enrichment_scores``; ``public`` on a score kept from
+    before #7563): the gate already took them in its order, so the case never reads them again. A check on the
+    evidence, on OpenCTI or on a severity is left out (the case reads the evidence and OpenCTI itself); a field
     no check holds is left out (#2225: unknown, never 0).
     """
     record = decision if isinstance(decision, dict) else {}
@@ -40,7 +45,7 @@ def decision_opencrq_scores(decision: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for check in checks if isinstance(checks, list) else []:
         source = check.get("source") if isinstance(check, dict) else None
-        if source not in ("opencrq", "public"):
+        if not source or source in _CASE_READS_ITSELF:
             continue
         value = float_or_none(check.get("value"))
         if value is None:

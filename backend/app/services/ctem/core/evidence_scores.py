@@ -38,6 +38,34 @@ def score(evidence: Any, keys: tuple[str, ...]) -> float | None:
     return None
 
 
+#: #7563: when a score a later sighting no longer states was read, by kind (``{"kev": ISO, "epss": ISO}``).
+KEPT_SCORES_KEY = "scores_read_at"
+
+
+def carry(before: Mapping[str, Any], merged: dict[str, Any], *, read_at: str = "") -> None:
+    """#7563: put back in *merged* the KEV flag and the EPSS *before* holds and the new sighting does not state.
+
+    A source that stops giving a score says nothing about it: an unknown never erases a known one. *read_at* is
+    when the stored evidence was last seen; the first date a kept score was given stays. In place, pure otherwise.
+    """
+    dates = before.get(KEPT_SCORES_KEY)
+    dates = dates if isinstance(dates, Mapping) else {}
+    kept: dict[str, str] = {}
+    for name, keys in (("kev", KEV_KEYS), ("epss", EPSS_KEYS)):
+        if any(merged.get(key) is not None for key in keys):
+            continue
+        held = {key: before[key] for key in keys if before.get(key) is not None}
+        if not held:
+            continue
+        merged.update(held)
+        if at := str(dates.get(name) or read_at):
+            kept[name] = at
+    if kept:
+        merged[KEPT_SCORES_KEY] = kept
+    else:
+        merged.pop(KEPT_SCORES_KEY, None)
+
+
 def known_exploited(evidence: Any) -> bool:
     """Whether *evidence* flags the vulnerability in CISA KEV under any key (a ``"true"`` text read too).
 

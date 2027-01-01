@@ -187,6 +187,95 @@ async def test_without_the_catalogue_the_check_is_skipped(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [{"mitre_techniques": ["T1105"], "category": "CommandAndControl"}, {"alert_title": "Renamed"}],
+    ids=["requested", "stored"],
+)
+@pytest.mark.parametrize(
+    ("connected", "readable", "said"),
+    [
+        (False, False, "no MITRE ATT&CK integration is connected"),
+        (True, False, "integration could not be read"),
+        (True, True, None),
+    ],
+    ids=["not-connected", "unreadable", "checked"],
+)
+async def test_validate_of_an_update_says_when_the_techniques_were_not_checked(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], connected: bool, readable: bool, said: str | None
+) -> None:
+    """#7563: without a MITRE ATT&CK catalogue the check is skipped, and the answer says why."""
+    graph = _Graph((200, _STORED_BAD))
+    executor = _executor(monkeypatch, graph)
+
+    async def _connected() -> bool:
+        return connected
+
+    async def _unreadable() -> None:
+        return None
+
+    monkeypatch.setattr("app.services.stix_extraction.knowledge.attack_connected", _connected)
+    if not readable:
+        monkeypatch.setattr(df, "_technique_tactics", _unreadable)
+
+    answer = await _call(executor, "update_defender_detection_rule", rule_id="72", validate=True, **change)
+
+    assert answer.startswith("Applicable"), answer
+    assert ("were not checked against the category" in answer) is (said is not None)
+    assert said is None or said in answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "change"),
+    [
+        (
+            "create_defender_detection_rule",
+            {
+                "display_name": "x",
+                "query": _QUERY,
+                "alert_title": "x",
+                "category": "CommandAndControl",
+                "mitre_techniques": ["T1105"],
+            },
+        ),
+        (
+            "update_defender_detection_rule",
+            {"rule_id": "72", "category": "CommandAndControl", "mitre_techniques": ["T1105"]},
+        ),
+        ("update_defender_detection_rule", {"rule_id": "72", "alert_title": "Renamed"}),
+    ],
+    ids=["create", "update-requested", "update-stored"],
+)
+@pytest.mark.parametrize("first_read_fails", [True, False])
+async def test_the_warning_follows_the_read_the_comparison_used(
+    monkeypatch: pytest.MonkeyPatch, tool: str, change: dict[str, Any], first_read_fails: bool
+) -> None:
+    """#7563: one read of the catalogue per validation; a second one could contradict the first."""
+    catalogue = {"T1105": frozenset({df._tactic_key("CommandAndControl")})}
+    answers = [None, catalogue] if first_read_fails else [catalogue, None]
+    reads: list[int] = []
+
+    async def _flaky() -> dict[str, frozenset[str]] | None:
+        reads.append(1)
+        return answers[len(reads) - 1]
+
+    async def _connected() -> bool:
+        return True
+
+    graph = _Graph((200, {"value": []} if tool.startswith("create") else _STORED_BAD))
+    executor = _executor(monkeypatch, graph)
+    monkeypatch.setattr(df, "_technique_tactics", _flaky)
+    monkeypatch.setattr("app.services.stix_extraction.knowledge.attack_connected", _connected)
+
+    answer = await _call(executor, tool, validate=True, **change)
+
+    assert answer.startswith("Applicable"), answer
+    assert ("integration could not be read" in answer) is first_read_fails
+    assert len(reads) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_refusal_on_stored_mitre_data_says_it_was_not_in_the_request(monkeypatch):
     error = {"error": {"code": "BadRequest", "message": "MITRE properties are invalid"}}
     graph = _Graph((200, _STORED_BAD), (400, error))

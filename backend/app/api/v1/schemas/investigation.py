@@ -268,6 +268,9 @@ class SourcePackOption(BaseModel):
     #: The hosts the pack's free HTTP sources (URLs a user typed) send this
     #: subject to, built and parsed as the run's fetch does.
     destinations: list[str] = []
+    #: The public lookups of the pack that apply to this subject and are not queried, because an
+    #: administrator has not turned them on (#7563). Empty when they are on.
+    public_lookups_off: list[str] = []
 
 
 class SubjectPlanResponse(BaseModel):

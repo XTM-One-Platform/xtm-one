@@ -300,14 +300,13 @@ def attack_never_downloaded(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers import mitre_attack
     from app.services.stix_extraction import knowledge
 
-    async def configured() -> tuple[str, str]:
-        return mitre_attack.DEFAULT_SOURCE_URL, ""
+    async def configured() -> tuple[str, str, None]:
+        return mitre_attack.DEFAULT_SOURCE_URL, "", None
 
     async def down(*_args: object, **_kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(knowledge, "_configured_source", configured)
-    monkeypatch.setattr(knowledge, "_source", None)
     monkeypatch.setattr(knowledge, "_down_until", {})
     monkeypatch.setattr(mitre_attack, "lookup_attack_names", down)
     monkeypatch.setattr(mitre_attack, "attack_techniques", down)
@@ -471,18 +470,25 @@ def _opencti_accepts_every_reader(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_public_score_feed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test asks the real CISA and FIRST feeds for a score (#7338): the live EPSS of a CVE would decide it.
+def _no_signal_score_kept() -> None:
+    """No score one test read from the scoring integration (#7563) is served to the next."""
+    from app.integrations.providers import vuln_intel
 
-    They answer as on a platform with no internet access; the tests of that read put their own client back.
+    vuln_intel._SCORE_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _public_lookups_of_the_investigation_suites(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Deep Investigation suites run as on a platform whose administrator turned the public lookups on.
+
+    They are off by default (#7563), which ``test_outside_calls_7563`` covers.
     """
-    from app.services.ctem.assets import public_scores
+    if request.module.__name__.rsplit(".", 1)[-1].startswith(("test_investigation", "test_deep_investigation")):
+        from app.services import investigation_packs
 
-    def unreachable(**_kwargs: object) -> None:
-        raise OSError("the unit suite reads no public feed")
-
-    public_scores.forget()
-    monkeypatch.setattr(public_scores, "egress_client", unreachable)
+        monkeypatch.setattr(investigation_packs, "public_lookups_enabled", lambda: True)
 
 
 @pytest.fixture(autouse=True)
