@@ -3772,9 +3772,12 @@ def build_tools(
             else ""
         )
         if validate:
+            # The stored techniques go back with the template: they are as unchecked as the requested ones.
+            sent = ((payload.get("detectionAction") or {}).get("alertTemplate") or {}).get("mitreTechniques")
+            unchecked = await _techniques_unchecked(category_now, list(sent or []))
             return (
                 f"Applicable: this change of rule {rule_id} is checked"
-                f"{f' and {compiled}' if compiled else ''} (nothing written).{dropped_note}"
+                f"{f' and {compiled}' if compiled else ''} (nothing written).{dropped_note}{unchecked}"
             )
         _, err = await _detection_request(
             "patch", url, f"update custom detection rule {rule_id}", write=True, json=payload

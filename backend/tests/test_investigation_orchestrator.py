@@ -376,6 +376,34 @@ async def test_a_lead_is_appended_queried_and_attributed(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_a_lead_to_a_public_lookup_is_followed_only_when_they_are_on(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    """#7563: a passive DNS pivot builds its RDAP lead itself, past the pack's own filter."""
+    from app.services import investigation_packs as packs
+
+    lead = packs.SourceDefinition(
+        name="RDAP registration (IP)",
+        url_template="https://rdap.org/ip/{value}",
+        subject_types=("ip",),
+        subject="192.0.2.10",
+    )
+    assert lead.is_public_lookup
+    monkeypatch.setattr(packs, "public_lookups_enabled", lambda: enabled)
+    _install(monkeypatch, _pack(_source("Seed")))
+    calls: list[str] = []
+    orch = DeepInvestigationOrchestrator(
+        _StubSession(), _querier({"Seed": SourceOutcome(findings_count=1, leads=(lead, _source("Other")))}, calls)
+    )
+    result = await orch.run(subject_value="example")
+
+    followed = ["RDAP registration (IP)"] if enabled else []
+    assert [s.source_name for s in result.steps] == ["Seed", *followed, "Other"]
+    assert any("rdap.org" in url for url in calls) is enabled
+
+
+@pytest.mark.asyncio
 async def test_a_planned_step_has_no_lead_provenance_but_a_lead_does(monkeypatch):
     lead = _source("Lead")
     _install(monkeypatch, _pack(_source("Seed")))

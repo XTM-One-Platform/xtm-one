@@ -5757,7 +5757,7 @@ async def sync_model_pricing_from_catalog_source(
 
     url = body.source_url.strip() if body.source_url and body.source_url.strip() else None
     try:
-        result = await sync_model_catalog_prices(db, url=url)
+        result = await sync_model_catalog_prices(db, url=url, chosen=True)
     except ModelCatalogSourceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

@@ -281,7 +281,7 @@ class CatalogPull:
     changed: bool
 
 
-async def pull_model_catalog(url: str | None = None) -> CatalogPull:
+async def pull_model_catalog(url: str | None = None, *, chosen: bool = False) -> CatalogPull:
     """Read the source, store its projection and install it in this process.
 
     *url* given (an administrator's "Sync now" with a new URL): it becomes the
@@ -289,6 +289,11 @@ async def pull_model_catalog(url: str | None = None) -> CatalogPull:
     saved. Without one, the stored source is read and a failure is recorded in
     ``last_error``. The download runs outside any database session; each write
     is its own short transaction.
+
+    *chosen*: an administrator asked for this read. With no source stored nor set
+    by the deployment, LiteLLM's file is then stored as the source, so the
+    schedule reads it again. ``fetched_from`` cannot say it: the reads made before
+    #7563, which nobody asked for, filled it too.
     """
     from app.core.database import async_session
 
@@ -311,6 +316,8 @@ async def pull_model_catalog(url: str | None = None) -> CatalogPull:
             # stored as named: that is what has it read again on the schedule (:func:`source_configured`).
             deployment = (settings.model_prices_git_sync_url or "").strip()
             row.source_url = None if deployment and source == deployment else source
+        elif chosen and not row.source_url and not (settings.model_prices_git_sync_url or "").strip():
+            row.source_url = DEFAULT_SOURCE_URL
         if changed:
             row.entries = projected
             row.content_sha256 = sha256

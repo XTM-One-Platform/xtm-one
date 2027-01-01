@@ -679,6 +679,9 @@ class DeepInvestigationOrchestrator:
                     lead = dataclasses.replace(lead, subject=None)
                 if not lead.can_query(lead.subject_for(investigation.subject_value)):
                     continue
+                # A pivot builds its leads itself, past `sources_for`.
+                if lead.is_switched_off:
+                    continue
                 lead_url = lead.identity()
                 if lead_url in enqueued:
                     # Already covered by a planned step or an earlier lead:

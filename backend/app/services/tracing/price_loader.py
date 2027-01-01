@@ -234,17 +234,20 @@ class CatalogPriceSync:
     skipped_custom_count: int
 
 
-async def sync_model_catalog_prices(db: AsyncSession, *, url: str | None = None) -> CatalogPriceSync:
+async def sync_model_catalog_prices(
+    db: AsyncSession, *, url: str | None = None, chosen: bool = False
+) -> CatalogPriceSync:
     """Read the model catalog's GitHub file, store it, and sync its prices into ``llm_model_prices``.
 
-    *url* given: read that file and, once read, make it the catalog's source
+    *url* given: read that file and, once read, make it the catalog's source;
+    *chosen*: an administrator asked for this read
     (``app.llm.model_catalog.pull_model_catalog``). Raises
     ``ModelCatalogSourceError`` when the file cannot be read; nothing is
     synced then.
     """
     from app.llm.model_catalog import pull_model_catalog
 
-    pull = await pull_model_catalog(url)
+    pull = await pull_model_catalog(url, chosen=chosen)
     synced_count, skipped_custom_count = await sync_model_prices(db, payload=_parse_model_prices_payload(pull.raw))
     return CatalogPriceSync(
         fetched_from=pull.fetched_from,

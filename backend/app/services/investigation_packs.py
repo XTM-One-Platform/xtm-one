@@ -850,6 +850,11 @@ class SourceDefinition:
         """One of the platform's own public lookups, not a URL somebody typed."""
         return self.kind == "http" and not self.pinned and self.url_template in PUBLIC_LOOKUP_TEMPLATES
 
+    @property
+    def is_switched_off(self) -> bool:
+        """A public lookup while no administrator turned them on (#7563): never queried, as a lead either."""
+        return self.is_public_lookup and not public_lookups_enabled()
+
     def build_url(self, subject_value: str) -> str:
         """The URL an HTTP source fetches. Meaningless for the other kinds."""
         if self.kind != "http":
@@ -1143,7 +1148,7 @@ class SourceDefinition:
                 url_template=template,
                 value_transform=ref.get("value_transform") or None,
             )
-            if source.is_public_lookup and not public_lookups_enabled():
+            if source.is_switched_off:
                 raise ValueError(f"source ref {name!r} is a public lookup, and public lookups are off")
             return source
         if kind == "knowledge_base":
