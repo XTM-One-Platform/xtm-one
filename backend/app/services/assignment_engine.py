@@ -9043,6 +9043,9 @@ async def execute_assignment_run(
                         str(run.user_id) if run.user_id else None,
                         agent_id=str(agent.id),
                     ),
+                    # No conversation and no continuation resumes this run: a
+                    # spent wait budget leaves it a closing turn (#7571).
+                    close_on_spent_wait=True,
                     # $collected placeholders and the uncollected-fields guard
                     # (#6383), with the agent's opt-out read as chat reads it.
                     session_vars=_run_session_vars,

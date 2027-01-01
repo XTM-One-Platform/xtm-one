@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -146,7 +147,14 @@ def _objects(*, payload: dict, context: dict):
     return run, assignment, agent
 
 
-async def _drive(monkeypatch, *, payload: dict, context: dict, fail: bool = False):
+async def _drive(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    payload: dict[str, Any],
+    context: dict[str, Any],
+    fail: bool = False,
+    loop_calls: list[dict[str, Any]] | None = None,
+) -> tuple[Any, dict[str, AsyncMock]]:
     from app.core.config import settings
     from app.llm.base import ChatMessage
     from app.services import assignment_engine
@@ -156,6 +164,8 @@ async def _drive(monkeypatch, *, payload: dict, context: dict, fail: bool = Fals
     session = _EngineSession(run, assignment, agent)
 
     async def _fake_loop(**kwargs):
+        if loop_calls is not None:
+            loop_calls.append(kwargs)
         if fail:
             raise RuntimeError("the containment tool crashed")
         kwargs["messages"].append(ChatMessage(role="assistant", content=SUMMARY))
@@ -268,6 +278,19 @@ async def test_a_dispatched_run_completes_its_item(monkeypatch):
     assert settle["complete"].await_args.kwargs["may_complete"] is True
     assert settle["complete"].await_args.kwargs["release_reason"] is None
     settle["release"].assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_assignment_run_asks_for_a_closing_turn_when_its_wait_budget_is_spent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing resumes an assignment run: the engine tells the loop so (#7571)."""
+    payload, context = _dispatch(str(uuid.uuid4()), None)
+    calls: list[dict[str, Any]] = []
+
+    await _drive(monkeypatch, payload=payload, context=context, loop_calls=calls)
+
+    assert [call.get("close_on_spent_wait") for call in calls] == [True]
 
 
 @pytest.mark.asyncio

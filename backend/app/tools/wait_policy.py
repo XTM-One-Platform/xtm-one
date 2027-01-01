@@ -49,7 +49,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.core.utils import is_valid_uuid
@@ -354,6 +354,13 @@ class WaitBudget:
         self.policy = policy or WaitPolicy()
         self.spent_seconds: float = 0.0
         self.wait_count: int = 0
+
+    def exhausted(self) -> WaitBudget:
+        """A budget of the same policy that grants no further pause, named condition or not (#7571)."""
+        spent = WaitBudget(replace(self.policy, unbounded_with_until=False))
+        spent.spent_seconds = max(self.spent_seconds, float(self.policy.total_seconds))
+        spent.wait_count = self.wait_count
+        return spent
 
     def remaining_total(self) -> float:
         """Seconds of cumulative wait budget left for this run."""
@@ -1085,6 +1092,15 @@ _POST_PARTIAL_PROTOCOL = (
 )
 
 
+def _remaining_budget_line(budget: WaitBudget) -> str:
+    """What is left of the total wait budget, and whether one more full wait spends it (#7571)."""
+    remaining = budget.remaining_total()
+    line = f"Remaining wait budget for this run: {format_wait_duration(remaining)}."
+    if remaining > budget.policy.per_call_seconds or budget.policy.unbounded_with_until:
+        return line
+    return f"{line} One more full wait spends it: no wait is possible after that, even if work is still running."
+
+
 def _finished_task_ids(task_ids: list[str], statuses: dict[str, str]) -> list[str]:
     """The watched ids whose last observed status is terminal, order preserved."""
     return [t for t in task_ids if statuses.get(t) in WAIT_TERMINAL_STATUSES]
@@ -1118,9 +1134,8 @@ def _format_partial(
     if running:
         lines.append(f"Not yet finished: {_describe_statuses(running, statuses)}.")
     lines.append(_POST_PARTIAL_PROTOCOL)
-    remaining_total = budget.remaining_total()
-    if remaining_total > 0:
-        lines.append(f"Remaining wait budget for this run: {format_wait_duration(remaining_total)}.")
+    if budget.remaining_total() > 0:
+        lines.append(_remaining_budget_line(budget))
     # The prompt's start time is stale by the pause: hand back the live clock (#8660).
     lines.append(clock_sentence())
     return " ".join(lines)
@@ -1209,13 +1224,12 @@ def _format_outcome(
                 "deciding whether another wait is worth it."
             )
 
-    remaining_total = budget.remaining_total()
-    if remaining_total <= 0:
+    if budget.remaining_total() <= 0:
         lines.append(
             "This run has no wait budget left; do not call wait again — continue or report what is still pending."
         )
     else:
-        lines.append(f"Remaining wait budget for this run: {format_wait_duration(remaining_total)}.")
+        lines.append(_remaining_budget_line(budget))
     # The prompt's start time is stale by the pause: hand back the live clock (#8660).
     lines.append(clock_sentence())
 
