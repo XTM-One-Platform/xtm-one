@@ -75,7 +75,7 @@ from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseE
 from app.services.ctem.cases import cancel_holds, decision_notes, decision_recheck, open_gates, risk_facts
 from app.services.ctem.cases import gate_keys as ctem_gate_keys
 from app.services.ctem.cases.case_due import SLA_KIND
-from app.services.ctem.core import case_header_text
+from app.services.ctem.core import access, case_header_text
 from app.services.ctem.risks import accepted_risks, case_events
 from app.services.ctem.scoping import pending_events, stale_decisions
 
@@ -147,8 +147,6 @@ async def reminder_change_refusal(db: Any, user: object, key: str | None) -> str
     """
     if not key or not key.startswith(REMINDER_PREFIXES):
         return None
-    from app.services.ctem.core import access
-
     return await access.refusal(db, user, write=True)
 
 
