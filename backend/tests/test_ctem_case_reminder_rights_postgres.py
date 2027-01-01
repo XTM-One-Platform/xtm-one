@@ -10,6 +10,7 @@ the tools are then called as the model would call them.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -17,12 +18,12 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.agents import builtin_agents
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
-from app.models.ctem_case import CtemCase, CtemCaseIssue
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.fleet import Fleet, FleetMember
 from app.models.group import Group, GroupMember
@@ -33,7 +34,7 @@ from app.models.role import GroupRole, Role
 from app.models.user import User
 from app.services import builtin_tools
 from app.services import capabilities as caps
-from app.services.ctem.cases import case_stall, view_generation
+from app.services.ctem.cases import case_locks, case_stall, view_generation
 from app.services.ctem.core import access
 from app.services.workspaces import create_workspace
 from app.tools.base import ToolCall
@@ -344,6 +345,81 @@ async def test_the_key_of_a_reminder_names_its_case_in_full(desk: _Desk, monkeyp
     assert said.startswith(f"Refused: No case {short}:") and "full id" in said
     # A second reminder of a case carries a suffix after the id.
     assert (await _call(executor, "arm_timer", correlation_key=f"{_key(case_id)}:2", **MOVE)).startswith("Armed timer")
+
+
+async def _until_waiting(session: Any) -> None:
+    """Return once another transaction of this database waits for a lock."""
+    waiting = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    for _ in range(200):
+        if await session.scalar(waiting):
+            return
+        # The view is read once per transaction.
+        await session.rollback()
+        await asyncio.sleep(0.05)
+    raise AssertionError("the reminder did not wait for the case")
+
+
+@pytest.mark.parametrize("name", ["arm_timer", "cancel_timer"])
+async def test_a_case_that_changes_during_the_call_is_read_as_it_was_committed(
+    desk: _Desk, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The case leaves the person's sight while the call waits for it: refused, the reminder as it was."""
+    agent_id, case_id = await desk.agent(builtin=False, owner="admin"), await desk.case()
+    await _chat(desk, monkeypatch, agent_id, "decide")
+    [(_acting, executor)] = desk.wired
+    key = _key(case_id)
+    before = await desk.arm(agent_id, key)
+    async with desk.sessions() as writer:
+        case = (await writer.execute(select(CtemCase).where(CtemCase.id == case_id).with_for_update())).scalar_one()
+        case.demo = True
+        await writer.flush()
+        call = asyncio.create_task(_call(executor, name, correlation_key=key, **(MOVE if name == "arm_timer" else {})))
+        async with desk.sessions() as observer:
+            await _until_waiting(observer)
+        await writer.commit()
+    assert await call == f"Refused: No case {case_id}. Nothing was changed."
+    assert await desk.armed(agent_id, key) == before
+
+
+async def test_a_case_held_by_another_write_answers_busy(desk: _Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(case_locks, "CASE_LOCK_TIMEOUT", "300ms")
+    agent_id, case_id = await desk.agent(builtin=False, owner="admin"), await desk.case()
+    await _chat(desk, monkeypatch, agent_id, "decide")
+    [(_acting, executor)] = desk.wired
+    key = _key(case_id)
+    before = await desk.arm(agent_id, key)
+    async with desk.sessions() as writer:
+        await writer.execute(select(CtemCase).where(CtemCase.id == case_id).with_for_update())
+        for name, arguments in (("arm_timer", MOVE), ("cancel_timer", {})):
+            said = await _call(executor, name, correlation_key=key, **arguments)
+            assert said.startswith(f"Busy: case {case_id} is being written") and "Retry" in said, said
+        await writer.rollback()
+    assert await desk.armed(agent_id, key) == before
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["own-organization", "another-organization"])
+async def test_the_survivor_of_a_merged_case_is_named_in_its_organization_alone(
+    desk: _Desk, monkeypatch: pytest.MonkeyPatch, own: bool
+) -> None:
+    agent_id, survivor, merged = await desk.agent(builtin=False, owner="admin"), await desk.case(), uuid.uuid4()
+    async with desk.sessions() as session:
+        if not own:
+            other = Organization(name="Other", role="tracked", relationship="customer")
+            session.add(other)
+            await session.flush()
+            case = await session.get(CtemCase, survivor)
+            case.organization_id = other.id
+        session.add(CtemCaseEvent(case_id=survivor, actor="system", kind="merge", from_value=str(merged)))
+        await session.commit()
+    await _chat(desk, monkeypatch, agent_id, "decide")
+    [(_acting, executor)] = desk.wired
+    said = await _call(executor, "arm_timer", correlation_key=_key(merged), **MOVE)
+    if own:
+        assert said.startswith(f"Refused: Case {merged} was merged into {survivor}"), said
+    else:
+        assert said == f"Refused: No case {merged}. Nothing was changed."
 
 
 @pytest.mark.parametrize(

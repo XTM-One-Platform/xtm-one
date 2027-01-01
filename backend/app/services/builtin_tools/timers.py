@@ -86,6 +86,8 @@ def build_timer_tools(
             return f"Not armed: {exc}"
         except pt.TimerRefusedError as exc:
             return f"Refused: {exc} Nothing was changed."
+        except pt.TimerBusyError as exc:
+            return str(exc)
         except pt.TimerError as exc:
             return f"Error: {exc} Nothing was armed."
         except Exception as exc:
@@ -115,6 +117,8 @@ def build_timer_tools(
             )
         except pt.TimerRefusedError as exc:
             return f"Refused: {exc} Nothing was changed."
+        except pt.TimerBusyError as exc:
+            return str(exc)
         except pt.TimerError as exc:
             return f"Error: {exc}"
         if timer is None:

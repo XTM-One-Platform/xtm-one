@@ -3198,12 +3198,15 @@ def owner_sees(rows: list[CtemCaseIssue], owner_view: ViewerView) -> bool:
     return bool(visible_members(rows, owner_view))
 
 
-async def user_sees_case(db: Any, user_id: Any, case_id: Any, vertical: Any = None) -> bool:
+async def user_sees_case(
+    db: Any, user_id: Any, case_id: Any, vertical: Any = None, *, for_update: bool = False
+) -> bool:
     """Whether *user_id* may open case *case_id*: the API's rule (a 404 otherwise), from their own view.
 
     The platform events of a case reach only such users (#933). *vertical* is
     ignored: the case's own vertical decides the view read. Any unknown or
-    unreadable input answers ``False``.
+    unreadable input answers ``False``. *for_update* locks the case row until the
+    caller's transaction ends (``cases_store.get_case``), for a write that follows the answer.
     """
     import uuid
 
@@ -3221,7 +3224,7 @@ async def user_sees_case(db: Any, user_id: Any, case_id: Any, vertical: Any = No
     primary = await get_primary(db)
     if primary is None:
         return False
-    found = await store.get_case(db, case_uuid, organization_id=primary.id)
+    found = await store.get_case(db, case_uuid, organization_id=primary.id, for_update=for_update)
     if found is None:
         return False
     case, rows, _events = found
