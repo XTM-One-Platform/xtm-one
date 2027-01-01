@@ -294,7 +294,7 @@ EXECUTION_FAULT_KIND_RULE = (
     "(the injector or integration as OpenAEV shows it) and whose context says so when an open product fault "
     f"matches it; never a {EXECUTION_FAILURE_ROUTE} option that names no target."
 )
-#: The option of a caseless gap card whose rule a member can deploy (#5180): the deploy is the gate.
+#: The option of a gap card whose rule a member can deploy (#5180): the deploy is the gate.
 GAP_DEPLOY = "deploy"
 #: A no_rule gap with no CTEM case (#5180, 12 Dec 2026): when a member holds the EDR / XDR or SIEM of
 #: the rule's platform, the rule is deployed alert-only under ctem.production_change and re-tested in
@@ -314,6 +314,19 @@ CASELESS_DEPLOY_RULE = (
     f"{RETEST_PREFIX} followed by the same ids, owned by you, with rule_ids and rollback in its payload. A "
     "deploy that returns no rule id (a read-only binding, no deploy tool) is said on the item, which keeps "
     "the card a person answers."
+)
+#: #7546: the same deploy for a gap on a CTEM case, filed by the case tool under ctem.production_change.
+CASE_DEPLOY_RULE = (
+    "A no_rule gap on a CTEM case whose drafted rule a member of the fleet can deploy (same test) is a "
+    "production change too, never a person's fix: propose it with record_ctem_case_detection_gap with "
+    f"rule_draft (the exact rule) and recommendation {GAP_DEPLOY}. The tool reads the gate "
+    "ctem.production_change; only its answer allows a deploy. It answers apply_now: delegate the deploy of "
+    f"exactly the rule_draft it returns to the {RULE_DEPLOYER} (alert-only, read back), record it with action "
+    "answer, outcome deployed, rule_id, evidence (what was read back) and rollback, and create the one "
+    f"re-test item keyed {RETEST_PREFIX} followed by the same ids, with rule_ids and rollback in its payload. "
+    f"It files or joins a decision instead: that card offers {GAP_DEPLOY}, and nothing is deployed before a "
+    "person answers it. No member can deploy the rule: propose the gap without that recommendation; its card "
+    "asks the person whether the rule is now deployed."
 )
 #: #5649: a change is checked applicable before its gate, so nobody approves a change the platform
 #: refuses; a refused change never becomes a card, at any autonomy level.
@@ -747,7 +760,8 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
             "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
             f"inject and the evidence, never a second item), owned by you. {CASELESS_CARD_RULE} "
-            f"{CASELESS_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {RULE_DEFECT_RULE} {NO_RESPONSE_CONTROL_RULE} "
+            f"{CASELESS_DEPLOY_RULE} {CASE_DEPLOY_RULE} {NO_RESPONSE_CHANGE_RULE} {RULE_DEFECT_RULE} "
+            f"{NO_RESPONSE_CONTROL_RULE} "
             f"{APPLICABILITY_RULE} {PRODUCT_DEFECT_RULE} Any other "
             "such gap is needs_human with an ask card: a person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
@@ -928,7 +942,13 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "(alert-only, read back), note the rule ids and the rollback on the item and create the re-test "
             f"item keyed {RETEST_PREFIX} followed by the same ids with rule_ids and rollback in its payload; a "
             "deploy that returns no rule id is noted on the item and the decision is filed again as the card "
-            f"a person answers (done, accept_unmet, declined). {FOLDED_ANSWER_RULE}"
+            f"a person answers (done, accept_unmet, declined). Answered {GAP_DEPLOY} on a gap of a CTEM case "
+            "(#7546): deploy the same way exactly the rule_draft of its payload, and each rule of its rule_drafts "
+            "for its own technique; then, for each technique deployed, record action answer on the case with "
+            f"outcome {GAP_DEPLOY}, rule_id, evidence (what was read back) and rollback, and create its one re-test "
+            "item. A rule not deployed or not read back is never recorded as deployed: end the item with the reason, "
+            f"then propose that gap again without recommendation {GAP_DEPLOY}, so a person is asked. "
+            f"{FOLDED_ANSWER_RULE}"
             f"A rule change ({RULE_CHANGE_PREFIX}, #5530) answered {GAP_APPLY}: delegate to the {RULE_DEPLOYER} "
             "the response action on the rule (read back, rollback: remove the action; when the integration "
             "refuses it, note the reason on the item and record the gap without the action, never a new card "
