@@ -65,6 +65,11 @@ Rules:
   (or its fleet's, ``scope: fleet``) hear it whatever person the arming run
   acted for (#2235). The flag is read at arm and at fire time, so a timer
   armed before #2235 fires under this rule too.
+* **A case reminder follows its case.** Arming, moving or cancelling the
+  reminder of a CTEM case asks what an update of the case asks, read for the
+  person the turn or run acts for, whatever the agent
+  (``ctem/reporting/case_reminder.py``): :class:`TimerRefusedError` otherwise,
+  nothing written. Every other key is the agent's own.
 """
 
 from __future__ import annotations
@@ -91,6 +96,8 @@ from app.models.platform_timer import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from app.services.platform_events import Subscription
 
 logger = logging.getLogger(__name__)
@@ -118,6 +125,14 @@ class TimerError(ValueError):
     """A timer request refused, with the words the caller is told."""
 
 
+class TimerRefusedError(TimerError):
+    """The acting person may not change the object the timer belongs to; nothing was written."""
+
+
+class TimerBusyError(TimerError):
+    """Another write holds the object the timer belongs to; nothing was written, the call can be made again."""
+
+
 class TimerExistsError(TimerError):
     """``arm_timer(if_absent=True)`` refused: *existing* is the armed timer of the key."""
 
@@ -128,6 +143,30 @@ class TimerExistsError(TimerError):
             f"(armed by run {existing.get('run_id') or 'unknown'}, payload "
             f"{json.dumps(existing.get('payload') or {}, default=str)}): if_absent keeps it."
         )
+
+
+async def _require_change_right(db: AsyncSession, user_id: uuid.UUID, key: str) -> None:
+    """Raise :class:`TimerRefusedError` when *user_id* may not change the object the timer *key* belongs to.
+
+    Read in the transaction of the write, before any timer row is locked: the case stays locked until the
+    commit, and a merge or a delete of it takes the same order (the case, then its timers).
+    :class:`TimerBusyError` when another write holds the case too long.
+    """
+    from app.services.ctem.reporting import case_reminder
+
+    if not case_reminder.is_reminder(key):
+        return
+    try:
+        reason = await case_reminder.change_refusal(db, user_id, key)
+    except Exception as exc:
+        await db.rollback()
+        busy = await case_reminder.busy_answer(exc, key)
+        if busy is None:
+            raise
+        raise TimerBusyError(busy) from exc
+    if reason is not None:
+        await db.rollback()
+        raise TimerRefusedError(reason)
 
 
 def parse_due(value: Any, *, now: datetime | None = None) -> datetime:
@@ -214,7 +253,8 @@ async def arm_timer(
 
     The armed timer of the key is looked up by agent, whatever person armed it
     (the unique index's scope). *if_absent*: raise :class:`TimerExistsError`
-    with that timer instead of replacing it.
+    with that timer instead of replacing it. The reminder of a case asks for the
+    right to change the case first (:class:`TimerRefusedError`).
     """
     from app.core.database import async_session
 
@@ -234,6 +274,7 @@ async def arm_timer(
     unless_key = normalize_correlation_key(unless_shared_state_key) if unless_shared_state_key else None
     now = now or datetime.now(UTC)
     async with async_session() as db:
+        await _require_change_right(db, uid, key)
         previous = (
             await db.execute(
                 select(PlatformTimer)
@@ -297,7 +338,9 @@ async def cancel_timer(
     """Cancel the armed timer of *agent_id* named by key or id; ``None`` when there is none.
 
     Read by agent, whatever person armed it: the timer ``arm_timer`` would
-    replace is the one this cancels (#5995). *user_id* is the person acting.
+    replace is the one this cancels (#5995). *user_id* is the person acting: the
+    reminder of a case asks for their right to change the case, named by key or
+    by id (:class:`TimerRefusedError`).
     """
     from app.core.database import async_session
 
@@ -310,12 +353,18 @@ async def cancel_timer(
         if tid is None:
             return None
         clauses.append(PlatformTimer.id == tid)
+        async with async_session() as db:
+            key = (await db.execute(select(PlatformTimer.correlation_key).where(*clauses))).scalar_one_or_none()
+        if key is None:
+            return None
     else:
         key = normalize_correlation_key(correlation_key)
         if not key:
             raise TimerError("name the timer to cancel: its correlation_key or its timer_id.")
-        clauses.append(PlatformTimer.correlation_key == key)
+    # The key that is checked: a merge may move a reminder to another case after the read by id.
+    clauses.append(PlatformTimer.correlation_key == key)
     async with async_session() as db:
+        await _require_change_right(db, uid, key)
         timer = (await db.execute(select(PlatformTimer).where(*clauses).with_for_update())).scalar_one_or_none()
         if timer is None:
             await db.rollback()
