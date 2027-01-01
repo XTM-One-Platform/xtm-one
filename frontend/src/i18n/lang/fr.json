@@ -21890,6 +21890,7 @@
   "Open in Signals": "Ouvrir dans Signaux",
   "Open case": "Ouvrir le cas",
   "{count, plural, one {# signal} other {# signals}}": "{count, plural, one {# signal} other {# signaux}}",
+  "{count, plural, one {{shown} signal} other {{shown} signals}}": "{count, plural, one {{shown} signal} other {{shown} signaux}}",
   "First seen {first}, last seen {last}": "Vu pour la première fois le {first}, pour la dernière fois le {last}",
   "Filter the signals": "Filtrer les signaux",
   "No signal matches the filter.": "Aucun signal ne correspond au filtre.",
