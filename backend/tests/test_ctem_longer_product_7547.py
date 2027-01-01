@@ -104,6 +104,30 @@ def test_a_word_a_source_cut_from_a_name_names_no_longer_product() -> None:
     assert pa.proven_rows(_runs({CODE: "1.107.0"}), STUDIO, fixed_version=flaw)[0] == ""
 
 
+@pytest.mark.parametrize(
+    "named",
+    ["Microsoft Visual Studio Code Extensions", "cpe:2.3:a:microsoft:visual_studio_code_extensions:*:*:*:*:*:*:*:*"],
+)
+def test_a_source_naming_a_still_longer_product_does_not_name_this_one(named: str) -> None:
+    flaw = pa.FlawVersions((STUDIO_FIX,), software=(STUDIO, named))
+    assert pa.proven_rows(_runs({CODE: "1.107.0"}), STUDIO, fixed_version=flaw)[0] == ""
+
+
+@pytest.mark.parametrize("named", ["Microsoft Edge WebView2", "Acme Soft Edge WebView2 Runtime"])
+def test_a_source_name_differing_by_its_vendor_or_a_qualifier_is_the_same_product(named: str) -> None:
+    assert "Edge WebView2 Runtime" in pa.NamedProducts([named])
+
+
+def test_an_endpoint_finding_on_the_cve_still_verifies_beside_a_longer_product() -> None:
+    """#5700: the source read that version for this very CVE on the device, whatever the installed label is."""
+    device = _runs({ASSIST: "1.0.4019.0"})
+    device.cve_versions["CVE-2027-0001"] = {"156.0.4314.58"}
+    (hop,) = pa.PrimaryAssetIndex(loaded=True, reachers=[device]).reach(
+        [EDGE], fixed_version=EDGE_FIX, cves=["CVE-2027-0001"]
+    )
+    assert (hop["version_verified"], hop["version_basis"]) == (True, "below_fix")
+
+
 @pytest.mark.parametrize("profile_first", [True, False])
 def test_a_longer_product_of_the_profile_is_not_named_by_the_flaw(profile_first: bool) -> None:
     flaw = pa.FlawVersions((STUDIO_FIX,), software=(STUDIO,))
@@ -122,6 +146,9 @@ def test_a_longer_product_of_the_profile_is_not_named_by_the_flaw(profile_first:
         ("Google Chrome", "Google Chrome for Linux"),
         ("Google Chrome", "google_chrome_for_linux"),
         ("Google Chrome", "Google LLC Google Chrome"),
+        ("Microsoft Word", "Microsoft Office Word 2016"),
+        ("Adobe Reader", "Adobe Acrobat Reader"),
+        ("Microsoft Edge WebView2", "Microsoft Edge Beta WebView2 Runtime"),
         ("Google Chrome", "Google Chrome Beta"),
         ("Citrix Analytics", "Citrix Analytics 2.1"),
         ("Microsoft Edge", "Microsoft Edge (Chromium-based)"),
@@ -161,6 +188,8 @@ def test_a_qualifier_makes_no_other_product(ref: str, label: str) -> None:
         ("Acme Paint", "Acme Paint 3D"),
         ("Acme Portal", "Acme Portal for Acme Mail"),
         ("Acme Portal", "Acme Portal (Mail plugin)"),
+        ("Microsoft Edge WebView2", "Microsoft Edge Game WebView2"),
+        ("cpe:2.3:a:microsoft:edge_webview2:*:*:*:*:*:*:*:*", "Microsoft Edge Game WebView2"),
     ],
 )
 def test_other_product_words_make_another_product(ref: str, label: str) -> None:

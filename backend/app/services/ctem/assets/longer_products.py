@@ -104,26 +104,33 @@ def _read(label: str) -> tuple[tuple[tuple[str, bool], ...], frozenset[str]]:
 
 
 def words_after(name: tuple[str, ...], label: str) -> frozenset[str]:
-    """The product words *label* goes on with after the words of *name*; empty when it is that product (pure).
+    """The product words *label* adds to *name*, after its words or between them; empty when it is that product (pure).
 
     The words of *name* that *label* leaves out (a vendor) are passed over. Empty when *label* holds none of them.
+    What follows a name's first word is not read when that word opens the label: it is most often the vendor, then its
+    company form or its suite (``Google LLC Google Chrome``, ``Microsoft Office Word``).
     """
     words, added = _read(label)
     first: dict[str, int] = {}
     for at, (word, _own) in enumerate(words):
         first.setdefault(word, at)
-    held = [first[word] for word in name if word in first]
+    held = sorted({first[word] for word in name if word in first})
     if not held:
         return frozenset()
-    return (added | {word for word, own in words[max(held) + 1 :] if own}) - set(name)
+    opens = not any(own for _word, own in words[: held[0]])
+    start = held[1] if opens and len(held) > 1 else held[0]
+    return (added | {word for word, own in words[start + 1 :] if own}) - set(name)
 
 
 def is_whole_name(name: tuple[str, ...], label: str) -> bool:
-    """Whether *name* says every product word of *label*, its first one (a vendor) apart (pure).
+    """Whether *name* and *label* say the same product words, a vendor in front of either apart (pure).
 
     ``edge webview2 runtime`` is the whole of ``Microsoft Edge WebView2 Runtime``; ``code`` is a word cut from
-    ``Microsoft Visual Studio Code``.
+    ``Microsoft Visual Studio Code``, and ``visual studio code extensions`` is a longer product than it.
     """
     words, added = _read(label)
     left = [word for word, own in words[1:] if own and word not in name]
-    return bool(words) and not left and added <= set(name)
+    said = added | {word for word, _own in words}
+    start = next((at for at, word in enumerate(name) if word in said), len(name))
+    missing = [word for word in name[start:] if word not in said and word not in _QUALIFIERS]
+    return bool(words) and not left and not missing and added <= set(name)

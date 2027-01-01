@@ -382,6 +382,12 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   - What is no other product: a version, an architecture, an edition, a channel, a language, a
     platform, `Server`, an aside that names no add-on, and what follows a dotted version
     (`ASP.NET Core 7.0.7 - Shared Framework`). No product is listed.
+  - A word between two words of the product counts too (`Edge Game WebView2` for `Edge WebView2`),
+    except after the first one when it opens the label: a vendor is followed by its company form or
+    its suite (`Google LLC Google Chrome`, `Microsoft Office Word`).
+  - A source naming a still longer product (`Visual Studio Code Extensions`) does not name this one.
+  - An endpoint finding on the same CVE (#5700) still verifies the hop: its source read that version
+    for that flaw on the device, whatever the label.
   - Beside a longer product no source names, a fixed product is not `version_not_affected`: the
     other may ship the same flaw under the same numbering. The signal goes to `to_validate`.
   - Not caught: `Desktop`, `Client`, `Agent` and the like name another product, so a source that
