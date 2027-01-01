@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
+from app.services.ctem.core.relevance_records import RELEVANCE_KIND as RELEVANCE_KIND
+from app.services.ctem.core.relevance_records import relevance_of as relevance_of
 from app.services.ctem.risks import signal_facts
 
 logger = logging.getLogger(__name__)
@@ -39,20 +41,6 @@ async def case_scores(db: AsyncSession, case: CtemCase) -> dict[str, Any]:
                 out[name] = value
                 out[f"{name}_source"] = facts.get(f"{name}_source") or "case"
     return out
-
-
-#: The analyst's relevance figures of a scoping verdict (#5329): one ``relevance`` event written in the
-#: same write as its ``Verdict scoping:`` note, at the same instant, ``evidence`` the record as JSON.
-RELEVANCE_KIND = "relevance"
-
-
-def relevance_of(evidence: str | None) -> dict[str, Any] | None:
-    """The stored relevance record of a ``relevance`` event (#5329), ``None`` when unreadable."""
-    try:
-        record = json.loads(evidence or "")
-    except (TypeError, ValueError):
-        return None
-    return record if isinstance(record, dict) else None
 
 
 #: The event a re-keyed survivor records its CVEs in (#5606): ``evidence`` ``{cve_ids, kev_cve_ids}`` as JSON.

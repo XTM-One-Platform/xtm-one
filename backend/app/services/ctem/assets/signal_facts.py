@@ -23,6 +23,12 @@ CVE_ID = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 CLOSED_AT_SOURCE = "closed_at_source"
 
 
+def closed_at_source(signal: Any) -> bool:
+    """Whether the source of *signal* closed it and did not reopen it since (pure)."""
+    decision = getattr(signal, "decision", None)
+    return isinstance(decision, dict) and bool(decision.get(CLOSED_AT_SOURCE))
+
+
 PRODUCT_KEYS: tuple[str, ...] = ("products", "software")
 
 

@@ -1068,6 +1068,12 @@ def _added_sentence(added: list[Mapping[str, Any]], *, joined_more: int, closed:
     return text, counts
 
 
+#: #7569: what keeps a case open whose repository the inventory reads on its default branch alone, and what settles it.
+BRANCHES_BLOCKER = "the scoping names repository branches the inventory does not read"
+BRANCHES_DECISION = "check the fix on those branches and record a validation, or close the findings at their source"
+#: A failed read of those branches is no proof that none is left: the recompute holds the case too.
+BRANCHES_UNREAD_BLOCKER = "the repository branches the scoping names could not be read"
+
 #: What a "Fix unknown" device misses when the case holds its fix (#7280, ``unconfirmed_fix``).
 _UNCONFIRMED = ("build", "range", "reading")
 
@@ -1136,6 +1142,7 @@ def closing(
     joined_more: int = 0,
     asked_more: int = 0,
     matched_at_least: int | None = None,
+    branches: Iterable[str] | None = (),
 ) -> dict[str, Any]:
     """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
 
@@ -1165,6 +1172,9 @@ def closing(
     #7276: an open case waits for the answer on each device its evidence requests ask about (``asked``, *asked_more* of
     them past the cap), whatever its row says; the ones with no data (``asked_no_data``) are counted there alone.
     *matched_at_least*: the rows are a sample of the devices the scope gate matched, and the sentence says so.
+
+    #7569: *branches* the scoping names that the inventory did not read keep an open case open, whatever its rows say.
+    ``None`` when they could not be read: the case stays open too (``branches_unread``).
     """
     every_row = list(rows)
     rows, added = [r for r in every_row if on_case(r)], [r for r in every_row if not on_case(r)]
@@ -1234,6 +1244,8 @@ def closing(
             "not_listed": past_cap,
             "asked": 0,
             "asked_no_data": 0,
+            "branches_not_read": [],
+            "branches_unread": False,
             "checks": checks,
         }
     counts = {s: 0 for s in STATES}
@@ -1309,8 +1321,15 @@ def closing(
     old = {**old_reading_counts(every_row), "holding": old_reading_counts(rows)["holding"]}
     if old["holding"]:
         blockers.append(f"{_devices(old['holding'])} last read below the fix, waiting for a new reading")
+    unread_branches = [] if closed else list(branches or ())
+    branches_unread = branches is None and not closed
+    if unread_branches:
+        blockers.append(f"{BRANCHES_BLOCKER} ({', '.join(unread_branches)})")
     if past_cap:
         blockers.append(past_cap_blocker)
+    unread_alone = branches_unread and not blockers
+    if branches_unread:
+        blockers.append(BRANCHES_UNREAD_BLOCKER)
     # #6414: an empty set is never "every device is fixed": a case whose table names no device stays open.
     empty = not rows and not no_data and not past_cap
     if empty:
@@ -1319,7 +1338,16 @@ def closing(
     case_left = sum(1 for r in rows if _to_act_on(r, closed=closed)) + ids_only + past_cap
     case_dropped = sum(1 for r in rows if _dropped(r)) if closed else 0
     closable = not (
-        counts["fix_unknown"] or no_data or ambiguous or held or old["holding"] or past_cap or empty or asked
+        counts["fix_unknown"]
+        or no_data
+        or ambiguous
+        or held
+        or old["holding"]
+        or past_cap
+        or empty
+        or asked
+        or unread_branches
+        or branches_unread
     )
     if empty:
         text = "No device is named on the case: a person names them, sets the case apart or accepts the risk."
@@ -1357,7 +1385,9 @@ def closing(
         text = lead + " and ".join(parts) + ("; " + ", ".join(blockers) if blockers else "") + "."
     else:
         lead = "No device left to fix" if checks is None and not asked else "No device is proven exposed"
-        text = f"{lead}, but " + ", ".join(blockers) + ": a person decides."
+        # The next read of the branches settles it, not a person.
+        end = "the case stays open" if unread_alone else "a person decides"
+        text = f"{lead}, but " + ", ".join(blockers) + f": {end}."
     if case_dropped:
         text += (
             f" The source ignored or deleted the finding on {_devices(case_dropped)}: nothing proves it fixed there."
@@ -1400,6 +1430,8 @@ def closing(
         decision = "review the devices past the cap (split the case or read them), or set them apart"
     elif empty:
         decision = NO_DEVICE_DECISION
+    if unread_branches:
+        decision = f"{decision}; {BRANCHES_DECISION}" if decision else BRANCHES_DECISION
     if asked:
         decision = f"{ASKED_DECISION}; {decision}" if decision else ASKED_DECISION
     # #6724: a device beside the case the close waits for, whose state no fix alone settles, needs a person too.
@@ -1441,6 +1473,8 @@ def closing(
         "not_listed": past_cap,
         "asked": asked,
         "asked_no_data": asked_no_data,
+        "branches_not_read": unread_branches,
+        "branches_unread": branches_unread,
         "checks": checks,
     }
 
@@ -1744,6 +1778,7 @@ def fold(
     *,
     affected: Mapping[str, Any] | None,
     findings: Iterable[Mapping[str, Any]],
+    branches: Iterable[str] | None = (),
     case_fixed_version: str | None = None,
     case_state: str | None = None,
     sources_unread: Iterable[str] = (),
@@ -2315,6 +2350,7 @@ def fold(
             joined_more=joined_more,
             asked_more=asked_more,
             matched_at_least=matched_at_least or None,
+            branches=branches,
         ),
         # #6581: no version closes the case: its rows are read from its checks.
         "led_by_checks": led_by_checks,
@@ -2558,6 +2594,13 @@ async def read(
     except Exception:  # an unread contact never hides a row: the date of the last listing is shown as such
         logger.info("CTEM case asset table: last contacts unread for case %s", getattr(case, "id", None), exc_info=True)
     state = getattr(case, "state", None)
+    branches: list[str] | None = []
+    if getattr(case, "remediation_kind", None) == "patch" and state in OPEN_STATES:
+        try:
+            branches = await case_versions.branches_not_read(db, case)
+        except Exception:  # unread branches never hide the table, and never let it say that the case closes
+            branches = None
+            logger.info("CTEM case asset table: branches unread for case %s", getattr(case, "id", None), exc_info=True)
     table = fold(
         affected=affected,
         findings=findings,
@@ -2575,6 +2618,7 @@ async def read(
         remediation_kind=getattr(case, "remediation_kind", None),
         contacts=contacts,
         flaw=flaw,
+        branches=branches,
     )
     table["findings_unread"] = findings_unread
     return {"asset_table": table, "provenance": provenance(signals)}

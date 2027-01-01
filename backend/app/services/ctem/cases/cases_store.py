@@ -50,6 +50,7 @@ from app.services.ctem.cases import (
     case_severity,
     case_title_count,
     case_topics,
+    case_unaffected_close,
     close_answers,
     close_cancel,
     coverage_cases,
@@ -331,6 +332,11 @@ async def apply_recompute(
             # #5928: a patch case also needs every member row checked and every named product compared.
             and (c.remediation_kind != "patch" or await ctem_case_versions.patch_fixed_in_inventory(db, c, running))
         ):
+            # #7569: an inventory read older than a scoping that proves an open patch case affected never closes it.
+            weighed = c.remediation_kind == "patch" and c.state in OPEN_STATES
+            if weighed and (why := await case_unaffected_close.inventory_close_hold(db, c, now=now)):
+                logger.info("CTEM case %s stays open, on the fix in the inventory: %s", c.id, why)
+                continue
             fixed_in_inventory.add(c.id)
     # A resolved case closed by a decision holds while its issues stay as they were (#1646).
     decided = _decided_closures({c.id: history.get(c.id, []) for c in cases if c.state == "resolved"})

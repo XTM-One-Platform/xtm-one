@@ -37,7 +37,8 @@ a host no member is (#6306: the pass never closes such a request unweighed). Wha
 not-relevant close holds this one (#6661, :func:`close_hold`): a verdict ``proven affected`` or a failed check
 that proves the exposure is answered only by every member read on the fix since, never by a product not seen or
 a stale device; a scoping not settled below the bar only when its question is known to be about members read
-since. A held case is left as it is, with one history line per reason. Its members close with one evidence
+since. Repository branches the scoping names that the inventory did not read hold it too (#7569).
+A held case is left as it is, with one history line per reason. Its members close with one evidence
 line each (asset, verdict, source, last seen, days, signal id), its open decisions
 and timers are cancelled as a platform action with that evidence (never answered
 in a person's name), and ``ctem_case.resolved`` is raised. A gate that waits for a
@@ -92,7 +93,7 @@ from app.services.ctem.cases import (
     side_finding_record,
 )
 from app.services.ctem.cases import case_side_findings as side
-from app.services.ctem.core import batched_reads, sweep_round, system_actor
+from app.services.ctem.core import batched_reads, relevance_records, sweep_round, system_actor
 from app.services.ctem.core import deadline as ctem_deadline
 from app.services.ctem.risks import accepted_presence as presence
 from app.services.ctem.risks import accepted_risk_fixed, case_events, close_reasons
@@ -125,6 +126,10 @@ HELD_UNSETTLED = (
     "members read since"
 )
 HELD_CHECK = "a check proved the exposure and not every member is read on the fix since"
+#: #7569: a repository is read on its default branch alone.
+HELD_BRANCHES = "the scoping names repository branches the inventory does not read"
+#: #7569: the close on the inventory of a case whose history or members could not be read.
+HELD_UNREAD = "what the scoping proved could not be read"
 
 
 def _aware(value: Any) -> datetime | None:
@@ -299,17 +304,44 @@ async def _read_times(db: AsyncSession, case: Any, verdicts: list[close_reasons.
     }
 
 
+async def _branches_hold(db: AsyncSession, case: Any, rows: list[Any]) -> tuple[str, datetime] | None:
+    """The hold of the branches the newest relevance record names and the inventory did not read, and its time (#7569)."""
+    newest = relevance_records.newest_record(rows)
+    if newest is None:
+        return None
+    try:
+        named = await versions.branches_not_read(db, case)
+    except Exception:  # branches that cannot be read never let the case close
+        logger.warning("CTEM case %s: the branches its scoping names are not read", case.id, exc_info=True)
+        return HELD_UNREAD, newest[0]
+    if not named:
+        return None
+    return case_rescope.clip_at_word(f"{HELD_BRANCHES}: {', '.join(named)}", 200), newest[0]
+
+
 async def close_hold(
-    db: AsyncSession, case: Any, rows: list[Any], verdicts: list[close_reasons.Verdict], *, now: datetime
+    db: AsyncSession,
+    case: Any,
+    rows: list[Any],
+    verdicts: list[close_reasons.Verdict],
+    *,
+    now: datetime,
+    proven_only: bool = False,
 ) -> str | None:
     """What holds the not-relevant close of a *case* no member of which is exposed, ``None`` when nothing does (#6661).
 
     The holds are those of an agent's close (``not_relevant_hold.holds_of``) on the case's events *rows*,
-    oldest first. This pass has a read an agent's word does not: each member's inventory state. A person's
-    decision that chose this close on the current facts lifts them, as it does an agent's.
+    oldest first. This pass has a read an agent's word does not: each member's inventory state. The branches the
+    scoping names that the inventory did not read hold it too (#7569). A person's decision that chose this close on
+    the current facts lifts them, as it does an agent's. *proven_only*: the scoping that proves the case affected
+    alone is weighed (:func:`inventory_close_hold`).
     """
+    affected = (not_relevant_hold.scoping_of(rows) or {}).get("verdict") == scoping_verdicts.SCOPING_AFFECTED
     found = not_relevant_hold.holds_of(case, rows, now=now)
-    if not found:
+    if proven_only:
+        found = [hold for hold in found if affected and hold.fact == not_relevant_hold.SCOPING_FACT]
+    branches = None if proven_only else await _branches_hold(db, case, rows)
+    if not found and branches is None:
         return None
     # #6723: what holds the close is weighed on the case's members, never on a device left aside.
     verdicts = [v for v in verdicts if v.verdict != LEFT_ASIDE]
@@ -340,8 +372,7 @@ async def close_hold(
             _newer(at, bound) or _newer(v.source_fixed_at, bound) or (higher and _newer(v.newest_at, bound))
         )
 
-    affected = (not_relevant_hold.scoping_of(rows) or {}).get("verdict") == scoping_verdicts.SCOPING_AFFECTED
-    left: list[tuple[str, datetime]] = []
+    left: list[tuple[str, datetime]] = [branches] if branches is not None else []
     for hold in found:
         if hold.fact == not_relevant_hold.CHECK_FACT:
             since = max(hold.since, hold.proven_at or hold.since)
@@ -358,6 +389,39 @@ async def close_hold(
     if closes and answer is not None and answer.at >= max(since for _why, since in left):
         return None
     return "; ".join(why for why, _since in left)
+
+
+async def inventory_close_hold(db: AsyncSession, case: CtemCase, *, now: datetime) -> str | None:
+    """What holds the close of a patch *case* the inventory reads on the fix everywhere, ``None`` when nothing (#7569).
+
+    The ``proven affected`` hold of :func:`close_hold`: a read older than the verdict does not overrule it. A finding
+    still open at its source is not weighed here: alone it does not hold this close (#1252). A case whose history or
+    members cannot be read is held.
+    """
+    try:
+        async with db.begin_nested():
+            rows = await case_history(db, case.id)
+            if (not_relevant_hold.scoping_of(rows) or {}).get("verdict") != scoping_verdicts.SCOPING_AFFECTED:
+                return None
+            signals = list((await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars())
+            # An asset that joined from the inventory is no member: the case is read on its members (#6325).
+            read = [r for r in await read_case_rows(db, case, signals) if not r.get("joined_from")]
+            seen = await _last_seen(db, [str(r["asset_id"]) for r in read if r.get("asset_id")])
+            contacts = {asset_id: at for asset_id, (_source, at) in seen.items()}
+            verdicts = [
+                member_verdict(
+                    {**r, "contact_at": contacts.get(str(r.get("asset_id") or ""))}, now=now, stale_days=0, seen=seen
+                )
+                for r in read
+            ]
+            if not verdicts:  # no member is named, so none is read since
+                verdicts = [
+                    close_reasons.Verdict("assets of the case", EXPOSED, "assets of the case: exposed, not named")
+                ]
+            return await close_hold(db, case, rows, verdicts, now=now, proven_only=True)
+    except Exception:  # one case never stops the recompute
+        logger.warning("CTEM case %s: what holds its close on the inventory is not read", case.id, exc_info=True)
+        return HELD_UNREAD
 
 
 async def _note_held(db: AsyncSession, case: CtemCase, why: str, *, now: datetime) -> None:

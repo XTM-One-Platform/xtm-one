@@ -91,7 +91,7 @@ def github_repo_row(repo: dict[str, Any], *, host: str = GITHUB_HOST, observed_a
     login = _text(owner.get("login"), 100)
     if login:
         tags.insert(0, f"owner:{login.lower()}")
-    branch = _text(repo.get("default_branch"), 100)
+    branch = _text(repo.get("default_branch"), 200)
     if branch:
         tags.append(f"default-branch:{branch}")
     activity = _activity_tag(repo.get("pushed_at"))
