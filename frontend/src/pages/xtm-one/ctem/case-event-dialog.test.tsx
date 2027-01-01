@@ -104,6 +104,13 @@ describe("CaseEventDialog", () => {
     expect(within(dialog).queryByTestId("ctem-case-event-evidence")).toBeNull();
   });
 
+  it("says once what a close set aside, in its title (#7548)", () => {
+    const dialog = open(row(ev({ kind: "signals_set_aside", from: "opencrq/no_source", to: "3" })), "Set aside the waiting signals of the same cause: 3 signals");
+    expect(within(dialog).getAllByText(/Set aside the waiting signals/)).toHaveLength(1);
+    expect(within(dialog).queryByTestId("ctem-case-event-what")).toBeNull();
+    expect(dialog.textContent).not.toContain("opencrq/no_source");
+  });
+
   it("renders a note as markdown and never runs its HTML (#4361)", () => {
     const dialog = open(row(ev({ kind: "note", reason: "**Done**\n- a\n- b\n\n<script>alert(1)</script>" })), "Added a note");
     const note = within(dialog).getByTestId("ctem-case-event-note");

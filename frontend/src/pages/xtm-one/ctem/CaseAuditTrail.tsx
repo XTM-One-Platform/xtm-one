@@ -57,8 +57,8 @@ interface CaseAuditTrailProps {
   renderRun: (run: CtemCaseRun) => ReactNode;
   /** The name of whoever acted on an event (person, agent or system), already translated. */
   actorName: (row: AuditRow) => string;
-  /** The text the CSV and the search read for an event's action (plain words). */
-  actionText: (row: AuditRow) => string;
+  /** An event's action in plain words: its counts compact as drawn, or `exact` for the tooltip, the dialog, the CSV and a screen reader. */
+  actionText: (row: AuditRow, exact?: boolean) => string;
   /**
    * An action the table draws on two lines (a primary line and one secondary line), each cut
    * with its tooltip; null for a one-line action (UX round 5 on #3981, B2: a compliance deadline
@@ -195,12 +195,12 @@ export function CaseAuditTrail({
                 <TruncatedText text={lines[1]} className="content-compact text-default-secondary" />
               </span>
             ) : (
-              <TruncatedText text={actionText(r)} />
+              <TruncatedText text={actionText(r)} full={actionText(r, true)} />
             )}
           </span>
         );
       },
-      csv: (r) => actionText(r),
+      csv: (r) => actionText(r, true),
     },
     {
       key: "autonomy",
@@ -288,7 +288,7 @@ export function CaseAuditTrail({
           rowLines={rowLinesOf(shown, (r) => Boolean(actionLines?.(r)))}
           defaultSort={{ key: "at", direction: "desc" }}
           defaultPageSize={25}
-          searchFields={(r) => [actorName(r), actionText(r), storedText(r)]}
+          searchFields={(r) => [actorName(r), actionText(r), actionText(r, true), storedText(r)]}
           searchPlaceholder={t_i18n("Search the history")}
           filtersInPill
           filters={[
@@ -354,7 +354,7 @@ export function CaseAuditTrail({
                           type="button"
                           onClick={() => setOpened(row)}
                           aria-haspopup="dialog"
-                          aria-label={t_i18n("Open the details of {action}", { action: actionText(row) })}
+                          aria-label={t_i18n("Open the details of {action}", { action: actionText(row, true) })}
                           className={`relative grid ${lines ? "h-14" : "h-10"} w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm text-left content-base transition-colors hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus`}
                           data-testid="ctem-audit-timeline-entry"
                         >
@@ -369,7 +369,7 @@ export function CaseAuditTrail({
                                 <TruncatedText text={lines[1]} className="content-compact text-default-secondary" />
                               </span>
                             ) : (
-                              <TruncatedText text={actionText(row)} className="text-default-secondary" />
+                              <TruncatedText text={actionText(row)} full={actionText(row, true)} className="text-default-secondary" />
                             )}
                           </span>
                           <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">

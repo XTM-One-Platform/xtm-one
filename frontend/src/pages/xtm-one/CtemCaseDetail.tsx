@@ -441,7 +441,8 @@ export default function CtemCaseDetail() {
       pqcDeadlineRiskFacts(risk, t_i18n, riskDay),
     ];
   };
-  const actionTextOf = (row: AuditRow): string => {
+  // A count reads compact where it is drawn, exact in the tooltip, the dialog title and the CSV (UX round 1 on #7554, B1).
+  const actionTextOf = (row: AuditRow, exact = false): string => {
     if (row.kind === "run") return t_i18n(CASE_RUN_LINE[caseRunLine(timelineOutcome(row.run.outcome, row.run.status))]);
     const e = row.event;
     // "Changed the state to" carries its target, as the Timeline does, so the Action
@@ -459,7 +460,7 @@ export default function CtemCaseDetail() {
     // Every member event names its member (#1936, #4352: two "Closed an issue" rows of one pass
     // read as a double write), and an evidence request what it asked or why it closed, on
     // screen and in the CSV.
-    const subject = caseEventSubject(e, t_i18n);
+    const subject = caseEventSubject(e, t_i18n, (value) => (exact ? exactCount : formatCount)(intl.locale, value));
     if (subject) return t_i18n("{label}: {detail}", { label: eventLabel(e), detail: subject });
     // An applied change names its kind, on screen and in the CSV (UX round 1 on #2076, B1).
     const changeKind = appliedChangeKindLabel(e);
@@ -518,7 +519,7 @@ export default function CtemCaseDetail() {
         )}
         {e.to && e.kind === "state" && <span>{t_i18n(CASE_STATE_LABEL[e.to as keyof typeof CASE_STATE_LABEL] ?? e.to)}</span>}
         {e.kind === "retargeted" && keyVersion(e.to) && <span>{keyVersion(e.to)}</span>}
-        {e.kind === "fixed_version" && <span className="min-w-0 break-words font-medium">{caseEventSubject(e, t_i18n)}</span>}
+        {e.kind === "fixed_version" && <span className="min-w-0 break-words font-medium">{caseEventSubject(e, t_i18n, String)}</span>}
         {e.to && e.kind === "validation" && <span>{t_i18n(VALIDATION_RESULT_LABEL[e.to] ?? e.to)}</span>}
         {e.to && e.kind === "source_event" && (
           <span data-testid="ctem-case-source-event">{isRetestFinished(e) ? retestPlatform(e) : t_i18n(SOURCE_EVENT_LABEL[e.to] ?? e.to)}</span>

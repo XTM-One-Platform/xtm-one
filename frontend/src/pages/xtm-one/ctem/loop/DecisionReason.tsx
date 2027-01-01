@@ -59,6 +59,8 @@ const SIGNAL_STATE_TONE: Record<CtemSignalFilterState, HotTone> = {
 const REASON_SENTENCE = {
   subject_unresolved: "Not in your inventory",
   dismissed_by_user: "Dismissed by {by}",
+  // #7548: set aside by the platform, no person's dismissal; `setAsideSentence` says why when the record does.
+  set_aside_by_platform: "Set aside by the platform",
   opened_by_person: "Case opened by {by}: {reason}",
   joined_by_person: "Added to an open case by {by}: {reason}",
   contradicted_by_evidence: "Contradicted by the verdict of its own source",
@@ -156,6 +158,18 @@ function awaitsPortName(decision: CtemDecisionRecord | null | undefined): boolea
   return decision?.reason_code === "exposure_not_confirmed" && decision.reason_params?.open_port === "unnamed";
 }
 
+/** #7548: why the platform set a coverage signal aside (`reason_params.why`, `coverage_cases.SET_ASIDE_WHY`). @i18n-keys */
+const SET_ASIDE_SENTENCE = {
+  case_closed: "Set aside by the platform: a person closed the coverage case of its cause with no action",
+  covered_by_inventory: "Set aside by the platform: your inventory holds the OS version from another source",
+  version_read: "Set aside by the platform: OpenCRQ now reads the OS version",
+} as const;
+const SET_ASIDE_SENTENCES: Readonly<Record<string, string>> = SET_ASIDE_SENTENCE;
+
+function setAsideSentence(decision: CtemDecisionRecord): string | undefined {
+  return decision.reason_code === "set_aside_by_platform" ? SET_ASIDE_SENTENCES[String(decision.reason_params?.why ?? "")] : undefined;
+}
+
 /** #6744: the reason of a signal held by an accepted risk a person gave no end date. @i18n-keys */
 const ACCEPTED_NO_END_SENTENCE = {
   accepted_risk: "Accepted risk owned by {owner}, with no end date",
@@ -196,7 +210,7 @@ function reasonSentence(decision: CtemDecisionRecord): string | undefined {
   if (acceptedWithNoEnd(decision)) return ACCEPTED_NO_END_SENTENCES[code];
   if (weighedOnSeverity(decision)) return SEVERITY_FOR_CVSS.reason;
   if (needsOpencrqConnected(decision)) return OPENCRQ_NOT_CONNECTED.reason;
-  if (code !== "asset_not_seen") return REASON_SENTENCES[code];
+  if (code !== "asset_not_seen") return setAsideSentence(decision) ?? REASON_SENTENCES[code];
   const source = String(decision.reason_params?.source ?? "").trim();
   if (!source) return ASSET_NOT_SEEN_WITHOUT_NAME.empty;
   return knownSourceName(source) ? REASON_SENTENCE.asset_not_seen : ASSET_NOT_SEEN_WITHOUT_NAME.unnamed;
@@ -210,6 +224,7 @@ function reasonSentence(decision: CtemDecisionRecord): string | undefined {
 const NEXT_STEP = {
   subject_unresolved: "It stays here until your inventory holds it",
   dismissed_by_user: "Restore it to send it through the loop again",
+  set_aside_by_platform: "Restore it to send it through the loop again",
   contradicted_by_evidence: "Becomes a case if a new sighting is not contradicted by its source",
   contradicted_by_signals: "Becomes a case if a new sighting is not contradicted by the other signals",
   excluded_by_policy: "Becomes a case if the policy exclusion is removed",

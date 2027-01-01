@@ -34,7 +34,7 @@ interface CaseEventDialogProps {
   renderEvent: (event: CtemCaseEvent) => React.ReactNode;
   renderRun: (run: CtemCaseRun) => React.ReactNode;
   actorName: (row: AuditRow) => string;
-  actionText: (row: AuditRow) => string;
+  actionText: (row: AuditRow, exact?: boolean) => string;
   changeText: (event: CtemCaseEvent) => { from: string; to: string } | null;
   personName: (id: string | null | undefined) => string | null;
   /** The case's resolved gate records: a gate row shows the record of its key. */
@@ -196,7 +196,8 @@ export function CaseEventDialog({
   // Each thing said once (UX round 1 on #1708, B1): a gate row's record says what happened
   // and a note row's text sits under Note alone, so neither repeats it as a fact.
   const isNote = event?.kind === "note";
-  const showWhat = !record && !isNote;
+  // The title says all there is of the signals a close set aside: what, and how many (#7548).
+  const showWhat = !record && !isNote && event?.kind !== "signals_set_aside";
   // #5355: a threat package (its Grouping, or its draft while unvalidated) by its name, linked to OpenCTI.
   const pkg = event?.kind === "threat_package" ? packageHref(event) : null;
   const facts = [showWhat, !!change, !!issue, !!evidence, !!pkg].filter(Boolean).length;
@@ -211,7 +212,7 @@ export function CaseEventDialog({
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
                 <CaseIcon name={row.kind === "run" ? caseEventIcon("run") : caseEventIcon(row.event.kind, row.event.to)} className="text-default-secondary" />
-                <span className="min-w-0">{isNote ? t_i18n("Added a note") : actionText(row)}</span>
+                <span className="min-w-0">{isNote ? t_i18n("Added a note") : actionText(row, true)}</span>
               </DialogTitle>
               <DialogDescription>{when(row.at) ?? t_i18n("Not dated")}</DialogDescription>
             </DialogHeader>

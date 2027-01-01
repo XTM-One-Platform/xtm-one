@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { decisionSentence, nextStepSentence } from "./DecisionReason";
+import { heldUntilRestored } from "./held-decision";
 
 const t = (id: string) => id;
 const UNKNOWN = "Reason not available in this version";
@@ -35,6 +36,7 @@ describe("reason codes of the loop (#5183)", () => {
   const caseLoop = backendReasonCodes("ctem/scoping/admission.py", "ctem/cases/case_open.py");
   const acceptance = backendReasonCodes("ctem/risks/accepted_device.py");
   const person = backendReasonCodes("ctem/scoping/person_choice.py");
+  const held = backendReasonCodes("ctem/scoping/dismissal_codes.py");
 
   it("reads the codes of both writers", () => {
     expect(gate).toContain("in_scope");
@@ -49,11 +51,28 @@ describe("reason codes of the loop (#5183)", () => {
     expect(acceptance).toContain("accepted_same_devices");
     expect(person).toContain("opened_by_person");
     expect(person).toContain("joined_by_person");
+    expect([...held].sort()).toEqual(["dismissed_by_user", "set_aside_by_platform"]);
   });
 
   it("has a sentence for every code the backend writes", () => {
-    const missing = [...gate, ...caseLoop, ...acceptance, ...person].filter((code) => decisionSentence({ reason_code: code }, t) === UNKNOWN);
+    const missing = [...gate, ...caseLoop, ...acceptance, ...person, ...held].filter((code) => decisionSentence({ reason_code: code }, t) === UNKNOWN);
     expect(missing).toEqual([]);
+  });
+
+  it("reads every code only a restore lifts as held, and no other (#7548)", () => {
+    for (const reason_code of held) {
+      expect(heldUntilRestored({ reason_code })).toBe(true);
+      expect(nextStepSentence({ reason_code, outcome: "discarded" }, t)).toBe("Restore it to send it through the loop again");
+    }
+    for (const decision of [null, undefined, {}, { reason_code: "subject_unresolved" }]) expect(heldUntilRestored(decision)).toBe(false);
+  });
+
+  it("says why the platform set a signal aside, never that someone dismissed it (#7548)", () => {
+    const said = (why?: string) => decisionSentence({ reason_code: "set_aside_by_platform", outcome: "discarded", reason_params: why ? { why } : {} }, t);
+    expect(said("case_closed")).toBe("Set aside by the platform: a person closed the coverage case of its cause with no action");
+    expect(said("covered_by_inventory")).toBe("Set aside by the platform: your inventory holds the OS version from another source");
+    expect(said("version_read")).toBe("Set aside by the platform: OpenCRQ now reads the OS version");
+    for (const why of [undefined, "a later reason"]) expect(said(why)).toBe("Set aside by the platform");
   });
 
   it("tells a signal a person added to an open case from one whose case they opened (#7337)", () => {

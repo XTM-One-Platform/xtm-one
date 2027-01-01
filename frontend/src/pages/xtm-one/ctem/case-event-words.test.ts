@@ -1,12 +1,14 @@
 // The History words of a case event name what it is about (#4352): a member event its member, an
 // evidence request what it asked, and a request the platform closed reads as closed, never asked.
 
+import { createIntl } from "react-intl";
 import { describe, expect, it } from "vitest";
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
 import en from "@/i18n/lang/en.json";
 import es from "@/i18n/lang/es.json";
 import fr from "@/i18n/lang/fr.json";
 import ja from "@/i18n/lang/ja.json";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { OBSOLETE_EVIDENCE_REQUEST, caseEventLabel, caseEventSubject, evidenceRequestStep, personReference, setApartNote, setApartNoteText, validationReasonText } from "./case-events";
 import { caseEventIcon } from "./case-icons";
 
@@ -24,32 +26,32 @@ describe("member events name their member (#4352)", () => {
     const first = ev({ issue: "opencti:CVE-2024-1111", issue_label: "CVE-2024-1111" });
     const second = ev({ issue: "opencti:CVE-2024-2222", issue_label: "CVE-2024-2222" });
     expect(caseEventLabel(first)).toBe("Closed an issue");
-    expect(caseEventSubject(first, t)).toBe("CVE-2024-1111");
-    expect(caseEventSubject(second, t)).toBe("CVE-2024-2222");
+    expect(caseEventSubject(first, t, String)).toBe("CVE-2024-1111");
+    expect(caseEventSubject(second, t, String)).toBe("CVE-2024-2222");
   });
 
   it("names a closed signal member by its name, else by its path", () => {
-    expect(caseEventSubject(ev({ issue: `signal:${ID}`, issue_label: "Polkit privilege escalation" }), t)).toBe("Polkit privilege escalation");
-    expect(caseEventSubject(ev({ issue: `signal:${ID}`, issue_label: null, issue_path_label: "Relevant new threat or actor" }), t)).toBe(
+    expect(caseEventSubject(ev({ issue: `signal:${ID}`, issue_label: "Polkit privilege escalation" }), t, String)).toBe("Polkit privilege escalation");
+    expect(caseEventSubject(ev({ issue: `signal:${ID}`, issue_label: null, issue_path_label: "Relevant new threat or actor" }), t, String)).toBe(
       "Signal: Relevant new threat or actor",
     );
   });
 
   it("names the member of an added, split or joined event too", () => {
     for (const kind of ["issue_added", "split", "signal"])
-      expect(caseEventSubject(ev({ kind, issue: "opencti:CVE-2024-3333", issue_label: "CVE-2024-3333" }), t)).toBe("CVE-2024-3333");
+      expect(caseEventSubject(ev({ kind, issue: "opencti:CVE-2024-3333", issue_label: "CVE-2024-3333" }), t, String)).toBe("CVE-2024-3333");
   });
 
   it("names a joined signal whose label is missing by its path, and never by its id", () => {
-    expect(caseEventSubject(ev({ kind: "signal", issue: `signal:${ID}`, issue_label: null, issue_path_label: "Exposed asset" }), t)).toBe(
+    expect(caseEventSubject(ev({ kind: "signal", issue: `signal:${ID}`, issue_label: null, issue_path_label: "Exposed asset" }), t, String)).toBe(
       "Signal: Exposed asset",
     );
-    expect(caseEventSubject(ev({ kind: "signal", issue: `signal:${ID}`, issue_label: ID, issue_path_label: null }), t)).toBeNull();
-    expect(caseEventSubject(ev({ kind: "signal", issue: "Restricted" }), t)).toBeNull();
+    expect(caseEventSubject(ev({ kind: "signal", issue: `signal:${ID}`, issue_label: ID, issue_path_label: null }), t, String)).toBeNull();
+    expect(caseEventSubject(ev({ kind: "signal", issue: "Restricted" }), t, String)).toBeNull();
   });
 
   it("names the product and the version a person recorded (#7345)", () => {
-    expect(caseEventSubject(ev({ kind: "fixed_version", evidence: "nginx", to: "1.27.4" }), t)).toBe("nginx 1.27.4");
+    expect(caseEventSubject(ev({ kind: "fixed_version", evidence: "nginx", to: "1.27.4" }), t, String)).toBe("nginx 1.27.4");
   });
 
   it("words what the platform wrote of a person's validation, in each language, with its reference once (UX round 1 on #7374)", () => {
@@ -68,8 +70,8 @@ describe("member events name their member (#4352)", () => {
   });
 
   it("gives no subject to an event about no member", () => {
-    expect(caseEventSubject(ev({ kind: "state", to: "resolved" }), t)).toBeNull();
-    expect(caseEventSubject(ev({ kind: "note", reason: "a note", issue: "opencti:CVE-2024-1111" }), t)).toBeNull();
+    expect(caseEventSubject(ev({ kind: "state", to: "resolved" }), t, String)).toBeNull();
+    expect(caseEventSubject(ev({ kind: "note", reason: "a note", issue: "opencti:CVE-2024-1111" }), t, String)).toBeNull();
   });
 });
 
@@ -103,6 +105,30 @@ describe("a set-apart note reads from its content (#7056)", () => {
   });
 });
 
+describe("the signals a close set aside (#7548)", () => {
+  const event = (to: string | null) => ev({ kind: "signals_set_aside", from: "opencrq/no_source", to });
+
+  it("gives how many, in each language, compact from 1,000 and exact where asked, never the stored cause key", () => {
+    expect(caseEventLabel(event("20"))).toBe("Set aside the waiting signals of the same cause");
+    for (const [catalog, locale, one, many, compact, exact] of [
+      [en, "en-us", "1 signal", "20 signals", "1.2K signals", "1,234 signals"],
+      [fr, "fr-fr", "1 signal", "20 signaux", "1,2 k signaux", "1 234 signaux"],
+      [es, "es-es", "1 señal", "20 señales", "1,2 mil señales", "1234 señales"],
+      [ja, "ja-jp", "1 件のシグナル", "20 件のシグナル", "1,200 件のシグナル", "1,234 件のシグナル"],
+    ] as [Record<string, string>, string, string, string, string, string][]) {
+      const intl = createIntl({ locale, messages: catalog });
+      const said = (to: string, write: typeof formatCount) =>
+        caseEventSubject(event(to), (id, values) => intl.formatMessage({ id }, values), (value) => write(locale, value))?.replace(/\s/g, " ");
+      expect(said("1", formatCount)).toBe(one);
+      expect(said("20", formatCount)).toBe(many);
+      expect(said("1234", formatCount)).toBe(compact);
+      expect(said("1234", exactCount)).toBe(exact);
+    }
+    for (const catalog of [en, es, fr, ja] as Record<string, string>[]) expect(catalog["Set aside the waiting signals of the same cause"]).toBeTruthy();
+    expect(caseEventIcon("signals_set_aside")).not.toBe(caseEventIcon("unheard of"));
+  });
+});
+
 describe("a signal the case held never reads as joined (#6714)", () => {
   const held = (to: string | null) => ev({ kind: "signal", to, issue: `signal:${ID}`, issue_label: "Polkit privilege escalation" });
 
@@ -113,7 +139,7 @@ describe("a signal the case held never reads as joined (#6714)", () => {
   });
 
   it("still names the signal", () => {
-    expect(caseEventSubject(held("held_closed"), t)).toBe("Polkit privilege escalation");
+    expect(caseEventSubject(held("held_closed"), t, String)).toBe("Polkit privilege escalation");
   });
 
   it("reads the value on a signal event only", () => {
@@ -142,9 +168,9 @@ describe("evidence request events read by their step (#4352)", () => {
     expect(caseEventLabel(asked)).toBe("Asked for evidence");
     expect(caseEventLabel(received)).toBe("Evidence received");
     expect(caseEventLabel(closed)).toBe("Evidence request closed");
-    expect(caseEventSubject(asked, t)).toBe("confirm polkit version");
-    expect(caseEventSubject(received, t)).toBe("confirm polkit version");
-    expect(caseEventSubject(closed, t)).toBe("Case closed by the platform");
+    expect(caseEventSubject(asked, t, String)).toBe("confirm polkit version");
+    expect(caseEventSubject(received, t, String)).toBe("confirm polkit version");
+    expect(caseEventSubject(closed, t, String)).toBe("Case closed by the platform");
   });
 
   it("reads the gate record's next event the same way", () => {

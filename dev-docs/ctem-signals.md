@@ -1977,8 +1977,8 @@ retentions):
   saved through `PUT /api/v1/settings/observability` (`CoordinationRetention`,
   optional: a body without them keeps the stored windows), and fall back to the
   environment defaults.
-- **Never deleted:** a signal a person dismissed (`decision.reason_code`
-  `dismissed_by_user`: deleting it would bring it back at its next sighting);
+- **Never deleted:** a signal a person dismissed or the platform set aside
+  (`dismissal_codes.HELD_CODES`: deleting it would bring it back at its next sighting);
   a signal in a case (it names one in `case_id`, or a case holds it as a
   `signal` member, `ctem_case_issues`); any other state.
 - **A later sighting** of a deleted signal records it again as a first

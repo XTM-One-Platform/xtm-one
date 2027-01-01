@@ -4,7 +4,7 @@
 // not-found page, never an empty case.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
@@ -35,6 +35,8 @@ const state = vi.hoisted(() => ({
   // What the API says of the device list when it serves no asset table (#6303).
   deviceList: undefined as CtemCaseDeviceList | undefined,
   dismissed: false,
+  // How many signals a close set aside, as the event stores it (#7548).
+  setAside: null as string | null,
 }));
 
 vi.mock("./ctem/CaseWorkCard", async (importOriginal) => {
@@ -142,6 +144,9 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
                 at: "2026-11-13T11:00:00Z", actor: "system", actor_type: "system", kind: "case_check", issue: null, from: null, ...row,
                 evidence: '{"read": false, "read_at": "2026-11-13T11:00:00+00:00", "source": "Scanner"}',
               })),
+              ...(state.setAside
+                ? [{ at: "2026-11-14T10:00:00Z", actor: "system", actor_type: "system", kind: "signals_set_aside", issue: null, from: "opencrq/no_source", to: state.setAside, reason: null, evidence: null }]
+                : []),
               ...(state.dismissed
                 ? [{ at: "2026-11-14T10:00:00Z", actor: "u1", actor_type: "person", kind: "state", issue: null, from: "new", to: "resolved", reason: "Test server, removed today.", evidence: null }]
                 : []),
@@ -321,6 +326,34 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     page();
     expect(screen.getByText("Changed the state to Resolved: Test server, removed today.")).toBeInTheDocument();
     state.dismissed = false;
+  });
+
+  it("draws a count of 1,000 or more compact in the History, exact in the tooltip, the dialog title and the CSV (UX round 1 on #7554, B1)", async () => {
+    const saved: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => (saved.push(blob as Blob), "blob:csv"));
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const drawn = "Set aside the waiting signals of the same cause: 1.2K signals";
+    const exact = "Set aside the waiting signals of the same cause: 1,234 signals";
+    state.notFound = false;
+    state.setAside = "1234";
+    try {
+      page();
+      const trail = within(screen.getByTestId("ctem-audit-trail"));
+      expect(trail.getByText(drawn)).toHaveAttribute("data-full-text", exact);
+      fireEvent.click(trail.getByRole("button", { name: "Export CSV" }));
+      await waitFor(() => expect(saved).toHaveLength(1));
+      const csv = await saved[0].text();
+      expect(csv).toContain(exact);
+      expect(csv).not.toContain("1.2K");
+      fireEvent.click(trail.getByRole("radio", { name: "Timeline" }));
+      expect(trail.getByText(drawn)).toHaveAttribute("data-full-text", exact);
+      fireEvent.click(trail.getByRole("button", { name: `Open the details of ${exact}` }));
+      expect(await screen.findByRole("heading", { name: exact })).toBeInTheDocument();
+    } finally {
+      state.setAside = null;
+      create.mockRestore();
+      revoke.mockRestore();
+    }
   });
 
   // #5128: the four-tile row (Open issues, KEV, Max CVSS, Assets) is gone; the why panel draws the case's facts with a value only.

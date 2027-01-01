@@ -1839,6 +1839,12 @@ then the existing AI assessment and facts grid unchanged.
   member per device and cause. The device is the source's own asset ids, else the inventory asset the signal is about
   (`CaseDevices.asset_of`: the asset it was raised on while the inventory holds it, else the only one its name matches);
   the cause is `coverage_cause`. An ambiguous name closes nothing, and a server with two causes keeps two members.
+- **Who closes a coverage roll-up decides how far the close reaches (#5600, #7548)**: closed as not relevant or
+  dismissed by a person, or by an agent applying a person's answer (`decision_item_id`, or the close option answered on
+  a card for a dismissal), it also sets aside the signals of its cause that wait for a case
+  (`settle_waiting_of_closed_cause`), and a `signals_set_aside` event gives the cause and how many;
+  `update_ctem_case` answers the same number. An agent's own close, one the autonomy level allows included, settles the
+  signals of the case alone: the others keep their state, and a confirmed one gets a case at the next sweep.
 - **The owners step keeps what it did (#6596)**: under the sweep's deadline `route_open_cases` commits each case as
   it is routed and stops before the next one past the deadline, one case at least, so a stop or a cancellation
   loses the case in hand alone. Each case is read again under its row lock (`SKIP LOCKED`): one another writer
