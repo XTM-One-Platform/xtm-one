@@ -29,6 +29,7 @@ from app.services.investigation_continuation import (
     MAX_CHAIN_DEPTH,
     UNQUERIED_STEP_STATUSES,
     ContinuableStep,
+    ContinuationOffer,
     analyse_coverage,
     pack_from_steps,
 )
@@ -275,7 +276,9 @@ def _stored(source: SourceDefinition, *, status: str = "skipped", lead: bool = F
     )
 
 
-async def _offer(monkeypatch: pytest.MonkeyPatch, *runs: list[SimpleNamespace], allowed: set[tuple]):
+async def _offer(
+    monkeypatch: pytest.MonkeyPatch, *runs: list[SimpleNamespace], allowed: set[tuple[object, ...]]
+) -> ContinuationOffer:
     """``build_offer`` over a chain of finished runs holding these steps."""
     from typing import Any, cast
 
@@ -291,7 +294,7 @@ async def _offer(monkeypatch: pytest.MonkeyPatch, *runs: list[SimpleNamespace], 
     async def steps_by_run(*_a: object) -> dict[uuid.UUID, list[SimpleNamespace]]:
         return {run.id: steps for run, steps in zip(chain, runs, strict=True)}
 
-    async def identities(*_a: object) -> tuple[set[tuple], dict[str, str]]:
+    async def identities(*_a: object) -> tuple[set[tuple[object, ...]], dict[str, str]]:
         return allowed, {}
 
     monkeypatch.setattr(continuation, "chain_of", chain_of)
