@@ -5624,9 +5624,12 @@ async def _model_catalog_status(db: AsyncSession) -> ModelCatalogSourceStatus:
     from app.llm.model_catalog import default_source_url, load_row, source_configured
 
     row = await load_row(db)
+    default_url = default_source_url()
+    # Sync now stores the default file as the source (#7563): it is still the default one.
+    stored_url = row.source_url if row is not None else None
     return ModelCatalogSourceStatus(
-        source_url=row.source_url if row is not None else None,
-        default_source_url=default_source_url(),
+        source_url=None if stored_url == default_url else stored_url,
+        default_source_url=default_url,
         fetched_from=row.fetched_from if row is not None else None,
         fetched_at=row.fetched_at if row is not None else None,
         model_count=row.model_count if row is not None else 0,

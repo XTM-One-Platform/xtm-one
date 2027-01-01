@@ -1224,17 +1224,16 @@ async def _technique_tactics() -> dict[str, frozenset[str]] | None:
     return {str(t.attack_id).upper(): frozenset(_tactic_key(name) for name in t.tactics) for t in catalogue}
 
 
-async def _techniques_unchecked(category: str, techniques: list[str]) -> str:
+async def _techniques_unchecked(outside: list[tuple[str, str]] | None) -> str:
     """The sentence of a rule whose techniques were not checked against ATT&CK, because no MITRE ATT&CK
     integration is connected (#7563: nothing is downloaded without one) or its catalogue could not be
-    read; empty when they were."""
-    if _tactic_key(category) not in _ATTACK_TACTICS or not techniques:
+    read; empty when they were. *outside* is the answer of :func:`_techniques_outside`: the sentence
+    follows the read the comparison used, never a second one."""
+    if outside is not None:
         return ""
     from app.services.stix_extraction.knowledge import attack_connected
 
     if await attack_connected():
-        if await _technique_tactics() is not None:
-            return ""
         return (
             " The MITRE techniques were not checked against the category: the catalogue of the connected "
             "MITRE ATT&CK integration could not be read."
@@ -1245,17 +1244,17 @@ async def _techniques_unchecked(category: str, techniques: list[str]) -> str:
     )
 
 
-async def _techniques_outside(category: str, techniques: list[str]) -> list[tuple[str, str]]:
+async def _techniques_outside(category: str, techniques: list[str]) -> list[tuple[str, str]] | None:
     """Each technique whose ATT&CK tactic (the parent's, for a sub-technique: Defender files
     the parent too) is not *category*, with the categories it fits (#5679). Empty when the
-    category is not an ATT&CK tactic (SuspiciousActivity, Malware...) or the catalogue cannot
-    be read."""
+    category is not an ATT&CK tactic (SuspiciousActivity, Malware...); ``None`` when the
+    catalogue cannot be read, so nothing was compared."""
     key = _tactic_key(category)
     if key not in _ATTACK_TACTICS or not techniques:
         return []
     catalogue = await _technique_tactics()
     if catalogue is None:
-        return []
+        return None
     outside: list[tuple[str, str]] = []
     for tid in techniques:
         tactics = catalogue.get(str(tid).upper().split(".", 1)[0])
@@ -3531,7 +3530,8 @@ def build_tools(
             return _not_applicable(malformed)
         problems = _detection_rule_problems(query, alert_title, description, impacted, items)
         problems += _non_tactic_problems(category, list(mitre_techniques or []))
-        problems += _misplaced_problems(category, await _techniques_outside(category, list(mitre_techniques or [])))
+        outside = await _techniques_outside(category, list(mitre_techniques or []))
+        problems += _misplaced_problems(category, outside or [])
         if period == "0":
             problems += _nrt_query_problems(query)
         if problems:
@@ -3559,7 +3559,7 @@ def build_tools(
                 unchecked = (
                     f" The existing rules could not be read, so the name and alert title were not checked: {list_err}"
                 )
-            unchecked += await _techniques_unchecked(category, list(mitre_techniques or []))
+            unchecked += await _techniques_unchecked(outside)
             return f"Applicable: the rule is checked and {compiled} (nothing written).{unchecked}"
         payload: dict[str, Any] = {
             "displayName": display_name,
@@ -3671,6 +3671,7 @@ def build_tools(
         stored: dict[str, Any] | None = None
         # Stored MITRE techniques dropped because Defender refuses them under the category (#5679).
         dropped: list[str] = []
+        outside: list[tuple[str, str]] | None = []
         category_now = ""
         template_changes: dict[str, Any] = {}
         for key, value in (
@@ -3715,7 +3716,8 @@ def build_tools(
             if mitre_techniques is not None:
                 techniques = list(mitre_techniques)
                 misplaced = _non_tactic_problems(category_now, techniques)
-                misplaced += _misplaced_problems(category_now, await _techniques_outside(category_now, techniques))
+                outside = await _techniques_outside(category_now, techniques)
+                misplaced += _misplaced_problems(category_now, outside or [])
                 if misplaced:
                     return _not_applicable(misplaced)
             else:
@@ -3723,7 +3725,8 @@ def build_tools(
                 if category_now and not _is_tactic_category(category_now):
                     dropped = list(techniques)
                 else:
-                    dropped = [tid for tid, _ in await _techniques_outside(category_now, techniques)]
+                    outside = await _techniques_outside(category_now, techniques)
+                    dropped = [tid for tid, _ in outside or []]
                 techniques = [tid for tid in techniques if tid not in dropped]
             template["mitreTechniques"] = techniques
             template["tactics"] = _mitre_tactics(category_now, techniques)
@@ -3778,9 +3781,9 @@ def build_tools(
             else ""
         )
         if validate:
-            # The stored techniques go back with the template: they are as unchecked as the requested ones.
-            sent = ((payload.get("detectionAction") or {}).get("alertTemplate") or {}).get("mitreTechniques")
-            unchecked = await _techniques_unchecked(category_now, list(sent or []))
+            # Stored techniques go back with the template, as unchecked as requested ones; a change
+            # that sends no template sends no technique.
+            unchecked = await _techniques_unchecked(outside) if "detectionAction" in payload else ""
             return (
                 f"Applicable: this change of rule {rule_id} is checked"
                 f"{f' and {compiled}' if compiled else ''} (nothing written).{dropped_note}{unchecked}"
