@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.present_person import bind_present_person
 from app.core.security import (
     check_password_policy,
     decode_access_token,
@@ -389,6 +390,8 @@ async def get_current_user_ungated(
     # The AI work of this request is for that person, the calls that carry no
     # user of their own included: their LLM provider exclusions hold.
     bind_acting_user(user.id)
+    # An administrator viewing as somebody is not that person.
+    bind_present_person(None if getattr(user, "impersonated_by", None) else user.id)
     return user
 
 

@@ -766,7 +766,7 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
 
           {(editAuthType === "api_key" || editAuthType === "bot_token") && (
             <SecretField
-              label={editAuthType === "bot_token" ? t_i18n("Bot token") : t_i18n("API key")}
+              label={editAuthType === "bot_token" ? t_i18n("Bot token") : (catalogEntry?.field_labels?.api_key ?? t_i18n("API key"))}
               value={editApiKey}
               onChange={setEditApiKey}
               hasStoredValue={integration.has_api_key}

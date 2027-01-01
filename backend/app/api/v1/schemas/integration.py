@@ -199,6 +199,8 @@ class ProviderCatalogItem(BaseModel):
     # its values to the facets that differ. The base entry is the default.
     variant_selector: str | None = None
     variants: dict[str, ProviderCatalogVariant] | None = None
+    #: The name of a credential field where the generic one would mislead.
+    field_labels: dict[str, str] | None = None
     extra_fields: dict[str, str] | None = None
     extra_field_options: dict[str, list[ExtraFieldOption]] | None = None  # dropdown options for extra fields
     # Which fields belong to which choice: ``{field: {other_field: [values]}}``.

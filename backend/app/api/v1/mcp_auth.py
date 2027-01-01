@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.mcp_oauth import MCP_OAUTH_TOKEN_TYPE
 from app.api.v1.mcp_transport import is_modern_request
 from app.core.config import settings
+from app.core.present_person import bind_present_person
 from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 from app.llm.provider_access import bind_acting_user
 from app.models.user import User
@@ -209,4 +210,5 @@ async def authenticate_user(request: Request, db: AsyncSession, resource_path: s
     # query with no model run before them included (``search_knowledge`` on
     # /mcp/xtm): their LLM provider exclusions hold, as on REST.
     bind_acting_user(user.id)
+    bind_present_person(user.id)
     return user

@@ -2510,7 +2510,7 @@ async def _resolve_token(
     inline refresh before returning.  This guarantees that assignments always
     start with a valid token.
 
-    For Metabase, returns ``base_url||api_key`` so the tool builder can parse both.
+    For Metabase, returns ``base_url||jwt_secret`` so the tool builder can parse both.
 
     Returns ``None`` (and skips tool loading) when the binding's provider key
     does not match the integration's actual provider — this catches stale or

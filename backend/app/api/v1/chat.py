@@ -68,6 +68,7 @@ from app.channels.base import strip_artifact_markers
 from app.channels.router import get_conversation_history, move_messages_to_end, store_message
 from app.core.database import get_db
 from app.core.feature_flags import is_feature_enabled
+from app.core.present_person import bind_present_person
 from app.core.rate_limit import enforce_rate_limit, refund_rate_limit
 from app.core.redaction import known_secrets_scoped, redact_frame, redact_known_secrets_for_display, renew_known_secrets
 from app.core.redis import redis_client
@@ -7362,6 +7363,7 @@ async def run_chat_connection(conn: ChatConnection, conversation_id: str, auth: 
     user_id = auth.user_id
     # _turn_: per-send turn state.
     _turn_impersonated_by = auth.impersonated_by
+    bind_present_person(None if auth.impersonated_by else user_id)
     token_issued_at = auth.token_issued_at
     _turn_session = auth.session
     # ``None`` for a malformed id, which names no conversation: the per-message
