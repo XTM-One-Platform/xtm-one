@@ -52,10 +52,10 @@ async def _company_connections(db: AsyncSession) -> list[tuple[Any, bool]]:
         return []
     rows = await db.execute(
         select(Integration)
-        # access_restricted: bypass - a platform setting an administrator turned on, read for no acting user.
         .where(
             Integration.provider.in_(providers),
             Integration.status == INTEGRATION_CONNECTED,
+            # access_restricted: bypass - a platform setting an administrator turned on, read for no acting user.
             Integration.is_company_managed.is_(True),
         )
         .order_by(Integration.updated_at.desc(), Integration.id)

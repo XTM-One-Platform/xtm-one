@@ -67,9 +67,9 @@ async def _configured_source() -> tuple[str, str, EgressRoute | None] | None:
             integration = (
                 await db.execute(
                     select(Integration)
-                    # access_restricted: bypass - the deployment's ATT&CK source, read for no acting user; only its public URL and release are used.
                     .where(
                         Integration.provider == provider,
+                        # access_restricted: bypass - the deployment's ATT&CK source, read for no acting user: its URL, release and route.
                         Integration.is_company_managed.is_(True),
                         Integration.status == INTEGRATION_CONNECTED,
                     )
