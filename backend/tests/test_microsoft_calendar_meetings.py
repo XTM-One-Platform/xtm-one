@@ -1052,6 +1052,84 @@ async def test_online_meetings_are_listed_as_the_structured_value(graph: FakeGra
     assert record["meeting_id"]
 
 
+def _attendees(count: int) -> list[dict[str, Any]]:
+    return [
+        {
+            "emailAddress": {"name": f"Guest {n}", "address": f"guest{n}@example.com"},
+            "status": {"response": "accepted" if n % 2 else "declined"},
+        }
+        for n in range(count)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reading_an_event_lists_every_attendee_with_their_response(graph: FakeGraph) -> None:
+    """An update replaces the attendees: a list cut at ten, sent back, would remove everyone after the tenth."""
+    graph.on("GET", "/v1.0/me/events/EV1", _json(_event(isOnlineMeeting=False, attendees=_attendees(17))))
+
+    answer = (await _call("get_microsoft_calendar_event", event_id="EV1")).content
+
+    listed = "".join(f"  guest{n}@example.com ({'accepted' if n % 2 else 'declined'})\n" for n in range(17))
+    assert f"Attendees (17):\n{listed}" in answer
+
+
+@pytest.mark.asyncio
+async def test_an_attendee_without_an_address_or_a_response_keeps_their_line(graph: FakeGraph) -> None:
+    attendees = [{"emailAddress": {"name": "Room 1"}, "status": None}, {"emailAddress": None}]
+    graph.on("GET", "/v1.0/me/events/EV1", _json(_event(isOnlineMeeting=False, attendees=attendees)))
+
+    answer = (await _call("get_microsoft_calendar_event", event_id="EV1")).content
+
+    assert "Attendees (2):\n  Room 1 (none)\n  (no address) (none)\n" in answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("length", "notice"),
+    [
+        (1000, ""),
+        (1001, "[1 more character left out; call again with full_lists=true for all]\n"),
+        (1234, "[234 more characters left out; call again with full_lists=true for all]\n"),
+    ],
+)
+async def test_a_cut_description_says_how_much_it_leaves_out_and_full_lists_gives_it_whole(
+    graph: FakeGraph, length: int, notice: str
+) -> None:
+    text = "a" * (length - 1) + "Z"
+    graph.on("GET", "/v1.0/me/events/EV1", _json(_event(isOnlineMeeting=False, body={"content": text})))
+
+    answer = (await _call("get_microsoft_calendar_event", event_id="EV1")).content
+    assert answer.endswith(f"\nDescription:\n{text[:1000]}\n{notice}")
+
+    full = (await _call("get_microsoft_calendar_event", event_id="EV1", full_lists=True)).content
+    assert full.endswith(f"\nDescription:\n{text}\n")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("count", "left"), [(10, 0), (17, 7)])
+async def test_a_listed_meeting_says_how_many_attendees_it_leaves_out_and_where_to_read_them(
+    graph: FakeGraph, count: int, left: int
+) -> None:
+    graph.on("GET", "/v1.0/me/calendarView", _json({"value": [_event(attendees=_attendees(count))]}))
+
+    answer = (await _call("list_microsoft_online_meetings", days=7)).content
+
+    names = ", ".join(f"Guest {n}" for n in range(10))
+    more = f" [{left} more left out; get_microsoft_calendar_event with event_id EV1 lists all]" if left else ""
+    assert f"  Attendees ({count}): {names}{more}\n" in answer
+    [request] = graph.sent("GET", "/v1.0/me/calendarView")
+    assert "id" in request.url.params["$select"].split(",")
+
+
+def test_the_attendee_and_description_rules_are_told_to_the_agent() -> None:
+    tools = {t.name: t for t in ms.build_tools("tok", CallableToolExecutor())}
+    full_lists = tools["get_microsoft_calendar_event"].input_schema["properties"]["full_lists"]["description"]
+    assert "whole description" in full_lists
+    assert "description" not in tools["get_microsoft_email"].input_schema["properties"]["full_lists"]["description"]
+    attendees = tools["update_microsoft_calendar_event"].input_schema["properties"]["attendees"]["description"]
+    assert "anyone left out is removed" in attendees
+
+
 def test_the_new_parameters_are_optional_and_described():
     executor = CallableToolExecutor()
     tools = {t.name: t for t in ms.build_tools("tok", executor)}
