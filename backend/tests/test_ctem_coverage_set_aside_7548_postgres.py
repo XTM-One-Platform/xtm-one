@@ -9,8 +9,10 @@ of their own that keeps every protection of a person's dismissal, and the case h
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,13 +21,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.ctem_signal import CtemSignal
-from app.services.ctem.cases import case_open, coverage_cases, evidence_gap_signals, member_close
+from app.services.ctem.cases import case_open, case_publish, coverage_cases, evidence_gap_signals, member_close
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases.cases_store import update_case
+from app.services.ctem.decisions import close_decision, gate_answer
 from app.services.ctem.repairs import family_key_repair
 from app.services.ctem.scheduling import signal_retention
 from app.services.ctem.scoping import pending_events, same_upgrade
 from app.services.ctem.scoping import scope_gate_store as scope_gate
+from tests.test_ctem_close_joined_signals_7456_postgres import CLOSE, _update
 from tests.test_ctem_coverage_rollup_5587 import (  # noqa: F401 - _quiet is a fixture
     NOW,
     _database,
@@ -35,6 +39,9 @@ from tests.test_ctem_coverage_rollup_5587 import (  # noqa: F401 - _quiet is a f
     _quiet,
     _signal,
 )
+from tests.test_ctem_coverage_title_devices_6682_postgres import SERVER
+from tests.test_ctem_coverage_title_devices_6682_postgres import _signal as _sensor_signal
+from tests.test_ctem_coverage_title_devices_6682_postgres import _world as _tool_world
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("_quiet")]
 
@@ -149,6 +156,33 @@ async def test_a_dismissal_a_person_answered_on_a_card_sets_them_aside_too() -> 
         await session.flush()
         await _close(session, case, resolution_kind=rules.DISMISSED)
         assert (waiting.decision or {})["reason_code"] == SET_ASIDE
+
+
+@pytest.mark.parametrize(("by_person", "told"), [(True, 1), (False, None)], ids=["persons_answer", "own_close"])
+async def test_the_agents_answer_gives_the_number_set_aside(
+    monkeypatch: pytest.MonkeyPatch, by_person: bool, told: int | None
+) -> None:
+    async def quiet(*_a: Any, **_k: Any) -> None:
+        return None
+
+    async def answered(*_a: Any, **_k: Any) -> tuple[str, bool, Any]:
+        return str(uuid.uuid4()), True, SimpleNamespace(id=uuid.uuid4())
+
+    monkeypatch.setattr(case_publish, "publish_pending", quiet)
+    async with _tool_world("Restore coverage", SERVER) as world:
+        await world.join("host-a")
+        waiting = _sensor_signal(world.org, "host-b", "no_sensor", asset=str(uuid.uuid4()))
+        waiting.state = "confirmed"
+        async with world.sessions() as session:
+            session.add(waiting)
+            await session.commit()
+        said = {}
+        if by_person:
+            monkeypatch.setattr(gate_answer, "answered_close", answered)
+            monkeypatch.setattr(close_decision, "not_relevant_superseded", quiet)
+            said = {"decision_item_id": str(uuid.uuid4())}
+        answer = await _update(world, **CLOSE, **said)
+        assert json.loads(answer)["updated"].get("signals_set_aside") == told, answer
 
 
 async def test_a_close_with_nothing_waiting_writes_no_event() -> None:
