@@ -25420,6 +25420,7 @@
   "No device is left to fix, but {blockers}: a person decides.": "No queda ningún dispositivo por corregir, pero {blockers}: decide una persona.",
   "No device listed here is left to fix, but {blockers}: the case stays open.": "No queda por corregir ningún dispositivo de los que aparecen aquí, pero {blockers}: el caso sigue abierto.",
   "the scoping names repository branches the inventory does not read ({branches})": "el alcance nombra ramas del repositorio que el inventario no lee ({branches})",
+  "the repository branches the scoping names could not be read": "no se pudieron leer las ramas del repositorio que nombra el alcance",
   "Set the fixed version of the product, or accept the risk on those devices.": "Indique la versión corregida del producto, o acepte el riesgo en esos dispositivos.",
   "Give what the state of each device says is missing, or accept the risk on those devices.": "Aporte lo que falta según el estado de cada dispositivo, o acepte el riesgo en esos dispositivos.",
   "Read the current version of those devices (an inventory sync or a retest), or accept the risk on those devices.": "Lea la versión actual de esos dispositivos (una sincronización del inventario o una nueva prueba), o acepte el riesgo en esos dispositivos.",
