@@ -1032,7 +1032,7 @@ def build_organization_context_write_tools(
             name=ORGANIZATION_UPSERT_ROWS_TOOL,
             effects=Effects.ASKS,
             description=(
-                "Add or update rows of one profile section: assets and asset groups keyed on source + external_id "
+                "Add or update one section's rows: assets and asset groups keyed on source + external_id "
                 "(hand rows kept; only sent fields change; tags, criticality, asset_owner or group alone outlive "
                 "syncs), new software (with asset_id, version or detach: attached by hand). "
                 "Preview first (apply false); rows_format maps raw platform objects." + SHARED_CONTEXT_CLAUSE
