@@ -6,7 +6,7 @@ On 28 Dec 2026 two cards asking to launch 14 approved steps showed no sentence o
 line listed every untested technique with its reason and took the whole card. Pinned here, without a database:
 - both recorded cards, composed as the gate write composes them;
 - every function that adds a platform line to a card: the agent's first sentence opens it;
-- the write warning when a card shows none of the agent's context.
+- the write warning when a card shows none of the agent's context, or leaves some of its sentences off (#7570).
 """
 
 from __future__ import annotations
@@ -33,9 +33,11 @@ from app.services.ctem.validation import validation_scenario as scenario_mod
 from app.services.decision_ask import (
     MAX_CONTEXT_CHARS,
     compose_context,
+    cut_warnings,
     full_context,
     hidden_context_warning,
     lead_full_context,
+    normalize_ask,
 )
 
 _SCENARIO = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
@@ -217,6 +219,105 @@ def test_the_writer_is_told_when_the_card_shows_none_of_its_context() -> None:
     # Nothing to say of an ask with no context, or of one that repeats the platform's lines alone.
     assert hidden_context_warning(_ask(""), hidden) == []
     assert hidden_context_warning(None, hidden) == [] and hidden_context_warning(ask, None) == []
+
+
+_HOLD = "The security team asked that nothing else runs on this endpoint until its check is finished."
+_LIFT = "Approving this launch does not lift that hold."
+_BODY = [
+    "Two approved steps would run again on one test endpoint, because its policy changed on Monday and the last result "
+    "no longer proves that the endpoint blocks them.",
+    "Both steps only read local settings and write nothing to the disk. Neither step contacts an outside address.",
+    "Both steps are ready and already ran on this endpoint last week without any side effect for its user.",
+    "The other steps of the scenario are not replayed, since their last results still stand.",
+    f"{_HOLD} Its result has not been seen yet. {_LIFT}",
+    "The endpoint owner knows about the run and keeps the endpoint powered on until the evening of the launch day.",
+]
+_PLATFORM_LINE = (
+    "Partial scenario: this launch plays the 2 approved steps only. "
+    + "The other steps of the scenario keep the result of their last run and are not counted here. " * 3
+).strip()
+
+
+def _with_lines(ask: dict[str, Any], line: str = _PLATFORM_LINE) -> dict[str, Any]:
+    """*ask* as a gate write composes it: a platform line, then the closing line."""
+    card = lead_full_context(ask, line, full_context(ask), MAX_CONTEXT_CHARS)
+    return cast(dict[str, Any], quality.with_unanswered_line(_KEY, card))
+
+
+def _written(context: str) -> dict[str, Any]:
+    ask = normalize_ask(_ask(context))
+    assert ask is not None
+    return ask
+
+
+def test_the_writer_is_told_which_sentences_a_platform_line_left_off() -> None:
+    """#7570: a hold written in the fifth line left the card, and the write answer said nothing."""
+    ask = _written("\n".join(_BODY))
+    assert 700 < len(ask["context"]) <= MAX_CONTEXT_CHARS and 300 < len(_PLATFORM_LINE) < 400
+    card = _with_lines(ask)
+    assert card["context"].startswith(_BODY[0]) and _HOLD not in card["context"] and _HOLD in card["context_full"]
+    assert cut_warnings(ask) == []
+    (warning,) = hidden_context_warning(ask, card)
+    assert _HOLD[:60] in warning and _LIFT in warning and "only under Full context" in warning
+    assert _BODY[0][:40] not in warning, "a sentence the card shows is not named"
+
+
+def test_a_card_with_room_for_everything_gives_no_warning() -> None:
+    ask = _written(f"{_SUBJECT}\n{_HOLD}")
+    card = _with_lines(ask)
+    assert _HOLD in card["context"] and _PLATFORM_LINE in card["context"] and UNANSWERED_LINE in card["context"]
+    assert hidden_context_warning(ask, card) == []
+
+
+@pytest.mark.parametrize(
+    ("own", "named"),
+    [
+        ("If nobody answers, the two steps stay unproven on this endpoint.", False),
+        # The platform's closing line does not say these: a date, and what the security team did not answer.
+        ("If nobody answers by Friday, the two steps stay unproven on this endpoint.", True),
+        ("The security team gave no answer about the hold on this endpoint.", True),
+    ],
+)
+def test_a_closing_line_the_platform_replaced_is_not_named(own: str, named: bool) -> None:
+    ask = _written("\n".join([*_BODY[:5], own]))
+    card = _with_lines(ask)
+    assert own not in card["context"] and card["context"].endswith(UNANSWERED_LINE)
+    (warning,) = hidden_context_warning(ask, card)
+    assert (own in warning) is named and _LIFT in warning
+
+
+def test_what_the_length_cut_is_not_said_twice() -> None:
+    beyond = "The backup of this endpoint was last checked in the spring."
+    written = _ask(
+        "\n".join([*_BODY, "The launch window closes on Friday evening for every endpoint of the site.", beyond])
+    )
+    (cut,) = cut_warnings(written)
+    assert "it was cut after" in cut
+    ask = _written(written["context"])
+    card = _with_lines(ask)
+    assert beyond in card["context_full"] and beyond not in card["context"]
+    (warning,) = hidden_context_warning(ask, card)
+    assert _LIFT in warning and beyond[:30] not in warning
+    # The sentence the cut falls in is the cut warning's to say.
+    assert ask["context"].splitlines()[-1][:30] not in warning
+
+
+def test_the_list_of_sentences_is_bounded() -> None:
+    facts = [f"Fact {n} of the decision is written here in a few words." for n in range(1, 13)]
+    ask = _written("\n".join(["Launch the two steps again.", *facts]))
+    (warning,) = hidden_context_warning(ask, _with_lines(ask, f"Partial scenario: {'step, ' * 110}done."))
+    assert warning.count("'Fact ") == 8 and "; and 4 more. The person" in warning
+
+
+def test_a_sentence_cut_on_the_card_or_gone_from_it_is_not_named() -> None:
+    long = f"The two steps {'run again on the endpoint and ' * 20}stop."
+    ask = _written(f"{long}\n{_LIFT}")
+    card = _with_lines(ask, f"Partial scenario: {'step, ' * 110}done.")
+    assert card["context"].splitlines()[0].endswith("…")
+    (warning,) = hidden_context_warning(ask, card)
+    assert _LIFT in warning and "The two steps" not in warning
+    # The reader finds it nowhere: the warning never says it is under Full context.
+    assert hidden_context_warning(ask, {**card, "context_full": long}) == []
 
 
 def test_each_line_of_the_platform_is_known_by_its_first_words() -> None:
