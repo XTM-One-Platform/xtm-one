@@ -285,6 +285,10 @@ _WORDSMITH_EVENT_DESCRIPTIONS: dict[str, str] = {
 #: builder reads it without importing the integrations router.
 REGISTRATION_ONLY_PROVIDERS: frozenset[str] = frozenset({"opencti", "openaev", "opencrq"})
 
+#: Internal tooling, offered in the copilot and dev modes only, never in XTM One
+#: mode: not listed, not creatable, and an existing row is handed no tool.
+COPILOT_ONLY_PROVIDERS: frozenset[str] = frozenset({"openmetadata"})
+
 
 #: The providers XTM One qualifies as Certified: the Filigran products and the
 #: integrations its own agent fleets run on every day in production. The one
@@ -339,6 +343,11 @@ def is_certified_provider(provider: str) -> bool:
 def is_registration_only_provider(provider: str) -> bool:
     """Whether *provider* is registration-only on this deployment (XTM One mode)."""
     return settings.is_xtm_one and provider in REGISTRATION_ONLY_PROVIDERS
+
+
+def is_provider_available(provider: str) -> bool:
+    """Whether *provider* exists on this deployment (COPILOT_ONLY_PROVIDERS)."""
+    return settings.is_copilot_like or provider not in COPILOT_ONLY_PROVIDERS
 
 
 def supported_auth_types(entry: dict | None) -> list[str]:
@@ -6574,6 +6583,27 @@ PROVIDER_CATALOG = {
                 "permissions": _PLANHAT_GUIDE_PERMISSIONS,
                 "notes": "The token belongs to the Private App, not to a person: every agent acts with the Private App's permissions whoever asked, and Planhat records the actions as the Private App's. For each person's own account and role, use OAuth instead.",
             },
+        },
+    },
+    "openmetadata": {
+        "name": "OpenMetadata",
+        "description": "Data Catalog: Table Search, Columns, Owners, Lineage, Model SQL (metadata only)",
+        "category": "integration",
+        "integration_category": "business_operations",
+        "integration_types": [],
+        "auth_type": "api_key",
+        "fields": ["api_key"],
+        "extra_fields": {"base_url": "OpenMetadata URL (e.g. https://openmetadata.company.com)"},
+        "setup_guide": {
+            "title": "OpenMetadata Bot Token Setup",
+            "url": "https://docs.open-metadata.org",
+            "steps": [
+                "In OpenMetadata, create a bot named '{APP_NAME}' with a read-only role.",
+                "Do not give it access to sample data, profiles or queries.",
+                "Copy its token and paste it in the API Key field.",
+                "Enter your OpenMetadata URL in the 'Base URL' field.",
+            ],
+            "permissions": [{"scope": "Metadata", "description": "Read tables, columns, lineage and owners"}],
         },
     },
     "metabase": {

@@ -626,6 +626,14 @@ A Planhat integration connects in one of two ways, chosen with `Authentication m
 - **How long a connection lasts.** The access token is renewed every hour, automatically. The renewal itself expires after a year: the person then authorizes again.
 - **API key instead.** A Planhat Private App's API Access Token: one technical account for everyone, with the Private App's permissions whatever the person, and every action recorded in Planhat as the Private App's.
 
+### OpenMetadata: reading a data catalog
+
+Available in Copilot and dev modes only. In XTM One mode the provider is not listed, cannot be created, and an existing integration gives agents no tool.
+
+The integration authenticates with the token of an OpenMetadata bot and only reads metadata. Agents can search tables and other assets, list schemas and tables, read a table's description, columns, owners, tier and sensitivity tags and transformation SQL, list sensitive tables, follow lineage and impact, and read data quality test statuses. No tool requests sample rows, column profiles or recorded queries.
+
+Give the bot a role limited to viewing metadata (`ViewAll` on every resource), with deny rules for sample data, data profiles and queries. Everyone who can use the integration sees what the bot sees, so the bot's role decides what is shared.
+
 ### Zendesk: remediation and incident tickets
 
 A Zendesk integration lets an agent open and follow tickets in the help desk the remediation teams already work from.

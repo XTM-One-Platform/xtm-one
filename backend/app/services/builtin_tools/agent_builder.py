@@ -12501,11 +12501,13 @@ def build_agent_builder_tool(
         return f"Watch `{watch.id}` is {state(watch)}."
 
     async def _list_integration_catalog(search: str = "") -> str:
-        from app.api.v1.integration_catalog import PROVIDER_CATALOG
+        from app.api.v1.integration_catalog import PROVIDER_CATALOG, is_provider_available
 
         term = (search or "").strip().lower()
         parts: list[str] = ["Available integration providers:\n"]
         for key, cfg in sorted(PROVIDER_CATALOG.items()):
+            if not is_provider_available(key):
+                continue
             name = cfg.get("name", key)
             if term and term not in key.lower() and term not in name.lower():
                 continue
@@ -12675,6 +12677,7 @@ def build_agent_builder_tool(
         from app.a2a.providers import requested_direction
         from app.api.v1.integration_catalog import (
             PROVIDER_CATALOG,
+            is_provider_available,
             is_registration_only_provider,
             supported_auth_types,
             unsupported_auth_type_message,
@@ -12698,7 +12701,7 @@ def build_agent_builder_tool(
         if not name:
             return "Integration name is required (whitespace-only names are not allowed)."
 
-        catalog = PROVIDER_CATALOG.get(provider)
+        catalog = PROVIDER_CATALOG.get(provider) if is_provider_available(provider) else None
         if not catalog:
             return f"Unknown integration provider: '{provider}'. Use `list_integration_catalog` to see valid providers."
         if is_registration_only_provider(provider):

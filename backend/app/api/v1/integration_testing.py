@@ -484,6 +484,14 @@ async def test_provider_connectivity(
             )
         )
         return {"status": "ok" if ok else "error", "message": message}
+    elif provider == "openmetadata":
+        base_url = extra.get("base_url", "").strip().rstrip("/")
+        if not base_url:
+            return {"status": "error", "message": "Missing base_url in extra config"}
+        checks["openmetadata"] = (
+            f"{base_url}/api/v1/users/loggedInUser",
+            {"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        )
     elif provider == "metabase":
         base_url = extra.get("base_url", "").rstrip("/")
         if not base_url:
