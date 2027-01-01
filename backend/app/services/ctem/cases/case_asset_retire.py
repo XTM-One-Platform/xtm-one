@@ -99,6 +99,7 @@ from app.services.ctem.scoping import (
 )
 from app.services.ctem.signals import case_link
 from app.services.inventory import asset_retention
+from app.services.inventory.lifecycle import LIFECYCLE_TAGS
 
 if TYPE_CHECKING:
     from app.services.ctem.core.sweep_round import PassRun
@@ -114,8 +115,6 @@ SOURCE_CODE = "source_code"
 #: A repository full name as a subject key: ``owner/name`` (GitLab: ``group/sub/name``).
 _REPOSITORY_NAME = re.compile(r"[^\s/:]+(?:/[^\s/:]+)+")
 REMOVED = "asset removed"
-#: The inventory tags that state a lifecycle end (``AssetEntry.tags``): the only proof of an archive.
-LIFECYCLE_TAGS: tuple[str, ...] = ("archived", "decommissioned", "retired")
 #: The activity statuses a source reports (``AssetEntry.status``): never a retirement on their own (#3802).
 ACTIVITY_STATUSES: tuple[str, ...] = ("agentless", "inactive", "stale")
 #: The resolution of a case whose asset left the inventory: nothing is exposed any more.

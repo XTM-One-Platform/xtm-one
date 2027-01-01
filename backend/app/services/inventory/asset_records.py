@@ -35,7 +35,7 @@ import asyncio
 import functools
 import logging
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -1032,6 +1032,61 @@ def _is_hand(origin: str) -> bool:
     return not origin.startswith(("sync:", "agent:")) and origin not in ("import", "profile", "retention")
 
 
+#: The origin of an agent's change an administrator asked for (#7561): a hand write, unlike the rows of a source an
+#: agent loads (``agent:<source>``).
+AGENT_ORIGIN = "agent"
+
+
+def written_by_source(origin: str) -> bool:
+    """Whether a sync, an import or a profile save wrote the change, rather than a person or an agent (#7561)."""
+    return not _is_hand(origin) and not origin.startswith("agent:")
+
+
+def agent_actor(agent_name: str, person_id: object) -> str:
+    """The author the change log keeps of an agent's write: the agent, and the user id it acted for (#7561)."""
+    suffix = f" for {person_id}"
+    return f"agent:{(agent_name or 'unknown')[: 120 - len('agent:') - len(suffix)]}{suffix}"
+
+
+async def agent_tags(
+    db: AsyncSession, organization_id: uuid.UUID, rows: Mapping[uuid.UUID, Mapping[str, Any]]
+) -> dict[uuid.UUID, frozenset[str]]:
+    """The tags of the synced records *rows* (by record id) an agent wrote as the source's, read in the log (#7561).
+
+    The row alone cannot tell them from the source's. A tag is the agent's when the newest change that added it came
+    from an agent; one the log does not explain is left as the source's.
+    """
+    from app.services.organization.profile import SET_BY_PERSON
+
+    left: dict[uuid.UUID, set[str]] = {}
+    for record_id, row in rows.items():
+        held = {str(t).casefold() for t in (row.get(SET_BY_PERSON) or {}).get("tags") or []}
+        tags = {str(t).casefold() for t in row.get("tags") or []} - held
+        if tags and _is_synced_row(row.get("source"), row.get("external_id")):
+            left[record_id] = tags
+    found: dict[uuid.UUID, set[str]] = {}
+    ids = list(left)
+    change = OrganizationAssetChange
+    for start in range(0, len(ids), IN_CHUNK):
+        log = await db.execute(
+            select(change.entity_id, change.origin, change.before["tags"], change.after["tags"])
+            .where(
+                change.organization_id == organization_id,
+                change.entity == "record",
+                change.entity_id.in_(ids[start : start + IN_CHUNK]),
+                change.after.has_key("tags"),
+            )
+            .order_by(change.id.desc())
+        )
+        for record_id, origin, before, after in log.all():
+            added = {str(t).casefold() for t in after or []} - {str(t).casefold() for t in before or []}
+            explained = left[record_id] & added
+            left[record_id] -= explained
+            if origin.startswith("agent:") and explained:
+                found.setdefault(record_id, set()).update(explained)
+    return {record_id: frozenset(tags) for record_id, tags in found.items()}
+
+
 def _is_synced_row(source: str | None, external_id: str | None) -> bool:
     """Whether a record or group is owned by a platform sync (it comes back on the next sync if a person deletes it)."""
     from app.services.organization.profile import is_platform_source
@@ -1073,10 +1128,12 @@ def _changed_row(
     changes: Mapping[str, Any],
     origin: str,
     precedence: Mapping[str, Sequence[str]] | None = None,
+    agent_tags: Collection[str] = (),
 ) -> dict[str, Any]:
     """*before* with *changes* (``source`` and ``external_id`` never move).
 
     What a person types on a synced row is kept beside what its source sends (#7355); a restore puts the row back.
+    *agent_tags*: those of :func:`agent_tags`, which a write that names the tags takes over or removes (#7561).
     """
     from app.services.organization.profile import SERVER_FROM_OS, SUBCATEGORY_GUESSED
 
@@ -1092,7 +1149,23 @@ def _changed_row(
     for name in ("criticality", "tags"):
         if name in changes:  # read as the row holds them: "High" or a tag typed twice is no other value
             row[name] = validate_asset({**before, name: changes[name]})[name]
-    return person_values.typed(before, row, precedence, level_named="criticality" in changes)
+    return person_values.typed(
+        before,
+        row,
+        precedence,
+        level_named="criticality" in changes,
+        agent_tags=agent_tags if "tags" in changes else (),
+    )
+
+
+def person_row(
+    before: Mapping[str, Any],
+    changes: Mapping[str, Any],
+    precedence: Mapping[str, Sequence[str]] | None = None,
+    agent_tags: Collection[str] = (),
+) -> dict[str, Any]:
+    """The row *changes* of a person, or of an agent for one, leave on the synced row *before* (#7561, pure)."""
+    return validate_asset(_changed_row(before, changes, AGENT_ORIGIN, precedence, agent_tags))
 
 
 async def person_precedence(
@@ -1103,6 +1176,11 @@ async def person_precedence(
 
     if not any(row.get(SET_BY_PERSON) for row in rows):
         return None
+    return (await _settings(db, organization_id))[1]
+
+
+async def source_precedence(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, tuple[str, ...]]:
+    """The organization's order of sources, field by field."""
     return (await _settings(db, organization_id))[1]
 
 
@@ -1206,7 +1284,8 @@ async def update_record(
     precedence = (
         (await _settings(db, organization_id))[1] if _is_synced_row(record.source, record.external_id) else None
     )
-    value = validate_asset(_changed_row(before, changes, origin, precedence))
+    by_agent = await agent_tags(db, organization_id, {record.id: before}) if "tags" in changes else {}
+    value = validate_asset(_changed_row(before, changes, origin, precedence, by_agent.get(record.id, ())))
     if _is_hand(origin):
         locked = _synced_change(record, value)
         if locked:
@@ -1263,6 +1342,11 @@ async def update_records(
     diffs: list[tuple[uuid.UUID, dict[str, Any], dict[str, Any]]] = []
     synced = any(_is_synced_row(r.source, r.external_id) for r in found.values())
     precedence = (await _settings(db, organization_id))[1] if synced else None
+    by_agent = (
+        await agent_tags(db, organization_id, {r.id: record_row(r) for r in found.values()})
+        if synced and "tags" in changes
+        else {}
+    )
     for record_id in wanted:
         record = found.get(record_id)
         if record is None:
@@ -1270,7 +1354,7 @@ async def update_records(
             continue
         before = record_row(record)
         try:
-            value = validate_asset(_changed_row(before, changes, origin, precedence))
+            value = validate_asset(_changed_row(before, changes, origin, precedence, by_agent.get(record_id, ())))
             if _is_hand(origin):
                 locked = _synced_change(record, value)
                 if locked:
@@ -1406,6 +1490,7 @@ async def upsert_records(
     await ensure_records(db, organization_id)
     await _lock(db, organization_id)
     values: list[dict[str, Any]] = []
+    tags_sent: set[tuple[str, str]] = set()
     for position, raw in enumerate(rows):
         try:
             value = validate_asset(raw)
@@ -1413,6 +1498,8 @@ async def upsert_records(
             raise RecordError(f"rows[{position}].{exc}") from None
         if not value["external_id"]:
             value["external_id"] = str(uuid.uuid4())
+        if "tags" in raw:
+            tags_sent.add((value["source"], value["external_id"]))
         values.append(value)
     refs = list({(v["source"], v["external_id"]) for v in values})
     stored: dict[tuple[str, str], OrganizationAssetRecord] = {}
@@ -1435,6 +1522,11 @@ async def upsert_records(
         precedence: Mapping[str, Sequence[str]] | None = (await _settings(db, organization_id))[1]
     else:
         precedence = await person_precedence(db, organization_id, (r.fields or {} for r in stored.values()))
+    by_agent = (
+        await agent_tags(db, organization_id, {r.id: record_row(r) for ref, r in stored.items() if ref in tags_sent})
+        if typed
+        else {}
+    )
     for value in values:
         ref = (value["source"], value["external_id"])
         found = stored.get(ref)
@@ -1450,8 +1542,9 @@ async def upsert_records(
             # A profile model row carries no inline software: the save keeps the record's own list.
             value["software"] = record.fields["software"]
         before = record_row(record)
-        if typed and before != value:
-            value = validate_asset(person_values.typed(before, value, precedence))
+        loose = by_agent.get(record.id, ())
+        if typed and (loose or before != value):
+            value = validate_asset(person_values.typed(before, value, precedence, agent_tags=loose))
         elif not _is_hand(origin):
             value = validate_asset(person_values.keep(before, value, precedence))
         if before == value:
@@ -2570,6 +2663,24 @@ async def rows_by_ref(
             )
         ).scalars():
             out[(item.source, item.external_id)] = as_row(item)
+    return out
+
+
+async def record_ids(
+    db: AsyncSession, organization_id: uuid.UUID, refs: Sequence[tuple[str, str]]
+) -> dict[tuple[str, str], uuid.UUID]:
+    """The id of each asset record *refs* ``(source, external_id)`` name; an unknown one is left out (#7561)."""
+    rec = OrganizationAssetRecord
+    unique = list(dict.fromkeys(refs))
+    out: dict[tuple[str, str], uuid.UUID] = {}
+    for start in range(0, len(unique), IN_CHUNK):
+        rows = await db.execute(
+            select(rec.source, rec.external_id, rec.id).where(
+                rec.organization_id == organization_id,
+                tuple_(rec.source, rec.external_id).in_(unique[start : start + IN_CHUNK]),
+            )
+        )
+        out.update({(str(source), str(external_id)): record_id for source, external_id, record_id in rows.all()})
     return out
 
 

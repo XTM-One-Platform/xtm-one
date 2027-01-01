@@ -531,6 +531,21 @@ records several sources hold on one thing into one canonical thing; the store of
   `unknown` therefore never erases them. The row's own `criticality` is the one the precedence picks between the two,
   so every reader of a row sees the level that applies; `resolve_fields` weighs the typed value as a record of the
   hand class (`_person_apart`). `unknown` typed gives the source's level back; a tag the source sends stays.
+- What an agent changes on a synced record for an administrator (#7561). `upsert_inventory_rows` is a partial update of
+  a stored record: a field not sent stays, a field sent empty is emptied, and the preview and the answer list the fields
+  that change (`changes`). On a record a sync owns (`sync_id` set), a row that changes only `person_fields("assets")` is
+  written through `update_records` with the origin `agent`, a hand write: tags and criticality go to `set_by_person` and
+  outlive the syncs. A row that changes anything else is the source's own (origin `agent:<source>`), and `until` says the
+  next sync writes over it. Raw platform rows (`rows_format`), new records and records no sync owns are the source's too,
+  never a person's. The change log names both: `agent:<name> for <user id>`.
+- A tag an agent wrote as the source's (before #7561, or in a row of the source) is told from the source's by the change
+  log alone (`asset_records.agent_tags`: the newest change that added it has an `agent:` origin). A write that names the
+  tags makes it the person's when it is sent, and removes it when it is not; nothing is rewritten in bulk.
+- The lifecycle tags (`inventory/lifecycle.py`: `archived`, `decommissioned`, `retired`). An asset whose every record
+  carries one reaches a primary asset by its own name alone (`PrimaryAssetIndex.ended`): the products it ran put no
+  signal about another asset in scope. Nothing lifts a mark: when a source sees the asset after a person or an agent
+  marked it, the asset detail (`GET /inventory/assets/{id}`, `get_asset`) carries `seen_after_mark` with the tags, both
+  dates and the source.
 - Software: one entry per vendor, product and version across sources, with first and last seen; an unknown
   version is `unknown`, never empty.
 - Endpoint sources (`organization_context_microsoft`): Microsoft Intune (Graph v1.0 `managedDevices`, and beta

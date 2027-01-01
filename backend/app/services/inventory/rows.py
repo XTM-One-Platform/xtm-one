@@ -32,15 +32,20 @@ answered and the taxonomy stays XTM One's.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from app.services.inventory import person_values
 from app.services.inventory.connectors.intune_rows import ROW_MAPPERS
 from app.services.organization.profile import (
+    CRITICALITY_DERIVED,
     HAND_SOURCES,
+    SERVER_FROM_OS,
+    SET_BY_PERSON,
+    SUBCATEGORY_GUESSED,
     AssetEntry,
     AssetGroupEntry,
     OrganizationProfile,
@@ -97,10 +102,22 @@ class RowPlan:
     #: by ``(source, external_id)``, applied by the record service (never a profile version).
     writes: list[dict[str, Any]] = field(default_factory=list)
     remove_refs: list[tuple[str, str]] = field(default_factory=list)
+    #: The changes of synced records written as a person's (#7561): ``(source, external_id)``, the entry of ``changes``
+    #: that lists them, the changes.
+    by_person: list[tuple[tuple[str, str], dict[str, Any], dict[str, Any]]] = field(default_factory=list)
+    #: The fields each updated record changes, as the preview lists them (#7561).
+    changes: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def changed(self) -> bool:
         return bool(self.added or self.updated or self.removed)
+
+    def refuse_update(self, ref: tuple[str, str], reason: str) -> None:
+        """Move the change of *ref* the record service refused to ``refused``; two records may share a name."""
+        refused = next(entry for planned, entry, _changes in self.by_person if planned == ref)
+        self.changes = [entry for entry in self.changes if entry is not refused]
+        self.updated.remove(refused["row"])
+        self.refused.append((refused["row"], reason))
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -116,6 +133,7 @@ class RowPlan:
             "added": self.added[:LISTED],
             "updated": self.updated[:LISTED],
             "removed": self.removed[:LISTED],
+            **({"changes": self.changes[:LISTED]} if self.changes else {}),
             "refused": [{"row": name, "reason": reason} for name, reason in self.refused[:LISTED]],
         }
 
@@ -275,6 +293,49 @@ _RECORD_KEPT_FIELDS: tuple[str, ...] = (*_KEPT_FIELDS, "sync_id", "software")
 #: (an owner) needs no read of the record first (#5085). A new record still requires them.
 _RECORD_REQUIRED_FIELDS: tuple[str, ...] = ("name",)
 
+#: What says where a row comes from, never a change of it.
+_PROVENANCE_FIELDS: frozenset[str] = frozenset({"source", "external_id", "sync_id"})
+#: How a value was found, by the field it explains: gone when the row sends another value of that field.
+_FOUND_BY: dict[str, tuple[str, ...]] = {
+    "criticality": (CRITICALITY_DERIVED,),
+    "subcategory": (SUBCATEGORY_GUESSED, SERVER_FROM_OS),
+}
+
+#: The fields that say how a value was found or who set it, never sent as a change.
+_MARKS: frozenset[str] = frozenset({CRITICALITY_DERIVED, SUBCATEGORY_GUESSED, SERVER_FROM_OS, SET_BY_PERSON})
+
+
+@dataclass(frozen=True)
+class PersonWrites:
+    """How an agent's change of a synced asset is written as the administrator's it acts for (#7561)."""
+
+    #: The fields a person may set on a synced row (``platform_import.person_fields``).
+    fields: frozenset[str]
+    #: ``(ref, stored row, changes)`` -> the row the change leaves.
+    row: Callable[[tuple[str, str], Mapping[str, Any], Mapping[str, Any]], dict[str, Any]]
+    #: The tags an agent wrote as the source's (``asset_records.agent_tags``): sent again, they become a person's.
+    agent_tags: Mapping[tuple[str, str], Collection[str]] = field(default_factory=dict)
+
+
+def _differs(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """The fields *after* changes; a field a later release added is absent of an older record, and changes nothing."""
+    return sorted(
+        k
+        for k in {*before, *after} - _PROVENANCE_FIELDS
+        if before.get(k) != after.get(k) and not (k not in before and not after.get(k))
+    )
+
+
+def _over(base: Mapping[str, Any], sent: Mapping[str, Any]) -> dict[str, Any]:
+    """*base* with the fields *sent*: one left out stays, one sent empty is emptied."""
+    row = {**base, **sent}
+    for name, marks in _FOUND_BY.items():
+        if name in sent and sent[name] != base.get(name):
+            for mark in marks:
+                if mark not in sent:
+                    row.pop(mark, None)
+    return row
+
 
 def plan_record_upsert(
     section: str,
@@ -284,8 +345,15 @@ def plan_record_upsert(
     validate: Callable[[dict[str, Any]], dict[str, Any]],
     stored: Mapping[tuple[str, str], Mapping[str, Any]],
     names: Mapping[str, str],
+    partial: bool = True,
+    person: PersonWrites | None = None,
 ) -> RowPlan:
     """What upserting *rows* of *source* into the asset or group records does (no I/O, #1543).
+
+    *partial* (#7561): a row over a stored record changes only the fields it sends; False for the raw objects of a
+    platform mapped on the server, whose empty fields say the platform has no value. With *person*, a row that
+    changes only fields a person may set on a record a sync owns goes to ``by_person``, kept by the next sync;
+    every other row is its source's, as a sync would write it.
 
     *stored* holds the records the rows address, by ``(source, external_id)``,
     as the record service answers them; *names* the name key of every other
@@ -313,14 +381,33 @@ def plan_record_upsert(
             continue
         ref = (source, external_id)
         before = stored.get(ref)
-        data = {**raw, "source": source, "external_id": external_id}
-        if before is not None:
-            # A field the source does not send keeps what is stored (a person may have set it),
-            # and so does a required field the row leaves out: the row is a partial update (#5085).
-            kept = (*_RECORD_KEPT_FIELDS, *_RECORD_REQUIRED_FIELDS)
-            data.update({f: before[f] for f in kept if f in before and f not in raw})
+        # Only a write of a person fills ``set_by_person`` (#7355): a caller that sends a whole record back never does.
+        sent = {k: v for k, v in raw.items() if k != SET_BY_PERSON}
+        where = {"source": source, "external_id": external_id}
+        own: dict[str, Any] = {}
+        asked: list[str] = []
+        synced = False
         try:
-            value = validate(data)
+            if before is None:
+                value = validate({**sent, **where})
+            else:
+                # The source's own row: what a person set on it is put back by the record service.
+                own = person_values.as_sent(before) if section == "assets" else dict(before)
+                synced = partial and bool(before.get("sync_id"))
+                if synced:
+                    # A field sent back as it is stored is no change: a person's level never becomes the source's.
+                    wanted = validate({**_over(before, sent), **where})
+                    asked = [k for k in _differs(validate(dict(before)), wanted) if k not in _MARKS]
+                    if "tags" in sent and person is not None and person.agent_tags.get(ref):
+                        asked = sorted({*asked, "tags"})
+                    sent = {k: wanted.get(k, sent.get(k)) for k in asked}
+                if partial:
+                    value = validate({**_over(own, sent), **where})
+                else:
+                    # A field the source does not send keeps what is stored (a person may have set it),
+                    # and so does a required field the row leaves out (#5085).
+                    kept = (*_RECORD_KEPT_FIELDS, *_RECORD_REQUIRED_FIELDS)
+                    value = validate({**{f: own[f] for f in kept if f in own}, **sent, **where})
         except ValueError as exc:
             plan.refused.append((label, str(exc)))
             continue
@@ -330,11 +417,19 @@ def plan_record_upsert(
             continue
         seen.add(ref)
         if before is not None:
-            if value == dict(before):
+            if synced and person is not None and asked and person.fields.issuperset(asked):
+                _plan_person_change(plan, ref, before, sent, person)
+                continue
+            fields = _differs(own, value)
+            if not fields:
                 plan.unchanged.append(name)
-            else:
-                plan.updated.append(name)
-                plan.writes.append(value)
+                continue
+            plan.updated.append(name)
+            plan.writes.append(value)
+            entry: dict[str, Any] = {"row": name, "fields": fields}
+            if synced:
+                entry["until"] = "the next sync of its source, which writes its own values over them"
+            plan.changes.append(entry)
             continue
         owner = taken.get(name_key(name))
         if owner is not None and (section != "assets" or source in HAND_SOURCES):
@@ -347,6 +442,35 @@ def plan_record_upsert(
         plan.added.append(name)
         plan.writes.append(value)
     return plan
+
+
+def _plan_person_change(
+    plan: RowPlan,
+    ref: tuple[str, str],
+    before: Mapping[str, Any],
+    changes: dict[str, Any],
+    person: PersonWrites,
+) -> None:
+    """Plan *changes* of the synced record *before* as a person's (#7561)."""
+    name = str(before.get("name") or ref[1])
+    try:
+        after = person.row(ref, before, changes)
+    except ValueError as exc:
+        plan.refused.append((name, str(exc)))
+        return
+    held, holds = before.get(SET_BY_PERSON) or {}, after.get(SET_BY_PERSON) or {}
+    fields = [k for k in sorted(changes) if before.get(k) != after.get(k) or held.get(k) != holds.get(k)]
+    if not fields:
+        plan.refused.append((name, f"its source sends {', '.join(sorted(changes))}, which stays as sent"))
+        return
+    plan.updated.append(name)
+    entry: dict[str, Any] = {"row": name, "fields": fields}
+    # A tag the source sends stays, and the order of sources decides which level applies (#7355).
+    applies = {k: after.get(k) for k, v in changes.items() if (after.get(k) or None) != (v or None)}
+    if applies:
+        entry["applies"] = applies
+    plan.changes.append(entry)
+    plan.by_person.append((ref, entry, changes))
 
 
 def plan_record_remove(
