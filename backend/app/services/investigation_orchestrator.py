@@ -613,7 +613,7 @@ class DeepInvestigationOrchestrator:
             reason_code = "run.no_covering_source"
             reason_params = {"subject_type": resolved_type}
             if any(pack.public_lookups_off(resolved_type) for pack in packs):
-                end_reason += "; the public lookups are off, an administrator turns them on in Settings > Security"
+                end_reason += "; the public lookups are off, an administrator turns them on in Settings > Access and security"
 
         # Positions of the queue entries not reached yet, picked by `_rank`.
         remaining: list[int] = list(range(len(queue)))
