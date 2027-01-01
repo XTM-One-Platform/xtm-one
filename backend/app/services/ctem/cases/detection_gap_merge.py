@@ -14,6 +14,10 @@ settles the other.
 (the drafted rule included) are one item, keyed ``<prefix><case id>:<asset>:fix-<fingerprint>:<root
 cause>`` (:func:`fix_fingerprint`), its techniques and injects in ``payload.techniques`` and
 ``payload.injects``.
+
+#7546: the card of a missing rule says one thing. When a member of the fleet can deploy the draft, it offers
+``deploy`` and no Done; when nobody can, it asks the person whether the rule is now deployed. Both say the
+rule is not deployed yet (:func:`rule_gap_ask`).
 """
 
 from __future__ import annotations
@@ -162,10 +166,14 @@ def corrected_gap_ask(ask: dict[str, Any], payload: dict[str, Any] | None, root_
     A re-filed card (#5611, #5741) asks what it asked; a ``no_response`` card filed with no drafted
     control (none, or the gap label) never recommends ``done`` and offers no Done (#6099): no fix is
     drafted, so no option may confirm one is made. When dropping Done would leave fewer than two
-    options, Done stays with an effect that says no response action is drafted. Any other ask is
-    returned unchanged.
+    options, Done stays with an effect that says no response action is drafted. A ``no_rule`` card that
+    asked to deploy while offering only Done asks whether the rule is now deployed (#7546). Any other ask
+    is returned unchanged.
     """
     data = dict(payload or {})
+    if str(root_cause or data.get("root_cause") or "").strip() == NO_RULE:
+        offers_deploy = any(isinstance(o, dict) and o.get("key") == GAP_DEPLOY for o in ask.get("options") or [])
+        return ask if offers_deploy else rule_gap_ask(ask, data)
     if not undrafted_no_response(root_cause or data.get("root_cause"), data.get("control")):
         return ask
     options = [o for o in ask.get("options") or [] if isinstance(o, dict)]
@@ -239,6 +247,101 @@ def gap_done_effect(payload: dict[str, Any] | None, remediation: object = "") ->
     if uncovered:
         effect = f"{effect} Done does not cover {' and '.join(uncovered)}: another control is needed."
     return fit(effect, MAX_EFFECT_CHARS)
+
+
+#: The root cause of a gap a new detection rule fixes.
+NO_RULE = "no_rule"
+#: The option of a missing rule's card that deploys the draft under ctem.production_change (#5180, #7546).
+GAP_DEPLOY = "deploy"
+_DEPLOY_QUESTION = "Deploy the drafted detection rule?"
+_DEPLOYED_QUESTION = "Is the drafted detection rule now deployed?"
+_UNDRAFTED_QUESTION = "Is a detection rule now deployed for this gap?"
+#: The questions the platform writes on a missing rule's card; another one is its author's and is kept.
+_RULE_QUESTIONS = frozenset({_DEPLOY_QUESTION, _DEPLOYED_QUESTION, _UNDRAFTED_QUESTION})
+#: What the context of such a card says first (#7546).
+RULE_NOT_DEPLOYED = "The drafted rule is not deployed yet."
+NO_RULE_DEPLOYED = "No rule is drafted or deployed for this gap yet."
+
+
+def _drafts(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """The entries of a card that hold a drafted rule: its own, then those of its other techniques. Pure."""
+    from app.services.decision_artifacts import RULE_DRAFTS_KEY
+
+    others = payload.get(RULE_DRAFTS_KEY)
+    entries = [payload, *(others if isinstance(others, list) else [])]
+    return [e for e in entries if isinstance(e, dict) and str(e.get("rule_draft") or "").strip()]
+
+
+def undrafted_techniques(payload: dict[str, Any]) -> list[str]:
+    """The techniques of a card no drafted rule was written for (#7546). Pure."""
+    slots = {_rule_slot(d) for d in _drafts(payload)}
+    techniques = _technique_list(payload.get("techniques") or payload.get("technique"))
+    return [t for t in techniques if case_facts.normalised_technique(t) not in slots]
+
+
+def gap_deploy_effect(payload: dict[str, Any]) -> str:
+    """The "Deploy" effect of a missing rule's card: what is deployed, what is re-tested (#7546). Pure."""
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    techniques = _technique_list(payload.get("techniques") or payload.get("technique"))
+    left = undrafted_techniques(payload)
+    covered = [t for t in techniques if t not in left]
+    rules = {str(d["rule_draft"]).strip() for d in _drafts(payload)}
+    what = "The drafted rules are" if len(rules) > 1 else "The drafted rule is"
+    tested = f"{' and '.join(covered)} {'are' if len(covered) > 1 else 'is'}" if covered else "the gap is"
+    effect = f"{what} deployed alert-only, read back, then {tested} re-tested."
+    if left:
+        effect = f"{effect} Deploy does not cover {' and '.join(left)}: no rule is drafted for it."
+    return fit(effect, MAX_EFFECT_CHARS)
+
+
+def rule_gap_texts(payload: dict[str, Any], *, deploy: bool) -> tuple[str, str]:
+    """The question of a missing rule's card and the line saying nothing is deployed yet (#7546). Pure."""
+    drafted = bool(_drafts(payload))
+    line = RULE_NOT_DEPLOYED if drafted else NO_RULE_DEPLOYED
+    if deploy:
+        return _DEPLOY_QUESTION, line
+    return (_DEPLOYED_QUESTION if drafted else _UNDRAFTED_QUESTION), line
+
+
+def _with_line(text: object, line: str) -> str:
+    """*text* saying *line*, in place of the other not-deployed line when it holds that one. Pure."""
+    shown = str(text or "").strip()
+    if line in shown:
+        return shown
+    for other in (RULE_NOT_DEPLOYED, NO_RULE_DEPLOYED):
+        if other in shown:
+            return shown.replace(other, line, 1)
+    return f"{line} {shown}".strip()
+
+
+def rule_gap_ask(
+    ask: dict[str, Any], payload: dict[str, Any], *, deploy: bool = False, related: bool = False
+) -> dict[str, Any]:
+    """The ask of a missing rule's waiting card, its question, options and context agreeing (#7546). Pure.
+
+    With *deploy*, or when the card already offers it, ``deploy`` takes the place of Done: no option then
+    says the rule is in place. Otherwise Done stays and the question asks whether the rule is now deployed.
+    *related*: a fix is already on the technique elsewhere, so a card turned to ``deploy`` recommends
+    keeping it (#6043). A question the platform did not write is left as it is.
+    """
+    from app.services.decision_ask import FULL_CONTEXT_FIELD, MAX_CONTEXT_CHARS, fit, full_context, with_full_context
+
+    if ask.get("question") not in _RULE_QUESTIONS:
+        return ask
+    options = [dict(o) for o in ask.get("options") or [] if isinstance(o, dict)]
+    offered = any(o.get("key") == GAP_DEPLOY for o in options)
+    out = dict(ask)
+    if deploy or offered:
+        option = {"key": GAP_DEPLOY, "label": "Deploy the rule", "effect": gap_deploy_effect(payload)}
+        out["options"] = [option if o.get("key") in ("done", GAP_DEPLOY) else o for o in options]
+        if not offered:
+            out["recommendation"] = "declined" if related else GAP_DEPLOY
+    question, line = rule_gap_texts(payload, deploy=deploy or offered)
+    whole = _with_line(full_context(ask), line)
+    out.pop(FULL_CONTEXT_FIELD, None)
+    out.update(question=question, context=fit(_with_line(ask.get("context"), line), MAX_CONTEXT_CHARS))
+    return with_full_context(out, whole)
 
 
 def _rule_slot(entry: dict[str, Any]) -> str:
