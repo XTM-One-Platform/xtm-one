@@ -14,6 +14,7 @@
 import { Icon } from "@filigran/design-system";
 import type { CtemDecisionRecord, CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
+import { INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import {
@@ -62,6 +63,8 @@ function checkComparison(check: PolicyCheck, t_i18n: Translate): string {
   // #7389: both levels, each against its own minimum.
   const criticality = check.rule === "criticality" ? criticalityComparison(check, t_i18n) : null;
   if (criticality) return criticality;
+  // #7563: nothing connected gives this score, so the other criteria decided.
+  if (check.evaluated === false) return t_i18n("No connected source gives this score");
   const value = checkValue(check, t_i18n);
   // #4125: a dependency scope is not a level: "Development", never "Development < Runtime".
   if (check.rule === "dev_dependency") return value;
@@ -84,7 +87,17 @@ function checkComparison(check: PolicyCheck, t_i18n: Translate): string {
 
 /** #4557 UX r2 B1: a finding OpenAEV could not be read is unknown: its class check did not run, never "Failed". */
 function checkNotRun(check: PolicyCheck): boolean {
-  return check.rule === "finding_class" && check.value === "unread";
+  return check.evaluated === false || (check.rule === "finding_class" && check.value === "unread");
+}
+
+/** #7563: where a score was read when it is not the signal's own: the module, the integration, or the public data. */
+function checkSource(check: PolicyCheck, t_i18n: Translate, day: (iso: string) => string): string {
+  const source = String(check.source ?? "");
+  if (source === "public") {
+    const at = String(check.read_at ?? "");
+    return at ? t_i18n("Public data read on {date}", { date: day(at) }) : t_i18n("Public data");
+  }
+  return INTEGRATION_PROVIDER_NAMES[source] ?? "";
 }
 
 export function PolicyFunnel({ state, decision }: { state: CtemSignalState; decision: CtemDecisionRecord | null | undefined }) {
@@ -104,6 +117,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
         // Each step narrows: the bar loses a little width at every check passed (a funnel, never a list).
         const inset = Math.min(index, 6) * 4;
         const notRun = checkNotRun(check);
+        const source = checkSource(check, t_i18n, (iso) => formatDayIntl(intl, iso));
         return (
           <li
             key={`${index}-${check.rule}`}
@@ -128,6 +142,7 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
             <span className="max-w-1/2 shrink-0 content-compact font-medium">{policyRuleLabel(check.rule, t_i18n)}</span>
             <span className="min-w-0 flex-1 text-right content-compact tabular-nums" data-testid="ctem-policy-funnel-value">
               {checkComparison(check, t_i18n)}
+              {source && <span className="block content-caption text-default-secondary">{source}</span>}
             </span>
             <span
               className={cn(

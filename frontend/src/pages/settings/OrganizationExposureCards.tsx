@@ -21,6 +21,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 
 import { type ComponentProps, type ComponentType, type ReactNode, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,7 @@ import { SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-re
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useBindableKnowledgeBases } from "@/hooks/api/useKnowledgeBaseApi";
+import { useScoreCriteria } from "@/hooks/api/useCtemSignalsApi";
 import { useEnterpriseKnowledge } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
 import { initialTableState, type DataTableState } from "@/lib/data-table-state";
@@ -446,6 +448,10 @@ export function OrganizationExposureCards({
   const assets = current.assets_exposure ?? [];
   const groups = current.asset_groups ?? [];
   const policy = current.prioritization_policy ?? EMPTY_POLICY;
+  // #7563: what no configured source can answer is said, never an error.
+  const criteria = useScoreCriteria(cards.includes("prioritization_policy")).data;
+  const epssUnchecked = criteria?.epss === false && policy.epss_min !== null;
+  const cvssUnchecked = criteria?.cvss === false && policy.cvss_min !== null;
   const knowledge = current.enterprise_knowledge ?? [];
   const knowledgeBases = useBindableKnowledgeBases();
   const linked = useEnterpriseKnowledge(!knowledgeEditing && knowledge.length > 0);
@@ -949,6 +955,22 @@ export function OrganizationExposureCards({
           )
         }
       >
+        {(epssUnchecked || cvssUnchecked) && (
+          <p className="mb-4 content-compact text-default-secondary" data-testid="settings.organization.policy-not-evaluated">
+            {epssUnchecked && <>{t_i18n("No connected source gives an EPSS: a signal that carries none is not checked against the EPSS minimum, and the other rules decide.")} </>}
+            {cvssUnchecked && <>{t_i18n("No connected source gives a CVSS: a signal that carries none is compared through the severity its source gives.")} </>}
+            {readOnly ? (
+              t_i18n("An administrator can connect OpenCTI, OpenCRQ or Vulnerability Intelligence to read these scores.")
+            ) : (
+              <>
+                {t_i18n("OpenCTI, OpenCRQ or Vulnerability Intelligence can give these scores.")}{" "}
+                <Link to="/integrations" className="text-accent hover:underline">
+                  {t_i18n("Connect a source")}
+                </Link>
+              </>
+            )}
+          </p>
+        )}
         {policyEditing ? (
           <div className="space-y-4">
             <SettingsFieldGrid>
@@ -1036,8 +1058,8 @@ export function OrganizationExposureCards({
             <SettingsSwitchField
               id={`${fieldId}-missing_score`}
               label={t_i18n("Hold signals with no score")}
-              helper={t_i18n("When a minimum has no EPSS to compare, or neither a CVSS nor a severity, the vulnerability waits on the watchlist for validation.")}
-              info={t_i18n("A CVSS that no connected module holds is compared through the severity the source gives: below the minimum, the signal goes to the watchlist. This switch applies when there is no severity either, when a connected module did not answer, or when no EPSS is read. On: the signal is held on the watchlist. Off: it passes that minimum. Both record no score read. Read by the CTEM scope gate.")}
+              helper={t_i18n("When a connected source holds no EPSS, or there is neither a CVSS nor a severity, the vulnerability waits on the watchlist for validation.")}
+              info={t_i18n("A CVSS that no connected module holds is compared through the severity the source gives: below the minimum, the signal goes to the watchlist. This switch applies when there is no severity either, when a connected source did not answer or holds no EPSS, and when no minimum could be checked at all. A minimum that no connected source can answer is not checked, and the other rules decide. On: the signal is held on the watchlist. Off: it passes that minimum. Both record no score read. Read by the CTEM scope gate.")}
               checked={(policy.missing_score ?? "hold") === "hold"}
               onCheckedChange={(hold) => patchPolicy({ missing_score: hold ? "hold" : "pass" })}
             />

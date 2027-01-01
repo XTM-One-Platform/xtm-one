@@ -150,6 +150,9 @@ def test_defaults_are_exactly_todays_defaults():
         "video_public_links_enabled": True,
         # A dashboard's managers may publish it as a link: off until an admin turns it on.
         "dashboard_public_links_enabled": False,
+        # No third-party service is asked until an admin turns it on (#7563).
+        "investigation_public_lookups_enabled": False,
+        "version_check_enabled": False,
         # Agents may schedule one-off actions.
         "scheduled_work_items_enabled": True,
         # Phone notifications show their title and text.

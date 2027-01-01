@@ -655,6 +655,8 @@ One option is fixed in xtm_one mode (and ai_disabled): quotas are part of the Fi
 | Public presentation links | `PRESENTATION_PUBLIC_LINKS_ENABLED` | `true` (see [Public link](../usage/presentations.md#public-link)) |
 | Public video links | `VIDEO_PUBLIC_LINKS_ENABLED` | `true` (see [Public link](../usage/video-studio.md#public-link)) |
 | Published dashboard links | `DASHBOARD_PUBLIC_LINKS_ENABLED` | `false` (see [Published link](../usage/custom-dashboards.md#published-link)) |
+| Public lookups in Deep Investigation | `INVESTIGATION_PUBLIC_LOOKUPS_ENABLED` | `false`: no investigation sends its subject to NVD, CVE.org, RDAP, crt.sh, Shodan InternetDB or Malpedia |
+| Check for new XTM One releases | `VERSION_CHECK_ENABLED` | `false`: the platform does not read its releases on GitHub |
 | Browser profiles on private networks | `BROWSER_PRIVATE_TARGETS` | `false` (see [Browser profiles](#browser-profiles)) |
 | Trusted certificates for web fetches | `WEB_FETCH_TRUSTED_CA_CERTIFICATES` | empty (see [Outbound proxy and certificate authorities](#outbound-proxy-and-certificate-authorities)) |
 | Scheduled work items | `SCHEDULED_WORK_ITEMS_ENABLED` | `true` (see [Scheduled work items](../usage/scheduled-work-items.md)) |

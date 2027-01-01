@@ -478,7 +478,9 @@ def _no_signal_score_kept() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _public_lookups_of_the_investigation_suites(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+def _public_lookups_of_the_investigation_suites(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The Deep Investigation suites run as on a platform whose administrator turned the public lookups on.
 
     They are off by default (#7563), which ``test_outside_calls_7563`` covers.

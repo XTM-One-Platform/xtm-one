@@ -139,6 +139,7 @@ def test_the_attack_source_is_the_one_the_deployment_configures(
         return extra
 
     monkeypatch.setattr("app.core.database.async_session", session)
+
     async def direct(_db: Any, _row: Any) -> None:
         return None
 

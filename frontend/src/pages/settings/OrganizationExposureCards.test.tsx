@@ -77,6 +77,25 @@ function mockApi(links: { knowledge_base_id: string; label: string; kind: string
   });
 }
 
+describe("Scores no configured source gives (#7563)", () => {
+  const policy = { ...BASE, prioritization_policy: RECOMMENDED_POLICY };
+
+  it("says the EPSS minimum is not checked and offers to connect a source", async () => {
+    get.mockImplementation(async (path: string) => (path === "/ctem-signals/score-criteria" ? { cvss: false, epss: false } : []));
+    renderWithProviders(<Harness initial={policy} editing={false} />);
+    const note = await screen.findByTestId("settings.organization.policy-not-evaluated");
+    expect(note).toHaveTextContent("is not checked against the EPSS minimum");
+    expect(within(note).getByRole("link", { name: "Connect a source" })).toHaveAttribute("href", "/integrations");
+  });
+
+  it("says nothing when a source gives both", async () => {
+    get.mockImplementation(async (path: string) => (path === "/ctem-signals/score-criteria" ? { cvss: true, epss: true } : []));
+    renderWithProviders(<Harness initial={policy} editing={false} />);
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/ctem-signals/score-criteria"));
+    expect(screen.queryByTestId("settings.organization.policy-not-evaluated")).toBeNull();
+  });
+});
+
 describe("OrganizationExposureCards (#11543 S3)", () => {
   it("shows the three empty states in read mode, with the CSV import offered and nothing to edit", async () => {
     mockApi();

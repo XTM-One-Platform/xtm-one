@@ -31,6 +31,31 @@ describe("Policy funnel with no CVSS read (#7338)", () => {
   });
 });
 
+describe("Policy funnel with a score no configured source gives (#7563)", () => {
+  it("reads 'Not checked' and why, never 'Passed', and names the source of a score it read", async () => {
+    const decision = {
+      outcome: "case",
+      policy_checks: [
+        { rule: "cvss_min", value: 9.8, threshold: 7, passed: true, source: "vuln_intel" },
+        { rule: "epss_min", value: null, threshold: 0.1, passed: true, evaluated: false },
+      ],
+    } as unknown as CtemSignal["decision"];
+    renderWithProviders(<PolicyFunnel state="confirmed" decision={decision} />);
+    expect(await screen.findByText("No connected source gives this score")).toBeInTheDocument();
+    expect(screen.getByText("Not checked")).toBeInTheDocument();
+    expect(screen.getByText("Vulnerability Intelligence")).toBeInTheDocument();
+  });
+
+  it("dates a score kept from the public data", async () => {
+    const decision = {
+      outcome: "case",
+      policy_checks: [{ rule: "epss_min", value: 0.4, threshold: 0.1, passed: true, source: "public", read_at: "2026-12-20T10:00:00+00:00" }],
+    } as unknown as CtemSignal["decision"];
+    renderWithProviders(<PolicyFunnel state="confirmed" decision={decision} />);
+    expect(await screen.findByText(/^Public data read on .*20/)).toBeInTheDocument();
+  });
+});
+
 describe("Policy funnel rows (#7389 UX r1 B1)", () => {
   it("wraps a long name or value, never cuts it: each step is narrower than the one before", () => {
     expect(funnelSource).not.toMatch(/\b(truncate|text-ellipsis|line-clamp-\d+|whitespace-nowrap)\b/);

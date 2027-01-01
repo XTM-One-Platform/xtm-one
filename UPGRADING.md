@@ -5,6 +5,17 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## The platform asks no third-party service unless you configure it
+
+**No migration. Action needed only if you want one of the calls below.** Nothing in this list is asked any more on a new install or after the upgrade until an administrator turns it on.
+
+- **KEV and EPSS for CTEM signals**: no longer read from the CISA and FIRST public data, by the scope gate or by the Microsoft Defender sync. They come from OpenCTI and OpenCRQ. To fill what those two do not hold, connect a company-managed Vulnerability Intelligence integration and turn on `Use for signal scoring`; it is off on an existing connection too, and sends the CVE ids of the signals to the NVD and to FIRST.
+- **A score no connected source can give** is not checked, and the other rules of the prioritization policy decide the signal. A vulnerability signal held only because no EPSS was found can therefore become a case the next time it is checked. Scores already read from the public data stay, with their date.
+- **MITRE ATT&CK**: STIX extraction and the check of Microsoft Defender detection rules download the catalogue only with a connected, company-managed MITRE ATT&CK integration. Without one, the result says it was not checked.
+- **Deep Investigation**: the public lookups (NVD, CVE.org, RDAP, crt.sh, Shodan InternetDB, Malpedia) are off. Turn on `Public lookups in Deep Investigation` in **Settings > Security**, or set `INVESTIGATION_PUBLIC_LOOKUPS_ENABLED=true`.
+- **New release check**: off. Turn on `Check for new XTM One releases` in **Settings > Security**, or set `VERSION_CHECK_ENABLED=true`.
+- **LiteLLM model catalog**: no longer read by itself from GitHub. The catalog already in the database stays in use but is not refreshed; choose `Sync now` once in **Settings > Usage and quotas > Model pricing** to have it read on a schedule again. A file you had named yourself, `MODEL_PRICES_GIT_SYNC_URL` and `MODEL_PRICES_GIT_SYNC_ENABLED=true` keep working.
+
 ## Upgrade to 1.261228.1 first if your platform runs an older release
 
 **No migration. Action needed only if you use CTEM and your platform runs a release older than 1.261228.1.**

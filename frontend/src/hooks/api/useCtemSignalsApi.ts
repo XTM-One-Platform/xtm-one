@@ -58,7 +58,8 @@ export interface CtemDecisionRecord {
     sources?: { from: string; name: string; criticality?: string; chain?: unknown; chain_total?: number; assets_total?: number }[];
     risk_scenarios?: { id: string; name: string }[];
   } | null;
-  policy_checks?: { rule: string; value?: unknown; threshold?: unknown; passed: boolean }[];
+  /** `evaluated` false (#7563): no configured source can give the score, so the check did not run. */
+  policy_checks?: { rule: string; value?: unknown; threshold?: unknown; passed: boolean; evaluated?: boolean }[];
   severity?: string | null;
   decided_at?: string;
   /** #2542: an OpenCTI software read the subject needed did not answer; the gate retries it. */
@@ -986,6 +987,17 @@ export interface ExposureDestination {
   state: string;
   last_run_at: string | null;
   last_success_at: string | null;
+}
+
+/** Whether a configured source can give each score the policy may ask for (#7563): `false` is not evaluated. */
+export function useScoreCriteria(enabled = true) {
+  return useQuery<{ cvss: boolean; epss: boolean }>({
+    queryKey: ["ctem-signals", "score-criteria"],
+    queryFn: () => api.get("/ctem-signals/score-criteria"),
+    enabled,
+    retry: false,
+    throwOnError: false,
+  });
 }
 
 /** The destinations findings are pushed to. Every CTEM right reads it; writes are administrators only (#5130). */

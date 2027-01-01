@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
@@ -32,7 +33,9 @@ function serve(packs: SourcePackOption[], preferredSlugs: string[] | null = null
   const plan: SubjectPlan = { subject: "example.com", subject_type: "domain", packs, has_applicable_source: true };
   vi.mocked(api.get).mockResolvedValue(plan);
   renderWithProviders(
-    <SourcePackPicker subject="example.com" preferredSlugs={preferredSlugs} onConfirm={() => {}} onCancel={() => {}} />,
+    <MemoryRouter>
+      <SourcePackPicker subject="example.com" preferredSlugs={preferredSlugs} onConfirm={() => {}} onCancel={() => {}} />
+    </MemoryRouter>,
   );
 }
 
@@ -42,6 +45,13 @@ async function row(label: string): Promise<HTMLElement> {
 }
 
 describe("SourcePackPicker", () => {
+  it("names the public lookups an administrator has not turned on (#7563)", async () => {
+    serve([pack("web-general", { applicable_source_count: 0, public_lookups_off: ["RDAP", "crt.sh"] }), pack("pack:4", { origin: "mine" })]);
+    const note = await screen.findByTestId("public-lookups-off");
+    expect(note).toHaveTextContent("these services are not queried: RDAP and crt.sh.");
+    expect(note).toHaveTextContent("An administrator can turn them on in the security options.");
+  });
+
   it("names a colleague's pack's owner and hosts, and a link cannot tick it", async () => {
     // As a `?investigate=…&pack=pack:1` link anyone can send arms it.
     serve(

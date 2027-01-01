@@ -795,6 +795,26 @@ async def _opencrq_absent(db: AsyncSession) -> bool:
     return not await module_account.module_connected(db, "opencrq")
 
 
+async def score_criteria(db: AsyncSession) -> dict[str, bool]:
+    """#7563: whether a configured source can answer each score criterion, by the gate's own rule (``no_score_source``).
+
+    Read for the policy page; nothing is asked of any source.
+    """
+
+    def how(connected: bool) -> str:
+        return gate.LOOKUP_READ if connected else gate.LOOKUP_NOT_CONNECTED
+
+    facts = gate.SignalFacts(
+        trigger_path="",
+        lens="",
+        subject_kind="",
+        score_lookup=how(await ctem_cve_software.opencti_connected(db)),
+        opencrq_score_lookup=how(not await _opencrq_absent(db)),
+        enrichment_score_lookup=how(await score_enrichment.scoring_connection(db) is not None),
+    )
+    return {name: not gate.no_score_source(facts, name) for name in ("cvss", "epss")}
+
+
 async def read_scenarios(
     db: AsyncSession, *, user_id: uuid.UUID | None, timeout: float | None = None, release: bool = False
 ) -> gate.ScenarioIndex:

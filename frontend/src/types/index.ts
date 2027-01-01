@@ -5661,6 +5661,8 @@ interface ModelCatalogSourceStatus {
   /** Whether the scheduler also syncs the file's prices. */
   periodic_price_sync: boolean;
   interval_minutes: number;
+  /** Whether the scheduler reads the file: false until somebody names a source or syncs one. */
+  scheduled?: boolean;
 }
 
 export interface ModelPricingStatus {
@@ -15254,6 +15256,8 @@ export interface SourcePackOption {
   owner_name?: string | null;
   /** Hosts a user typed that the run sends the subject to (free HTTP sources). */
   destinations?: string[];
+  /** Public lookups of the pack that apply and are not queried: an administrator has not turned them on. */
+  public_lookups_off?: string[];
 }
 
 /** Server-side classification plus the packs that could investigate a subject. */

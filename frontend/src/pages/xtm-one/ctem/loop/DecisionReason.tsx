@@ -470,8 +470,9 @@ export function policyRuleLabel(rule: string, t_i18n: Translate): string {
   return POLICY_RULE_LABELS[rule] ? t_i18n(POLICY_RULE_LABELS[rule]) : rule;
 }
 
-function policyCheckLabel(rule: string, passed: boolean, t_i18n: Translate): string {
+function policyCheckLabel(rule: string, passed: boolean, t_i18n: Translate, evaluated = true): string {
   const label = policyRuleLabel(rule, t_i18n);
+  if (!evaluated) return t_i18n("{rule}: not checked", { rule: label });
   return passed ? t_i18n("{rule}: passed", { rule: label }) : t_i18n("{rule}: failed", { rule: label });
 }
 
@@ -736,7 +737,7 @@ export function decisionInputs(decision: CtemDecisionRecord | null | undefined, 
   const list = (value: unknown) => (Array.isArray(value) ? value.filter(Boolean).map(String).join(", ") : "");
   const reconcile = decision.reconcile ?? {};
   const scope = decision.scope ?? null;
-  const checks = (decision.policy_checks ?? []).map((c) => policyCheckLabel(c.rule, c.passed, t_i18n)).join(", ");
+  const checks = (decision.policy_checks ?? []).map((c) => policyCheckLabel(c.rule, c.passed, t_i18n, c.evaluated !== false)).join(", ");
   const lensList = Array.isArray(reconcile.lenses) ? reconcile.lenses.filter(Boolean) : [];
   const lenses = lensList.length
     ? t_i18n("{lenses} ({count, plural, one {# lens} other {# lenses agree}})", {

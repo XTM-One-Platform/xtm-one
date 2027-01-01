@@ -226,7 +226,12 @@ def _facts(**evidence: Any) -> gate.SignalFacts:
 
 
 def _absent(facts: gate.SignalFacts) -> gate.SignalFacts:
-    return replace(facts, score_lookup=gate.LOOKUP_NOT_CONNECTED, opencrq_score_lookup=gate.LOOKUP_NOT_CONNECTED, enrichment_score_lookup=gate.LOOKUP_NOT_CONNECTED)
+    return replace(
+        facts,
+        score_lookup=gate.LOOKUP_NOT_CONNECTED,
+        opencrq_score_lookup=gate.LOOKUP_NOT_CONNECTED,
+        enrichment_score_lookup=gate.LOOKUP_NOT_CONNECTED,
+    )
 
 
 def _check(decision: gate.Decision, rule: str) -> dict[str, Any]:
