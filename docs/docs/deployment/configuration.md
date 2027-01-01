@@ -269,7 +269,7 @@ An agent's `Max iterations` (300 by default, from `Settings > General Assistant`
 
 ## Agent waits
 
-The `wait` tool lets an agent pause while delegated work or CI runs. Two bounds apply to every run (chat, assignments, evaluations): the longest single pause and the total one run may spend waiting. They are set in `Settings > AI > Agent runs`; an agent or an assignment may narrow them with its own wait policy (assignment, then agent, then platform), never above the platform values. Setting either variable below pins it: the Settings control becomes read-only and the admin tool `update_platform_ai_settings` refuses to change it.
+The `wait` tool lets an agent pause while delegated work or CI runs. Two bounds apply to every run (chat, assignments, evaluations): the longest single pause and the total one run may spend waiting. They are set in `Settings > AI > Agent runs`; an agent or an assignment may narrow them with its own wait policy (assignment, then agent, then platform), never above the platform values. An assignment run that spends its total while delegated work is still running gets a closing turn to hand that work off and report what it has, when time is left before its timeout; it is then shown as a partial result. Setting either variable below pins it: the Settings control becomes read-only and the admin tool `update_platform_ai_settings` refuses to change it.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|

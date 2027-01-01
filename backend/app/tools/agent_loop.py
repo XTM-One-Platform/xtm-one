@@ -5483,6 +5483,7 @@ async def build_waiting_on_tasks_message(
     wait_condition: WaitCondition | None,
     *,
     lookup_timeout: float = _PARK_LABEL_LOOKUP_TIMEOUT_SECS,
+    uncollected: list[str] | None = None,
 ) -> str:
     """The park message for *task_ids*, labels fully resolved.
 
@@ -5495,14 +5496,29 @@ async def build_waiting_on_tasks_message(
 
     A run with no conversation (its *wait_condition* carries ``uncollected``)
     reads which tasks nothing collects after it ends (#4785), under the same
-    bound; a failed or slow read keeps the default text.
+    bound; a failed or slow read keeps the default text. *uncollected* is that
+    read when the caller already made it.
     """
     labels = await resolve_task_labels(messages, task_ids, wait_condition, lookup_timeout=lookup_timeout)
     return waiting_on_tasks_message(
         task_ids,
         labels,
-        await _read_uncollected(task_ids, wait_condition, lookup_timeout),
+        uncollected if uncollected is not None else await _read_uncollected(task_ids, wait_condition, lookup_timeout),
     )
+
+
+async def _read_open_tasks(
+    task_ids: list[str], wait_condition: WaitCondition | None, lookup_timeout: float
+) -> list[str]:
+    """The ids of *task_ids* not read as ended; all of them when the read fails (#7571)."""
+    if wait_condition is None or lookup_timeout <= 0:
+        return list(task_ids)
+    try:
+        _, statuses = await asyncio.wait_for(wait_condition(list(task_ids)), timeout=lookup_timeout)
+    except Exception:
+        logger.debug("Agent loop: could not read the open tasks", exc_info=True)
+        return list(task_ids)
+    return [t for t in task_ids if statuses.get(t, "unknown") not in _TASK_TERMINAL_STATUSES]
 
 
 async def _read_uncollected(
@@ -5579,6 +5595,26 @@ def implicit_park_closing_note(remaining: float) -> str:
         f"closing time: about {max(0, int(remaining))} s remain and there is no "
         "further automatic wait. If a task is still running, arm a timer or file "
         "a work item naming it now, then give the final answer."
+    )
+
+
+#: Tool rounds a closing turn keeps (#7571): read the finished results, hand the
+#: open tasks off, write the deliverable. Past them the run answers tool-free.
+_SPENT_WAIT_TOOL_ROUNDS = 10
+
+
+def spent_wait_closing_note(task_ids: list[str], labels: Mapping[str, TaskLabel]) -> str:
+    """What the model reads when its wait budget is spent and nothing resumes the run (#7571)."""
+    named = []
+    for tid in task_ids:
+        label = labels.get(tid.lower())
+        named.append(f"{tid} ({label.render()})" if label is not None and label.known else tid)
+    return (
+        f"This run's wait budget is spent and this work is still running: {'; '.join(named)}. Nothing resumes this "
+        "run when it finishes, and no further wait is possible. If its result is needed, arm a timer or file a work "
+        "item naming the task id now. Then give the complete final answer from what you already have, and say what "
+        "is still running: that answer ends the run and is its result. At most "
+        f"{_SPENT_WAIT_TOOL_ROUNDS} more rounds of tool calls are possible."
     )
 
 
@@ -10995,6 +11031,8 @@ async def run_agent_loop(
     wait_policy: WaitPolicy | None = None,
     wait_skip_event: asyncio.Event | None = None,
     wait_condition: WaitCondition | None = None,
+    # Nothing resumes this run after it ends (#7571): see the docstring.
+    close_on_spent_wait: bool = False,
     budget: RunBudget | None = None,
     on_approval_wait: Callable[[float], None] | None = None,
     on_iteration_activity: OnIterationActivityCallback | None = None,
@@ -11145,6 +11183,13 @@ async def run_agent_loop(
             delegated work finishes.  Supplied by call sites that have a user
             context (see ``builtin_tools.wait.make_task_condition``); ``None``
             degrades ``until`` to a plain timer and says so in the tool result.
+        close_on_spent_wait: The caller runs an assignment: no conversation
+            and no continuation picks the work up after this run. When its
+            wait budget is spent on tasks still running and a model turn still
+            fits before the deadline, the run gets a closing turn to hand them
+            off and report, and ends on that answer with
+            ``stop_reason="waiting_on_tasks"`` (#7571). Default ``False``: the
+            run ends at once on the park message, and its caller resumes it.
         budget: Optional per-run spending budget unifying cost
             (USD), tokens, tool calls and duration into ONE object enforced
             with the reserve -> call -> debit -> block pattern: before each
@@ -12096,6 +12141,82 @@ async def run_agent_loop(
             _wait_waivers_used,
             _max_wait_waivers,
         )
+
+    # ── Closing turn of a spent wait budget (#7571) ──────────────────
+    # A run nothing resumes (``close_on_spent_wait``) that spends its wait
+    # budget on work still running reports before it ends: the ids it waited
+    # on, and the iteration from which it runs tool-free, so it always ends.
+    _spent_wait_ids: list[str] = []
+    _closing_strip_at: int | None = None
+
+    def _spent_wait_can_close() -> bool:
+        """Whether the run closes on a turn of its own: nothing resumes it, and a model turn still fits."""
+        if not close_on_spent_wait:
+            return False
+        room = implicit_park_room(wall_clock_deadline)
+        return bool(_spent_wait_ids) or room is None or room > 0
+
+    async def _close_on_spent_wait(pending: list[str], at_iteration: int) -> bool:
+        """Give the run its closing turn over *pending*; ``False`` when it must end as a park does.
+
+        No later ``wait`` pauses: the budget is replaced by an exhausted one,
+        which also bounds a policy with ``unbounded_with_until``. The timer
+        stays in the request and is refused, since removing a tool rewrites the
+        prompt cache (#7108). A second hand-off only adds its ids.
+        """
+        nonlocal _wait_budget, _closing_strip_at
+        if not pending or not _spent_wait_can_close():
+            return False
+        armed = bool(_spent_wait_ids)
+        _spent_wait_ids.extend([t for t in pending if t not in _spent_wait_ids])
+        if armed:
+            return True
+        _wait_budget = _wait_budget.exhausted()
+        _closing_strip_at = at_iteration + 1 + _SPENT_WAIT_TOOL_ROUNDS
+        labels = await resolve_task_labels(
+            messages, pending, wait_condition, lookup_timeout=_label_lookup_budget(wall_clock_deadline)
+        )
+        messages.append(LLMMessage(role="system", content=spent_wait_closing_note(pending, labels)))
+        logger.info(
+            "Agent loop iter %d: wait budget spent with %d task(s) still running; closing turn",
+            at_iteration + 1,
+            len(pending),
+        )
+        return True
+
+    def _mark_spent_wait(response: ChatResponse, open_ids: list[str] | None = None) -> ChatResponse:
+        """Mark the answer of a closing turn partial, naming the tasks it leaves; a no-op on any other run."""
+        if _spent_wait_ids:
+            response.pending_task_ids = list(open_ids or _spent_wait_ids)
+            if unfinished_stop_reason(response) in (None, ITERATION_LIMIT_STOP_REASON):
+                response.stop_reason = "waiting_on_tasks"
+        return response
+
+    async def _end_spent_wait(response: ChatResponse, *, shown: bool) -> None:
+        """End the closing turn on *response*: name the tasks nothing collects, and mark it partial.
+
+        The model's words are kept and the line follows them (streamed too when
+        the answer is already *shown*). A schema-bound answer is a document:
+        nothing is appended to it.
+        """
+        if not _spent_wait_ids:
+            return
+        open_ids = await _read_open_tasks(_spent_wait_ids, wait_condition, _label_lookup_budget(wall_clock_deadline))
+        if structured_output is None and finalize_output_schema is None:
+            orphans = await _read_uncollected(open_ids, wait_condition, _label_lookup_budget(wall_clock_deadline))
+            if orphans:
+                line = await build_waiting_on_tasks_message(
+                    messages,
+                    orphans,
+                    wait_condition,
+                    lookup_timeout=_label_lookup_budget(wall_clock_deadline),
+                    uncollected=orphans,
+                )
+                answer = (response.content or "").rstrip()
+                response.content = f"{answer}\n\n{line}" if answer else line
+                if on_token and shown:
+                    await _stream_text_chunked(on_token, f"\n\n{line}")
+        _mark_spent_wait(response, open_ids)
 
     # ── Repeated-failure tracking ─────────────────────────────────────
     # Maps tool_name → count of consecutive error results.  When a tool
@@ -13717,6 +13838,7 @@ async def run_agent_loop(
             or token_budget_exceeded
             or (tool_failure_brake and not _brake_closing_offer)
             or _answer_user_after_park
+            or (_closing_strip_at is not None and iteration >= _closing_strip_at)
         ) and bool(effective_tools)
         # One-shot consume: the answer-after-park strip applies to THIS
         # iteration only.  Reset now so a later iteration is not
@@ -14619,6 +14741,7 @@ async def run_agent_loop(
                                     len((retry_resp.content or "").strip()),
                                 )
                                 retry_resp.usage = accumulated_usage
+                                await _end_spent_wait(retry_resp, shown=True)
                                 _with_limit_stop(
                                     retry_resp,
                                     ITERATION_LIMIT_STOP_REASON if _iteration_limit_strip else None,
@@ -14720,6 +14843,7 @@ async def run_agent_loop(
                 if _is_runaway(response.content or "", _stripped_stream):
                     await _end_runaway(response, _stripped_stream, on_token, shown=True)
                 response.usage = accumulated_usage
+                await _end_spent_wait(response, shown=True)
                 _with_limit_stop(
                     response,
                     ITERATION_LIMIT_STOP_REASON if _iteration_limit_strip else None,
@@ -15813,6 +15937,11 @@ async def run_agent_loop(
                         ]
                 elif _spawned_ids:
                     _live_spawned = list(_spawned_ids)
+                if _spent_wait_ids:
+                    # The closing turn ends the run on its answer, whatever is
+                    # still open: named by ``_end_spent_wait`` (#7571).
+                    _spent_wait_ids.extend([t for t in _live_spawned if t not in _spent_wait_ids])
+                    _live_spawned = []
                 # A final answer while every open child is still ``pending``
                 # (queued, never started) parks once, as before: a child is
                 # ``pending`` for the moments before a worker picks it up, and
@@ -15900,6 +16029,18 @@ async def run_agent_loop(
                     and not tool_failure_brake
                     and not _degenerate_cut
                 ):
+                    if _wait_budget.remaining_total() < MIN_GRANTED_WAIT_SECONDS and _spent_wait_can_close():
+                        # A run nothing resumes keeps its own words and gets
+                        # the closing turn, never the generated sentence (#7571).
+                        if on_token and _answer_flushed:
+                            if deliver_segments and (response.content or "").strip():
+                                await _emit(on_event, {"status": "segment_complete", "content": response.content})
+                            else:
+                                await _emit(on_event, {"status": "stream_retract"})
+                        if (response.content or "").strip():
+                            messages.append(LLMMessage(role="assistant", content=response.content))
+                        await _close_on_spent_wait(_live_spawned, iteration)
+                        continue
                     if _wait_budget.remaining_total() < MIN_GRANTED_WAIT_SECONDS:
                         _park_content = await build_waiting_on_tasks_message(
                             messages,
@@ -16051,6 +16192,10 @@ async def run_agent_loop(
                             name=WAIT_TOOL_NAME,
                         )
                     )
+                    if _implicit_result.reason == WAIT_REASON_HANDOFF and await _close_on_spent_wait(
+                        _live_spawned, iteration
+                    ):
+                        continue
                     if _implicit_result.reason == WAIT_REASON_HANDOFF:
                         _park_content = await build_waiting_on_tasks_message(
                             messages,
@@ -16085,6 +16230,14 @@ async def run_agent_loop(
                                 content=implicit_park_closing_note(wall_clock_deadline - time.monotonic()),
                             )
                         )
+                    elif (
+                        _implicit_result.reason == WAIT_REASON_ELAPSED
+                        and _wait_budget.remaining_total() < MIN_GRANTED_WAIT_SECONDS
+                        and await _close_on_spent_wait(_live_spawned, iteration)
+                    ):
+                        # The park spent the wait budget of a run nothing
+                        # resumes: the next answer ends it (#7571).
+                        pass
                     elif (
                         _first_park_pending
                         and _implicit_result.paused
@@ -16372,6 +16525,7 @@ async def run_agent_loop(
 
                 logger.debug("Agent loop completed after %d iteration(s)", iteration + 1)
                 response.usage = accumulated_usage
+                await _end_spent_wait(response, shown=_used_stream_tools and _answer_flushed)
                 _with_limit_stop(
                     response,
                     ITERATION_LIMIT_STOP_REASON if _iteration_limit_strip else None,
@@ -17804,7 +17958,7 @@ async def run_agent_loop(
                     )
                 )
 
-            async def _after_sibling_tools():
+            async def _after_sibling_tools(_iter_now: int = iteration) -> ChatResponse | None:
                 """Flush a deferred wait; return a terminal response or None."""
                 try:
                     _handoff = await _flush_deferred_waits()
@@ -17814,6 +17968,8 @@ async def run_agent_loop(
                     return None
                 if _should_answer_user_instead_of_park(_handoff):
                     await _arm_answer_after_park(_handoff)
+                    return None
+                if await _close_on_spent_wait(_handoff, _iter_now):
                     return None
                 _handoff_content = await build_waiting_on_tasks_message(
                     messages,
@@ -17876,7 +18032,10 @@ async def run_agent_loop(
                     # re-waited on pre-existing tasks: then answer the
                     # user instead of re-parking (falls through to a tool-free
                     # final-answer round).
-                    if _handoff_ids and not _should_answer_user_instead_of_park(_handoff_ids):
+                    # A run nothing resumes gets its closing turn instead (#7571).
+                    if _handoff_ids and _should_answer_user_instead_of_park(_handoff_ids):
+                        await _arm_answer_after_park(_handoff_ids)
+                    elif _handoff_ids and not await _close_on_spent_wait(_handoff_ids, iteration):
                         _handoff_content = await build_waiting_on_tasks_message(
                             messages,
                             _handoff_ids,
@@ -17887,8 +18046,6 @@ async def run_agent_loop(
                             await _emit(on_event, {"status": "streaming"})
                             await _stream_text_chunked(on_token, _handoff_content)
                         return _waiting_on_tasks_response(model, accumulated_usage, _handoff_ids, _handoff_content)
-                    if _handoff_ids:
-                        await _arm_answer_after_park(_handoff_ids)
                     # A round that really paused is refunded (a refused or
                     # malformed wait is not) and the loop goes straight back
                     # to the model so it can re-check whatever it was waiting
@@ -19532,14 +19689,16 @@ async def run_agent_loop(
             # the shortcut exactly as it does on the normal backstop exit.
             # The wall clock is what left no room for a synthesis, so it is
             # the limit named unless the iteration budget ran out first.
-            return _with_limit_stop(
-                ChatResponse(
-                    content=_immediate_fallback,
-                    model=model or "unknown",
-                    usage=accumulated_usage,
-                ),
-                _limit_stop or DEADLINE_STOP_REASON,
-                deadline_budget=_deadline_budget,
+            return _mark_spent_wait(
+                _with_limit_stop(
+                    ChatResponse(
+                        content=_immediate_fallback,
+                        model=model or "unknown",
+                        usage=accumulated_usage,
+                    ),
+                    _limit_stop or DEADLINE_STOP_REASON,
+                    deadline_budget=_deadline_budget,
+                )
             )
 
     _synthesis_instructions = [LLMMessage(role="system", content=_FORCED_FINAL_ANSWER, wind_down="iteration_backstop")]
@@ -19648,14 +19807,16 @@ async def run_agent_loop(
 
             # Carry the accumulated usage so run accounting survives the
             # shortcut exactly as it does on the normal backstop exit.
-            return _with_limit_stop(
-                ChatResponse(
-                    content=_budget_fallback,
-                    model=model or "unknown",
-                    usage=accumulated_usage,
-                ),
-                _limit_stop,
-                deadline_budget=_deadline_budget,
+            return _mark_spent_wait(
+                _with_limit_stop(
+                    ChatResponse(
+                        content=_budget_fallback,
+                        model=model or "unknown",
+                        usage=accumulated_usage,
+                    ),
+                    _limit_stop,
+                    deadline_budget=_deadline_budget,
+                )
             )
         return None
 
@@ -20220,8 +20381,10 @@ async def run_agent_loop(
 
     _record_forced_usage(forced_response)
     forced_response.usage = accumulated_usage
-    return _with_limit_stop(
+    _with_limit_stop(
         forced_response,
         _limit_stop or _forced_failure_stop(forced_call_failure, wall_clock_deadline),
         deadline_budget=_deadline_budget,
     )
+    await _end_spent_wait(forced_response, shown=True)
+    return forced_response

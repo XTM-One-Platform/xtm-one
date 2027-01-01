@@ -1640,6 +1640,246 @@ def test_implicit_park_wall_clock_keeps_the_closing_reserve_and_a_turn() -> None
     assert al.implicit_park_room(now + 200, now=now) == pytest.approx(grant.granted)
 
 
+# ── Closing turn of an assignment run whose wait budget is spent (#7571) ──
+
+
+def _handoff_executor(collected: list[str]) -> tuple[list[ToolDefinition], CompositeToolExecutor]:
+    """``noop`` plus an ``arm_timer`` that makes the task it names collected."""
+    definitions, composite = _dummy_executor()
+    inner = CallableToolExecutor()
+
+    async def _arm_timer(correlation_key: str) -> str:
+        collected.append(correlation_key)
+        return "Timer armed."
+
+    inner.register("arm_timer", _arm_timer)
+    timer = ToolDefinition(
+        name="arm_timer",
+        description="Arm a timer",
+        input_schema={"type": "object", "properties": {"correlation_key": {"type": "string"}}},
+        source="builtin",
+    )
+    composite.add_tools([timer], inner)
+    return [*definitions, timer], composite
+
+
+def _call(name: str, arguments: dict[str, str]) -> ChatResponse:
+    return ChatResponse(
+        content="",
+        model="stub",
+        stop_reason="tool_calls",
+        tool_calls=[ToolCall(id=f"{name}-1", name=name, arguments=arguments)],
+    )
+
+
+def _answer(text: str) -> ChatResponse:
+    return ChatResponse(content=text, model="stub", stop_reason="end_turn")
+
+
+async def _close(
+    monkeypatch: pytest.MonkeyPatch,
+    script: list[ChatResponse],
+    *,
+    collected: list[str] | None = None,
+    room: float | None = 600,
+    policy: wp.WaitPolicy | None = None,
+    messages: list[ChatMessage] | None = None,
+    max_iterations: int = 12,
+) -> tuple[ChatResponse, _ScriptedLLM, list[ChatMessage]]:
+    """Run an assignment-like loop whose one task never ends; *collected* lists the tasks handed off."""
+    monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    handed_off: list[str] = collected if collected is not None else []
+
+    async def _condition(ids: list[str]) -> tuple[bool, dict[str, str]]:
+        return False, dict.fromkeys(ids, "running")
+
+    async def _collected(ids: list[str]) -> list[str]:
+        return [t for t in ids if t in handed_off]
+
+    async def _uncollected(ids: list[str]) -> list[str]:
+        return [t for t in ids if t not in handed_off]
+
+    _condition.collected = _collected  # type: ignore[attr-defined]
+    _condition.uncollected = _uncollected  # type: ignore[attr-defined]
+    definitions, executor = _handoff_executor(handed_off)
+    llm = _ScriptedLLM(script)  # type: ignore[no-untyped-call]
+    transcript = messages if messages is not None else _spawned_transcript()
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=transcript,
+        tools=definitions,
+        executor=executor,
+        max_iterations=max_iterations,
+        wait_policy=policy or wp.WaitPolicy(per_call_seconds=1, total_seconds=1),
+        wait_condition=_condition,
+        close_on_spent_wait=True,
+        wall_clock_deadline=None if room is None else time.monotonic() + room,
+    )
+    return response, llm, transcript
+
+
+def _closing_notes(messages: list[ChatMessage]) -> list[str]:
+    return [m.content or "" for m in messages if m.role == "system" and "wait budget is spent" in (m.content or "")]
+
+
+@pytest.mark.parametrize("room", [600, None])
+async def test_a_spent_wait_budget_leaves_an_assignment_run_a_turn_to_report(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None, room: float | None
+) -> None:
+    """The run ends on the model's report, partial, with the task nothing collects named."""
+    response, llm, messages = await _close(
+        monkeypatch,
+        [_wait_call_until("wait-1", _PENDING_TASK_ID), _answer("Report: four of five done.")],
+        room=room,
+    )
+
+    content = response.content or ""
+    assert content.startswith("Report: four of five done.")
+    assert 'Background work is still running: **x** - "go".' in content
+    assert "Nothing will collect its result after this run ends" in content
+    assert "automatically" not in content
+    assert response.stop_reason == "waiting_on_tasks"
+    assert al.unfinished_stop_reason(response) == "waiting_on_tasks"
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+    assert llm.call_count == 2
+    notes = _closing_notes(messages)
+    assert len(notes) == 1 and _PENDING_TASK_ID in notes[0]
+    # The closing turn keeps its tools.
+    assert "arm_timer" in llm.offered_tools[1]
+
+
+async def test_a_task_handed_off_in_the_closing_turn_gets_no_uncollected_line(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    response, llm, messages = await _close(
+        monkeypatch,
+        [
+            _wait_call_until("wait-1", _PENDING_TASK_ID),
+            _call("arm_timer", {"correlation_key": _PENDING_TASK_ID}),
+            _answer("Report: a timer collects the last task."),
+        ],
+    )
+
+    assert [m.content for m in messages if m.role == "tool" and m.name == "arm_timer"] == ["Timer armed."]
+    assert response.content == "Report: a timer collects the last task."
+    assert response.stop_reason == "waiting_on_tasks"
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+    assert llm.call_count == 3
+
+
+@pytest.mark.parametrize("with_sibling", [False, True])
+async def test_a_second_wait_in_the_closing_turn_does_not_pause(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None, with_sibling: bool
+) -> None:
+    """Alone or beside another call, the wait is refused at once and the run still ends on its answer."""
+    again = _wait_call_until("wait-2", _PENDING_TASK_ID)
+    if with_sibling:
+        again.tool_calls = [ToolCall(id="n1", name="noop", arguments={}), *(again.tool_calls or [])]
+    started = time.monotonic()
+    response, llm, messages = await _close(
+        monkeypatch, [_wait_call_until("wait-1", _PENDING_TASK_ID), again, _answer("Report.")]
+    )
+
+    waits = [m.content or "" for m in messages if m.role == "tool" and m.name == "wait"]
+    assert len(waits) == 2 and waits[1].startswith("Cannot wait")
+    assert time.monotonic() - started < 5
+    assert (response.content or "").startswith("Report.")
+    assert response.stop_reason == "waiting_on_tasks"
+    assert llm.call_count == 3
+    assert len(_closing_notes(messages)) == 1
+
+
+async def test_a_closing_turn_that_keeps_calling_tools_ends_tool_free(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """The closing is bounded: past its tool rounds the run has no tools left and answers."""
+    rounds = al._SPENT_WAIT_TOOL_ROUNDS
+    script = [_wait_call_until("wait-1", _PENDING_TASK_ID)]
+    script += [_wait_call_until(f"again-{i}", _PENDING_TASK_ID) for i in range(rounds)]
+    response, llm, _ = await _close(monkeypatch, [*script, _answer("Report.")], max_iterations=40)
+
+    assert llm.call_count == rounds + 2
+    assert all(llm.offered_tools[:-1]) and llm.offered_tools[-1] == []
+    assert (response.content or "").startswith("Report.")
+    assert response.stop_reason == "waiting_on_tasks"
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+
+
+async def test_no_closing_turn_when_the_deadline_leaves_no_room_for_it(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """Under the closing reserve plus one turn, the run ends on the park message as before."""
+    response, llm, messages = await _close(
+        monkeypatch,
+        [_wait_call_until("wait-1", _PENDING_TASK_ID), _answer("should not run")],
+        room=al._closing_reserve_secs() + al._IMPLICIT_PARK_TURN_SECS - 5,
+    )
+
+    assert llm.call_count == 1
+    assert (response.content or "").startswith("Background work is still running")
+    assert response.stop_reason == "waiting_on_tasks"
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+    assert not _closing_notes(messages)
+
+
+async def test_an_answer_over_a_spent_budget_gets_the_closing_turn_not_the_generated_sentence(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """A blind wait spends the budget, then a tool-free checkpoint: one closing turn, no second park."""
+    response, llm, messages = await _close(
+        monkeypatch, [_wait_call("wait-1"), _answer("Launched, waiting."), _answer("Report.")]
+    )
+
+    assert llm.call_count == 3
+    assert (response.content or "").startswith("Report.")
+    assert response.stop_reason == "waiting_on_tasks"
+    assert [m.content for m in messages if m.role == "assistant"][-1] == "Launched, waiting."
+    assert len([m for m in messages if m.role == "tool" and m.name == "wait"]) == 1
+
+
+async def test_an_implicit_park_that_spends_the_budget_leads_to_the_closing_turn(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    response, llm, messages = await _close(monkeypatch, [_answer("Launched, waiting."), _answer("Report.")])
+
+    assert llm.call_count == 2
+    assert (response.content or "").startswith("Report.")
+    assert response.stop_reason == "waiting_on_tasks"
+    assert len(_closing_notes(messages)) == 1
+
+
+async def test_a_closing_turn_at_the_iteration_cap_still_answers(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """With no iteration left the forced answer closes the run: partial, pending ids named."""
+    response, _, _ = await _close(
+        monkeypatch, [_wait_call_until("wait-1", _PENDING_TASK_ID), _answer("Report.")], max_iterations=1
+    )
+
+    assert (response.content or "").startswith("Report.")
+    assert response.stop_reason == "waiting_on_tasks"
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+
+
+async def test_an_exhausted_budget_refuses_a_named_condition_under_an_unbounded_policy() -> None:
+    budget = wp.WaitBudget(wp.WaitPolicy(per_call_seconds=60, total_seconds=600, unbounded_with_until=True))
+    result = await wp.execute_wait(
+        {"duration": "1m", "until": _PENDING_TASK_ID}, budget=budget.exhausted(), condition=_running_condition()
+    )
+    assert result.reason == wp.WAIT_REASON_HANDOFF and not result.paused
+    assert budget.remaining_total() == 600
+
+
+@pytest.mark.parametrize(("spent", "unbounded", "warned"), [(0, False, False), (300, False, True), (300, True, False)])
+def test_the_wait_result_says_when_one_more_full_wait_spends_the_budget(
+    spent: float, unbounded: bool, warned: bool
+) -> None:
+    budget = wp.WaitBudget(wp.WaitPolicy(per_call_seconds=300, total_seconds=600, unbounded_with_until=unbounded))
+    budget.spent_seconds = spent
+    assert ("One more full wait spends it" in wp._remaining_budget_line(budget)) is warned
+
+
 async def test_implicit_park_announces_wait_start_to_the_ui(monkeypatch, _quiet_langfuse):
     """The implicit spawned-task park must emit ``wait_start``.
 
