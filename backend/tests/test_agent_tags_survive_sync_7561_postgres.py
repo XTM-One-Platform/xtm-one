@@ -57,8 +57,12 @@ class _World:
             await session.commit()
 
     async def agent(self, apply: bool = True, rows_format: str = "profile", **row: Any) -> dict[str, Any]:
-        sent = [{"external_id": "o-1", **row}]
-        answer = await self._upsert(section="assets", source="openaev", rows=sent, rows_format=rows_format, apply=apply)
+        return await self.agent_rows([{"external_id": "o-1", **row}], apply=apply, rows_format=rows_format)
+
+    async def agent_rows(
+        self, rows: list[dict[str, Any]], apply: bool = True, rows_format: str = "profile"
+    ) -> dict[str, Any]:
+        answer = await self._upsert(section="assets", source="openaev", rows=rows, rows_format=rows_format, apply=apply)
         return dict(json.loads(answer))
 
     async def as_before_the_fix(self, **changes: Any) -> None:
@@ -245,6 +249,17 @@ async def test_a_change_the_record_service_refuses_is_counted_as_refused(world: 
     assert "Nowhere" in answer["refused"][0]["reason"]
 
 
+async def test_a_refused_change_leaves_the_update_of_a_record_named_alike(world: _World) -> None:
+    await world.sync(external_id="o-3", hostname="other.corp.example", ip=["192.0.2.30"], mac=["00:00:5e:00:53:03"])
+    answer = await world.agent_rows(
+        [{"external_id": "o-3", "ip": ["192.0.2.31"]}, {"external_id": "o-1", "group": "Nowhere"}]
+    )
+    assert (answer["applied"], answer["updated"]) == (True, ["srv-1"])
+    assert [change["fields"] for change in answer["changes"]] == [["ip"]]
+    assert [refused["row"] for refused in answer["refused"]] == ["srv-1"]
+    assert (await world.row("o-3"))["ip"] == ["192.0.2.31"]
+
+
 async def test_an_agent_loading_a_source_writes_the_source_s_values(world: _World) -> None:
     created = await world.agent(**LOADED)
     assert created["counts"]["added"] == 1
@@ -276,6 +291,20 @@ async def test_a_marked_machine_its_source_saw_again_says_so_and_keeps_the_mark(
     assert (again["tags"], again["source"]) == (["retired"], "openaev")
     assert again["seen_at"].startswith("2099-01-01") and again["marked_at"] < again["seen_at"]
     assert (await world.row())["tags"] == ["server", "retired"]
+
+
+async def test_a_mark_the_source_sends_later_hides_no_mark_made_by_hand(world: _World) -> None:
+    await world.agent(tags=["server", "retired"])
+    await world.sync(tags=["server", "archived"], last_seen="2099-01-01T08:00:00+00:00")
+    assert sorted((await world.row())["tags"]) == ["archived", "retired", "server"]
+    assert (await world.asset())["seen_after_mark"]["tags"] == ["retired"]
+
+
+async def test_a_mark_a_person_removed_is_not_named(world: _World) -> None:
+    await world.agent(tags=["server", "retired"])
+    await world.person(tags=["server"])
+    await world.sync(tags=["server", "archived"], last_seen="2099-01-01T08:00:00+00:00")
+    assert "seen_after_mark" not in await world.asset()
 
 
 async def test_a_mark_the_source_sends_itself_is_no_contradiction(world: _World) -> None:

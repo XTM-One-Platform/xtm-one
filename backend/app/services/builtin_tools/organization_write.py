@@ -476,19 +476,19 @@ def build_organization_context_write_tools(
 
         if not plan.by_person:
             return
-        ids = await records.record_ids(db, org, [ref for ref, _name, _changes in plan.by_person])
-        batches: dict[str, tuple[dict[str, Any], dict[uuid.UUID, str]]] = {}
-        for ref, name, changes in plan.by_person:
+        ids = await records.record_ids(db, org, [ref for ref, _entry, _changes in plan.by_person])
+        batches: dict[str, tuple[dict[str, Any], dict[uuid.UUID, tuple[str, str]]]] = {}
+        for ref, entry, changes in plan.by_person:
             if ref not in ids:
-                raise records.RecordError(f"'{name}' is gone; read the inventory again")
+                raise records.RecordError(f"'{entry['row']}' is gone; read the inventory again")
             key = json.dumps(changes, sort_keys=True, default=str)
-            batches.setdefault(key, (changes, {}))[1][ids[ref]] = name
-        for changes, names in batches.values():
+            batches.setdefault(key, (changes, {}))[1][ids[ref]] = ref
+        for changes, refs in batches.values():
             _written, refused = await records.update_records(
-                db, org, list(names), changes, origin=records.AGENT_ORIGIN, actor=actor
+                db, org, list(refs), changes, origin=records.AGENT_ORIGIN, actor=actor
             )
             for item in refused:
-                plan.refuse_update(names[uuid.UUID(item["id"])], item["reason"])
+                plan.refuse_update(refs[uuid.UUID(item["id"])], item["reason"])
 
     async def _record_rows(
         db: Any,

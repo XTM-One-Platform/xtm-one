@@ -102,8 +102,9 @@ class RowPlan:
     #: by ``(source, external_id)``, applied by the record service (never a profile version).
     writes: list[dict[str, Any]] = field(default_factory=list)
     remove_refs: list[tuple[str, str]] = field(default_factory=list)
-    #: The changes of synced records written as a person's, with the record's name (#7561), by ``(source, external_id)``.
-    by_person: list[tuple[tuple[str, str], str, dict[str, Any]]] = field(default_factory=list)
+    #: The changes of synced records written as a person's (#7561): ``(source, external_id)``, the entry of ``changes``
+    #: that lists them, the changes.
+    by_person: list[tuple[tuple[str, str], dict[str, Any], dict[str, Any]]] = field(default_factory=list)
     #: The fields each updated record changes, as the preview lists them (#7561).
     changes: list[dict[str, Any]] = field(default_factory=list)
 
@@ -111,11 +112,12 @@ class RowPlan:
     def changed(self) -> bool:
         return bool(self.added or self.updated or self.removed)
 
-    def refuse_update(self, name: str, reason: str) -> None:
-        """Move one planned update the record service refused to ``refused``."""
-        self.updated.remove(name)
-        self.changes.remove(next(entry for entry in self.changes if entry["row"] == name))
-        self.refused.append((name, reason))
+    def refuse_update(self, ref: tuple[str, str], reason: str) -> None:
+        """Move the change of *ref* the record service refused to ``refused``; two records may share a name."""
+        refused = next(entry for planned, entry, _changes in self.by_person if planned == ref)
+        self.changes = [entry for entry in self.changes if entry is not refused]
+        self.updated.remove(refused["row"])
+        self.refused.append((refused["row"], reason))
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -462,13 +464,13 @@ def _plan_person_change(
         plan.refused.append((name, f"its source sends {', '.join(sorted(changes))}, which stays as sent"))
         return
     plan.updated.append(name)
-    plan.by_person.append((ref, name, changes))
     entry: dict[str, Any] = {"row": name, "fields": fields}
     # A tag the source sends stays, and the order of sources decides which level applies (#7355).
     applies = {k: after.get(k) for k, v in changes.items() if (after.get(k) or None) != (v or None)}
     if applies:
         entry["applies"] = applies
     plan.changes.append(entry)
+    plan.by_person.append((ref, entry, changes))
 
 
 def plan_record_remove(

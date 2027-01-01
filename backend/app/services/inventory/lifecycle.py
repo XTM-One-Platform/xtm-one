@@ -35,7 +35,8 @@ async def seen_after_mark(
     from app.models.organization_asset_record import OrganizationAssetChange as Change
     from app.services.inventory.asset_records import written_by_source
 
-    marked = [uuid.UUID(str(r["id"])) for r in records if r.get("id") and marks((r.get("fields") or {}).get("tags"))]
+    held = {uuid.UUID(str(r["id"])): marks((r.get("fields") or {}).get("tags")) for r in records if r.get("id")}
+    marked = [record_id for record_id, tags in held.items() if tags]
     if not marked:
         return None
     found = await db.execute(
@@ -49,15 +50,17 @@ async def seen_after_mark(
         )
         .order_by(Change.id.desc())
     )
-    newest: dict[uuid.UUID, tuple[datetime, str, list[str]]] = {}
+    # Each tag still held has its own newest addition: a tag a source sends later hides no mark made by hand.
+    newest: dict[tuple[uuid.UUID, str], tuple[datetime, str]] = {}
     for record_id, at, origin, before, after in found.all():
-        added = [tag for tag in marks(after) if tag not in marks(before)]
-        if added and record_id not in newest:
-            newest[record_id] = (at, str(origin), added)
-    by_hand = [(at, added) for at, origin, added in newest.values() if not written_by_source(origin)]
+        for tag in set(marks(after)) - set(marks(before)):
+            if tag in held[record_id]:
+                newest.setdefault((record_id, tag), (at, str(origin)))
+    by_hand = {key: at for key, (at, origin) in newest.items() if not written_by_source(origin)}
     if not by_hand:
         return None
-    marked_at, tags = max(by_hand)
+    marked_at = max(by_hand.values())
+    tags = sorted({tag for _record_id, tag in by_hand})
     seen = [(_when(r["last_seen"]), str(r.get("source") or "")) for r in records if r.get("last_seen")]
     last = max(seen, default=None)
     if last is None or last[0] <= marked_at:
