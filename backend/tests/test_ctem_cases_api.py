@@ -23,7 +23,7 @@ from app.services.ctem.cases import case_merge
 from app.services.ctem.cases import cases as rules
 from app.services.ctem.cases import cases_store as store
 from app.services.ctem.reporting import cases_view as view_of
-from app.services.ctem.scoping import case_history
+from app.services.ctem.scoping import case_history, named_updates
 from app.services.ctem.ticketing import ticketing
 
 ORG = uuid.uuid4()
@@ -38,12 +38,15 @@ class _Db:
     async def commit(self):
         self.commits += 1
 
+    async def rollback(self) -> None:
+        """A read of the case page that fails ends its own session's transaction (#6303)."""
+
     def add(self, row):
         self.added.append(row)
 
     async def execute(self, _query: object) -> SimpleNamespace:
         # A close reads the case's open items and timers (#2494): none in this fake session.
-        return SimpleNamespace(scalars=lambda: [], all=lambda: [])
+        return SimpleNamespace(scalars=lambda: [], all=lambda: [], first=lambda: None)
 
 
 def _case(**kw) -> CtemCase:
@@ -128,7 +131,7 @@ def api(monkeypatch):
 
     monkeypatch.setattr(ticketing, "ticketing_target", _ticketing_target)
 
-    async def _owner_view(_db, _case):
+    async def _owner_view(_db: object, _case: object, _fleets: object = None) -> dict[str, object]:
         # The routing read (#1390) is covered in test_ctem_case_routing; the fake session has no execute().
         return {"slug": "ctem-loop", "name": "CTEM loop", "active": True}
 
@@ -150,24 +153,19 @@ def api(monkeypatch):
 
     monkeypatch.setattr(case_owner, "teams_of_person", _teams_of_person)
 
-    async def _gate_records(
-        _db: object, _case_id: str, _history: object, *, viewer_id: object, open_keys: object = None
-    ) -> list[dict[str, object]]:
-        # The gate records read (#1518) is covered in test_ctem_case_gate_records; it opens its own
-        # PostgreSQL session through work_item.list_work_items, which the unit shard does not have.
-        return []
-
     from app.services.ctem.decisions import case_gate_records_view as ctem_case_gate_records_view
 
-    monkeypatch.setattr(ctem_case_gate_records_view, "gate_records", _gate_records)
+    async def _read_cards(_db: object, _case_id: str, **_kw: object) -> ctem_case_gate_records_view.CaseCards:
+        # The decision items (#1518, #2782) are covered in test_ctem_case_page_shared_reads_6303_postgres; the read
+        # opens its own PostgreSQL session, which the unit shard does not have.
+        return ctem_case_gate_records_view.CaseCards()
 
-    async def _other_decisions(
-        _db: object, _case_id: str, *, viewer_id: object, open_keys: object = None
-    ) -> list[dict[str, object]]:
-        # The open decisions outside the gate catalog (#2782) read work items as gate_records does.
-        return []
+    monkeypatch.setattr(ctem_case_gate_records_view, "read_cards", _read_cards)
 
-    monkeypatch.setattr(ctem_case_gate_records_view, "other_decisions", _other_decisions)
+    async def _viewer_scope(_db: object, _user: object) -> tuple[list[uuid.UUID], list[str]]:
+        return [], []  # the caller's workspaces and groups, read once for the page (#6303)
+
+    monkeypatch.setattr(api_module, "viewer_scope", _viewer_scope)
 
     async def _open_gate_item_keys(_db: object, _case_id: str) -> set[str]:
         # The open decision keys (#1954), read once by the case read for both reads above (#3164).
@@ -349,22 +347,22 @@ async def test_the_detail_reads_of_a_case_run_concurrently(
         await asyncio.wait_for(both.wait(), timeout=2)
         return answer
 
-    async def _ticketing_target(_db: object) -> Any:
-        return await _waits("ticketing", {"connected": False})
+    async def _same_flaw(_db: object, _case: object) -> Any:
+        return await _waits("settings", [])
 
     async def _for_case(_db: object, _case: object, **_kw: Any) -> Any:
         return await _waits("versions", None)
 
     from app.services.ctem.assets import case_versions as ctem_case_versions
 
-    monkeypatch.setattr(ticketing, "ticketing_target", _ticketing_target)
+    monkeypatch.setattr(named_updates, "same_flaw_cases", _same_flaw)
     monkeypatch.setattr(ctem_case_versions, "for_case", _for_case)
     async with api.client as client:
         response = await client.get(f"/api/v1/ctem-cases/{api.case.id}")
     assert response.status_code == 200, response.text
-    assert sorted(started) == ["ticketing", "versions"]
+    assert sorted(started) == ["settings", "versions"]
     body = response.json()
-    assert body["ticketing"] == {"connected": False} and body["owner_fleet"]["slug"] == "ctem-loop"
+    assert body["ticketing"] == ticketing.target_of(False) and body["owner_fleet"]["slug"] == "ctem-loop"
     timing = response.headers["Server-Timing"]
     for phase in ("details-trail", "details-inventory", "details-settings", "details"):
         assert f"{phase};dur=" in timing

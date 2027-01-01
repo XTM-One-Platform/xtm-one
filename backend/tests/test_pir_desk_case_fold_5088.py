@@ -160,33 +160,38 @@ async def test_the_case_lists_the_pir_desk_cards_linked_to_it(monkeypatch: pytes
 
     case_id = str(uuid.uuid4())
 
+    cards: list[dict[str, Any]] = [
+        {
+            "id": "card",
+            "correlation_key": f"opencti:pir-desk:followup:{THREAT}",
+            "title": "Follow up APT-Y",
+            "needs_human": True,
+            "payload": {"ctem_case_id": case_id},
+            "created_at": "2026-12-12T00:00:00",
+        },
+        {
+            "id": "other",
+            "correlation_key": f"opencti:pir-desk:followup:{REPORT}",
+            "title": "Another case",
+            "needs_human": True,
+            "payload": {"ctem_case_id": str(uuid.uuid4())},
+        },
+        {"id": "worked", "correlation_key": "opencti:pir-desk:x", "needs_human": False, "payload": {}},
+    ]
+
     async def _list(**kwargs: Any) -> list[dict[str, Any]]:
-        if kwargs.get("correlation_key_prefix") != order.PIR_DESK_PREFIX:
-            return []
-        return [
-            {
-                "id": "card",
-                "correlation_key": f"opencti:pir-desk:followup:{THREAT}",
-                "title": "Follow up APT-Y",
-                "needs_human": True,
-                "payload": {"ctem_case_id": case_id},
-                "created_at": "2026-12-12T00:00:00",
-            },
-            {
-                "id": "other",
-                "correlation_key": f"opencti:pir-desk:followup:{REPORT}",
-                "title": "Another case",
-                "needs_human": True,
-                "payload": {"ctem_case_id": str(uuid.uuid4())},
-            },
-            {"id": "worked", "correlation_key": "opencti:pir-desk:x", "needs_human": False, "payload": {}},
-        ]
+        return cards if kwargs.get("correlation_key_prefix") == order.PIR_DESK_PREFIX else []
+
+    async def _by_prefix(**kwargs: Any) -> list[dict[str, Any]]:
+        assert order.PIR_DESK_PREFIX in kwargs["limits"]
+        return cards
 
     monkeypatch.setattr(work_item_service, "list_work_items", _list)
+    monkeypatch.setattr(work_item_service, "list_open_by_prefix", _by_prefix)
     # The case page lists the linked card (#5740). A legacy follow-up card with no ``draft_scope`` is about
     # one threat, so it reads as a hunt card and is a pending decision of its hunting case (#5875 E); the
     # card of another case is not.
-    listed = await order.case_decisions(case_id, user_id="u1")
+    listed = await order.case_decisions(case_id, user_id="u1", readable=[])
     assert [(p["work_item_id"], p["key"], p["family"]) for p in listed] == [
         ("card", f"opencti:pir-desk:followup:{THREAT}", "pir_desk")
     ]

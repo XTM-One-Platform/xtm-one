@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import delete, update
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.agents.builtin_agents import CTEM_CASE_ASSIGNMENT_NAME, CTEM_LOOP_CASE_FLEET
@@ -55,9 +55,7 @@ async def test_each_viewer_sees_their_own_decisions_and_names(seeded: tuple[Scra
         assert {"Scoping analyst", "Admin"} <= {e["actor_name"] for e in body["history"]}
         assert [e["from_name"] for e in body["history"] if e["kind"] == "owner"] == ["Endpoint team"]
         assert {d["family"] for d in body["case_decisions"]} == {"detection_gap", "rule_change"}
-        assert {g["key"]: g["work_item_id"] for g in body["gates"]}["ctem.analyst_review"] == str(
-            fixed_id("gate-item")
-        )
+        assert {g["key"]: g["work_item_id"] for g in body["gates"]}["ctem.analyst_review"] == str(fixed_id("gate-item"))
         assert body["ticketing"]["connected"] is True
         assert body["owner_fleet"]["slug"] == CTEM_LOOP_CASE_FLEET
         assert body["scoping"]["relevance"]["pir"]["name"] == "Ransomware on endpoints"
@@ -167,9 +165,7 @@ async def test_the_catch_up_of_one_case_is_the_one_of_the_list(
     db, world = seeded
     asks, expected = _ASKED[name]
     async with db.sessions() as session:
-        await session.execute(
-            CtemCaseEvent.__table__.delete().where(CtemCaseEvent.kind == case_routing.OWNER_REQUESTED)
-        )
+        await session.execute(delete(CtemCaseEvent).where(CtemCaseEvent.kind == case_routing.OWNER_REQUESTED))
         # The case's own open items answer an ask: this case has none.
         await session.execute(update(WorkItem).values(status="done"))
         for minutes in asks:
