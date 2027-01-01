@@ -37,7 +37,6 @@ whatever its key, exists.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import uuid
@@ -259,13 +258,31 @@ def _waiting(item: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+#: The most open items of each family of cards a case read lists: the execution faults, then every other.
+FAULTS_MAX = 50
+CARDS_MAX = 200
+
+
+async def _open_items(
+    prefix: str, limit: int, user_id: str, listed: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """The open items keyed *prefix* that *user_id* reads, newest first; from *listed* when the caller holds them."""
+    from app.services import work_item as work_item_service
+
+    if listed is not None:
+        return [item for item in listed if str(item.get("correlation_key") or "").startswith(prefix)]
+    return await work_item_service.list_work_items(
+        user_id=user_id, correlation_key_prefix=prefix, open_only=True, limit=limit
+    )
+
+
 async def _open_execution_faults(
     case_id: str,
     *,
     user_id: str,
     fixed_version: str | None,
     answered: bool = False,
-    readable: list[uuid.UUID] | None = None,
+    listed: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The open OpenAEV execution faults of *case_id* (#4682): its next re-run waits on each.
 
@@ -273,16 +290,9 @@ async def _open_execution_faults(
     in their payload. Never raises: an unreadable list answers ``[]``. *answered*: :func:`_asks`.
     """
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
-    from app.services import work_item as work_item_service
 
     try:
-        found = await work_item_service.list_work_items(
-            user_id=user_id,
-            correlation_key_prefix=EXECUTION_FAILURE_PREFIX,
-            open_only=True,
-            limit=50,
-            readable_workspaces=readable,
-        )
+        found = await _open_items(EXECUTION_FAILURE_PREFIX, FAULTS_MAX, user_id, listed)
     except Exception:
         logger.warning("CTEM case execution faults unreadable; the case read answers without them", exc_info=True)
         return []
@@ -358,7 +368,7 @@ async def _open_pir_desk_cards(
     user_id: str,
     fixed_version: str | None,
     answered: bool = False,
-    readable: list[uuid.UUID] | None = None,
+    listed: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The open PIR desk cards waiting for a person that name *case_id* as their case (#5088).
 
@@ -371,17 +381,10 @@ async def _open_pir_desk_cards(
     (``work_item_ctem_case.DerivedBatch``), never one session per card.
     Never raises: an unreadable list answers ``[]``.
     """
-    from app.services import work_item as work_item_service
     from app.services.work_item_ctem_case import DerivedBatch, derived_cases, payload_case_ids
 
     try:
-        found = await work_item_service.list_work_items(
-            user_id=user_id,
-            correlation_key_prefix=PIR_DESK_PREFIX,
-            open_only=True,
-            limit=200,
-            readable_workspaces=readable,
-        )
+        found = await _open_items(PIR_DESK_PREFIX, CARDS_MAX, user_id, listed)
     except Exception:
         logger.warning("CTEM case PIR desk cards unreadable; the case read answers without them", exc_info=True)
         return []
@@ -417,7 +420,7 @@ async def _open_detection_gap_cards(
     user_id: str,
     fixed_version: str | None,
     answered: bool = False,
-    readable: list[uuid.UUID] | None = None,
+    listed: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The open detection desk gap cards waiting for a person that were filed for *case_id* (#5206).
 
@@ -426,16 +429,9 @@ async def _open_detection_gap_cards(
     case with the same gap is never listed here. Never raises: an unreadable list answers ``[]``.
     """
     from app.agents.openaev_detection_desk import REMEDIATION_PREFIX
-    from app.services import work_item as work_item_service
 
     try:
-        found = await work_item_service.list_work_items(
-            user_id=user_id,
-            correlation_key_prefix=f"{REMEDIATION_PREFIX}{case_id}:",
-            open_only=True,
-            limit=200,
-            readable_workspaces=readable,
-        )
+        found = await _open_items(f"{REMEDIATION_PREFIX}{case_id}:", CARDS_MAX, user_id, listed)
     except Exception:
         logger.warning("CTEM case detection gap cards unreadable; the case read answers without them", exc_info=True)
         return []
@@ -487,26 +483,19 @@ async def _open_rule_change_cards(
     user_id: str,
     fixed_version: str | None,
     answered: bool = False,
-    readable: list[uuid.UUID] | None = None,
+    listed: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The open production change decisions of a detection rule that list *case_id* among their changes (#5530).
 
     One decision per rule may serve several cases: it is listed on each case its ``payload.changes``
     names, as the per-case gap card it replaces was (#5206). Never raises: an unreadable list answers ``[]``.
     """
-    from app.services import work_item as work_item_service
 
     prefixes = (PRODUCTION_CHANGE_RULE_PREFIX, PRODUCTION_CHANGE_CONTROL_PREFIX)
     found: list[dict[str, Any]] = []
     try:
         for prefix in prefixes:
-            found += await work_item_service.list_work_items(
-                user_id=user_id,
-                correlation_key_prefix=prefix,
-                open_only=True,
-                limit=200,
-                readable_workspaces=readable,
-            )
+            found += await _open_items(prefix, CARDS_MAX, user_id, listed)
     except Exception:
         logger.warning("CTEM case rule change decisions unreadable; the case read answers without them", exc_info=True)
         return []
@@ -534,7 +523,12 @@ async def _open_rule_change_cards(
 
 
 async def case_decisions(
-    case_id: str, *, user_id: str, state: str | None = None, fixed_version: str | None = None
+    case_id: str,
+    *,
+    user_id: str,
+    state: str | None = None,
+    fixed_version: str | None = None,
+    readable: list[uuid.UUID] | None = None,
 ) -> list[dict[str, Any]]:
     """The open decision cards of *case_id* keyed outside ``ctem:<x>:<case id>`` that *user_id* may read (#5740).
 
@@ -547,36 +541,41 @@ async def case_decisions(
     :func:`pending_decisions` row plus ``family`` and what :func:`_waiting` says. A card answered and not
     yet done or cancelled stays listed with ``waiting`` false, who answered and when: the case page reads it
     "being applied" until its item finishes. An open item that asked nobody is never listed (#7396). The ``ctem:<x>:<case id>`` cards stay the gate records and ``other_decisions``.
-    A case in a closed *state* answers ``[]``. Never raises.
+    A case in a closed *state* answers ``[]``. *readable* is ``work_item.readable_workspaces_of`` of the viewer
+    when the caller read it already (#6303). Never raises.
     """
+    from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX, REMEDIATION_PREFIX
     from app.models.ctem_case import CLOSED_STATES
     from app.services import work_item as work_item_service
 
     if state in CLOSED_STATES:
         return []
 
-    # #6303: the workspaces the viewer reads are the same for the five listings: resolved once, never in each.
-    readable: list[uuid.UUID] | None = None
+    # #6303: the five families in one statement, each with its own limit, never one listing and one session each.
     try:
-        readable = await work_item_service.readable_workspaces_of(user_id)
-    except Exception:  # each listing then resolves them itself and says what it could not read
-        logger.info("CTEM case decisions: readable workspaces unread for %s", user_id, exc_info=True)
-    asked: dict[str, Any] = {
-        "user_id": user_id,
-        "fixed_version": fixed_version,
-        "answered": True,
-        "readable": readable,
-    }
-
-    async def faults_then_pir() -> list[dict[str, Any]]:
-        return [*await _open_execution_faults(case_id, **asked), *await _open_pir_desk_cards(case_id, **asked)]
-
-    async def gaps_then_rules() -> list[dict[str, Any]]:
-        return [*await _open_detection_gap_cards(case_id, **asked), *await _open_rule_change_cards(case_id, **asked)]
-
-    # #6303: each reader opens its own session; two at a time, so a page open holds one more connection, not three.
-    first, second = await asyncio.gather(faults_then_pir(), gaps_then_rules())
-    found = [*first, *second]
+        if readable is None:
+            readable = await work_item_service.readable_workspaces_of(user_id)
+        listed = await work_item_service.list_open_by_prefix(
+            user_id=user_id,
+            limits={
+                EXECUTION_FAILURE_PREFIX: FAULTS_MAX,
+                PIR_DESK_PREFIX: CARDS_MAX,
+                f"{REMEDIATION_PREFIX}{case_id}:": CARDS_MAX,
+                PRODUCTION_CHANGE_RULE_PREFIX: CARDS_MAX,
+                PRODUCTION_CHANGE_CONTROL_PREFIX: CARDS_MAX,
+            },
+            readable_workspaces=readable,
+        )
+    except Exception:
+        logger.warning("CTEM case decision cards unreadable; the case read answers without them", exc_info=True)
+        return []
+    asked: dict[str, Any] = {"user_id": user_id, "fixed_version": fixed_version, "answered": True, "listed": listed}
+    found = [
+        *await _open_execution_faults(case_id, **asked),
+        *await _open_pir_desk_cards(case_id, **asked),
+        *await _open_detection_gap_cards(case_id, **asked),
+        *await _open_rule_change_cards(case_id, **asked),
+    ]
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for row in sorted(found, key=lambda r: str(r.get("_at") or "")):

@@ -68,6 +68,7 @@ from sqlalchemy import (
     select,
     true,
     tuple_,
+    union_all,
     update,
 )
 from sqlalchemy import inspect as sa_inspect
@@ -8154,6 +8155,42 @@ async def list_work_items(
         }
         for i in items
     ]
+
+
+async def list_open_by_prefix(
+    *, user_id: str | None, limits: Mapping[str, int], readable_workspaces: list[uuid.UUID]
+) -> list[dict[str, Any]]:
+    """The open items *user_id* reads under each key prefix of *limits*, newest first, in one statement (#6303).
+
+    What one ``list_work_items(correlation_key_prefix=..., open_only=True, limit=...)`` per prefix answers: each
+    prefix keeps its own limit, so a long list of one never hides the cards of another.
+    """
+    from app.core.database import async_session
+
+    now = datetime.now(UTC)
+    visible = _visible_clause(safe_uuid(user_id) if user_id else None, readable_workspaces)
+    newest_first = (WorkItem.created_at.desc(), WorkItem.id.desc())
+    picked = []
+    for prefix, limit in limits.items():
+        clauses = _filter_clauses(
+            owner_agent_id=None,
+            status=None,
+            correlation_key=None,
+            open_only=True,
+            stale_only=False,
+            search=None,
+            now=now,
+            correlation_key_prefix=prefix,
+        )
+        of_prefix = select(WorkItem.id).where(visible, *clauses).order_by(*newest_first).limit(limit).subquery()
+        picked.append(select(of_prefix.c.id))
+    if not picked:
+        return []
+    async with async_session() as db:
+        query = select(WorkItem).where(WorkItem.id.in_(union_all(*picked))).order_by(*newest_first)
+        items = (await db.execute(query)).scalars().all()
+        holders = await holding_runs(db, [i.claimed_by_run_id for i in items])
+    return [serialize_work_item(i, now=now, holders=holders) for i in items]
 
 
 async def _policies_for(db, actor: CompanyManagedWriter, items) -> dict:

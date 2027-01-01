@@ -120,17 +120,16 @@ def test_one_scope_is_recommended_and_a_group_out_of_the_inventory_keeps_the_def
 
 async def test_for_case_reads_the_profile_and_the_inventory_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     org = uuid.uuid4()
-    profile = {"validation_sample_groups": [_SAMPLES[0]]}
 
-    async def _version(_db: Any, organization_id: Any) -> Any:
-        assert organization_id == org
-        return SimpleNamespace(profile=profile)
+    async def _fields(_db: Any, organization_id: Any, names: Any) -> Any:
+        assert organization_id == org and tuple(names) == scopes.PROFILE_FIELDS
+        return oc.parse_profile({"validation_sample_groups": [_SAMPLES[0]]})
 
     async def _counts(_db: Any, organization_id: Any, ids: Any) -> dict[str, Any]:
         assert list(ids) == ["g-win"]
-        return {"g-win": {"name": "Windows sample", "asset_count": 1}}
+        return {"g-win": {"name": "Windows sample", "asset_count": 1, "active_count": 1}}
 
-    monkeypatch.setattr(oc, "current_version", _version)
+    monkeypatch.setattr(oc, "fields_profile", _fields)
     monkeypatch.setattr(scopes, "sample_group_counts", _counts)
     db = _Savepoint()
     out = await scopes.for_case(db, SimpleNamespace(id=uuid.uuid4(), organization_id=org), {"assets": []})  # type: ignore[arg-type]
@@ -140,10 +139,10 @@ async def test_for_case_reads_the_profile_and_the_inventory_counts(monkeypatch: 
 
 
 async def test_for_case_never_fails_the_case_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _boom(_db: Any, _org: Any) -> Any:
+    async def _boom(_db: Any, _org: Any, _names: Any) -> Any:
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(oc, "current_version", _boom)
+    monkeypatch.setattr(oc, "fields_profile", _boom)
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
     db = _Savepoint()
     assert await scopes.for_case(db, case, {"assets": []}) is None  # type: ignore[arg-type]

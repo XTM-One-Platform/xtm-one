@@ -675,6 +675,47 @@ async def with_catch_up(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
             row["catch_up_spent"] = True
 
 
+async def catch_up_of_case(
+    db: AsyncSession, case: CtemCase, history: Iterable[CtemCaseEvent], fleets: list[CaseFleet]
+) -> dict[str, Any]:
+    """What :func:`with_catch_up` adds to the row of the one *case* a page renders (#6303).
+
+    The case, its *history* and the *fleets* are in the page's hands: they say at once that most cases wait for no
+    ask. The runs and the open items of this case alone are read for the others, and the backlog of every open case
+    only for a case that is in it. Never raises: an unreadable read answers ``{}``.
+    """
+    from app.models.ctem_case import CLOSED_STATES
+
+    owner = owner_of(case.trigger_path, fleets)
+    if case.state not in OPEN_STATES or case.demo or owner not in {f.token for f in fleets if f.active}:
+        return {}
+    case_id = str(case.id)
+    asks = _ask_history(
+        (case.id, e.to_value, e.at, e.kind)
+        for e in history
+        if e.kind == OWNER_REQUESTED
+        or (e.kind == "state" and e.from_value in CLOSED_STATES and e.to_value in OPEN_STATES)
+    )
+    asked = asks.owners.get((case_id, owner))
+    count = asked.count if asked is not None else 0
+    last = asked.last if asked is not None and count else asks.reopened.get(case_id)
+    spent = count >= MAX_ASKS
+    if count and not spent and (last is None or last > datetime.now(UTC) - timedelta(seconds=REASK_AFTER_SECONDS)):
+        return {}
+    try:
+        if await _answered_case_ids(db, {case_id: last}) or await _open_case_item_ids(
+            db, [case_id], (f.key for f in fleets)
+        ):
+            return {}
+    except Exception:
+        logger.warning("CTEM case catch-up unreadable; the case read answers without it", exc_info=True)
+        return {}
+    if spent:
+        return {"catch_up_spent": True}
+    place = (await catch_up_places(db, [case_id])).get(case_id)
+    return {"catch_up": place} if place is not None else {}
+
+
 async def queue_headroom(db: AsyncSession) -> dict[str, int]:
     """How many cases one pass may ask each owner token now without overflowing its queue (#2693).
 
@@ -866,13 +907,15 @@ async def point_case_listeners(db: AsyncSession, fleet: Any, agent_ids: Iterable
     return len(rows)
 
 
-async def owner_view(db: AsyncSession, case: CtemCase) -> dict[str, Any]:
-    """The case page's owner line: ``{slug, name, active, fleet_id}``; ``active`` false when no active fleet owns it."""
+async def owner_view(db: AsyncSession, case: CtemCase, fleets: list[CaseFleet] | None = None) -> dict[str, Any]:
+    """The case page's owner line: ``{slug, name, active, fleet_id}``; ``active`` false when no active fleet owns it.
+
+    *fleets* is :func:`case_fleets` when the caller read it already (#6303).
+    """
     from app.agents.builtin_agents import CTEM_LOOP_CASE_FLEET
     from app.models.fleet import Fleet
 
-    fleets = await case_fleets(db)
-    found = owner_fleet(case.trigger_path, fleets)
+    found = owner_fleet(case.trigger_path, await case_fleets(db) if fleets is None else fleets)
     if found is not None:
         return {"slug": found.slug, "name": found.name, "active": True, "fleet_id": found.fleet_id}
     row = (

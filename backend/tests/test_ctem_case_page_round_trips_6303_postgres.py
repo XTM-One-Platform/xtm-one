@@ -9,6 +9,7 @@ statement, on the event loop, so concurrent sessions still overlap as they do in
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -35,17 +36,36 @@ from app.models.organization_asset import (
 )
 from app.models.user import User
 from app.services.ctem.assets import identifier_index, version_match
-from app.services.ctem.cases import kept_devices, view_generation
+from app.services.ctem.cases import case_routing, kept_devices, view_generation
 from app.services.ctem.reporting import cases_view
+from app.services.ctem.validation import validation_scopes
+from tests.ctem_case_page_world import like_production
 from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 from tests.test_ctem_cases_view_cache import FakeRedis
 
 pytestmark = pytest.mark.integration
 
 NOW = datetime.now(UTC).replace(microsecond=0)
-ROUND_TRIP_SECONDS = 0.02
-#: The most statements a repeat open sends: 36 to 37 today, 64 to 95 before #6303 kept the device list.
-MAX_REPEAT_STATEMENTS = 45
+#: What a statement costs the pods farthest from the database on ctem.one.
+ROUND_TRIP_SECONDS = 0.03
+#: The statements of a repeat open of a case as production holds it (``like_production``), by phase, for a person who
+#: is no administrator. 83 before (case 7, settings 16, scopes 17, trail 16, decisions 8, route 8, catch-up 4,
+#: next-check 1, pir 2, check 3, and one savepoint): a phase that sends one more fails here, by name.
+REPEAT_STATEMENTS = {
+    "case": 7,
+    "viewer": 2,
+    "details-trail": 4,
+    "decisions": 1,
+    "decision-route": 6,
+    "fleets": 2,
+    "next-check": 1,
+    "check": 1,
+    "details-settings": 2,
+    "pir": 2,
+    "details-scopes": 2,
+}
+#: The caller's own row, which the route's login reads.
+LOGIN_STATEMENTS = 1
 
 #: The four slow cases of ctem.one, by shape: remediation kind, devices, signals per device.
 SHAPES = {
@@ -65,6 +85,7 @@ async def _database() -> AsyncIterator[ScratchDatabase]:
 def _cold_worker() -> None:
     identifier_index._identifier_memo.clear()
     version_match._read_memo.clear()
+    case_routing._backlog_memo.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -198,10 +219,12 @@ def _round_trips(engine: AsyncEngine, seconds: float = ROUND_TRIP_SECONDS) -> It
         event.remove(engine.sync_engine, "before_cursor_execute", wait)
 
 
-async def _open(db: ScratchDatabase, world: dict[str, Any], kept: bool = True) -> tuple[dict[str, Any], float]:
+async def _open(
+    db: ScratchDatabase, world: dict[str, Any], kept: bool = True, who: str = "admin"
+) -> tuple[dict[str, Any], float]:
     started = time.perf_counter()
     async with db.sessions() as session:
-        user = await session.get(User, world["admin"])
+        user = await session.get(User, world[who])
         body = await api.get_ctem_case(world["case"], Response(), session, user, kept_devices=kept)
     return body, time.perf_counter() - started
 
@@ -212,9 +235,9 @@ async def _settle() -> None:
         await asyncio.sleep(0)
 
 
-def _database_of_line(caplog: pytest.LogCaptureFixture) -> str:
+def _statements_of_line(caplog: pytest.LogCaptureFixture) -> dict[str, int]:
     line = next(r.getMessage() for r in reversed(caplog.records) if "case page of" in r.getMessage())
-    return line.partition("; database: ")[2]
+    return {name: int(n) for name, n in re.findall(r"([\w-]+)=(\d+) stmts", line.partition("; database: ")[2])}
 
 
 @pytest.mark.parametrize("shape", sorted(SHAPES))
@@ -224,22 +247,25 @@ async def test_a_repeat_open_reads_no_device_and_answers_under_two_seconds(
     caplog.set_level("INFO", logger=api.logger.name)
     async with _database() as db:
         async with db.sessions() as session:
-            world = await _world(session, *SHAPES[shape])
-        first, _ = await _open(db, world, kept=False)
-        await _open(db, world)
+            world = await like_production(session, await _world(session, *SHAPES[shape]), NOW)
+        first, _ = await _open(db, world, kept=False, who="viewer")
+        await _open(db, world, who="viewer")
         await _settle()
         with _round_trips(db.engine) as seen:
             for _pod in ("the same pod", "another pod"):
                 caplog.clear()
                 seen.clear()
-                body, took = await _open(db, world)
+                body, took = await _open(db, world, who="viewer")
                 assert body["device_list"]["state"] == "current"
                 assert body["device_list"]["as_of"]
                 assert len(body["asset_table"]["rows"]) == len(first["asset_table"]["rows"]) > 0
-                assert "case=" in _database_of_line(caplog)
-                assert "details-inventory" not in _database_of_line(caplog), "the device part sends no statement"
-                assert len(seen) <= MAX_REPEAT_STATEMENTS, seen
-                assert took < 2
+                sent = {k: n for k, n in _statements_of_line(caplog).items() if k not in ("signals", "details")}
+                expected = dict(REPEAT_STATEMENTS)
+                if SHAPES[shape][1] > validation_scopes.BOUNDED_MAX:
+                    expected["details-scopes"] -= 1  # a broad case: the facts of each device are not read
+                assert sent == expected
+                assert len(seen) == sum(expected.values()) + LOGIN_STATEMENTS, seen
+                assert took < 1.5
                 _cold_worker()
 
 

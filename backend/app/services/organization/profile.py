@@ -36,6 +36,7 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db_availability import recover_session
+from app.models.domain_settings import DOMAIN_SETTINGS_MODELS
 from app.models.organization_profile import ORGANIZATION_CONTEXT_SOURCES, OrganizationProfileRecord
 from app.services.inventory.source_catalog import (
     BARE_REPOSITORY_HOST,
@@ -1853,6 +1854,34 @@ async def settings_profile(db: AsyncSession, row: Any) -> OrganizationProfile:
     if row is None:
         return parse_profile({})
     return await _with_settings(db, row, cached_profile(row))
+
+
+async def fields_profile(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str]
+) -> OrganizationProfile | None:
+    """The saved profile of *organization_id* with the fields *names* alone, in one statement (#6303).
+
+    For a reader of one or two settings: :func:`current_version` reads every settings table, the inventory entries
+    and the primary assets, 11 statements. The same precedence as :func:`settings_profile`: the field's settings
+    table, else the profile JSON. ``None`` when no profile is saved; every other field is at its default. Never for a
+    field of the inventory (``assets_exposure``, ``primary_assets``...), which neither holds.
+    """
+    from app.services.domain_settings import DOMAIN_FIELDS, apply
+
+    wanted = set(names)
+    tables = [m.__table__ for domain, m in DOMAIN_SETTINGS_MODELS.items() if wanted & set(DOMAIN_FIELDS[domain])]
+    query = select(OrganizationProfileRecord.profile, *(table.c.settings for table in tables)).where(
+        _of_organization(organization_id)
+    )
+    for table in tables:
+        query = query.outerjoin(table, table.c.organization_id == OrganizationProfileRecord.organization_id)
+    row = (await db.execute(query.limit(1))).first()
+    if row is None:
+        return None
+    saved, *settings = ({k: v for k, v in (part or {}).items() if k in wanted and v is not None} for part in row)
+    held = {name: value for part in settings for name, value in part.items()}
+    result: OrganizationProfile = apply(parse_profile(saved), held, organization_id)
+    return result
 
 
 def _attached(row: Any) -> bool:

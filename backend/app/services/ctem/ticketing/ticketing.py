@@ -6421,6 +6421,13 @@ async def apply_inbound_status(
     return None
 
 
+def target_of(configured: bool) -> dict[str, Any]:
+    """What the case screens show once it is known whether a behaviour opens tickets (pure)."""
+    if not configured:
+        return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
+    return {"connected": True, "settings": SETTINGS_PATH}
+
+
 async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
     """Whether a ticket behaviour opens tickets, for the case screens (CTEM-19-UI, #1032, #5258).
 
@@ -6433,9 +6440,7 @@ async def ticketing_target(db: AsyncSession) -> dict[str, Any]:
     configured = False
     if row is not None:
         configured = (await tb.load(db, row.organization_id)).any_configured
-    if not configured:
-        return {"connected": False, "reason": NOT_CONNECTED, "settings": SETTINGS_PATH}
-    return {"connected": True, "settings": SETTINGS_PATH}
+    return target_of(configured)
 
 
 async def person_ticket_links(db: AsyncSession, rendered: Sequence[dict[str, Any]]) -> None:

@@ -2609,8 +2609,12 @@ async def with_opening_pir(db: Any, body: dict[str, Any], case: Any) -> None:
     profile = None
     try:
         from app.services.organization import profile as org_context
+        from app.services.organization.pirs import overlay_profile
 
-        _row, profile = await org_context.current_profile(db, getattr(case, "organization_id", None))
+        # #6303: the two fields read here, never the whole profile with its assets.
+        fields = ("prioritization_policy", "pir_min_scores")
+        profile = await org_context.fields_profile(db, getattr(case, "organization_id", None), fields)
+        profile = await overlay_profile(db, profile or org_context.parse_profile({}))
     except Exception:
         logger.info("CTEM cases: the organization profile was not read for the opening PIR", exc_info=True)
     kind = "threat" if any(r.trigger_path == "relevant_threat" for r in rows) else "vulnerability"

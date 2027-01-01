@@ -171,19 +171,16 @@ async def _grants_decide(db: Any, group_id: uuid.UUID) -> bool:
 
 async def decision_fallback(db: Any, organization_id: uuid.UUID | None) -> Fallback:
     """The ``case_decision_fallback`` of *organization_id*'s profile; empty when unread or unset."""
-    from collections.abc import Mapping
-
-    from app.services.domain_settings import stored_profile
-    from app.services.organization.profile import current_version
+    from app.services.organization.profile import fields_profile
 
     try:
         async with db.begin_nested():
-            row = await current_version(db, organization_id)
+            # #6303: the one field, never the whole profile.
+            profile = await fields_profile(db, organization_id, ("case_decision_fallback",))
     except Exception:
         logger.info("CTEM decision fallback unavailable", exc_info=True)
         return Fallback()
-    profile = await stored_profile(db, row)
-    return parse_fallback(profile.get("case_decision_fallback") if isinstance(profile, Mapping) else None)
+    return parse_fallback(profile.case_decision_fallback if profile is not None else None)
 
 
 #: The payload key a pending decision card keeps the time of its last move under (damping).
