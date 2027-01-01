@@ -78,7 +78,8 @@ def _issue(member: tuple[Any, Any]) -> str:
 async def _reconcile(db: _Session, devices: list[str], *, keys: list[str] | None = None) -> int:
     case: Any = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4(), keys=keys or [KEY])
     answer = source_control_reads.SourceRead(devices=devices, details={}, tried_at="2026-12-23T07:59:00+00:00")
-    return await control_members._reconcile_control_members(db, case, KEY, answer, now=NOW)  # type: ignore[arg-type]
+    moves = await control_members._reconcile_control_members(db, case, KEY, answer, now=NOW)  # type: ignore[arg-type]
+    return moves.total
 
 
 async def test_a_coverage_gap_the_read_does_not_list_stays_open() -> None:

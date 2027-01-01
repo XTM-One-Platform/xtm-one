@@ -156,20 +156,20 @@ async def test_a_lone_case_is_re_keyed_retitled_and_its_card_refiled(monkeypatch
     case = _case(["restore_control:asset/gabrieles-macbook-pro"])
     session = _Session([[(case.id, "control_decay", {"state": "failed", "check_id": "scid-5091"})]])
     retitled: list[tuple[str, str]] = []
-    superseded: list[tuple[Any, int]] = []
+    superseded: list[tuple[Any, int, str]] = []
     joined: list[Any] = []
 
     async def retitle(_db: Any, _case_id: Any, old: str, new: str) -> int:
         retitled.append((old, new))
         return 1
 
-    async def supersede(_db: Any, survivor: Any, folded: int, *_a: Any, **_k: Any) -> int:
-        superseded.append((survivor, folded))
+    async def supersede(_db: Any, survivor: Any, folded: int, *_a: Any, **k: Any) -> int:
+        superseded.append((survivor, folded, k["moved"]))
         return 1
 
-    async def join(_db: Any, _org: Any, survivor: Any, fix: Any, **_k: Any) -> int:
+    async def join(_db: Any, _org: Any, survivor: Any, fix: Any, **_k: Any) -> set[str]:
         joined.append(fix.key)
-        return 3
+        return {"mac-1", "mac-2", "mac-3"}
 
     async def held(_db: Any, _case: Any) -> bool:
         return True
@@ -194,7 +194,7 @@ async def test_a_lone_case_is_re_keyed_retitled_and_its_card_refiled(monkeypatch
     assert "gabrieles" not in case.title and "scid-5091" in case.title
     assert retitled and retitled[0][1] == case.title
     # The 3 loose devices joined: the refiled card names every member device.
-    assert joined == ["restore_control:control/scid-5091"] and superseded == [(case, 3)]
+    assert joined == ["restore_control:control/scid-5091"] and superseded == [(case, 0, "3 device(s) joined")]
     assert any(getattr(e, "kind", None) == "note" for e in session.added)
 
 

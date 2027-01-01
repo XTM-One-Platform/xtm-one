@@ -96,8 +96,19 @@ SUPERSEDED_DECISION_RESULT = (
 )
 
 
+#: The same when no case was folded: devices joined, reopened or left on the control read (#7550).
+MOVED_DECISION_RESULT = (
+    "Cancelled by the platform: the devices of this case changed ({moved}); one decision naming every member "
+    "device is filed again by the case loop."
+)
+
+
 #: The ``loop_requested`` reason written on a survivor after a device fold (#5572).
 FOLD_REFILE_REASON = "per-device case(s) folded in: one remediation decision naming every member device (#5572)"
+
+
+#: The same when no case was folded (#7550).
+MOVED_REFILE_REASON = "{moved}: one remediation decision naming every member device"
 
 
 async def supersede_after_fold(
@@ -108,6 +119,9 @@ async def supersede_after_fold(
     now: datetime,
     counts: dict[str, int] | None = None,
     note: str | None = None,
+    *,
+    moved: str = "",
+    only_open: bool = False,
 ) -> int:
     """After a device fold, supersede the survivor's open remediation decisions and ask the loop again (#5572).
 
@@ -117,6 +131,10 @@ async def supersede_after_fold(
     a person answered is no longer open and is never touched; a card a run holds is left to it. A note on
     the survivor names what was folded (*note* replaces it). Answers how many cards were superseded; never raises.
 
+    #7550: *moved* says which devices joined, reopened or left on the control read, apart from the *folded* cases.
+    With *only_open* (devices only left) a case with no open remediation card writes and asks nothing: no card
+    names a device that left, so nothing is to decide again.
+
     #7441: the gate of each card cancelled ends with it, so the decision filed next is recorded. A case that gate
     parked, left with no open decision, goes back to ``analyzing`` until then.
     """
@@ -124,17 +142,25 @@ async def supersede_after_fold(
 
     superseded = 0
     ended: list[Any] = []
+    fold_said = f"{folded} per-device case(s) folded into this case (#5572)" if folded or not moved else ""
+    said = ", ".join(part for part in (fold_said, moved) if part)
+    result = SUPERSEDED_DECISION_RESULT if fold_said else MOVED_DECISION_RESULT.format(moved=moved)
+    reason = FOLD_REFILE_REASON if fold_said else MOVED_REFILE_REASON.format(moved=moved)
     try:
         async with db.begin_nested():
-            for item in await stale_decisions.open_decisions(db, str(survivor.id)):
-                key = str(getattr(item, "correlation_key", None) or "")
-                if key != f"{REMEDIATION_DECISION_PREFIX}{survivor.id}":
-                    continue
+            cards = [
+                item
+                for item in await stale_decisions.open_decisions(db, str(survivor.id))
+                if getattr(item, "correlation_key", None) == f"{REMEDIATION_DECISION_PREFIX}{survivor.id}"
+            ]
+            if only_open and not cards:
+                return 0
+            for item in cards:
                 if getattr(item, "status", None) in ("claimed", "in_progress") and getattr(
                     item, "claimed_by_run_id", None
                 ):
                     continue
-                platform_cancel(item, SUPERSEDED_DECISION_RESULT, now)
+                platform_cancel(item, result, now)
                 ended.append(item)
                 superseded += 1
             db.add(
@@ -145,8 +171,7 @@ async def supersede_after_fold(
                     now,
                     reason=note
                     or (
-                        f"{folded} per-device case(s) folded into this case (#5572); "
-                        f"{superseded} open remediation decision(s) superseded, one decision naming every member "
+                        f"{said}; {superseded} open remediation decision(s) superseded, one decision naming every member "
                         "device is filed again. Answers already given are kept."
                     ),
                 )
@@ -159,7 +184,7 @@ async def supersede_after_fold(
             if ended:
                 await merged_gates.hand_back(db, survivor, history, now=now)
             asked = loop_requests.request_loop(
-                db, events, survivor, actor=SYSTEM_ACTOR, reason=FOLD_REFILE_REASON, history=history, now=now
+                db, events, survivor, actor=SYSTEM_ACTOR, reason=reason, history=history, now=now
             )
     except Exception:
         logger.warning("CTEM case %s: decisions not superseded after a fold", survivor.id, exc_info=True)
