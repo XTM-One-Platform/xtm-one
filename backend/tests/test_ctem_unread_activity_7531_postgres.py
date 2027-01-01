@@ -76,9 +76,9 @@ def source(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Source]:
 async def _fold(world: World, at: datetime) -> int:
     async with world.sessions() as session:
         case = await session.get_one(CtemCase, world.case)
-        changed = await control_members.record_control_members(session, case, _fix(), now=at)
+        moves = await control_members.record_control_members(session, case, _fix(), now=at)
         await session.commit()
-        return changed
+        return moves.total
 
 
 async def _fold_as_before(world: World, at: datetime) -> int:

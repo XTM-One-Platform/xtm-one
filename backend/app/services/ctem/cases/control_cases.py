@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -48,14 +49,15 @@ async def fold_device_controls(
     deadline: float | None,
     fold_counts: dict[str, int] | None,
 ) -> int | None:
-    """The #5584 control folds of one organization's open cases; how many cases folded or re-keyed.
+    """The #5584 control folds of one organization's open cases; how many cases folded, re-keyed or changed devices.
 
     ``None`` when the deadline passed before a fold (the folds left wait for the next sweep). A fold
     with no other case (a lone per-device case, #5584 reopen) re-keys and retitles the case on its
     control or fix: the devices failing that control join it as their signals arrive, by the key.
     After every fold or re-key the case's open remediation card is superseded and the loop asked
     once for one card naming every member device (:func:`supersede_after_fold`); an answered card
-    and an accepted-risk case are never touched.
+    and an accepted-risk case are never touched. A case whose control read only took devices out asks the
+    loop only when it has an open remediation card, which still names them (#7550).
     """
     devices = [c for c in cases if is_device_control_case(c)]
     controls = await _device_control_case_reads(db, devices) if devices else {}
@@ -90,11 +92,12 @@ async def fold_device_controls(
                 )
             )
         seen.add(survivor.id)
-        joined = await control_members.join_loose_control_signals(
+        loose = await control_members.join_loose_control_signals(
             db, organization_id, survivor, fix, events=events, now=now
         )
-        joined += await control_members.record_control_members(db, survivor, fix, now=now, deadline=deadline)
-        await case_fold.supersede_after_fold(db, survivor, len(others) + joined, events, now, fold_counts)
+        moves = await control_members.record_control_members(db, survivor, fix, now=now, deadline=deadline)
+        moves = replace(moves, joined=moves.joined + len(loose))
+        await case_fold.supersede_after_fold(db, survivor, len(others), events, now, fold_counts, moved=moves.words())
         done += len(others) or 1
         logger.info(
             "CTEM case %s took %s per-device control case(s) of its control%s (#5584)",
@@ -117,12 +120,14 @@ async def fold_device_controls(
         if past_deadline(deadline):
             return None
         fix = case_fix.CaseFix(key=key, kind=case.remediation_kind, title=case.title or "")
-        recorded = await control_members.record_control_members(db, case, fix, now=now, deadline=deadline)
-        if not recorded:
+        moves = await control_members.record_control_members(db, case, fix, now=now, deadline=deadline)
+        if not moves.total:
             continue
-        await case_fold.supersede_after_fold(db, case, recorded, events, now, fold_counts)
+        await case_fold.supersede_after_fold(
+            db, case, 0, events, now, fold_counts, moved=moves.words(), only_open=not moves.came
+        )
         done += 1
-        logger.info("CTEM case %s took %s member device(s) of its control reading (#5584)", case.id, recorded)
+        logger.info("CTEM case %s: %s on its control reading (#5584)", case.id, moves.words())
         if events is not None:
             events.verticals.add(vertical)
             events.frame(case, "merge", now)

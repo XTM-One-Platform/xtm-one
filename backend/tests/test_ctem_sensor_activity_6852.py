@@ -249,8 +249,8 @@ async def test_two_organizations_apply_their_own_threshold_to_one_read(monkeypat
         recorded.append((case, finding.subject))
         return None, None
 
-    async def join(*_a: Any, **_k: Any) -> int:
-        return 0
+    async def join(*_a: Any, **_k: Any) -> set[str]:
+        return set()
 
     monkeypatch.setattr(source_control_reads, "_bearers", bearers)
     monkeypatch.setattr(source_control_reads, "_read_all", read_all)

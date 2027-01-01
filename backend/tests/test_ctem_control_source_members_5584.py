@@ -285,7 +285,7 @@ async def test_a_count_only_reading_takes_its_members_from_the_source(monkeypatc
     monkeypatch.setattr(ctem_control_members, "CONTROL_MEMBERS_PER_FOLD", 1000)
     count = await ctem_control_members.record_control_members(session, case, fix, now=NOW)  # type: ignore[arg-type]
     # mac-1 is the case's own device: 164 new members, one per failing device.
-    assert count == 164
+    assert count.came == 164
     assert [f.subject for f in recorded] == macs[1:]
     for finding in recorded:
         assert finding.trigger_path == "control_decay" and finding.subject_kind == "asset"
@@ -309,7 +309,7 @@ async def test_165_source_devices_are_recorded_within_the_fold_budget(monkeypatc
     monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
     deadline = time.monotonic() + 30
     count = await ctem_control_members.record_control_members(session, case, fix, now=NOW, deadline=deadline)  # type: ignore[arg-type]
-    assert count == 164
+    assert count.came == 164
 
 
 async def test_member_records_stop_past_the_fold_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -330,7 +330,7 @@ async def test_member_records_stop_past_the_fold_deadline(monkeypatch: pytest.Mo
     count = await ctem_control_members.record_control_members(  # type: ignore[arg-type]
         session, case, fix, now=NOW, deadline=time.monotonic() - 1
     )
-    assert count == ctem_control_members.CONTROL_MEMBERS_PAST_DEADLINE
+    assert count.came == ctem_control_members.CONTROL_MEMBERS_PAST_DEADLINE
     assert [f.subject for f in recorded] == macs[1 : 1 + ctem_control_members.CONTROL_MEMBERS_PAST_DEADLINE]
 
 
@@ -346,7 +346,7 @@ async def test_a_silent_sensor_case_takes_every_machine_in_its_health_state(monk
     monkeypatch.setattr(source_control_reads, "read_source", failing)
     _quiet_case_writes(monkeypatch)
     monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
-    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 5  # type: ignore[arg-type]
+    assert (await ctem_control_members.record_control_members(session, case, fix, now=NOW)).came == 5  # type: ignore[arg-type]
     assert {f.subject for f in recorded} == {"mac-b", "mac-c", "mac-d", "mac-e", "mac-f"}
 
 
@@ -361,7 +361,7 @@ async def test_a_reading_device_list_wins_over_the_source(monkeypatch: pytest.Mo
     recorded: list[Any] = []
     monkeypatch.setattr(source_control_reads, "read_source", failing)
     monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
-    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 2  # type: ignore[arg-type]
+    assert (await ctem_control_members.record_control_members(session, case, fix, now=NOW)).came == 2  # type: ignore[arg-type]
 
 
 async def test_a_fix_case_has_no_source_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -374,7 +374,7 @@ async def test_a_fix_case_has_no_source_read(monkeypatch: pytest.MonkeyPatch) ->
         raise AssertionError("a fix key has no source read")
 
     monkeypatch.setattr(source_control_reads, "read_source", failing)
-    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 0  # type: ignore[arg-type]
+    assert (await ctem_control_members.record_control_members(session, case, fix, now=NOW)).came == 0  # type: ignore[arg-type]
 
 
 def _quiet_case_writes(monkeypatch: pytest.MonkeyPatch, notes: list[Any] | None = None) -> None:
@@ -408,7 +408,7 @@ async def test_a_refused_member_is_recorded_again_a_recorded_one_is_not(monkeypa
     monkeypatch.setattr(source_control_reads, "read_source", failing)
     monkeypatch.setattr(side_finding_record, "record", _record_into(recorded))
     _quiet_case_writes(monkeypatch)
-    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 2  # type: ignore[arg-type]
+    assert (await ctem_control_members.record_control_members(session, case, fix, now=NOW)).came == 2  # type: ignore[arg-type]
     # mac-1 recorded already; mac-3 refused CONTROL_MEMBER_RETRIES times is left out.
     assert [f.subject for f in recorded] == ["mac-2", "mac-4"]
 
@@ -447,7 +447,7 @@ async def test_a_failed_read_is_noted_and_keeps_the_title(monkeypatch: pytest.Mo
     notes: list[str] = []
     monkeypatch.setattr(source_control_reads, "read_source", failing)
     _quiet_case_writes(monkeypatch, notes)
-    assert await ctem_control_members.record_control_members(session, case, fix, now=NOW) == 0  # type: ignore[arg-type]
+    assert (await ctem_control_members.record_control_members(session, case, fix, now=NOW)).came == 0  # type: ignore[arg-type]
     assert case.title == "Restore the control scid-5091"
     assert len(notes) == 1 and "AdvancedQuery.Read.All" in notes[0] and "Last tried t0" in notes[0]
 
