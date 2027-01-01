@@ -2543,7 +2543,9 @@ cases still to ask in `retry_case_ids`, and every next `ctem:validation:` card
 of the case asks for the steps until one that did
 (`retried_execution_failure_item_ids`) is answered. Each case of a shared fault
 keeps its own failed steps (`joined_failed_steps`), since each has its own
-scenario. A free-text answer is recorded as before and adds no step. Tests:
+scenario: an accept leaves out that case's steps too. A gate naming no inject
+settles a retry only when its filed activations or its scenario id show it holds
+the step. A free-text answer is recorded as before and adds no step. Tests:
 `tests/test_execution_fault_retry_7551.py`.
 
 A `route` answer routes (#5447): the option keeps its card (`keeps_waiting`),

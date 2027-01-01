@@ -729,7 +729,10 @@ def _with_joined_steps(
     if case_id is None or payload is None:
         return out
     have, new = failed_steps(correlation_key, stored, case_id), _filed_steps(payload)
-    if set(new.ids) <= set(have.ids) and (have.unmatched or not new.unmatched):
+    on_injector = _ids(payload.get(INJECTOR_INJECTS_KEY))
+    listed = failure_case(correlation_key, stored) == case_id or case_id in (stored.get(JOINED_STEPS_KEY) or {})
+    had = _ids(_case_fault(correlation_key, stored, case_id).get(INJECTOR_INJECTS_KEY)) if listed else []
+    if set(new.ids) <= set(have.ids) and (have.unmatched or not new.unmatched) and set(on_injector) <= set(had):
         return out
     raw = stored.get(JOINED_STEPS_KEY)
     joined = dict(raw) if isinstance(raw, Mapping) else {}
@@ -742,9 +745,25 @@ def _with_joined_steps(
         UNRESOLVED_INJECTS_KEY: _merged(
             (joined.get(case_id) or {}).get(UNRESOLVED_INJECTS_KEY), _ids(payload.get(UNRESOLVED_INJECTS_KEY))
         ),
+        INJECTOR_INJECTS_KEY: _merged((joined.get(case_id) or {}).get(INJECTOR_INJECTS_KEY), on_injector),
     }
     out[JOINED_STEPS_KEY] = joined
     return out
+
+
+def _case_fault(correlation_key: object, payload: Mapping[str, Any], case_id: str | None) -> Mapping[str, Any]:
+    """The inject lists of a shared fault for *case_id*, whose scenario has its own ids (#7551). Pure.
+
+    A case whose filing recorded no list of its own reads the fault's.
+    """
+    stored = payload.get(JOINED_STEPS_KEY)
+    joined = stored.get(case_id) if isinstance(stored, Mapping) else None
+    if not isinstance(joined, Mapping):
+        return payload
+    if failure_case(correlation_key, payload) != case_id:
+        return joined
+    lists = (FAILED_INJECTS_KEY, UNRESOLVED_INJECTS_KEY, INJECTOR_INJECTS_KEY, SCENARIO_INJECTS_KEY)
+    return {**payload, **{key: _merged(payload.get(key), _ids(joined.get(key))) for key in lists}}
 
 
 #: The failed steps a card names before it counts the rest, and the room one name takes.
@@ -796,11 +815,14 @@ def _with_retry_effect(correlation_key: object, ask: Any, payload: object) -> An
     return {**ask, "options": options}
 
 
-def _not_asked_because(payload: Mapping[str, Any], ask: object, injector: str | None, ids: Sequence[str]) -> str:
+def _not_asked_because(
+    payload: Mapping[str, Any], ask: object, injector: str | None, ids: Sequence[str], *, same_scenario: bool
+) -> str:
     """Why a re-run gate cannot ask for the failed steps *ids*, else ``""`` (#7551). Pure.
 
     An explicit accept is never undone by another fault's answer. A gate naming no inject
-    plays the whole scenario, unless its scope says otherwise or the step is disabled there.
+    plays the whole scenario, unless its scope says otherwise or the step is disabled there;
+    it must be known to hold the step (its filed activations, or *same_scenario*).
     """
     if set(ids) & set(_ids(payload.get(EXCLUDED_INJECTS_KEY))) or injector in _ids(payload.get(EXCLUDED_INJECTORS_KEY)):
         return "an earlier answer left it out"
@@ -810,6 +832,8 @@ def _not_asked_because(payload: Mapping[str, Any], ask: object, injector: str | 
     other = validation_scenario.is_atomic_gate(payload) or validation_scenario.is_scoped_gate(payload, ask)
     if other or payload.get(LAUNCH_KEY) or any(activations.get(i) is False for i in ids):
         return "this card does not launch it"
+    if not same_scenario and not all(activations.get(i) for i in ids):
+        return "this card does not say which scenario it runs"
     return ""
 
 
@@ -830,7 +854,9 @@ def ask_failed_steps(ask: Any, payload: object, failure: Any, case_id: str) -> t
     if str(failure.id) in _ids(stored.get(RETRIED_FAULTS_KEY)):
         return ask, stored, True
     gate_scenario = validation_scenario.gate_scenario_id(stored)
-    another = bool(gate_scenario and steps.scenario and gate_scenario.casefold() != steps.scenario.casefold())
+    both = bool(gate_scenario and steps.scenario)
+    same = both and str(gate_scenario).casefold() == steps.scenario.casefold()
+    another = both and not same
     known = frozenset(validation_scenario.filed_activations_of(stored) or ()) or steps.known
     ids = [] if another else [i for i in steps.ids if i in known]
     if len(ids) < len(steps.ids) or steps.unmatched:
@@ -842,7 +868,7 @@ def ask_failed_steps(ask: Any, payload: object, failure: Any, case_id: str) -> t
         ask = _with_context_line(ask, line)
     if not ids:
         return ask, stored, False
-    why = _not_asked_because(stored, ask, injector_of(failure.correlation_key), ids)
+    why = _not_asked_because(stored, ask, injector_of(failure.correlation_key), ids, same_scenario=same)
     if why:
         line = (
             f"{NOT_RETRIED_LEAD} {_steps_words(ids, steps.names)}, whose execution failed: {why}. The case's next "
@@ -1112,7 +1138,7 @@ def _injects_word(count: int) -> str:
     return f"{count} inject" if count == 1 else f"{count} injects"
 
 
-def accept_exclusion(failure: Any, answer: str) -> tuple[list[str], bool]:
+def accept_exclusion(failure: Any, answer: str, case_id: str | None = None) -> tuple[list[str], bool]:
     """(inject ids an accept answer excludes, whether the whole injector leaves the re-run) (#5646). Pure.
 
     ``accept`` excludes the failed steps the fault names (``failed_inject_ids``);
@@ -1120,9 +1146,11 @@ def accept_exclusion(failure: Any, answer: str) -> tuple[list[str], bool]:
     and the injector itself. A fault filed before #5646 names no failed step: its
     ``accept`` keeps the injector-wide exclusion it always had. A fault whose failed
     steps resolved to no scenario inject (#5670) excludes nothing on ``accept``: never
-    the whole injector by default.
+    the whole injector by default. With *case_id*, the lists are that case's (#7551).
     """
     payload = failure.payload if isinstance(getattr(failure, "payload", None), Mapping) else {}
+    if case_id is not None:
+        payload = _case_fault(failure.correlation_key, payload, case_id)
     failed = _ids(payload.get(FAILED_INJECTS_KEY))
     if answer == EXECUTION_FAILURE_ACCEPT and failed:
         return failed, False
@@ -1502,14 +1530,16 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
     for gate in await _parked_on(db, failure_id):
         stored = gate.payload or {}
         empty = False
+        case = gate_case(gate.correlation_key)
         if answer in ACCEPT_ANSWERS:
-            injects, whole = accept_exclusion(failure, answer)
+            injects, whole = accept_exclusion(failure, answer, case)
+            case_fault = _case_fault(failure.correlation_key, fault_payload, case)
             excluded = _merged(stored.get(EXCLUDED_INJECTS_KEY), injects)
             update: dict[str, Any] = {EXCLUDED_INJECTS_KEY: excluded} if excluded else {}
             if whole and injector:
                 update[EXCLUDED_INJECTORS_KEY] = _merged(stored.get(EXCLUDED_INJECTORS_KEY), [injector])
             gate.payload = {**stored, **update}
-            scope = _ids(stored.get(APPROVED_INJECTS_KEY)) or _ids(fault_payload.get(SCENARIO_INJECTS_KEY))
+            scope = _ids(stored.get(APPROVED_INJECTS_KEY)) or _ids(case_fault.get(SCENARIO_INJECTS_KEY))
             counts = exclusion_counts(scope, excluded)
             what = f"every inject of {name}" if whole else "the failed steps only"
             if counts is None:
@@ -1528,7 +1558,6 @@ async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, n
                 )
         else:
             line = f"The execution fault {failure_id} was answered {answer}: the re-run can run."
-            case = gate_case(gate.correlation_key)
             if case is not None:
                 gate.ask, gate.payload, _ = ask_failed_steps(gate.ask, stored, failure, case)
         remaining = [str(b) for b in gate.blocked_on or [] if str(b) != failure_id]

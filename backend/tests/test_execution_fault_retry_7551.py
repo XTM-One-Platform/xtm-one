@@ -292,6 +292,60 @@ async def test_each_case_gets_the_steps_that_failed_in_its_own_scenario() -> Non
     assert all(name in effect for name in ("Web request", "Scheduled task", "Other step"))
 
 
+@pytest.mark.parametrize(
+    ("option", "first_out", "other_out"),
+    [("accept", ["A"], ["Z"]), ("accept_injector", ["A", "B"], ["Y", "Z"])],
+)
+async def test_an_accept_leaves_out_the_steps_of_each_case(
+    option: str, first_out: list[str], other_out: list[str]
+) -> None:
+    failure = _row(KEY, payload=_fault_payload(injector_inject_ids=["A", "B"]), ask=_card("route", "route", "retry"))
+    db: Any = _Db(failure)
+    db.execute = _first(failure)
+    joining = _fault_payload(
+        case_id=OTHER_CASE,
+        failed_inject_ids=["Z"],
+        failed_inject_names={"Z": "Other step"},
+        scenario_inject_ids=["W", "Y", "Z"],
+        injector_inject_ids=["Y", "Z"],
+    )
+    assert await link.join_case(db, failure.id, payload=joining, now=NOW) is not None
+    first, other = _gate(failure), _gate(failure)
+    other.correlation_key = f"{link.VALIDATION_GATE_PREFIX}{OTHER_CASE}"
+    answered: Any = _Db(failure, first, other)
+    await link.release_on_answer(answered, failure, option=option, now=NOW)
+    assert first.payload["excluded_inject_ids"] == first_out
+    assert other.payload["excluded_inject_ids"] == other_out
+    left = 3 - len(other_out)
+    assert f"{left} left to run" in other.ask["context"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "settled"),
+    [
+        ({}, False),
+        ({"validation_scenario_id": "scenario-1"}, True),
+        ({"filed_inject_activations": {"A": True, "B": True}}, True),
+    ],
+    ids=["unknown-scenario", "same-scenario", "step-enabled"],
+)
+def test_a_whole_scenario_gate_settles_a_retry_only_when_it_holds_the_step(
+    payload: dict[str, Any], settled: bool
+) -> None:
+    failure = _row(KEY, payload=_fault_payload(scenario_id="scenario-1"))
+    ask, stored, asks = link.ask_failed_steps({"question": "Re-run?", "context": ""}, payload, failure, CASE)
+    assert asks is settled and (link.RETRIED_FAULTS_KEY in stored) is settled
+    assert (card_leads.NOT_RETRIED_LEAD in ask["context"]) is not settled
+
+
+def test_an_approved_list_can_ask_for_a_step_filed_disabled() -> None:
+    # The launch enables an approved inject built disabled, and refuses a retired or unsafe one itself.
+    failure = _row(KEY, payload=_fault_payload())
+    waiting = {"approved_inject_ids": ["B"], "filed_inject_activations": {"A": False, "B": True}}
+    _ask, stored, asks = link.ask_failed_steps({"question": "Re-run?"}, waiting, failure, CASE)
+    assert asks is True and stored["approved_inject_ids"] == ["B", "A"]
+
+
 def _first(failure: Any) -> Any:
     async def execute(query: Any) -> Any:
         # The fault by its id; the case's waiting gates: none.
