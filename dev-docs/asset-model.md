@@ -833,6 +833,16 @@ assets running a product.
   that finds nothing answers, beside its `hint`, the `coverage` block of `find_assets_running` (#7176): the
   asset categories no connected source inventories. The block is about the inventory, not about
   the product searched: in the threat relevance check, a product no call searched stays `not_run` whatever it says.
+  The `hint` says why the answer is empty (#7559): `without_filters` counts, per type, the software the text matches
+  once the filters are left out; `operating_system` gives the family the text names, the number of assets holding it
+  in `os_family` (every release and edition) and the `os_family` values to pass to `search_assets`. A product that
+  is neither keeps the plain hint.
+  When neither explains the zero, this search and `find_assets_running` on a product name look for the product in the
+  asset names (#7562): `assets_named` gives the exact `total`, the count per category, the `words` found and the
+  first five assets (id, name, category; code repositories, identities and SaaS applications last). The whole text
+  is looked for first, then each of its words that no recorded software carries: `VMware ESXi` finds `esxi-001`
+  through `esxi`, and `Server` is no lead where another product is named so. The owner and the device user are never
+  read. A name is a lead: `total` stays 0, and the threat relevance check reads the call as no row.
   The name `tech_stack` is retired with no alias (Sam, 24 Nov 2026): the category, the rows section, the
   import and sync section and the outbound pairing are all `software`. `s1495swprofile01` turned each profile
   tech stack row into a hand-typed Software (a hand CPE kept as the override) and renamed stored category
@@ -899,7 +909,9 @@ at the end of every rebuild, and of every row write that replaces or writes an a
   across ecosystems (`matcher_software` merges them). Type (`application`,
   `operating_system`, `library`, `firmware`, `container_image`, `saas`), product-level CPE 2.3 (version `*`) and
   its state (`override`, `reported`, `high`, `medium`, `low`, `unresolved`, the `resolve_cpe` rule: never guessed),
-  the administrator's `cpe_override`, product PURL (no `@version`), sources, first and last seen. `origin`
+  the administrator's `cpe_override`, product PURL (no `@version`), sources, first and last seen. A synced software
+  no source types is `operating_system` when `systems.named` reads its name as one behind its own publisher
+  (`undeclared_type`, #7559), else `application`; a language package never is. `origin`
   `synced`: a source reports it, read-only to people; `manual`: typed by an administrator.
 - `organization_software_versions`: one per software and version, `unknown` when no source gives it (never empty),
   with the version's CPE (reported, else the software's with the version set) and PURL; `eol` when known.

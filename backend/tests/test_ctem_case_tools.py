@@ -62,6 +62,9 @@ class _Db:
     async def flush(self):
         return None
 
+    async def refresh(self, _row: object, **_options: object) -> None:
+        return None
+
     def add(self, row):
         self.added.append(row)
 

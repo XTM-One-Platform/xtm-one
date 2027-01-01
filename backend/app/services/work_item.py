@@ -3430,8 +3430,12 @@ async def update_work_item(
     remove_attachment_file_ids: Sequence[str] | None = None,
     require_person_ask: bool = False,
     expect_updated_at: str | None = None,
+    revise_card: bool = False,
 ) -> dict | None:
     """Update a work item's fields.
+
+    *revise_card* (platform code only, with *ask*): what the waiting card approves changed, so its
+    revision goes up and an answer given on the card read before is refused (#7131, #7546).
 
     *expect_updated_at* (the ``updated_at`` the caller read, ISO-8601) makes
     the write conditional: the row is locked and, when the item moved since
@@ -4040,6 +4044,10 @@ async def update_work_item(
             ask_warnings += covers
             # The agent is told when the platform's lines left none of its own text on the card (#6185).
             ask_warnings += hidden_context_warning(new_ask, completed)
+            if revise_card and waited and completed:
+                from app.services.decision_ask import REVISION_FIELD, card_revision
+
+                completed = {**completed, REVISION_FIELD: card_revision(asked_before) + 1}
             item.ask = with_source_links(completed, item.description, item.payload)
             if human and item.ask != asked_before:
                 # A new ask is a new question: the answer recorded on the previous one

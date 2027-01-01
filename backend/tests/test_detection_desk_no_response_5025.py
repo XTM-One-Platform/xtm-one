@@ -71,7 +71,8 @@ async def test_answering_accept_unmet_silences_the_next_simulation(
 @pytest.mark.parametrize(
     ("cause", "question"),
     [
-        ("no_rule", "Deploy the drafted detection rule?"),
+        # #7546: no rule is drafted and nobody here can deploy one, so the card asks whether it now exists.
+        ("no_rule", "Is a detection rule now deployed for this gap?"),
         ("no_log", "Repair the missing log source?"),
     ],
 )
@@ -121,7 +122,7 @@ async def test_a_prevention_only_inject_missed_outright_may_be_no_rule(
     # missed outright also reads missing [prevention], so a detection-absent cause stands.
     answer = await _propose(validated, root_cause="no_rule", missing=["prevention"])
     assert isinstance(answer, dict) and answer["recorded"] == "detection_gap"
-    assert filed[0]["ask"]["question"] == "Deploy the drafted detection rule?"
+    assert filed[0]["ask"]["question"] == "Is a detection rule now deployed for this gap?"
 
 
 def test_the_desk_and_the_tool_know_no_response() -> None:

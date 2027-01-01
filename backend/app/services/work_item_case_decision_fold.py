@@ -1196,9 +1196,13 @@ def _refiled_ask(
     if isinstance(own, Mapping) and isinstance(own.get("options"), list) and own.get("options"):
         from app.services.ctem.cases.detection_gap_merge import corrected_gap_ask
 
-        card = entry.get(ARTEFACT_PAYLOAD_FIELD)
+        stored = entry.get(ARTEFACT_PAYLOAD_FIELD)
+        card = dict(stored) if isinstance(stored, Mapping) else {}
+        if artifact is not None:
+            # #7546: the rule is kept beside the compact payload; the card must not read as having none.
+            card["rule_draft"] = artifact["code"]
         # #6054: a no_response card filed with no drafted control is never asked again recommending Done.
-        own = corrected_gap_ask(dict(own), dict(card) if isinstance(card, Mapping) else {}, entry.get("root_cause"))
+        own = corrected_gap_ask(dict(own), card, entry.get("root_cause"))
         kept = {k: v for k, v in own.items() if k != FULL_CONTEXT_FIELD}
         original = str(own.get(FULL_CONTEXT_FIELD) or own.get("context") or "").strip()
         shown = str(own.get("context") or "").strip()

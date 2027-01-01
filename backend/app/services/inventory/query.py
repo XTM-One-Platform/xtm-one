@@ -26,12 +26,13 @@ an asset's name or a software's description is third-party text.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, case, cast, func, or_, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.inventory_primary_assets import InventoryPrimaryAsset
@@ -71,6 +72,11 @@ MAX_PRODUCT_CANDIDATES = 1000
 #: How many software a miss names as near matches (``similar_products``) and a hit names (``products_matched``).
 MAX_SIMILAR = 10
 MAX_PRODUCTS_NAMED = 20
+#: How many assets whose name carries the product a miss names (``assets_named``), and the words it tries (#7562).
+MAX_ASSETS_NAMED = 5
+MAX_NAME_WORDS = 8
+#: The shortest text read inside a name: a shorter one must be a word of it (``go`` is not in ``google-1``).
+MIN_NAME_TEXT = 3
 
 #: Fields an asset aggregation groups by: the asset's merged fields, plus ``source``.
 ASSET_GROUP_FIELDS: tuple[str, ...] = (
@@ -218,14 +224,14 @@ async def search_assets(
     return page(items, total=found.total, offset=start, limit=size, **extra)
 
 
-async def _category_counts(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
-    """The organization's assets per category (lower-cased), every filter left out: one statement."""
+async def _category_counts(db: AsyncSession, organization_id: uuid.UUID, *where: Any) -> dict[str, int]:
+    """The organization's assets per category (lower-cased), those matching *where* alone: one statement."""
     value = func.lower(func.coalesce(store._field_value("category"), ""))
     rows = (
         await db.execute(
             select(value, func.count())
             .select_from(OrganizationAsset)
-            .where(OrganizationAsset.organization_id == organization_id)
+            .where(OrganizationAsset.organization_id == organization_id, *where)
             .group_by(value)
         )
     ).all()
@@ -459,7 +465,10 @@ async def search_software(
 
     Every word of *query* must be found in the name, vendor or product, with ``_ - . /`` read as a
     space on both sides (#5408). A search that finds nothing answers a ``hint`` and the ``coverage``
-    of the inventory (#7176): a zero is not proof the software is absent.
+    of the inventory (#7176): a zero is not proof the software is absent. The hint says what the filters
+    removed (``without_filters``) and, for an operating system, how many assets hold it on their own
+    fields (``operating_system``), since many are never listed as software (#7559). When neither explains
+    the zero, it names the assets whose name carries the text (``assets_named``, #7562).
     """
     size, start = _limit(limit), _offset(offset)
     found = await software_store.list_software(
@@ -475,9 +484,55 @@ async def search_software(
         limit=size,
     )
     if not found.total and str(query or "").strip():
+        filters = (software_type, vendor, origin, cpe_state)
+        filtered = unknown_version is not None or any(software_store._values(f or "") for f in filters)
+        extra = await _why_no_software(db, organization_id, str(query), str(vendor or ""), filtered=filtered)
         coverage = await _uncovered(db, organization_id)
-        return page([], total=0, offset=start, limit=size, hint=NO_SOFTWARE_HINT, coverage=coverage)
+        return page([], total=0, offset=start, limit=size, **extra, coverage=coverage)
     return page(list(found.items), total=found.total, offset=start, limit=size)
+
+
+async def _why_no_software(
+    db: AsyncSession, organization_id: uuid.UUID, query: str, vendor: str, *, filtered: bool
+) -> dict[str, Any]:
+    """The ``hint`` of a software search that found nothing, with the counts behind it (#7559).
+
+    Two facts make such a zero misleading: the filters removed the rows the text matches, and the text
+    names an operating system, which a source may write on the asset alone. Neither: the plain hint, behind
+    the assets whose name carries the text when there are some (:func:`_assets_named`).
+    """
+    extra: dict[str, Any] = {}
+    hints: list[str] = []
+    removed = await software_store.types_matching(db, organization_id, query) if filtered else {}
+    if removed:
+        total = sum(removed.values())
+        extra["without_filters"] = {"total": total, "types": removed}
+        types = ", ".join(f"{kind}: {count}" for kind, count in removed.items())
+        hints.append(
+            f"The filters removed every match: without them this text matches {total} software ({types}). "
+            "Search again without the filters to read them."
+        )
+    # A release past a closing number (``Windows Server 2012 R2``) is read by ``family_of`` alone.
+    family = operating_system_named(query, vendor) or systems.family_of(query)
+    held = await _system_values(db, organization_id, family) if family and systems.published_by(family, vendor) else {}
+    if held:
+        assets = sum(held.values())
+        extra["operating_system"] = {
+            "family": family,
+            "assets": assets,
+            "os_family": list(held)[: store.MAX_HELD_VALUES],
+        }
+        hints.append(
+            f"{family} is an operating system: it is held on the assets (os_family, os_version), not always as "
+            f"software. Assets of this family, every release and edition, servers and workstations: {assets}. "
+            "search_assets(os_family=...) with the values of operating_system.os_family lists them all; "
+            f'find_assets_running(product="{family}") reads the systems listed as software first, and these '
+            "assets only when there is none."
+        )
+    if hints:
+        return {"hint": " ".join(hints), **extra}
+    named = await _assets_named(db, organization_id, query, vendor)
+    return {**named, "hint": f"{named['hint']} {NO_SOFTWARE_HINT}" if named else NO_SOFTWARE_HINT}
 
 
 #: What a software search that found nothing answers beside its zero (#5408).
@@ -485,6 +540,91 @@ NO_SOFTWARE_HINT = (
     "Nothing matched this text, which does not prove the software is absent: try one word of the "
     "product or its vendor, then find_assets_running or get_software on the product name."
 )
+
+
+def _word_of(column: Any, word: str) -> Any:
+    """Whether *word* (in search form) is a word of *column*: no letter touches it (``esxi`` in ``esxi01``)."""
+    pattern = f"(^|[^[:alpha:]]){re.escape(word)}($|[^[:alpha:]])"
+    return software_store.search_column(column).regexp_match(pattern)
+
+
+async def _telling_words(db: AsyncSession, organization_id: uuid.UUID, text: str, vendor: str) -> list[str]:
+    """The words of *text* an asset's name carries and no recorded software does: one statement (#7562).
+
+    A word another software carries (``VMware``, ``Server``) tells its publisher or its kind, not the
+    product that is missing. Language packages are left out of that test: a build lists thousands, named
+    with ordinary words. So are *vendor*'s own words, numbers and words under :data:`MIN_NAME_TEXT`.
+    """
+    asked = set(software_store.search_terms(vendor))
+    words = [
+        word
+        for word in dict.fromkeys(software_store.search_terms(text))
+        if len(word) >= MIN_NAME_TEXT and word not in asked and any(c.isalpha() for c in word)
+    ][:MAX_NAME_WORDS]
+    if not words:
+        return []
+    asset, soft = OrganizationAsset, OrganizationSoftware
+    tells = [
+        and_(
+            select(asset.id).where(asset.organization_id == organization_id, _word_of(asset.name_key, word)).exists(),
+            ~select(soft.id)
+            .where(
+                soft.organization_id == organization_id,
+                soft.ecosystem == "",
+                or_(*(_word_of(c, word) for c in (soft.name_key, soft.vendor_key, soft.product_key))),
+            )
+            .exists(),
+        )
+        for word in words
+    ]
+    row = (await db.execute(select(*tells))).one()
+    return [word for word, telling in zip(words, row, strict=True) if telling]
+
+
+async def _assets_named(db: AsyncSession, organization_id: uuid.UUID, text: str, vendor: str = "") -> dict[str, Any]:
+    """The assets whose NAME carries a product no software matched, with the ``hint`` to read them (#7562).
+
+    A server may be known by its name alone, its system and software never recorded. The name only, never
+    the owner nor the device user :func:`search_assets` reads too. The whole text is looked for first, its
+    separators folded as a software search folds them; when no name holds it, each of its telling words
+    (:func:`_telling_words`: ``VMware ESXi`` finds ``esxi-001``). ``total`` is exact, the list short, the
+    categories that hold no system (a code repository) last. Empty when no name matches.
+    """
+    asset, whole = OrganizationAsset, software_store.search_key(text)
+    if not whole:
+        return {}
+    if len(whole) < MIN_NAME_TEXT:
+        carries = _word_of(asset.name_key, whole)
+    else:
+        carries = software_store.search_column(asset.name_key).contains(whole, autoescape=True)
+    words, categories = [whole], await _category_counts(db, organization_id, carries)
+    if not categories:
+        words = await _telling_words(db, organization_id, text, vendor)
+        if not words:
+            return {}
+        carries = or_(*(_word_of(asset.name_key, word) for word in words))
+        categories = await _category_counts(db, organization_id, carries)
+    category = func.lower(func.coalesce(store._field_value("category"), ""))
+    rows = await db.execute(
+        select(asset.id, asset.name, category)
+        .where(asset.organization_id == organization_id, carries)
+        .order_by(case((category.in_(sorted(NO_OS_CATEGORIES)), 1), else_=0), asset.name_key, asset.id)
+        .limit(MAX_ASSETS_NAMED)
+    )
+    items = [{"id": str(asset_id), "name": name, "category": kind} for asset_id, name, kind in rows.all()]
+    total = sum(categories.values())
+    said = ", ".join(f'"{word}"' for word in words)
+    hint = (
+        f"No software matched, but {total} asset{' carries' if total == 1 else 's carry'} {said} in the name "
+        "(assets_named). A name is a lead, not proof: what the asset runs may not be recorded. Read it with "
+        "get_asset before concluding."
+    )
+    if total > len(items):
+        hint += f" The first {len(items)} are listed; search_assets on that text pages the others."
+    return {
+        "hint": hint,
+        "assets_named": {"total": total, "words": words, "categories": categories, "items": items},
+    }
 
 
 async def get_software(
@@ -766,7 +906,8 @@ async def find_assets_running(
     the trailing architecture, locale and version qualifiers a device inventory writes
     (``Mozilla Thunderbird (x64 fr)``, ``Oracle VirtualBox 7.2.6``), the software matched
     named in ``products_matched``. A name that matches nothing answers the software it merely
-    contains in ``similar_products``, so a naming miss never reads as "nobody runs it" (#2748).
+    contains in ``similar_products``, so a naming miss never reads as "nobody runs it" (#2748), and the
+    assets whose name carries it in ``assets_named``, *filters* left out (#7562).
     *version* is an exact version; *min_version* / *max_version* a range (``1.2 <= v < 1.4`` by default).
     Version comparison is semantic (``1.10`` > ``1.9``); a version that is not comparable
     (``unknown``, a build tag) is listed in ``uncomparable`` and never counted inside a range.
@@ -816,6 +957,7 @@ async def find_assets_running(
                 products_matched=[],
                 similar_products=await _similar_products(db, organization_id, product, vendor),
                 coverage=await _uncovered(db, organization_id),
+                **await _assets_named(db, organization_id, product, vendor),
             )
         where.append(soft.id.in_([sid for sid, _name in named]))
     candidates = (
@@ -993,6 +1135,18 @@ def _system_clause(family: str) -> Any:
     names = systems.every_name(family)
     column = func.lower(func.replace(store._field_value("os_family"), "_", " "))
     return or_(column.in_(sorted(names)), *(column.like(_like_escape(n) + " %", escape="\\") for n in sorted(names)))
+
+
+async def _system_values(db: AsyncSession, organization_id: uuid.UUID, family: str) -> dict[str, int]:
+    """The ``os_family`` values the assets of *family* hold, with their asset count, the most held first."""
+    value, count = store._field_value("os_family"), func.count()
+    rows = await db.execute(
+        select(value, count)
+        .where(*store._asset_where(organization_id), _system_clause(family))
+        .group_by(value)
+        .order_by(count.desc(), value)
+    )
+    return {str(held): int(assets) for held, assets in rows.all()}
 
 
 async def _assets_on_system(

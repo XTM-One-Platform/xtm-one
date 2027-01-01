@@ -1850,14 +1850,33 @@ DETECTION_GAP_KIND = "detection_gap"
 MAX_GAP_SIGHTINGS = 50
 
 
+def rule_draft_digest(draft: object) -> str:
+    """A short digest of a drafted rule, white space aside; empty for no draft (#7546). Pure."""
+    words = " ".join(str(draft or "").split())
+    return hashlib.sha256(words.encode()).hexdigest()[:16] if words else ""
+
+
+def _answer_rule_id(evidence: str | None) -> str:
+    """The rule an answer of a gap read back, empty when it names none. Pure."""
+    try:
+        read = json.loads(evidence or "{}")
+    except ValueError:
+        return ""
+    return str(read.get("rule_id") or "") if isinstance(read, dict) else ""
+
+
 def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
     """The detection gaps proposed on the case, one per gap key, oldest first (#2393).
 
     Each carries its proposal (root cause, remediation, drafted rule, decision item)
     and its answer once given; a gap proposed again keeps its first decision item when
     the newer proposal names none, takes the newer drafted rule when one is given, and
-    adds the simulation, inject and evidence to ``sightings`` (#4380).
+    adds the simulation, inject and evidence to ``sightings`` (#4380). #7546: the rule an answer read
+    back stays on the gap (``deployed_rule``) when it is proposed again, and ``deploy_passed`` says
+    its gate let the deploy run with no card, until an answer is recorded.
     """
+    from app.services.work_item_case_decision_fold import APPLIED_GAP_OUTCOMES
+
     gaps: dict[str, dict[str, Any]] = {}
     rows = [e for e in events if e.kind == DETECTION_GAP_KIND and e.from_value]
     for row in sorted(rows, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
@@ -1866,7 +1885,16 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
         to = row.to_value or ""
         if to.startswith("answered:"):
             if key in gaps:
-                gaps[key]["answer"] = {"outcome": to.split(":", 1)[1], "by": row.reason, "at": at}
+                outcome = to.split(":", 1)[1]
+                gaps[key]["answer"] = {"outcome": outcome, "by": row.reason, "at": at}
+                gaps[key].pop("deploy_passed", None)
+                rule_id = _answer_rule_id(row.evidence)
+                if rule_id and outcome.strip().lower() in APPLIED_GAP_OUTCOMES:
+                    gaps[key]["deployed_rule"] = {
+                        "rule_id": rule_id,
+                        "draft": rule_draft_digest(gaps[key].get("rule_draft")),
+                        "at": at,
+                    }
             continue
         try:
             detail = json.loads(row.evidence or "{}")
@@ -1896,6 +1924,12 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
             "sightings": sightings,
             "answer": None,
         }
+        if before.get("deployed_rule"):
+            gaps[key]["deployed_rule"] = before["deployed_rule"]
+        # A pass is for the rule it was given on: a changed draft needs its own decision.
+        same_draft = rule_draft_digest(gaps[key]["rule_draft"]) == rule_draft_digest(before.get("rule_draft"))
+        if detail.get("deploy_passed") or (before.get("deploy_passed") and same_draft):
+            gaps[key]["deploy_passed"] = True
     return list(gaps.values())
 
 
