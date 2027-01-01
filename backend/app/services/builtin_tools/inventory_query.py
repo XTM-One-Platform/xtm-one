@@ -297,12 +297,15 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         (
             SEARCH_SOFTWARE,
             _search_software,
-            "Search the software the organization runs (name, vendor, product, CPE), with version and asset counts.",
+            "Search the software the organization runs (name, vendor, product), with version and asset counts.",
             {
                 "query": {"type": "string", "description": "Text to match."},
-                "software_type": {**_LIST, "description": "application, operating_system, library... (any of)."},
+                "software_type": {
+                    **_LIST,
+                    "description": "application, library, operating_system... An OS may be on the asset only: os_family.",
+                },
                 "vendor": {"type": "string", "description": "Vendor."},
-                "unknown_version": {"type": "boolean", "description": "true: only software with an unknown version."},
+                "unknown_version": {"type": "boolean", "description": "true: unknown version only."},
                 **_PAGE,
             },
             [],
@@ -325,7 +328,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
             "dependency, with the asset filters; rows carry criticality and primary assets. A 0 carries "
             "coverage: categories no source inventories are not unaffected.",
             {
-                "product": {"type": "string", "description": "Product name or software id (or give cpe)."},
+                "product": {"type": "string", "description": "Product name or software id (or cpe)."},
                 "vendor": {"type": "string", "description": "Vendor."},
                 "cpe": {"type": "string", "description": "Product CPE 2.3."},
                 "version": {"type": "string", "description": "Exact version."},

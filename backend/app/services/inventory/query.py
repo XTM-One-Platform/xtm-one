@@ -459,7 +459,9 @@ async def search_software(
 
     Every word of *query* must be found in the name, vendor or product, with ``_ - . /`` read as a
     space on both sides (#5408). A search that finds nothing answers a ``hint`` and the ``coverage``
-    of the inventory (#7176): a zero is not proof the software is absent.
+    of the inventory (#7176): a zero is not proof the software is absent. The hint says what the filters
+    removed (``without_filters``) and, for an operating system, how many assets hold it on their own
+    fields (``operating_system``), since many are never listed as software (#7559).
     """
     size, start = _limit(limit), _offset(offset)
     found = await software_store.list_software(
@@ -475,9 +477,51 @@ async def search_software(
         limit=size,
     )
     if not found.total and str(query or "").strip():
+        filters = (software_type, vendor, origin, cpe_state)
+        filtered = unknown_version is not None or any(software_store._values(f or "") for f in filters)
+        extra = await _why_no_software(db, organization_id, str(query), str(vendor or ""), filtered=filtered)
         coverage = await _uncovered(db, organization_id)
-        return page([], total=0, offset=start, limit=size, hint=NO_SOFTWARE_HINT, coverage=coverage)
+        return page([], total=0, offset=start, limit=size, **extra, coverage=coverage)
     return page(list(found.items), total=found.total, offset=start, limit=size)
+
+
+async def _why_no_software(
+    db: AsyncSession, organization_id: uuid.UUID, query: str, vendor: str, *, filtered: bool
+) -> dict[str, Any]:
+    """The ``hint`` of a software search that found nothing, with the counts behind it (#7559).
+
+    Two facts make such a zero misleading: the filters removed the rows the text matches, and the text
+    names an operating system, which a source may write on the asset alone. Neither: the plain hint.
+    """
+    extra: dict[str, Any] = {}
+    hints: list[str] = []
+    removed = await software_store.types_matching(db, organization_id, query) if filtered else {}
+    if removed:
+        total = sum(removed.values())
+        extra["without_filters"] = {"total": total, "types": removed}
+        types = ", ".join(f"{kind}: {count}" for kind, count in removed.items())
+        hints.append(
+            f"The filters removed every match: without them this text matches {total} software ({types}). "
+            "Search again without the filters to read them."
+        )
+    # A release past a closing number (``Windows Server 2012 R2``) is read by ``family_of`` alone.
+    family = operating_system_named(query, vendor) or systems.family_of(query)
+    held = await _system_values(db, organization_id, family) if family and systems.published_by(family, vendor) else {}
+    if held:
+        assets = sum(held.values())
+        extra["operating_system"] = {
+            "family": family,
+            "assets": assets,
+            "os_family": list(held)[: store.MAX_HELD_VALUES],
+        }
+        hints.append(
+            f"{family} is an operating system: it is held on the assets (os_family, os_version), not always as "
+            f"software. Assets of this family, every release and edition, servers and workstations: {assets}. "
+            "search_assets(os_family=...) with the values of operating_system.os_family lists them all; "
+            f'find_assets_running(product="{family}") reads the systems listed as software first, and these '
+            "assets only when there is none."
+        )
+    return {"hint": " ".join(hints) or NO_SOFTWARE_HINT, **extra}
 
 
 #: What a software search that found nothing answers beside its zero (#5408).
@@ -993,6 +1037,18 @@ def _system_clause(family: str) -> Any:
     names = systems.every_name(family)
     column = func.lower(func.replace(store._field_value("os_family"), "_", " "))
     return or_(column.in_(sorted(names)), *(column.like(_like_escape(n) + " %", escape="\\") for n in sorted(names)))
+
+
+async def _system_values(db: AsyncSession, organization_id: uuid.UUID, family: str) -> dict[str, int]:
+    """The ``os_family`` values the assets of *family* hold, with their asset count, the most held first."""
+    value, count = store._field_value("os_family"), func.count()
+    rows = await db.execute(
+        select(value, count)
+        .where(*store._asset_where(organization_id), _system_clause(family))
+        .group_by(value)
+        .order_by(count.desc(), value)
+    )
+    return {str(held): int(assets) for held, assets in rows.all()}
 
 
 async def _assets_on_system(

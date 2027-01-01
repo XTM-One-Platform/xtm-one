@@ -58,6 +58,7 @@ from app.services import software_names
 from app.services.ctem.assets import product_identity as identity_match
 from app.services.ctem.assets.inventory_rows import PUBLISHER_SUFFIXES, publisher_key
 from app.services.inventory import asset_identity as identity
+from app.services.inventory import systems
 from app.services.inventory.asset_platforms import asset_platforms
 
 logger = logging.getLogger(__name__)
@@ -353,7 +354,7 @@ def software_types(software: Iterable[Mapping[str, Any]]) -> dict[SoftwareKey, s
 
     An SBOM component says what it is (``library``, ``operating_system``, ...);
     a type other than ``application`` wins, a value outside :data:`SOFTWARE_TYPES`
-    is ignored. A software no source types is absent (the sync keeps ``application``).
+    is ignored. A software no source types is absent (the sync reads :func:`undeclared_type`).
     """
     out: dict[SoftwareKey, str] = {}
     for soft in software:
@@ -365,6 +366,20 @@ def software_types(software: Iterable[Mapping[str, Any]]) -> dict[SoftwareKey, s
         if out.get(key, "application") == "application":
             out[key] = declared
     return out
+
+
+def undeclared_type(vendor: str, product: str, ecosystem: str = "") -> str:
+    """The type of a software no source types (pure, #7559): ``operating_system`` when its name is one's.
+
+    Microsoft Defender lists ``windows_11`` beside the programs of a device and types neither. The name is
+    read by :mod:`systems`, behind its own publisher only, and never for a language package: the cargo crate
+    ``windows`` is a library (#6011).
+    """
+    if ecosystem:
+        return "application"
+    publisher = publisher_key(vendor)
+    said = systems.named(product) or systems.named(f"{publisher} {product}" if publisher else None)
+    return "operating_system" if said and systems.published_by(said.family, publisher) else "application"
 
 
 async def has_legacy_package_record(db: AsyncSession, organization_id: uuid.UUID) -> bool:
@@ -578,7 +593,8 @@ async def sync_software(
 ) -> dict[str, int]:
     """Bring the software, versions and dependencies of *organization_id* in line with its installations.
 
-    *types* (:func:`software_types`) gives a synced software the type its sources declare;
+    *types* (:func:`software_types`) gives a synced software the type its sources declare, a software
+    none of them types being read by its name (:func:`undeclared_type`, #7559);
     a hand-typed software keeps the type its administrator chose.
 
     A software is keyed by publisher, product and ecosystem (#3910, #4119): sources that spell
@@ -684,7 +700,7 @@ async def sync_software(
             db.add(soft)
             stored[key] = soft
         if soft.origin != "manual":
-            soft.software_type = folded_types.get(key, "application")
+            soft.software_type = folded_types.get(key) or undeclared_type(row.vendor, row.product, key[2])
         soft.vendor = _cut(row.vendor, 200)
         soft.product = _cut(row.product, 200)
         # The name an administrator gave a hand-typed software stays; a synced one takes the sources'.
@@ -901,6 +917,18 @@ def _software_where(
     elif unknown_version is False:
         where.append(soft.id.not_in(unknown_ids))
     return where
+
+
+async def types_matching(db: AsyncSession, organization_id: uuid.UUID, q: str) -> dict[str, int]:
+    """How many software match the search *q* alone, per type: what the filters of an empty list removed (#7559)."""
+    soft = OrganizationSoftware
+    rows = await db.execute(
+        select(soft.software_type, func.count())
+        .where(*_software_where(organization_id, q=q))
+        .group_by(soft.software_type)
+        .order_by(soft.software_type)
+    )
+    return {str(kind): int(count) for kind, count in rows.all()}
 
 
 async def software_facets(
