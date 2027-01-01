@@ -12185,24 +12185,30 @@ async def run_agent_loop(
         return True
 
     def _mark_spent_wait(response: ChatResponse, open_ids: list[str] | None = None) -> ChatResponse:
-        """Mark the answer of a closing turn partial, naming the tasks it leaves; a no-op on any other run."""
+        """Mark the answer of a closing turn partial, naming the tasks it leaves; a no-op on any other run.
+
+        *open_ids* is ``None`` when they were not read: every task waited on is
+        named. ``[]`` means all of them ended before the answer: none is
+        pending, and the run stays partial, since the model answered after
+        being told they still ran and may not have their results.
+        """
         if _spent_wait_ids:
-            response.pending_task_ids = list(open_ids or _spent_wait_ids)
+            response.pending_task_ids = list(_spent_wait_ids if open_ids is None else open_ids)
             if unfinished_stop_reason(response) in (None, ITERATION_LIMIT_STOP_REASON):
                 response.stop_reason = "waiting_on_tasks"
         return response
 
-    async def _end_spent_wait(response: ChatResponse, *, shown: bool) -> None:
+    async def _end_spent_wait(response: ChatResponse, *, shown: bool, document: bool = False) -> None:
         """End the closing turn on *response*: name the tasks nothing collects, and mark it partial.
 
         The model's words are kept and the line follows them (streamed too when
-        the answer is already *shown*). A schema-bound answer is a document:
-        nothing is appended to it.
+        the answer is already *shown*). A schema-bound answer or a terminal
+        tool's output is a *document*: nothing is appended to it.
         """
         if not _spent_wait_ids:
             return
         open_ids = await _read_open_tasks(_spent_wait_ids, wait_condition, _label_lookup_budget(wall_clock_deadline))
-        if structured_output is None and finalize_output_schema is None:
+        if not document and structured_output is None and finalize_output_schema is None:
             orphans = await _read_uncollected(open_ids, wait_condition, _label_lookup_budget(wall_clock_deadline))
             if orphans:
                 line = await build_waiting_on_tasks_message(
@@ -18644,10 +18650,11 @@ async def run_agent_loop(
                             stop_reason="finalize_tool",
                         )
                         _fin_response.usage = accumulated_usage
+                        await _end_spent_wait(_fin_response, shown=False, document=True)
                         _iter_outcome.update(
                             {
                                 "terminal": True,
-                                "stop_reason": "finalize_tool",
+                                "stop_reason": _fin_response.stop_reason,
                                 "terminal_tool": tc.name,
                                 "final_llm_call_skipped": True,
                                 "final_output_source": "tool.bundle",

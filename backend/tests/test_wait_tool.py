@@ -13,6 +13,7 @@ has a test here:
 """
 
 import asyncio
+import json
 import re
 import time
 import uuid
@@ -1644,7 +1645,7 @@ def test_implicit_park_wall_clock_keeps_the_closing_reserve_and_a_turn() -> None
 
 
 def _handoff_executor(collected: list[str]) -> tuple[list[ToolDefinition], CompositeToolExecutor]:
-    """``noop`` plus an ``arm_timer`` that makes the task it names collected."""
+    """``noop``, an ``arm_timer`` that makes the task it names collected, and a terminal ``validate``."""
     definitions, composite = _dummy_executor()
     inner = CallableToolExecutor()
 
@@ -1652,15 +1653,25 @@ def _handoff_executor(collected: list[str]) -> tuple[list[ToolDefinition], Compo
         collected.append(correlation_key)
         return "Timer armed."
 
+    async def _validate() -> str:
+        return '{"valid": true, "bundle": {"type": "bundle"}}'
+
     inner.register("arm_timer", _arm_timer)
+    inner.register("validate", _validate)
     timer = ToolDefinition(
         name="arm_timer",
         description="Arm a timer",
         input_schema={"type": "object", "properties": {"correlation_key": {"type": "string"}}},
         source="builtin",
     )
-    composite.add_tools([timer], inner)
-    return [*definitions, timer], composite
+    validate = ToolDefinition(
+        name="validate",
+        description="Validate the deliverable",
+        input_schema={"type": "object", "properties": {}},
+        source="builtin",
+    )
+    composite.add_tools([timer, validate], inner)
+    return [*definitions, timer, validate], composite
 
 
 def _call(name: str, arguments: dict[str, str]) -> ChatResponse:
@@ -1685,14 +1696,20 @@ async def _close(
     policy: wp.WaitPolicy | None = None,
     messages: list[ChatMessage] | None = None,
     max_iterations: int = 12,
+    ended_at_call: int | None = None,
+    finalize_on_tool: dict[str, str] | None = None,
 ) -> tuple[ChatResponse, _ScriptedLLM, list[ChatMessage]]:
-    """Run an assignment-like loop whose one task never ends; *collected* lists the tasks handed off."""
+    """Run an assignment-like loop whose one task runs on, or ends at model call *ended_at_call*.
+
+    *collected* lists the tasks handed off.
+    """
     monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
     handed_off: list[str] = collected if collected is not None else []
 
     async def _condition(ids: list[str]) -> tuple[bool, dict[str, str]]:
-        return False, dict.fromkeys(ids, "running")
+        ended = ended_at_call is not None and llm.call_count >= ended_at_call
+        return ended, dict.fromkeys(ids, "completed" if ended else "running")
 
     async def _collected(ids: list[str]) -> list[str]:
         return [t for t in ids if t in handed_off]
@@ -1714,6 +1731,7 @@ async def _close(
         wait_policy=policy or wp.WaitPolicy(per_call_seconds=1, total_seconds=1),
         wait_condition=_condition,
         close_on_spent_wait=True,
+        finalize_on_tool=finalize_on_tool,
         wall_clock_deadline=None if room is None else time.monotonic() + room,
     )
     return response, llm, transcript
@@ -1860,6 +1878,61 @@ async def test_a_closing_turn_at_the_iteration_cap_still_answers(
     assert (response.content or "").startswith("Report.")
     assert response.stop_reason == "waiting_on_tasks"
     assert response.pending_task_ids == [_PENDING_TASK_ID]
+
+
+async def test_a_task_that_ends_before_the_closing_answer_is_not_named_pending(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """No stale id and no uncollected line; still partial, the model answered without its result."""
+    response, _, _ = await _close(
+        monkeypatch, [_wait_call_until("wait-1", _PENDING_TASK_ID), _answer("Report.")], ended_at_call=2
+    )
+
+    assert response.content == "Report."
+    assert response.pending_task_ids == []
+    assert response.stop_reason == "waiting_on_tasks"
+
+
+async def test_a_terminal_tool_in_the_closing_turn_keeps_its_document_and_stays_partial(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """The tool's output is returned as is, with no line appended, and the open task is named."""
+    response, llm, _ = await _close(
+        monkeypatch,
+        [_wait_call_until("wait-1", _PENDING_TASK_ID), _call("validate", {}), _answer("should not run")],
+        finalize_on_tool={"tool_name": "validate", "valid_key": "valid", "output_key": "bundle"},
+    )
+
+    assert llm.call_count == 2
+    assert json.loads(response.content or "") == {"type": "bundle"}
+    assert response.stop_reason == "waiting_on_tasks"
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+
+
+async def test_a_closing_turn_cut_by_the_deadline_names_every_task_it_waited_on(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """The immediate fallback reads no status: the ids are kept, and the deadline is the stop named."""
+
+    class _TimeRunsOut(list[str]):
+        def append(self, item: str) -> None:
+            super().append(item)
+            monkeypatch.setattr(al, "_IN_LOOP_MIN_REMAINING_SECS", 10_000)
+            monkeypatch.setattr(al, "_FORCED_ANSWER_MIN_REMAINING_SECS", 10_000)
+
+    response, llm, _ = await _close(
+        monkeypatch,
+        [
+            _wait_call_until("wait-1", _PENDING_TASK_ID),
+            _call("arm_timer", {"correlation_key": _PENDING_TASK_ID}),
+            _answer("should not run"),
+        ],
+        collected=_TimeRunsOut(),
+    )
+
+    assert llm.call_count == 2
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+    assert response.stop_reason == al.DEADLINE_STOP_REASON
 
 
 async def test_an_exhausted_budget_refuses_a_named_condition_under_an_unbounded_policy() -> None:
