@@ -137,6 +137,7 @@ def ordered_identities(
     owner: Any,
     *,
     per_user: bool = True,
+    limit: int = MAX_IDENTITIES,
 ) -> list[Any]:
     """The users a PIR read tries, in order, each once, the seed account and inactive users left out. Pure.
 
@@ -145,7 +146,7 @@ def ordered_identities(
     the integration's owner last. The seed account owns company-managed rows
     but has no OpenCTI user, so a read as it is refused (same rule as #2422).
     An integration that does not call OpenCTI per user (*per_user* false: one
-    static key) keeps the seed account last, when nobody else is left.
+    static key) keeps the seed account last, when nobody else is left. At most *limit*.
     """
     chosen: list[Any] = []
     seen: set[Any] = set()
@@ -160,7 +161,7 @@ def ordered_identities(
         chosen.append(user)
     if not per_user and not chosen and seed is not None:
         chosen.append(seed)
-    return chosen[:MAX_IDENTITIES]
+    return chosen[:limit]
 
 
 async def read_identities(db: AsyncSession, integration: Any, acting_user_id: uuid.UUID | None) -> list[Any]:

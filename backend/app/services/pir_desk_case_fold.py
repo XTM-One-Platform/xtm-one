@@ -28,7 +28,8 @@ The pass ends the loose cards, whatever wrote them, never by answering one:
 * No desk signal at all (#5074: a card filed before slice 1, or a threat case another source
   opened): the card is resolved to the OpenCTI entities it is about, without a desk signal
   (:func:`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, then the threats
-  its draft stages or its rule indicates, read from OpenCTI with the card's person's own access
+  its draft stages or its rule indicates, read from OpenCTI as the people the card waits for, its
+  groups' members included (:func:`card_readers`, #7581), else as the platform's own readers
   (:func:`read_card_entities`). The case keyed on one of those ids (#4953), in any state, is the
   card's case; when none exists, a ``pir-desk:hunt:<OpenCTI id>`` signal is recorded for the first
   threat and opens its case through ``open_from_signal`` (reach unproven). The card is then handled
@@ -36,9 +37,10 @@ The pass ends the loose cards, whatever wrote them, never by answering one:
 * A card whose entities cannot exist any more (its draft is gone, its draft stages no threat, its
   rule indicates none) is recorded ``unresolvable`` with the reason on the card and is never
   retried; it is left for a person, never cancelled.
-* No case found for a reason that can change (OpenCTI unreadable, no access, case opening paused):
-  the card is left as it is and counted ``unresolved`` with its reason; the next
-  pass folds it once its case can exist.
+* No case found for a reason that can change (OpenCTI unreadable, no access, every reader refused,
+  case opening paused): the card is left as it is and counted ``unresolved`` with its reason; the
+  next pass folds it once its case can exist. A card an earlier pass ended on a refused read
+  (:data:`REFUSED_STAMP`) loses that stamp and is read again (#7581).
 
 No OpenCTI draft is applied and no card is answered: every end is a platform cancel
 (``work_item_case_decision_fold.platform_cancel``) naming the case.
@@ -52,7 +54,7 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -274,6 +276,8 @@ class EntityRead:
     label_error: str = ""
     #: #5122: the draft stages, or the rule indicates, no threat: the card gets a case on its own subject.
     no_threat: bool = False
+    #: #7581: read as nobody the card waits for: *names* find a case, they are never shown to the card's people.
+    withheld: bool = False
 
     def name_of(self, oid: str) -> str:
         """The name read for *oid*, ``''`` when none was."""
@@ -295,8 +299,10 @@ class Entity:
     threats: tuple[tuple[str, str, str], ...] = ()
     missing: bool = False
     error: str = ""
-    #: The reader holds no OpenCTI access at all: retrying does not help until someone connects one.
+    #: No reader holds an OpenCTI access, or OpenCTI refused every one.
     unavailable: bool = False
+    #: #7581: who read it (:func:`lookup_as_anyone`).
+    reader: uuid.UUID | None = None
 
     @property
     def is_threat(self) -> bool:
@@ -364,31 +370,21 @@ def entity_of(oid: str, data: object) -> Entity:
     )
 
 
-async def organization_reader(db: Any) -> uuid.UUID | None:
-    """#5088: whose OpenCTI access reads for a card with no person: who connected the organization's OpenCTI.
-
-    The owner of the oldest company-managed OpenCTI integration, ``None`` when there is none.
-    """
-    from app.models.integration import Integration
-
-    owner: uuid.UUID | None = (
-        await db.execute(
-            select(Integration.user_id)
-            .where(
-                Integration.provider == "opencti",
-                # access_restricted: bypass - picks the owner of the organization's OpenCTI, whose own access then reads; no caller is served.
-                Integration.is_company_managed.is_(True),
-                Integration.user_id.is_not(None),
-            )
-            .order_by(Integration.created_at.asc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    return owner
-
-
-#: #5088 reopen: most people one card or signal is tried with before its read is given up.
-READER_CAP = 6
+#: #7581: most recipients of one card tried before the platform's own identities. One OpenCTI refuses is asked once a
+#: pass, so a large group costs at most this many refused reads an hour.
+READER_CAP = 20
+#: #7581: most accounts a reason names.
+_NAMED_CAP = 5
+#: #7581: why nothing was read when nobody holds an OpenCTI access.
+NO_ACCESS = "no OpenCTI access for the people the card waits for, nor for the platform"
+#: #7581: why the case keeps the threat's id for a title: nobody the card waits for could read its name.
+WITHHELD = "the people the card waits for could not read this threat in OpenCTI, so its name is not shown"
+#: #7581: how the reason of a card stamped on a refused read began; the refusal is no longer final, so it is read again.
+REFUSED_STAMP = "no reader OpenCTI accepts"
+RETRIED_NOTE = (
+    "The note below that ends this card's search for a CTEM case no longer holds (#7581): OpenCTI accepted none of "
+    "the accounts tried, which can change. The card is read again every hour."
+)
 #: #5088 reopen: the readers OpenCTI refused in this pass (its token rejected), so each is asked once.
 _REFUSED: ContextVar[set[uuid.UUID] | None] = ContextVar("pir_desk_fold_refused", default=None)
 
@@ -399,52 +395,73 @@ def auth_refused(error: object) -> bool:
     return "AUTH_REQUIRED" in text_ or '"http_status": 401' in text_ or "token was rejected" in text_
 
 
-async def reader_candidates(db: Any, person: uuid.UUID | None) -> list[uuid.UUID]:
-    """Whose OpenCTI access a card or a fold case is read with, in order (#5088 reopen).
+@dataclass(frozen=True)
+class Readers:
+    """Whose OpenCTI access a card is read with, in order (#7581).
 
-    The card's person, then every owner of a company-managed OpenCTI integration (oldest first),
-    then the people the open PIR desk cards wait for. A reader OpenCTI refused in this pass is left
-    out. At most :data:`READER_CAP`.
+    *recipients*: the people the card waits for; what they read, the card and its case may show.
+    *others*: the identities of the platform's own OpenCTI reads, asked when no recipient could read: a
+    name one of them reads is kept off the case (``EntityRead.withheld``).
     """
-    from app.models.integration import Integration
-    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
 
-    refused = _REFUSED.get() or set()
-    found: list[uuid.UUID] = [person] if person is not None else []
+    recipients: tuple[uuid.UUID, ...] = ()
+    others: tuple[uuid.UUID, ...] = ()
+    emails: Mapping[uuid.UUID, str] = field(default_factory=dict)
+
+    @property
+    def all(self) -> tuple[uuid.UUID, ...]:
+        return (*self.recipients, *self.others)
+
+
+async def card_readers(db: Any, item: Any) -> Readers:
+    """The :class:`Readers` of *item* (#7581).
+
+    The recipients are the ones ``work_item_recipient.recipient_clause`` reads: the person the card
+    waits for and the active members of its groups, else its user. The others are
+    ``organization.pirs.read_identities``: the card's user, the run-as users of the OpenCTI signal
+    sources, the administrators, the integration's owner. A card naming nobody waits for the
+    administrators, so the others are then its recipients. The seed account has no OpenCTI user:
+    ``ordered_identities`` leaves it out of both on a ``platform_managed`` OpenCTI.
+    """
+    from app.core.utils import safe_uuid
+    from app.models.group import GroupMember
+    from app.models.user import User
+    from app.services.ctem.assets import opencti_reader
+    from app.services.organization import pirs
+
+    person, user_id = getattr(item, "waits_for_user_id", None), getattr(item, "user_id", None)
+    groups = [gid for raw in getattr(item, "waits_for_group_ids", None) or [] if (gid := safe_uuid(str(raw)))]
+    if not groups:
+        person = person or user_id
     if db is None:
-        return [r for r in found if r not in refused]
-    owners = (
-        await db.execute(
-            select(Integration.user_id)
-            .where(
-                Integration.provider == "opencti",
-                # access_restricted: bypass - picks people whose own OpenCTI access then reads; no caller is served.
-                Integration.is_company_managed.is_(True),
-                Integration.user_id.is_not(None),
-            )
-            .order_by(Integration.created_at.asc())
+        return Readers(recipients=(person,) if person is not None else ())
+    members: list[Any] = []
+    if groups:
+        inside = select(GroupMember.user_id).where(GroupMember.group_id.in_(groups))
+        found = await db.execute(
+            select(User)
+            .where(User.id.in_(inside), User.is_active.is_(True))
+            .order_by(User.created_at, User.id)
             .limit(READER_CAP)
         )
-    ).scalars()
-    found.extend(owners.all())
-    waiting = (
-        await db.execute(
-            select(WorkItem.waits_for_user_id)
-            .where(
-                WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                WorkItem.correlation_key.like(f"{DESK_KEY_PREFIX}%"),
-                WorkItem.waits_for_user_id.is_not(None),
-            )
-            .order_by(WorkItem.created_at.asc())
-            .limit(READER_CAP * 4)
-        )
-    ).scalars()
-    found.extend(waiting.all())
-    out: list[uuid.UUID] = []
-    for reader in found:
-        if reader is not None and reader not in refused and reader not in out:
-            out.append(reader)
-    return out[:READER_CAP]
+        members = list(found.scalars())
+    integration = await opencti_reader.company_integration(db)
+    per_user = getattr(integration, "auth_type", None) == "platform_managed"
+    asked = await db.get(User, person) if person is not None else None
+    recipients = pirs.ordered_identities(asked, members, [], None, per_user=per_user, limit=READER_CAP)
+    if integration is not None:
+        others = await pirs.read_identities(db, integration, user_id)
+    else:
+        owner = await db.get(User, user_id) if user_id is not None else None
+        others = pirs.ordered_identities(owner, [], [], None, per_user=per_user)
+    if person is None and not groups:
+        recipients, others = others, []
+    ids = tuple(user.id for user in recipients)
+    return Readers(
+        recipients=ids,
+        others=tuple(user.id for user in others if user.id not in ids),
+        emails={user.id: str(user.email or "") for user in (*recipients, *others)},
+    )
 
 
 def _refuse(reader: uuid.UUID) -> None:
@@ -453,29 +470,51 @@ def _refuse(reader: uuid.UUID) -> None:
         refused.add(reader)
 
 
+def _was_refused(reader: uuid.UUID) -> bool:
+    return reader in (_REFUSED.get() or ())
+
+
+def refused_reason(tried: Iterable[uuid.UUID], emails: Mapping[uuid.UUID, str]) -> str:
+    """Why nobody read: OpenCTI accepted none of the accounts *tried*, by email (pure, #7581)."""
+    names = [emails.get(reader) or str(reader) for reader in tried]
+    more = f" and {len(names) - _NAMED_CAP} more" if len(names) > _NAMED_CAP else ""
+    return (
+        "OpenCTI accepts none of the accounts tried (each has no OpenCTI user with its email, or is refused): "
+        f"{', '.join(names[:_NAMED_CAP])}{more}"
+    )
+
+
 async def lookup_as_anyone(
-    db: Any, readers: Iterable[uuid.UUID], oid: str, lookup: EntityLookup | None = None
+    db: Any,
+    readers: Iterable[uuid.UUID],
+    oid: str,
+    lookup: EntityLookup | None = None,
+    *,
+    emails: Mapping[uuid.UUID, str] | None = None,
 ) -> Entity:
     """*oid* read as the first of *readers* OpenCTI does not refuse (#5088 reopen); never raises.
 
-    A reader whose identity OpenCTI rejects (``AUTH_REQUIRED``) is skipped and remembered for the
-    pass; any other answer (the entity, missing, another error) is the answer. Every reader refused,
-    or none: ``unavailable``, so the caller ends the read instead of retrying it at every pass.
+    A reader whose identity OpenCTI rejects (``AUTH_REQUIRED``) is skipped and not asked again in the
+    pass; any other answer (the entity, missing, another error) is the answer, with who read it
+    (``Entity.reader``). Every reader refused, or none: ``unavailable``, the error naming who was tried.
     """
-    refused, unreachable = "", ""
+    refused: list[uuid.UUID] = []
+    unreachable = ""
     for reader in readers:
+        if _was_refused(reader):
+            refused.append(reader)
+            continue
         entity = await (lookup or lookup_entity)(db, reader, oid)
         if entity.error and auth_refused(entity.error):
             _refuse(reader)
-            refused = entity.error
+            refused.append(reader)
             continue
         if entity.unavailable:
             unreachable = entity.error or unreachable
             continue
-        return entity
-    if refused:
-        return Entity(oid=oid, error=f"OpenCTI refused every reader tried: {refused}"[:300], unavailable=True)
-    return Entity(oid=oid, error=(unreachable or "nobody to read OpenCTI as")[:300], unavailable=True)
+        return replace(entity, reader=reader)
+    error = refused_reason(refused, emails or {}) if refused else unreachable or NO_ACCESS
+    return Entity(oid=oid, error=error, unavailable=True)
 
 
 async def known_name(db: Any, oid: str) -> tuple[str, str]:
@@ -569,6 +608,12 @@ def ids_in_card(item: Any, card: Card) -> list[str]:
                 if len(found) >= ENTITY_CAP:
                     return found
     return found
+
+
+def _shown_on(item: Any, name: str) -> bool:
+    """Whether the card's own title or text already says *name*, as whole words (pure, #7581)."""
+    text_ = f"{getattr(item, 'title', None) or ''}\n{getattr(item, 'description', None) or ''}"
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text_, re.IGNORECASE) is not None
 
 
 def threat_rank(entity_type: object) -> int:
@@ -763,9 +808,11 @@ async def _named(db: Any, readers: Iterable[uuid.UUID], got: EntityRead, lookup:
 
 
 async def read_card_entities(db: Any, item: Any, card: Card, *, lookup: EntityLookup | None = None) -> EntityRead:
-    """The threats *card* is about, read from OpenCTI with its person's own access (#5074, #5088); never raises.
+    """The threats *card* is about, read from OpenCTI as the people it is addressed to (#5074, #5088); never raises.
 
-    The reader is the card's person, else whoever connected the organization's OpenCTI (#5088). A
+    The readers are :func:`card_readers`: the card's person, the members of its groups (#7581), then the
+    identities of the platform's own OpenCTI reads. Nobody OpenCTI accepts, or nobody to ask, is an
+    *error*, read again at the next pass: an account or an access can appear (#7581). A
     follow-up card's subject is read for its type (#5088): a threat is its own subject; a container
     (a report, a grouping, a case) is about the threats it holds, and one holding none is gone (never
     a case keyed on a container). A draft card reads the threats its draft stages, a hits card the
@@ -773,31 +820,21 @@ async def read_card_entities(db: Any, item: Any, card: Card, *, lookup: EntityLo
     """
     import httpx
 
-    from app.services import work_item_case_decision_fold as fold
-
-    person = fold.person_of(item)
-    readers = await reader_candidates(db, person)
-    if not readers:
-        return EntityRead(gone="no person and no organization OpenCTI access to read the card's entities as")
+    readers = await card_readers(db, item)
     if card.kind == "followup":
-        entity = await lookup_as_anyone(db, readers, card.subject.lower(), lookup)
-        if entity.unavailable and (person is None or auth_refused(entity.error)):
-            # 5088.2: OpenCTI refused every reader tried (or the card has no person and no reader works):
-            # terminal for this version, never unresolved forever.
-            return EntityRead(gone=f"no reader OpenCTI accepts: {entity.error}"[:300])
-        if entity.unavailable:
-            # Nobody holds an OpenCTI access yet: retried at the next pass, once someone connects one.
-            return EntityRead(error=entity.error)
+        entity = await lookup_as_anyone(db, readers.all, card.subject.lower(), lookup, emails=readers.emails)
         if entity.error:
             return EntityRead(error=entity.error)
         if entity.missing:
             return EntityRead(gone=f"entity {card.subject} is gone or not visible to the card's reader")
+        withheld = entity.reader not in readers.recipients
         if entity.is_threat:
             names = ((entity.oid, entity.name),) if entity.name else ()
             return EntityRead(
                 threats=((entity.oid, entity.entity_type),),
                 names=names,
                 label_error="" if names else "entity has no name",
+                withheld=withheld,
             )
         if entity.container:
             if not entity.threats:
@@ -805,13 +842,17 @@ async def read_card_entities(db: Any, item: Any, card: Card, *, lookup: EntityLo
             return EntityRead(
                 threats=tuple((oid, kind) for oid, kind, _ in entity.threats),
                 names=tuple((oid, name) for oid, _, name in entity.threats if name),
+                withheld=withheld,
             )
         return EntityRead(gone=f"entity {card.subject} is a {entity.entity_type or 'non-threat'}, not a threat")
 
     from app.services.ctem.core.product_credentials import user_creds
 
-    refused = ""
-    for reader in readers:
+    refused: list[uuid.UUID] = []
+    for reader in readers.all:
+        if _was_refused(reader):
+            refused.append(reader)
+            continue
         try:
             cred = await user_creds(db, str(reader), "opencti", release=False)
         except Exception as exc:
@@ -830,13 +871,13 @@ async def read_card_entities(db: Any, item: Any, card: Card, *, lookup: EntityLo
         if got.error and auth_refused(got.error):
             # 5088.2: OpenCTI rejected this reader's identity: the next reader is asked.
             _refuse(reader)
-            refused = got.error
+            refused.append(reader)
             continue
-        return await _named(db, readers, got, lookup)
-    if refused or person is None:
-        # 5088.2: OpenCTI refused every reader (or no person and no reader works): terminal for this version.
-        return EntityRead(gone=f"no reader OpenCTI accepts: {refused or 'no OpenCTI access'}"[:300])
-    return EntityRead(error="no OpenCTI access for the card's person")
+        # A name is read as the same people: a recipient's read never takes its name from somebody else's access.
+        withheld = reader not in readers.recipients
+        named_by = readers.all if withheld else readers.recipients
+        return await _named(db, named_by, replace(got, withheld=withheld), lookup)
+    return EntityRead(error=refused_reason(refused, readers.emails) if refused else NO_ACCESS)
 
 
 async def open_hunt_case(
@@ -935,9 +976,10 @@ async def resolve_by_entities(
         if matches:
             return Resolution(case=keyed_on_id(matches[0]))
         first = threats[0]
-        return await open_hunt_case(
-            db, organization_id, item, card, first, now, name=got.name_of(first[0]), label_error=got.label_error
-        )
+        name, label_error = got.name_of(first[0]), got.label_error
+        if name and got.withheld and not _shown_on(item, name):
+            name, label_error = "", WITHHELD
+        return await open_hunt_case(db, organization_id, item, card, first, now, name=name, label_error=label_error)
     case = await case_of_entities(db, organization_id, ids_in_card(item, card))
     if case is not None:
         return Resolution(case=case)
@@ -1037,7 +1079,12 @@ async def _fold_pass(db: Any, *, now: datetime | None, read: EntityReader | None
             # #5875 C: a rolling filing draft's card is a decision outside any case: never linked, never folded.
             counts["outside_cases"] += 1
             continue
-        if linked_case(item.payload) is None and _unresolvable_reason(item.payload):
+        ended = _unresolvable_reason(item.payload) if linked_case(item.payload) is None else ""
+        retried = ended.startswith(REFUSED_STAMP)
+        if retried:
+            # #7581: nobody OpenCTI accepted had read it, which can change: the stamp goes, the card is read again.
+            item.payload = {k: v for k, v in item.payload.items() if k != UNRESOLVABLE_KEY}
+        elif ended:
             # #5074: recorded unresolvable by this version: its entities cannot exist any more.
             # #5875 D: a no-threat stamp is final too (no subject case any more): the card stays outside cases.
             counts["unresolvable"] += 1
@@ -1075,6 +1122,8 @@ async def _fold_pass(db: Any, *, now: datetime | None, read: EntityReader | None
                 continue
             elif case is None:
                 reasons[found.reason] = reasons.get(found.reason, 0) + 1
+                if retried:
+                    fold.prepend_note(item, RETRIED_NOTE, now)
         if case is None:
             counts["unresolved"] += 1
             unresolved.append(str(item.id))
@@ -1292,7 +1341,6 @@ __all__ = [
     "name_key_tail",
     "open_hunt_case",
     "open_parked_hunt_case",
-    "organization_reader",
     "ranked_threats",
     "read_card_entities",
     "resolve_by_entities",

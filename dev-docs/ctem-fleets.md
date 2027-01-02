@@ -2409,13 +2409,21 @@ that indicates none, gets its own subject case (`open_subject_case`, key
 `manual:pir-desk-<kind>/<id>`, #5122); a card an earlier pass stamped `unresolvable` for that
 reason alone (`stamped_no_threat`) is read again, gets that case and loses the stamp (#5236). An unreadable OpenCTI keeps the card `unresolved` with its reason in
 `unresolved_reasons`.
-Names and containers (version `5088.2`): the readers are tried in order (`reader_candidates`): the
-card's person, the owners of the company-managed OpenCTI integrations, then the people the open
-desk cards wait for. A reader OpenCTI refuses (`AUTH_REQUIRED`, a rejected token) is skipped for
-the next one and not asked again in the pass (`lookup_as_anyone`); a name a listener already gave
-the same OpenCTI id names the case with no read (`known_name`). Every reader refused, or none: the
-card is `unresolvable` and a fold case keeps its id title with a note (`backfill_unreadable`), so
-the pass completes and writes its marker instead of rerunning at every boot. A follow-up card's subject is read
+Readers (#7581, `card_readers`): first the people the card waits for (its person, then up to 20 active
+members of its `waits_for_group_ids`; its user when it names neither), then the identities of the
+platform's own OpenCTI reads (`organization.pirs.read_identities`: the card's user, the run-as users of
+the signal sources, the administrators, the integration's owner). The seed account has no OpenCTI user
+and is never asked on a `platform_managed` OpenCTI. A reader OpenCTI refuses (`AUTH_REQUIRED`) is skipped
+for the next one and not asked again in the pass (`lookup_as_anyone`). Every reader refused, or none:
+the card is `unresolved`, its reason names who was tried, and the next hourly pass reads it again; a card
+stamped `no reader OpenCTI accepts` by an earlier build loses the stamp and is read again too. The case
+takes the threat's name from whoever read it, so a name only one of the platform's identities could read
+is withheld (`EntityRead.withheld`): it still finds an existing case, and a new case keeps the
+OpenCTI id in its title unless the card's own title or text already says the name. The members of a group
+count as one recipient: what one of them reads, the others may see on the case. A card that names nobody
+waits for the administrators, so nothing is withheld from it.
+Names and containers (version `5088.2`): a name a listener already gave
+the same OpenCTI id names the case with no read (`known_name`). A follow-up card's subject is read
 for its type and name (`lookup_entity`, `stixCoreObject` with `representative` and the
 `objects` of a container): a threat opens or joins its case; a Report, Grouping or Case is
 about the threats it holds (never a case keyed on a container), one holding none is
@@ -2427,7 +2435,7 @@ A case key `<kind>:threat/<OpenCTI id>` is written
 open PIR desk cards linked to it (payload `ctem_case_id`) among its pending decisions
 (`gate_order.pending_decisions`).
 Tests: `tests/test_pir_desk_case_fold_4968.py`, `tests/test_pir_desk_case_fold_5074.py`,
-`tests/test_pir_desk_case_fold_5088.py`.
+`tests/test_pir_desk_case_fold_5088.py`, `tests/test_pir_desk_case_fold_7581.py`.
 
 PIR criteria: today's PIRs carry sectors and regions; the personas use any
 other criteria type a PIR carries and never require one, so the fleet gets

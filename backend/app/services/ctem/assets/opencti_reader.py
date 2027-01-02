@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from typing import Any
 
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,33 +51,37 @@ async def _source_run_as(db: AsyncSession, integration_id: str, kind: str) -> uu
     return found
 
 
+async def company_integration(db: AsyncSession) -> Any:
+    """The connected company-wide OpenCTI the platform's own reads go through, ``None`` when there is none."""
+    from app.models.integration import Integration
+
+    return (
+        (
+            await db.execute(
+                select(Integration)
+                .where(
+                    Integration.provider == PROVIDER,
+                    Integration.status == INTEGRATION_CONNECTED,
+                    # access_restricted: bypass - picks whom to try; each identity's own access is checked.
+                    Integration.is_company_managed.is_(True),
+                )
+                .order_by(case((Integration.auth_type == "platform_managed", 0), else_=1), Integration.created_at)
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+
+
 async def _candidates(db: AsyncSession, integration_id: str, kind: str, last: uuid.UUID | None) -> list[uuid.UUID]:
     """The identities to try, in order, each once; only *last* when they cannot be read."""
-    from app.models.integration import Integration
     from app.services.organization.pirs import read_identities
 
     found: list[uuid.UUID] = []
     try:
         async with db.begin_nested():
-            integration = (
-                (
-                    await db.execute(
-                        select(Integration)
-                        .where(
-                            Integration.provider == PROVIDER,
-                            Integration.status == INTEGRATION_CONNECTED,
-                            # access_restricted: bypass - picks whom to try; each identity's own access is checked.
-                            Integration.is_company_managed.is_(True),
-                        )
-                        .order_by(
-                            case((Integration.auth_type == "platform_managed", 0), else_=1), Integration.created_at
-                        )
-                        .limit(1)
-                    )
-                )
-                .scalars()
-                .first()
-            )
+            integration = await company_integration(db)
             if integration is not None:
                 own = await _source_run_as(db, integration_id, kind) if integration_id else None
                 found = [person.id for person in await read_identities(db, integration, own)]

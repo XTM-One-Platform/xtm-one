@@ -447,9 +447,9 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ),
     ("services/builtin_tools/flow_builder.py", "_get_flow_examples"): "seeded examples",
     ("services/ctem/core/product_credentials.py", "user_creds"): "system credential lookup",
-    ("services/ctem/assets/opencti_reader.py", "_candidates"): (
-        "picks the company-wide OpenCTI whose identities the scope gate tries for a system signal (#7323); each "
-        "identity is then checked against its own access, and the row lists nothing to a caller"
+    ("services/ctem/assets/opencti_reader.py", "company_integration"): (
+        "picks the company-wide OpenCTI whose identities the platform's own reads try (a system signal, #7323; a "
+        "PIR desk card, #7581); each identity is then checked against its own access, and the row lists nothing to a caller"
     ),
     ("services/ctem/assets/score_enrichment.py", "_company_connections"): (
         "the company-wide connections an administrator may turn signal scoring on for, read by the scope gate for no "
@@ -602,15 +602,6 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ("services/fleet_reset.py", "_seeded_bindings"): (
         "finds the platform-seeded skills a built-in agent's seed binds, by their slug tag, to rewrite "
         "that agent at an administrator's fleet reset; lists nothing to a caller, never a caller tier (#1508)"
-    ),
-    ("services/pir_desk_case_fold.py", "organization_reader"): (
-        "names the owner of the organization's company-managed OpenCTI integration, whose own access reads "
-        "the entity of a PIR desk card with no person at boot; lists nothing to a caller, never a caller tier (#5088)"
-    ),
-    ("services/pir_desk_case_fold.py", "reader_candidates"): (
-        "orders the owners of the organization's company-managed OpenCTI integrations as fallback readers of a "
-        "PIR desk card or fold case, each read with that person's own access; lists nothing to a caller, never a "
-        "caller tier (#5088 reopen)"
     ),
 }
 
