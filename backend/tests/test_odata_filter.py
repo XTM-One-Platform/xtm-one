@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.integrations.odata_filter import ODataFilterError, split_alternatives
+from app.integrations.odata_filter import ODataFilterError, split_alternatives, uses_operator
 
 
 @pytest.mark.parametrize(
@@ -30,6 +30,21 @@ from app.integrations.odata_filter import ODataFilterError, split_alternatives
 )
 def test_split(expression: str, expected: list[str]) -> None:
     assert split_alternatives(expression, limit=5) == expected
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("a ne 'x'", True),
+        ("a eq 1 and (b NE 2 or c eq 3)", True),
+        ("not (a ne'x')", True),
+        ("a eq 'b ne c'", False),
+        ("a eq 'it''s ne b' and ne_state eq 1", False),
+        ("contains(a,'ne')", False),
+    ],
+)
+def test_uses_operator_reads_tokens_not_text(expression: str, expected: bool) -> None:
+    assert uses_operator(expression, "ne") is expected
 
 
 @pytest.mark.parametrize(
