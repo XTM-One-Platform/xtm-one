@@ -370,8 +370,9 @@ def prompt_safe_task_text(text: object, *, max_chars: int | None = PROMPT_TASK_T
 
     A JSON document over :data:`INPUT_INLINE_MAX_CHARS` is replaced by the
     :func:`input_reference_block` the run's message carries, then the text
-    is cut at *max_chars* (``None``: never cut) with a pointer to the message
-    and the staged file.
+    is cut at *max_chars* (``None``: never cut) with a pointer to the message.
+    The cut never names the staged file, which exists only for a detached
+    document: the reference block names it then, with how to open it (#7584).
     The one function every copy of a task text into a prompt goes through
     (``handover.format_handover_context_prompt``): a delegated run otherwise
     gets its input twice, once in the message and once in the system prompt.
@@ -387,8 +388,8 @@ def prompt_safe_task_text(text: object, *, max_chars: int | None = PROMPT_TASK_T
         return text
     return (
         text[:max_chars]
-        + f" [... {len(text) - max_chars:,} more characters cut: the whole task is the message you received;"
-        f" a detached document is at attachments/{INPUT_MOUNT_NAME}.]"
+        + f" [... {len(text) - max_chars:,} more characters cut: the whole task is the message you received,"
+        " read it there.]"
     )
 
 
