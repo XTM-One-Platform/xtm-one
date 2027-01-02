@@ -20,7 +20,7 @@ from collections import Counter
 from typing import Any
 
 from app.services.ctem.cases import case_audit as audit
-from app.services.ctem.reporting.case_names import Names, Refs
+from app.services.ctem.cases.case_names import Names, Refs
 
 #: The prefix of a team owner in an ``owner`` event value (``case_owner.owner_value``, #5271).
 TEAM_PREFIX = "group:"

@@ -45,6 +45,7 @@ from app.services.ctem.assets import case_version_history as version_history
 from app.services.ctem.cases import (
     case_locks,
     case_merge,
+    case_names,
     case_publish,
     case_routing,
     case_stall,
@@ -61,7 +62,7 @@ from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core.shared_reads import SharedReads
 from app.services.ctem.core.verticals import normalize_vertical
 from app.services.ctem.decisions import case_gate_records_view as case_gates_view
-from app.services.ctem.reporting import case_audit_view, case_names, case_waits, validation_steps
+from app.services.ctem.reporting import case_audit_view, case_waits, validation_steps
 from app.services.ctem.reporting import cases_list_query as list_query_of
 from app.services.ctem.reporting import cases_overview as overview
 from app.services.ctem.reporting import cases_view as view_of

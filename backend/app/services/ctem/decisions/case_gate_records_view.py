@@ -22,9 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.decision import Decision
 from app.services.ctem.cases import case_audit, gate_keys
+from app.services.ctem.cases.case_names import Names, Refs
 from app.services.ctem.decisions import case_gate_records as gates
 from app.services.ctem.decisions import gate_order as ctem_gate_order
-from app.services.ctem.reporting.case_names import Names, Refs
 
 
 def _uuid(value: Any) -> uuid.UUID | None:

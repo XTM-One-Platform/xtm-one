@@ -439,7 +439,7 @@ Everything else on the page is read live, and what several parts need is read on
   names;
 - the case, its history and the case fleets, for the owner line, the catch-up (`case_routing.catch_up_of_case`) and the
   check;
-- the names of every person, team and agent shown (`reporting/case_names.py`);
+- the names of every person, team and agent shown (`cases/case_names.py`);
 - the settings shown, field by field (`organization.profile.fields_profile`), never the whole profile
   (`current_version`: 11 statements).
 
