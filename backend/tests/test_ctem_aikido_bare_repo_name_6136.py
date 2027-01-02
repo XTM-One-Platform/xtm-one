@@ -144,12 +144,12 @@ async def test_a_fork_is_never_the_fallback() -> None:
     assert resolution.ambiguous_repositories == []
 
 
-async def test_an_owner_name_delivery_reads_nothing() -> None:
-    """Acceptance 5."""
+async def test_an_owner_name_delivery_keeps_its_name() -> None:
+    """Acceptance 5; the detail is read for its branch alone (#7583)."""
     reader = _Reader(DETAIL)
     fields = await _signal(_delivery(code_repo_name="Org/connectors", code_repo_id=1915175), reader)
-    assert reader.asked == []
-    assert fields["evidence"]["assets"][0] == "Org/connectors"
+    assert reader.asked == ["/repositories/code/1915175"]
+    assert fields["evidence"]["assets"] == ["Org/connectors", "1915175"]
 
 
 async def test_a_container_adds_its_linked_code_repository_only_when_aikido_names_it() -> None:

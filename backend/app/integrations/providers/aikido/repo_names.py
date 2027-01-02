@@ -261,7 +261,7 @@ async def enrich(
 ) -> None:
     """Write the repository names an Aikido delivery names by id alone to its signal fields; never raises.
 
-    Only an id whose name key the delivery leaves empty is read, and (#6136) a code repository id whose
+    A name is read only for an id whose name key the delivery leaves empty, and (#6136) a code repository id whose
     delivered name has no owner part (``connectors``: the issue detail answers the bare name): the
     ``owner/name`` the repository detail gives goes to ``evidence.assets`` ahead of the bare name, which
     is kept, and becomes the ref when the ref was the bare name. A resolved name goes to
@@ -269,8 +269,10 @@ async def enrich(
     or an issue whose ref fell back to ``aikido issue <id>``, becomes the ref. An id that resolves to
     nothing is listed under :data:`UNRESOLVED_IDS_EVIDENCE`; a bare name left unresolved is listed under
     :data:`BARE_REPOSITORY_EVIDENCE`. A container whose detail names its linked code repository
-    (``linked_code_repo_id``) adds that repository, when the delivery named no code repository already. The branch a code
-    repository detail gives goes to the evidence (#7583).
+    (``linked_code_repo_id``) adds that repository, when the delivery named no code repository already.
+
+    The branch a code repository detail gives goes to the evidence (#7583). A delivery that names ``owner/name`` and an
+    id has the detail read for that branch alone: its name stands, and a failed read leaves nothing unresolved.
     """
     from .deliveries import bodies_of
 
@@ -292,6 +294,9 @@ async def enrich(
             code_name = ""
         if code_name and not is_bare_repository_name(code_name):
             code_named = True
+            branch = (await _lookup(integration_id, "code_repo_id", code_id, read=read)).branch
+            if branch:
+                evidence[SOURCE_BRANCH_EVIDENCE] = branch
         elif code_id or api_name:
             detail = await _lookup(integration_id, "code_repo_id", code_id, read=read)
             name = detail.name

@@ -136,7 +136,10 @@ scope gate matches it to the one non-fork `code_repository` asset whose last
 path segment folds to it; two or more such assets stay `subject_unresolved`,
 the reason naming the name and its candidates. A container whose detail names
 its `linked_code_repo_id` adds that code repository (never guessed from the
-image name).
+image name). The same detail gives the scanned branch (`evidence.source_branch`,
+#7583), so it is read, once per repository while cached, for an issue that
+already names `owner/name` too: that name stands, and a failed read leaves
+nothing unresolved.
 A dependency issue that names its fixed version opens an upgrade case keyed
 and titled on that version (`upgrade:-/<package>@<version>`). An
 `issue.closed` records no signal: it closes the case member of the signals the

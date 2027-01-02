@@ -120,10 +120,10 @@ async def test_a_raising_reader_never_raises_and_the_answer_is_cached_per_integr
     assert reader.asked == [("int-2", "/repositories/code/7")]
 
 
-async def test_a_named_repository_and_a_delivery_with_no_integration_read_nothing() -> None:
+async def test_a_named_repository_with_no_id_and_a_delivery_with_no_integration_read_nothing() -> None:
     reader = _Reader({"/repositories/code/4242": {"url": "https://github.com/Org/repo"}})
-    named = await _signal(_delivery(code_repo_id=4242, code_repo_name="Org/repo"), reader)
-    assert named["evidence"]["assets"] == ["Org/repo", "4242"]
+    named = await _signal(_delivery(code_repo_name="Org/repo"), reader)
+    assert named["evidence"]["assets"] == ["Org/repo"]
     payload = _delivery(code_repo_id=4242)
     fields = listeners.match("aikido", "issue_open_created", payload)[1]  # type: ignore[index]
     await names.enrich(fields, payload, None, read=reader)

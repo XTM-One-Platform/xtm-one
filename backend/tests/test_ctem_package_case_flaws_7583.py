@@ -76,3 +76,24 @@ async def test_the_branch_of_an_entry_is_read_with_its_name(detail: dict[str, An
         assert matched[1]["evidence"].get(SOURCE_BRANCH_EVIDENCE) == branch
     assert asked == ["/repositories/code/7"]
     repo_names.clear_cache()
+
+
+@pytest.mark.parametrize("answer", [{"name": "renamed", "branch": "support/1.x"}, None])
+async def test_a_delivery_naming_its_repository_has_its_branch_read_and_keeps_its_name(
+    answer: dict[str, Any] | None,
+) -> None:
+    repo_names.clear_cache()
+
+    async def read(_integration: str, _path: str) -> dict[str, Any] | None:
+        return answer
+
+    body = {"id": 1, "type": "open_source", "code_repo_id": 7, "code_repo_name": "Org/app"}
+    payload = {"event_type": "issue.open.created", "payload": body}
+    matched = listeners.match("aikido", "issue_open_created", payload)
+    assert matched is not None
+    await repo_names.enrich(matched[1], payload, "int-1", read=read)
+    evidence = matched[1]["evidence"]
+    assert evidence.get(SOURCE_BRANCH_EVIDENCE) == (answer or {}).get("branch")
+    assert evidence["code_repo_name"] == "Org/app" and evidence["assets"] == ["Org/app", "7"]
+    assert repo_names.UNRESOLVED_IDS_EVIDENCE not in evidence
+    repo_names.clear_cache()
