@@ -374,6 +374,7 @@ async def open_from_signal(
         # match came first; a signal whose key names its cause, control or fix goes to that fix's case (#6828).
         held = await ctem_open_cases.read_open_cases(db, signal.organization_id, vertical)
         case = await scoped_join.scoped_case(db, signal, held)
+    past: list[str] = []
     if case is None and by is None:
         # #5618: a passive sighting with no new fact on the key of a resolved case opens nothing: watchlist,
         # the sighting recorded on the resolved case, no gate and no SLA.
@@ -389,13 +390,19 @@ async def open_from_signal(
         # case not_relevant with a not-relevant record) opens nothing either, active or passive. A device signal
         # naming several CVEs is held only when each of them is settled (#6438).
 
-        elif await settled_relevance.hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+        elif (
+            await settled_relevance.hold_on_settled(db, signal, vertical=vertical, keys=keys, now=now, notes=past)
+            is not None
+        ):
             return None
         # #5961: a signal with no new fact (no KEV, PIR, proof, score rise or new fixed version) on a key whose
         # newest resolved case a person closed by decision opens nothing either, active or passive, while it names
         # only the devices decided (#6703).
 
-        if await decided_hold.hold_on_decided(db, signal, vertical=vertical, keys=keys, now=now) is not None:
+        if (
+            await decided_hold.hold_on_decided(db, signal, vertical=vertical, keys=keys, now=now, notes=past)
+            is not None
+        ):
             return None
     if case is None and by is None and not await opening_budget.take_opening_token(vertical):
         # #2570: the per-minute opening budget of the vertical is spent: the signal stays confirmed
@@ -451,6 +458,9 @@ async def open_from_signal(
                 reason=by.reason if by is not None else f"signal {signal.id}",
             )
         )
+        # #7583: a closed case of its key did not cover this finding: the person who reads both is told why.
+        for why in dict.fromkeys(past):
+            db.add(case_events.case_event(case.id, SYSTEM_ACTOR, "note", now, reason=f"Opened as new: {why}"))
         # #2560: the majority asset group's owner, else a primary asset's, the default, the CTEM decider;
         # never the device user. The reason and the contributors go on the owner event.
 

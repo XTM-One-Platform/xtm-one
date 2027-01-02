@@ -48,7 +48,7 @@ from app.services.ctem.core.card_leads import PREVIOUS_ANSWER_LEAD
 from app.services.ctem.core.relevance_records import counted_signals, covered_branches
 from app.services.ctem.decisions import decision_retarget
 from app.services.ctem.decisions.decision_retarget import NOT_APPLIED_EVIDENCE
-from app.services.ctem.risks import case_events, close_reasons, new_facts
+from app.services.ctem.risks import advisory_names, case_events, close_reasons, new_facts
 from app.services.ctem.scoping import (
     advisory_members,
     case_history,
@@ -165,8 +165,8 @@ def signal_changes(signal: Any, earlier: Sequence[Any]) -> list[str]:
         found = [] if _clears_the_threat(signal) else [_HUNT_NOT_CLEARED]
         return [*found, fact] if fact else found
     changes: list[str] = []
-    ids = advisory_members.advisory_ids(signal)
-    new = sorted(ids - {i for s in earlier for i in advisory_members.advisory_ids(s)})
+    ids = advisory_names.advisory_ids(signal)
+    new = sorted(ids - {i for s in earlier for i in advisory_names.advisory_ids(s)})
     if new or not ids:
         changes.append(f"new advisory {', '.join(new)}" if new else "an advisory that is not known")
     package, version = _version(signal)

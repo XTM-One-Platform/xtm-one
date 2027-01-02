@@ -23,16 +23,16 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ctem.assets.settled_devices import devices_covered, named_devices, stored_devices
 from app.services.ctem.core import clock, system_actor
-from app.services.ctem.risks import case_keys, decision_subject
+from app.services.ctem.risks import advisory_names, case_keys, decision_subject
 from app.services.ctem.scoping import fix_resolution
 from app.services.ctem.signals.case_link import COVERED_KIND
 
@@ -45,7 +45,8 @@ class Reading:
     """What a decision hold read: the decisions that hold the signal, none when it goes on to a case.
 
     *compared*: held on its devices, not on its subject. *device*: held by the acceptance of its own device (#5935).
-    *new_device*: only a device no decision covers sends it on. *unread*: the devices could not be compared, so
+    *new_device*: only a device no decision covers sends it on. *why*: what the closed case did not cover, in words for
+    the case that opens (#7583). *unread*: the devices could not be compared, so
     nothing is decided.
     """
 
@@ -54,6 +55,7 @@ class Reading:
     device: str = ""
     new_device: bool = False
     unread: bool = False
+    why: str = ""
 
 
 def compares_devices(signal: Any, key: str) -> bool:
@@ -84,6 +86,7 @@ def covered_record(member: decision_subject.Member) -> str:
             "one": devices.one,
             "facts": dict(member.facts),
             "fixed_version": member.fixed_version,
+            "advisories": sorted(member.advisories),
         }
     )
 
@@ -95,10 +98,41 @@ def recorded_member(record: Any) -> decision_subject.Member | None:
         kind, ref = held["about"]
         devices = stored_devices(held["names"], held["addresses"], held["ids"], one=held["one"] is True)
         return decision_subject.Member(
-            (kind, ref), frozenset(held["cves"]), devices, dict(held["facts"]), held["fixed_version"]
+            (kind, ref),
+            frozenset(held["cves"]),
+            devices,
+            dict(held["facts"]),
+            held["fixed_version"],
+            # One written before #7583 names its CVEs alone.
+            frozenset(held.get("advisories") or held["cves"]),
         )
     except (KeyError, TypeError, ValueError):
         return None
+
+
+async def _with_advisories(
+    db: AsyncSession, recorded: dict[uuid.UUID, dict[str, decision_subject.Member]]
+) -> dict[uuid.UUID, dict[str, decision_subject.Member]]:
+    """*recorded*, the code findings recorded before #7583 with the advisories their signals name."""
+    from app.models.ctem_signal import CtemSignal
+
+    owed = [
+        m.signal
+        for members in recorded.values()
+        for m in members.values()
+        if m.about[0] == advisory_names.CODE_KIND and not m.advisories
+    ]
+    if not owed:
+        return recorded
+    columns = (CtemSignal.id, CtemSignal.evidence, CtemSignal.subject_ref, CtemSignal.subject_label)
+    rows = (await db.execute(select(*columns).where(cast(CtemSignal.id, String).in_(owed)))).all()
+    named = {str(row.id): advisory_names.flaw_ids(row) for row in rows}
+    return {
+        case_id: {
+            ref: replace(m, advisories=m.advisories or named.get(m.signal, frozenset())) for ref, m in members.items()
+        }
+        for case_id, members in recorded.items()
+    }
 
 
 async def _records(db: AsyncSession, cases: Sequence[Any]) -> dict[uuid.UUID, dict[str, decision_subject.Member]]:
@@ -119,8 +153,9 @@ async def _records(db: AsyncSession, cases: Sequence[Any]) -> dict[uuid.UUID, di
         member = recorded_member(evidence)
         if member is None or (since is not None and (clock.as_utc(at) or since) < since):
             continue  # Written on an earlier close: the case was reopened since.
-        out.setdefault(case_id, {}).setdefault(str(issue or ""), member)
-    return out
+        ref = str(issue or "")
+        out.setdefault(case_id, {}).setdefault(ref, replace(member, signal=ref.removeprefix("signal:")))
+    return await _with_advisories(db, out)
 
 
 async def recorded_members(db: AsyncSession, case: Any) -> dict[str, decision_subject.Member]:

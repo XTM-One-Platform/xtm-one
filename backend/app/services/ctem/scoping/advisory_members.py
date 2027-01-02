@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Iterable, Mapping
 from datetime import datetime
@@ -16,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import case_signal_devices, primary_assets, settled_devices, signal_facts
-from app.services.ctem.risks import case_keys, close_reasons
+from app.services.ctem.risks import advisory_names, case_keys, close_reasons
 from app.services.ctem.signals import signals as ctem_signals
 
 #: Open members a join compares against; a case past it joins the signal as its own row (never a wrong fold).
@@ -31,11 +30,8 @@ FOLDED_INTO = "folded_into_member"
 SOURCE_ENTRY_EVIDENCE = "source_entry"
 
 
-_GHSA_ID = re.compile(r"\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
-
-
-#: The evidence keys a source names an advisory id in.
-_ADVISORY_KEYS: tuple[str, ...] = ("ghsa_id", "cve", "cve_id", "cves")
+#: The evidence key of the repository branch that entry scans, when the source gives it (#7583).
+SOURCE_BRANCH_EVIDENCE = "source_branch"
 
 
 #: ``(source, CVEs, assets)`` of a member signal (:func:`member_identity`).
@@ -75,18 +71,6 @@ def identities_match(left: Identity | None, right: Identity | None) -> bool:
     return left is not None and right is not None and left[:2] == right[:2]
 
 
-def advisory_ids(signal: Any) -> set[str]:
-    """Every GHSA and CVE id *signal* names, upper case (#6580, pure)."""
-    held = getattr(signal, "evidence", None)
-    evidence: dict[str, Any] = held if isinstance(held, dict) else {}
-    values: list[object] = [getattr(signal, "subject_ref", None), getattr(signal, "subject_label", None)]
-    for name in _ADVISORY_KEYS:
-        raw = evidence.get(name)
-        values.extend(raw if isinstance(raw, list) else [raw])
-    ghsa = {m.group(0).upper() for v in values if isinstance(v, str) for m in _GHSA_ID.finditer(v)}
-    return ghsa | {str(cve).upper() for cve in case_keys.signal_cves(signal)}
-
-
 def advisory_identity(signal: Any) -> tuple[str, ...] | None:
     """The identity of a dependency finding known by its GHSA id alone (#6580, pure); ``None`` when a part is unknown.
 
@@ -103,7 +87,7 @@ def advisory_identity(signal: Any) -> tuple[str, ...] | None:
 
     known = (
         str(getattr(signal, "source_provider", "") or "").strip().lower(),
-        " ".join(sorted(advisory_ids(signal))),
+        " ".join(sorted(advisory_names.advisory_ids(signal))),
         signal_facts.affected_package(evidence).casefold(),
         said("code_repo_name") or said("container_repo_name"),
         said("affected_file"),

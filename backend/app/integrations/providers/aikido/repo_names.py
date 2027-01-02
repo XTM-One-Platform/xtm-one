@@ -24,8 +24,11 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
+
+from app.services.ctem.scoping.advisory_members import SOURCE_BRANCH_EVIDENCE
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +51,18 @@ FAILED_TTL = 300.0
 #: Entries kept at most; the oldest go first.
 MAX_ENTRIES = 4096
 
-#: ``(integration id, id key, repository id)`` to ``(name or None, linked code repository id or None, expiry
-#: on the monotonic clock)``.
-_CACHE: dict[tuple[str, str, str], tuple[str | None, str | None, float]] = {}
+
+@dataclass(frozen=True)
+class RepositoryDetail:
+    """What one id stands for: its name, the code repository an image is linked to, the branch a code repository scans."""
+
+    name: str | None = None
+    linked: str | None = None
+    branch: str | None = None
+
+
+#: ``(integration id, id key, repository id)`` to the answer and its expiry on the monotonic clock.
+_CACHE: dict[tuple[str, str, str], tuple[RepositoryDetail, float]] = {}
 
 #: Reads one repository detail: ``(integration id, path)`` to the JSON answer, ``None`` when it failed.
 DetailReader = Callable[[str, str], Awaitable[Mapping[str, Any] | None]]
@@ -103,6 +115,16 @@ def linked_code_repo_id(detail: Mapping[str, Any]) -> str:
         return ""
     text = str(value).strip()
     return text if text.isdigit() else ""
+
+
+def scanned_branch(detail: Mapping[str, Any]) -> str:
+    """#7583: the branch a code repository detail is the scan of (pure); ``""`` when none.
+
+    apidocs.aikido.dev ``GET /repositories/code/{code_repo_id}``: ``branch``, "the branch set up to scan". Aikido keeps
+    one repository id per scanned branch.
+    """
+    value = detail.get("branch")
+    return " ".join(value.split())[:200] if isinstance(value, str) else ""
 
 
 def repository_name(detail: Mapping[str, Any], *, kind: str = "code_repo_id") -> str:
@@ -178,38 +200,40 @@ async def _read_detail(integration_id: str, path: str) -> Mapping[str, Any] | No
 
 async def _lookup(
     integration_id: str | None, kind: str, repo_id: str, *, read: DetailReader | None = None
-) -> tuple[str | None, str | None]:
-    """The name an Aikido id stands for and (#6136, a container) the code repository id it links to, cached."""
+) -> RepositoryDetail:
+    """What an Aikido id stands for, cached; an empty answer when unknown."""
     path_template = next((p for k, _name, p in REPO_KINDS if k == kind), "")
     if not integration_id or not repo_id or not path_template or not repo_id.isdigit():
-        return None, None
+        return RepositoryDetail()
     key = (str(integration_id), kind, repo_id)
     now = time.monotonic()
     hit = _CACHE.get(key)
-    if hit is not None and hit[2] > now:
-        return hit[0], hit[1]
-    name: str | None = None
-    linked: str | None = None
+    if hit is not None and hit[1] > now:
+        return hit[0]
+    found = RepositoryDetail()
     try:
         detail = await (read or _read_detail)(str(integration_id), path_template.format(id=repo_id))
         if detail is not None:
-            name = repository_name(detail, kind=kind) or None
-            linked = (linked_code_repo_id(detail) or None) if kind == "container_repo_id" else None
+            image = kind == "container_repo_id"
+            found = RepositoryDetail(
+                name=repository_name(detail, kind=kind) or None,
+                linked=(linked_code_repo_id(detail) or None) if image else None,
+                branch=None if image else scanned_branch(detail) or None,
+            )
     except Exception:
         logger.warning("Aikido %s %s of integration %s not resolved", kind, repo_id, integration_id, exc_info=True)
     if len(_CACHE) >= MAX_ENTRIES:
-        for old in sorted(_CACHE, key=lambda k: _CACHE[k][2])[: MAX_ENTRIES // 4]:
+        for old in sorted(_CACHE, key=lambda k: _CACHE[k][1])[: MAX_ENTRIES // 4]:
             _CACHE.pop(old, None)
-    _CACHE[key] = (name, linked, now + (RESOLVED_TTL if name else FAILED_TTL))
-    return name, linked
+    _CACHE[key] = (found, now + (RESOLVED_TTL if found.name else FAILED_TTL))
+    return found
 
 
 async def resolve(
     integration_id: str | None, kind: str, repo_id: str, *, read: DetailReader | None = None
 ) -> str | None:
     """The repository name an Aikido id stands for on *integration_id*, cached; ``None`` when unknown."""
-    name, _linked = await _lookup(integration_id, kind, repo_id, read=read)
-    return name
+    return (await _lookup(integration_id, kind, repo_id, read=read)).name
 
 
 def _first(bodies: list[dict[str, Any]], key: str) -> str:
@@ -245,7 +269,8 @@ async def enrich(
     or an issue whose ref fell back to ``aikido issue <id>``, becomes the ref. An id that resolves to
     nothing is listed under :data:`UNRESOLVED_IDS_EVIDENCE`; a bare name left unresolved is listed under
     :data:`BARE_REPOSITORY_EVIDENCE`. A container whose detail names its linked code repository
-    (``linked_code_repo_id``) adds that repository, when the delivery named no code repository already.
+    (``linked_code_repo_id``) adds that repository, when the delivery named no code repository already. The branch a code
+    repository detail gives goes to the evidence (#7583).
     """
     from .deliveries import bodies_of
 
@@ -268,7 +293,10 @@ async def enrich(
         if code_name and not is_bare_repository_name(code_name):
             code_named = True
         elif code_id or api_name:
-            name = await resolve(integration_id, "code_repo_id", code_id, read=read) if code_id else None
+            detail = await _lookup(integration_id, "code_repo_id", code_id, read=read)
+            name = detail.name
+            if detail.branch:
+                evidence[SOURCE_BRANCH_EVIDENCE] = detail.branch
             if api_name and (not name or is_bare_repository_name(name)):
                 name = api_repository_name(api_name) or name
             if name:
@@ -283,7 +311,8 @@ async def enrich(
         container_name = _first(bodies, "container_repo_name")
         container_id = _first(bodies, "container_repo_id")
         if container_id and (not container_name or not code_named):
-            name, linked = await _lookup(integration_id, "container_repo_id", container_id, read=read)
+            image = await _lookup(integration_id, "container_repo_id", container_id, read=read)
+            name, linked = image.name, image.linked
             if name and not container_name:
                 _place(fields, assets, name, "container_repo_name", (container_id,))
             elif not name and not container_name:

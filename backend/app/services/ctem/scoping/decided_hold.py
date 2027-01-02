@@ -19,7 +19,8 @@ and #5902 holds did not apply:
 - :func:`read_decided`: what the decision covers. About a flaw or its fix, the devices the case held (#6703): the
   devices of every close by decision of the key, back to the last case resolved another way, and of every valid
   acceptance of the flaw add up, and a signal that names a device none of them held opens a case. About any other
-  subject (a threat, a blind spot on a device), that subject (:func:`new_decision_fact`);
+  subject (a threat, a blind spot on a device), that subject (:func:`new_decision_fact`). A code finding that names an
+  advisory is held by the closes that covered that advisory in its repository, whatever the branch (#7583);
 - :func:`hold_on_decided`: nothing new, so no case and no gate: the signal goes to the watchlist with the reason code
   ``decided_same_devices``, or ``decided_no_new_fact`` when no device was compared, and each case that covers one of
   its devices records it in its history (a ``signal`` event, no state change, no member added). Active or passive
@@ -47,10 +48,12 @@ from app.services.ctem.scoping import (
     admission,
     decision_devices,
     fix_resolution,
+    flaw_closes,
     join_keys,
     settled_relevance,
     sighting_events,
 )
+from app.services.ctem.scoping.flaw_closes import CLOSED_BY_DECISION
 
 if TYPE_CHECKING:
     from app.services.ctem.risks.decision_subject import Decision
@@ -58,8 +61,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The resolution of a case a person closed by decision (``resolved_sighting.HOLDING_RESOLUTIONS``).
-CLOSED_BY_DECISION = "closed_by_decision"
 #: The note the decided case's history gets for each held signal.
 SIGHTING_NOTE = "signal on what this case closed by decision, no new fact: case kept resolved (#5961)"
 
@@ -138,6 +139,26 @@ async def decided_members(db: AsyncSession, case: Any) -> dict[str, Any]:
     }
 
 
+async def _read_flaw(db: AsyncSession, signal: Any, about: flaw_closes.FlawReading) -> Reading:
+    """Whether the closes by decision of *about*, which covered the advisory of *signal*, hold it where it was found."""
+    if about.kind != CLOSED_BY_DECISION:
+        return decision_devices.Reading(why=about.why)
+    weighed: list[flaw_closes.FlawClose] = []
+    members: dict[uuid.UUID, dict[str, Any]] = {}
+    for close in about.closes:
+        carried = await decided_members(db, close.case)
+        if why := unweighed_fact(signal, carried):
+            logger.info("CTEM #5961: signal %s opens past decided case %s (%s)", signal.id, close.case.id, why)
+            continue
+        weighed.append(close)
+        members[close.case.id] = carried
+    if not weighed:
+        return decision_devices.Reading()
+    place = await flaw_closes.where_covered(db, signal, weighed)
+    held = tuple(decision_subject.Decision(close.case, members[close.case.id]) for close in place.held)
+    return decision_devices.Reading(held=held, unread=place.unread, new_device=bool(place.why), why=place.why)
+
+
 async def read_decided(
     db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...], now: datetime
 ) -> Reading:
@@ -147,6 +168,9 @@ async def read_decided(
     acceptance of the flaw: the devices of all of them add up (#6703). A decision that did not weigh a fact the
     signal brings covers nothing. The devices are compared last, only when nothing else sends the signal on.
     """
+    about = await flaw_closes.closes_about(db, signal, vertical=vertical, keys=keys)
+    if about is not None:
+        return await _read_flaw(db, signal, about)
     case = await decided_case_for_key(db, signal.organization_id, vertical, keys)
     if case is None:
         return decision_devices.Reading()
@@ -199,7 +223,7 @@ def write_decided(signal: Any, reading: Reading, now: datetime) -> None:
             "resolved": closed.date().isoformat() if isinstance(closed, datetime) else "",
             **fact_params(reading),
         },
-        HOLD_RULE_KEY: new_facts.HOLD_RULE,
+        HOLD_RULE_KEY: new_facts.hold_rule(signal),
     }
     signal.updated_at = now
 
@@ -220,17 +244,27 @@ def fact_params(reading: Reading) -> dict[str, Any]:
     return params
 
 
-async def hold_on_decided(db: AsyncSession, signal: Any, *, vertical: str, keys: tuple[str, ...], now: datetime) -> Any:
+async def hold_on_decided(
+    db: AsyncSession,
+    signal: Any,
+    *,
+    vertical: str,
+    keys: tuple[str, ...],
+    now: datetime,
+    notes: list[str] | None = None,
+) -> Any:
     """Keep a signal with no new fact on the devices decided off a new case; the case, else ``None``.
 
     Each case that covers one of its devices records the signal. When the devices could not be compared the case is
     answered and the signal left confirmed with no case, so the next sweep decides it. The caller holds the key lock
-    and commits.
+    and commits. *notes* gets what the case that opens is told of the closed one (#7583).
     """
     reading = await read_decided(db, signal, vertical=vertical, keys=keys, now=now)
     if not reading.held:
         if reading.new_device:
             logger.info("CTEM #6703: signal %s names a device no decision on its key covers", signal.id)
+        if notes is not None and reading.why:
+            notes.append(reading.why)
         return None
     if reading.unread:
         logger.info("CTEM #6703: signal %s waits, its devices not compared", signal.id)

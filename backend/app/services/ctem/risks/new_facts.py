@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from app.models.ctem_signal import FLAW_HOLD_RULE
 from app.services.ctem.core import evidence_scores
 from app.services.ctem.risks import signal_facts as ctem_signal_facts
 
@@ -20,6 +21,11 @@ EPSS_STEP = 0.1
 
 #: #6685: the rule a hold was decided on, kept in its decision: a hold without it is read again once.
 HOLD_RULE = "devices"
+
+
+def hold_rule(signal: Any) -> str:
+    """The rule a hold of *signal* on a closed case is decided on: a code finding is also held by its flaw (#7583, pure)."""
+    return FLAW_HOLD_RULE if str(getattr(signal, "subject_kind", None) or "") == "code" else HOLD_RULE
 
 
 #: The trigger paths and verdicts that prove an exploitation (``ctem_scope_gate.PROVING_*``).
