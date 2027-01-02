@@ -94,6 +94,16 @@ CASE_HOLD_WHERE = (
     f" AND (decision ->> '{HOLD_RULE_KEY}') IS NULL)"
 )
 
+#: #7583: the rule a code finding is held on once its advisory was compared with those its closed case covered.
+FLAW_HOLD_RULE = "flaws"
+#: #7583: the rows of ``ix_ctem_signals_flaw_hold``: the code findings held on a closed case before that. Every hold of
+#: one written since names the rule, so the index only empties.
+FLAW_HOLD_WHERE = (
+    "(state = 'watchlist' AND subject_kind = 'code' AND (decision ->> 'reason_code')"
+    " IN ('settled_not_relevant', 'not_relevant_same_devices', 'decided_no_new_fact')"
+    f" AND (decision ->> '{HOLD_RULE_KEY}') IS DISTINCT FROM '{FLAW_HOLD_RULE}')"
+)
+
 #: #6744: the rows of ``ix_ctem_signals_accepted_hold``: the signals an accepted risk holds.
 ACCEPTED_HOLD_WHERE = (
     "(state = 'watchlist' AND (decision ->> 'reason_code')"
@@ -156,6 +166,12 @@ class CtemSignal(Base):
             "ix_ctem_signals_case_hold",
             text("coalesce(gate_attempted_at, updated_at)"),
             postgresql_where=text(CASE_HOLD_WHERE),
+        ),
+        # #7583: the code findings held before their advisory was compared, read again once (migration f7583flawhold1).
+        Index(
+            "ix_ctem_signals_flaw_hold",
+            text("coalesce(gate_attempted_at, updated_at)"),
+            postgresql_where=text(FLAW_HOLD_WHERE),
         ),
         # #6744: what the accepted risks hold: read again when one ends, and counted on its page.
         Index(

@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from app.services.ctem.assets import settled_devices, signal_facts
 from app.services.ctem.core.folded_text import fold
-from app.services.ctem.risks import decision_subject, new_facts
+from app.services.ctem.risks import advisory_names, decision_subject, new_facts
 from app.services.ctem.risks import signal_facts as own_facts
 from app.services.ctem.scoping import advisory_members, exposed_service, surface_source
 
@@ -39,14 +39,14 @@ def _findings(signal: Any) -> dict[tuple[Any, ...], set[str]]:
     """Per place (subject, repository entry, running version, device) of *signal*, the advisories it reports (pure)."""
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     devices = settled_devices.named_devices(signal.subject_kind, signal.subject_ref, evidence, signal.decision)
-    named = {fold(str(name)) for name in (*devices.names, *devices.addresses, *devices.ids)} - {""}
+    given = {fold(str(name)) for name in (*devices.names, *devices.addresses, *devices.ids)} - {""}
     place = (
         decision_subject.subject_of(signal.subject_kind, signal.subject_ref),
         tuple(fold(str(evidence.get(key) or "")) for key in _PLACE_KEYS),
         signal_facts.signal_running_version(evidence) or "",
     )
-    advisories = advisory_members.advisory_ids(signal)
-    return {(*place, device): set(advisories) for device in (named or {""})}
+    named = advisory_names.advisory_ids(signal)
+    return {(*place, device): set(named) for device in (given or {""})}
 
 
 def _said(signal: Any) -> set[tuple[str, ...]]:

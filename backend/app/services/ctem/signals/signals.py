@@ -37,7 +37,14 @@ from app.models.ctem_signal import LENSES, SIGNAL_STATES, SUBJECT_KINDS, TRIGGER
 from app.services.ctem.assets import cve_software, stated_versions
 from app.services.ctem.core import access as ctem_access
 from app.services.ctem.core import evidence_scores
-from app.services.ctem.signals import case_link, listed_assets, signal_listeners, signal_sources, source_paths
+from app.services.ctem.signals import (
+    case_link,
+    listed_assets,
+    scanned_entry,
+    signal_listeners,
+    signal_sources,
+    source_paths,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1148,6 +1155,8 @@ def merge_evidence(
         _merge_products(before, incoming, merged)
     # #6698: the ports and scan results read on a listed asset outlive a new delivery of it, which names none.
     listed_assets.carry(before, merged)
+    # #7583: a branch that could not be read this time does not erase the one read before on the same entry.
+    scanned_entry.carry(before, merged)
     integrations = _seen_values(before, incoming, INTEGRATIONS_EVIDENCE, INTEGRATION_EVIDENCE)
     if len(integrations) > 1:
         merged[INTEGRATIONS_EVIDENCE] = integrations
@@ -1172,6 +1181,7 @@ def merge_evidence(
     if len(repr(merged)) > MAX_EVIDENCE_CHARS:
         merged = dict(incoming)
         listed_assets.carry(before, merged)
+        scanned_entry.carry(before, merged)
         if same_cves:
             evidence_scores.carry(before, merged, read_at=read_at)
         if PIR_FLOOR_EVIDENCE in before or PIR_FLOOR_EVIDENCE in incoming:

@@ -18,6 +18,10 @@ retention window is deleted. :func:`recheck_settled_holds` reads each one again 
   closed case gets no event. It is never selected again;
 - the inventory cannot be read: nothing is decided, the signal waits behind the others.
 
+#7583: a code finding held before its advisory was compared with those its closed case covered is read once too
+(:func:`flaw_holds_select`). It goes back to the gate only for an advisory no close covered
+(:func:`app.services.ctem.scoping.flaw_closes.never_covered`), within the same bounds.
+
 #6728: the same run then reads, within the same bounds, the members of closed cases a sighting changed the devices of
 before they were compared (:func:`app.services.ctem.cases.device_settle.settle`): the member gets its devices back, and a
 device its case did not hold goes to the gate as a signal of its own.
@@ -34,12 +38,18 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
-from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CASE_HOLD_WHERE, HOLD_RULE_KEY, CtemSignal
+from app.models.ctem_signal import (
+    ACCEPTED_HOLD_WHERE,
+    CASE_HOLD_WHERE,
+    FLAW_HOLD_WHERE,
+    HOLD_RULE_KEY,
+    CtemSignal,
+)
 from app.services.ctem.cases import device_settle
 from app.services.ctem.risks import accepted_device as accepted
 from app.services.ctem.risks import accepted_risk_fixed
-from app.services.ctem.risks.new_facts import HOLD_RULE
-from app.services.ctem.scoping import acceptance_cover, admission, fix_resolution, named_updates
+from app.services.ctem.risks.new_facts import HOLD_RULE, hold_rule
+from app.services.ctem.scoping import acceptance_cover, admission, fix_resolution, flaw_closes, named_updates
 from app.services.ctem.scoping import decided_hold as decided
 from app.services.ctem.scoping import scope_gate_store as store
 from app.services.ctem.scoping.settled_relevance import read_hold, write_hold
@@ -77,10 +87,28 @@ def settled_holds_select(at: datetime, size: int) -> Any:
     )
 
 
+def flaw_holds_select(at: datetime, size: int) -> Any:
+    """The code findings held before their advisory was compared (#7583), oldest attempt first."""
+    return (
+        select(CtemSignal)
+        .where(text(FLAW_HOLD_WHERE), gate_clock.recheck_clock() < at - timedelta(seconds=RETRY_SECONDS))
+        .order_by(gate_clock.recheck_clock())
+        .limit(size)
+    )
+
+
 async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
     """Read the hold of *row* again, its reason written when it stands: ``held``, ``new device`` or ``unread``."""
     fix = fix_resolution.fix_of(row)
     keys = await named_updates.closed_keys(db, row, fix, "cyber")
+    held = row.decision or {}
+    if hold_rule(row) != HOLD_RULE and held.get("reason_code") not in _ACCEPTED_CODES:
+        # #7583: sent back for an advisory its closed case never covered, and for nothing else.
+        case_id = (held.get("reason_params") or {}).get("case_id")
+        if await flaw_closes.never_covered(db, row, vertical="cyber", keys=keys, case_id=case_id):
+            return "new device"
+        if held.get(HOLD_RULE_KEY):
+            return "held"
     if (row.decision or {}).get("reason_code") == admission.SETTLED_NOT_RELEVANT_CODE:
         settled = await read_hold(db, row, vertical="cyber", keys=keys)
         if settled.new_device or settled.unread:
@@ -143,6 +171,10 @@ async def recheck_settled_holds(
     ]
     if len(rows) < READ_BATCH:
         seen = {row.id for row, _ in rows}
+        flaws = (await db.execute(flaw_holds_select(at, READ_BATCH - len(rows)))).scalars()
+        rows += [(row, None) for row in flaws if row.id not in seen]
+    if len(rows) < READ_BATCH:
+        seen = {row.id for row, _ in rows}
         due = await accepted_due(db, at, READ_BATCH - len(rows))
         rows += [(row, None) for row in due if row.id not in seen]
     if len(rows) < READ_BATCH:
@@ -182,7 +214,7 @@ async def recheck_settled_holds(
             counts["deferred"] = counts.get("deferred", 0) + 1
         else:
             if member is None:
-                row.decision = {**(row.decision or {}), HOLD_RULE_KEY: HOLD_RULE}
+                row.decision = {**(row.decision or {}), HOLD_RULE_KEY: hold_rule(row)}
                 store.mark_gate_attempt(row, at)
             counts["still_held"] = counts.get("still_held", 0) + 1
     progress.phases["read"] = round(time.monotonic() - started, 3)
@@ -212,6 +244,7 @@ async def recheck_settled_holds(
 __all__ = [
     "OPEN_MAX",
     "READ_BATCH",
+    "flaw_holds_select",
     "recheck_settled_holds",
     "settled_holds_select",
     "settled_recheck_due",
