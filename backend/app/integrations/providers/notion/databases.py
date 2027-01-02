@@ -7,7 +7,7 @@ import json
 from typing import Any
 from urllib.parse import quote, unquote
 
-from app.tools.base import ToolDefinition, ToolResult
+from app.tools.base import ToolDefinition, ToolResult, workspace_ingest_requested
 from app.tools.effects import Effects
 
 from ._common import (
@@ -39,6 +39,13 @@ from .formatting import (
 _QUERY_OUTPUT_FORMATS = ("text", "json")
 
 # ── Filter type-mismatch diagnosis helpers ────────────────────────────────────
+
+
+def _row_record(row: dict[str, Any]) -> dict[str, Any]:
+    """One query result as data: a page's row, else the id and type of what Notion listed."""
+    if row.get("object") == "page":
+        return _page_row_json(row)
+    return {"id": row.get("id"), "object": row.get("object")}
 
 
 def _is_filter_type_mismatch_400(raw_resp: Any) -> bool:
@@ -394,6 +401,9 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         id, files by name, and the properties Notion cut at 25 references
         named in ``truncated``. No page content is fetched. A failure still
         answers with the ``Error: ...`` text every format shares.
+
+        Bound for the sandbox workspace (``to_workspace_path``), the same rows
+        are written whatever the format, and no page content is fetched.
         """
         fmt = str(output_format or "text").strip().lower()
         if fmt not in _QUERY_OUTPUT_FORMATS:
@@ -701,6 +711,28 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     break
                 payload["start_cursor"] = data["next_cursor"]
 
+            if workspace_ingest_requested():
+                if not rows_read:
+                    return "Error: Notion answered without a list of rows, so nothing was written to the workspace."
+                rows = all_results[:count]
+                records = [_row_record(r) for r in rows]
+                cut = sum(1 for record in records if record.get("truncated"))
+                notes = [fp_note] if fp_note else []
+                if more_in_notion or len(all_results) > count:
+                    notes.append(f"More rows match than count={count}: raise count.")
+                if incomplete:
+                    notes.append("Notion stopped the query early: narrow the filter.")
+                if cut:
+                    notes.append(f"{cut} row(s) hold a property cut at 25 references, named in their truncated field.")
+                return ToolResult(
+                    tool_call_id="",
+                    # Read only when the workspace refused the write.
+                    content=f"{len(records)} row(s), not shown: call again without to_workspace_path to read them.",
+                    structured=records,
+                    partial=bool(incomplete or more_in_notion or len(all_results) > count or cut),
+                    structured_note=" ".join(notes),
+                )
+
             if fmt == "json":
                 rows = all_results[:count]
                 return json.dumps(
@@ -817,10 +849,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 ),
             )
             # The same rows as data, for a gate check or a flow; the model reads the text.
-            records = [
-                _page_row_json(r) if r.get("object") == "page" else {"id": r.get("id"), "object": r.get("object")}
-                for r in trimmed
-            ]
+            records = [_row_record(r) for r in trimmed]
             return ToolResult(
                 tool_call_id="",
                 content="\n\n".join([fp_note, *lines] if fp_note else lines),
@@ -1264,6 +1293,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             name="query_notion_database",
             effects=Effects.READ,
             answers_data=True,
+            workspace_ingest=True,
             priority=0,
             description=(
                 "Query entries in a Notion database. Optionally filter and sort results. "

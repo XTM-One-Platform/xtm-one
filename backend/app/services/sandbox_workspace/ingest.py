@@ -20,6 +20,9 @@ brings into the turn, then hands the result here. What is written:
 - the files the call brought in (a download, a fetched response, the raw
   bytes a renderer registered when :func:`~app.tools.base.workspace_ingest_requested`),
   one at the path, several under it as a directory;
+- otherwise the records of a list tool (``ToolResult.structured`` is a list),
+  one JSON object per line, so code or ``sandbox_grep(group_by=...)`` counts
+  them (#7578);
 - otherwise the result's text, as UTF-8.
 
 A PDF or Office document among the files also lands as its text layer,
@@ -33,14 +36,17 @@ searched in code.
 The model gets the path, size and sha256 back instead of the content, so a
 repository file crosses the context zero times instead of twice. A call that
 failed is returned as it was, with nothing written; a workspace that refuses
-the write (quota) says so and returns nothing either.
+the write (quota) says so and returns nothing either. A list's answer also
+gives the number of records, and says when the list is not complete.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import posixpath
+from typing import Any
 
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import metrics
@@ -123,6 +129,28 @@ async def _with_text_layers(payloads: list[tuple[str, bytes, object]]) -> tuple[
             taken.add(text_path.casefold())
             out.append((text_path, encoded))
     return out, notes
+
+
+#: Line breaks JSON leaves as they are in a string and ``str.splitlines`` cuts at.
+_LINE_BREAKS = str.maketrans({"\x85": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"})
+
+
+def _record_lines(records: list[Any]) -> bytes:
+    """*records* as JSON Lines: one JSON value per line, whatever its strings hold."""
+    lines = (json.dumps(record, ensure_ascii=False, default=str).translate(_LINE_BREAKS) for record in records)
+    return "".join(f"{line}\n" for line in lines).encode("utf-8", errors="replace")
+
+
+def _record_notes(result: ToolResult, records: list[Any]) -> list[str]:
+    """What the answer says of the *records* written: their count, and whether the list is complete."""
+    count = len(records)
+    notes = [f"{count:,} record{'' if count == 1 else 's'} written, one JSON object per line."]
+    note = result.structured_note.strip()
+    if result.partial:
+        notes.append(f"NOT COMPLETE: {note or 'the source holds more than what was written.'}")
+    elif note:
+        notes.append(note)
+    return notes
 
 
 async def read_ref_bytes(ref: object, file_context: FileContext | None) -> bytes:
@@ -623,7 +651,11 @@ class WorkspaceIngestor:
                 written = [(p, len(d)) for p, d in payloads]
                 shas = await self.session.entries()
             else:
-                data = (result.content or "").encode("utf-8")
+                if isinstance(result.structured, list):
+                    data = _record_lines(result.structured)
+                    notes = _record_notes(result, result.structured)
+                else:
+                    data = (result.content or "").encode("utf-8")
                 _entry, plan = await self.session.put_bytes(rel, data, operation="ingest")
                 written = [(rel, len(data))]
                 shas = await self.session.entries()

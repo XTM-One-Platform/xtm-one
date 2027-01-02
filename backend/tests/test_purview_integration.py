@@ -401,7 +401,7 @@ async def test_get_audit_records_returns_id_target_object_site_on_every_record(
             },
         ),
     )
-    result = await _handlers()["get_purview_audit_records"](query_id="q-1")
+    result = (await _handlers()["get_purview_audit_records"](query_id="q-1")).content
     # Every record of the page, not only the first three.
     for i in range(5):
         assert f"id: rec-{i}" in result
@@ -422,16 +422,16 @@ async def test_get_audit_records_announces_an_audit_data_cut(monkeypatch):
     small = _sharing_record("rec-small", "carol@partner.example")
     _patch_graph(monkeypatch, resp=_FakeResp(200, {"value": [big, small]}))
     handler = _handlers()["get_purview_audit_records"]
-    result = await handler(query_id="q-1", audit_data_chars=800)
+    result = (await handler(query_id="q-1", audit_data_chars=800)).content
     assert "[cut: 800 of " in result
     assert "auditData was cut to 800 chars on 1 of 2 record(s)" in result
     assert "rec-big" in result.split("Note:")[-1]
     # The key fields stay whole even when the raw payload is cut.
     assert "TargetUserOrGroupName: bob@partner.example" in result
 
-    full = await handler(query_id="q-1", audit_data_chars=20000)
+    full = (await handler(query_id="q-1", audit_data_chars=20000)).content
     assert "was cut" not in full
-    none = await handler(query_id="q-1", audit_data_chars=0)
+    none = (await handler(query_id="q-1", audit_data_chars=0)).content
     assert "auditData:" not in none
     assert "id: rec-big" in none
 
@@ -443,7 +443,7 @@ async def test_get_audit_records_parses_audit_data_given_as_json_string(monkeypa
     rec = _sharing_record("rec-s", "dave@partner.example")
     rec["auditData"] = _json.dumps(rec["auditData"])
     _patch_graph(monkeypatch, resp=_FakeResp(200, {"value": [rec]}))
-    result = await _handlers()["get_purview_audit_records"](query_id="q-1")
+    result = (await _handlers()["get_purview_audit_records"](query_id="q-1")).content
     assert "TargetUserOrGroupName: dave@partner.example" in result
 
 
@@ -483,7 +483,7 @@ def _shuffled_pages(n: int, size: int) -> list[list[dict]]:
 @pytest.mark.asyncio
 async def test_get_audit_records_without_order_reads_one_page_unchanged(monkeypatch):
     calls = _patch_pages(monkeypatch, _shuffled_pages(360, 150))
-    result = await _handlers()["get_purview_audit_records"](query_id="q-1", top=100)
+    result = (await _handlers()["get_purview_audit_records"](query_id="q-1", top=100)).content
     assert len(calls) == 1
     assert calls[0]["params"] == {"$top": 100}
     assert "Order:" not in result
@@ -496,7 +496,7 @@ async def test_get_audit_records_newest_first_two_windows_are_the_200_newest(
 ):
     calls = _patch_pages(monkeypatch, _shuffled_pages(360, 150))
     handler = _handlers()["get_purview_audit_records"]
-    first = await handler(query_id="q-1", top=100, order="newest_first")
+    first = (await handler(query_id="q-1", top=100, order="newest_first")).content
     assert len(calls) == 3  # every page of the query scanned
     assert "Order: newest_first (createdDateTime)" in first
     assert "Scanned 360 record(s) of the query (complete)." in first
@@ -506,7 +506,7 @@ async def test_get_audit_records_newest_first_two_windows_are_the_200_newest(
     assert ids[0] == "rec-359" and ids[-1] == "rec-260"
     assert ids == sorted(ids, reverse=True)
 
-    second = await handler(query_id="q-1", top=100, order="newest_first", offset=100)
+    second = (await handler(query_id="q-1", top=100, order="newest_first", offset=100)).content
     ids2 = [line.split("id: ")[1].split(" ")[0] for line in second.splitlines() if "  id: " in line]
     assert ids2[0] == "rec-259" and ids2[-1] == "rec-160"
     assert "2026-11-06T05:59:00" in first and "2026-11-06T02:40:00" in second
@@ -515,12 +515,14 @@ async def test_get_audit_records_newest_first_two_windows_are_the_200_newest(
 @pytest.mark.asyncio
 async def test_get_audit_records_time_filter_and_oldest_first(monkeypatch):
     _patch_pages(monkeypatch, _shuffled_pages(360, 150))
-    result = await _handlers()["get_purview_audit_records"](
+    answer = await _handlers()["get_purview_audit_records"](
         query_id="q-1",
         order="oldest_first",
         created_after="2026-11-06T05:00:00Z",
         created_before="2026-11-06T05:10:00Z",
     )
+    assert len(answer.structured) == 10 and not answer.partial
+    result = answer.content
     assert "filter: created_after 2026-11-06T05:00:00Z, created_before 2026-11-06T05:10:00Z" in result
     assert "10 match; showing 1-10." in result
     assert "No more records." in result
@@ -534,7 +536,9 @@ async def test_get_audit_records_scan_cap_is_announced(monkeypatch):
 
     monkeypatch.setattr(audit, "_SCAN_MAX_RECORDS", 150)
     calls = _patch_pages(monkeypatch, _shuffled_pages(360, 150))
-    result = await _handlers()["get_purview_audit_records"](query_id="q-1", order="newest_first", skiptoken="ignored")
+    result = (
+        await _handlers()["get_purview_audit_records"](query_id="q-1", order="newest_first", skiptoken="ignored")
+    ).content
     assert len(calls) == 1
     assert "INCOMPLETE: stopped at the 150-record scan cap" in result
     assert "skiptoken is not used with order or a time filter" in result
