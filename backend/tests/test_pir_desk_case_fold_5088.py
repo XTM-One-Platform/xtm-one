@@ -105,12 +105,13 @@ async def test_a_refused_reader_is_skipped_for_the_next_one() -> None:
     assert entity.name == "APT-Y" and asked == [refused, accepted]
 
 
-async def test_every_reader_refused_ends_the_read_instead_of_retrying_it() -> None:
+async def test_every_reader_refused_is_read_again_at_the_next_pass() -> None:
+    """#7581: a refusal can change (the account gets an OpenCTI user), so it never ends the card."""
     entity = await pir.lookup_as_anyone(None, [uuid.uuid4(), uuid.uuid4()], THREAT, _refused)
-    assert entity.unavailable and "refused every reader" in entity.error
+    assert entity.unavailable and "accepts none of the accounts tried" in entity.error
     item = SimpleNamespace(waits_for_user_id=uuid.uuid4(), user_id=None)
     got = await pir.read_card_entities(None, item, pir.Card("followup", THREAT), lookup=_refused)
-    assert not got.threats and "no reader OpenCTI accepts" in got.gone
+    assert not got.threats and not got.gone and str(item.waits_for_user_id) in got.error
 
 
 def test_a_bare_opencti_threat_key_is_written_with_its_source() -> None:
@@ -305,12 +306,14 @@ async def test_a_followup_on_a_report_with_no_threat_is_unresolvable_and_opens_n
 
 
 @pytest.mark.integration
-async def test_cards_with_no_person_and_no_organization_access_let_the_pass_complete() -> None:
+async def test_cards_with_no_person_and_no_organization_access_wait_for_the_next_pass() -> None:
+    """#7581: somebody can connect OpenCTI, so the card is not ended."""
     async with _database() as sessions:
         world = await _people(sessions)
         await _card(sessions, world, f"opencti:pir-desk:followup:{THREAT}", person=False)
         counts = await _repair(sessions)
-        assert counts["unresolved"] == 0 and counts["unresolvable"] == 1, counts
+        assert counts["unresolved"] == 1 and counts["unresolvable"] == 0, counts
+        assert list(counts["unresolved_reasons"]) == [pir.NO_ACCESS]
 
 
 @pytest.mark.integration
