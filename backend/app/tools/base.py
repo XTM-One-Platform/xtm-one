@@ -1363,6 +1363,10 @@ class ToolDefinition:
             server-side instead of returned (:class:`CompositeToolExecutor`).
             A tool whose answer renders its content (a header, links) puts
             the raw bytes in a file when :func:`workspace_ingest_requested`.
+            A list tool sets ``ToolResult.structured`` to its records: they
+            are written one JSON object per line instead of its text. A
+            ``personal_records`` tool is never offered the argument
+            (:attr:`writes_to_workspace`).
         repository_archive: The tool returns a repository's tree as one
             archive (``repo`` + ``ref`` arguments): what
             ``materialize_repository`` calls to check a repository out into
@@ -1493,7 +1497,8 @@ class ToolDefinition:
     #: (#12182). A tool whose calls are independent leaves it ``False``.
     ordered_calls: bool = False
     #: The tool's result is people's records (contacts, personnel): a
-    #: ``to_workset`` of it stores each item's reference, never the record.
+    #: ``to_workset`` of it stores each item's reference, never the record, and
+    #: ``to_workspace_path`` is not offered.
     personal_records: bool = False
     workspace_ingest: bool = False
     repository_archive: bool = False
@@ -1599,6 +1604,11 @@ class ToolDefinition:
     answers_data: bool = False
     #: The tool starts an attack simulation (:class:`StartsTest`); ``None`` for every other tool.
     starts_test: StartsTest | None = None
+
+    @property
+    def writes_to_workspace(self) -> bool:
+        """Whether the tool takes ``to_workspace_path``: it declares :attr:`workspace_ingest` and its records are not people's."""
+        return self.workspace_ingest and not self.personal_records
 
 
 def declared_cosmetic_arguments(definitions: Iterable[ToolDefinition] | None) -> dict[str, frozenset[str]]:
@@ -1767,6 +1777,10 @@ class ToolResult:
             the call, or is an estimate: more pages, a line cut, a field the
             source left out, an approximate count. A gate check never skips
             its run on what such a result does not show (#7083).
+        structured_note: What *content* says of a *structured* list that the
+            records alone do not: where it was cut, how to read the rest. A
+            ``to_workspace_path`` call writes the records, not the text, and
+            answers with this note beside their count (#7578).
         transient: True when the answer is a state the source is still
             computing (GitHub's ``unknown`` mergeability): not an error, but
             never kept in the loop's identical-call cache, so the next
@@ -1804,6 +1818,7 @@ class ToolResult:
     refused: bool = False
     structured: Any = None
     partial: bool = False
+    structured_note: str = ""
     transient: bool = False
     # The id of an agent whose tool scope this call changed (``update_agent``
     # on its built-in groups, bindings or scoping, #2205): the loop refreshes
@@ -2705,8 +2720,8 @@ WORKSPACE_PATH_SCHEMA: dict[str, Any] = {
     "type": "string",
     "description": (
         "Write the content to the sandbox workspace at this path (src/app.py is workspace/src/app.py) "
-        "instead of returning it: the result gives the path, size and sha256, and code_interpreter "
-        "opens it there. Use it for files you will process in code rather than read."
+        "instead of returning it: the result gives the path, size and sha256. A list is written as one "
+        "JSON object per record, with its count. Use it for what you will process in code rather than read."
     ),
 }
 
@@ -3859,12 +3874,12 @@ class CompositeToolExecutor:
         tools: list[ToolDefinition] = []
         for definition in self._definitions:
             if self.workspace_sink is not None and (
-                definition.workspace_ingest or definition.workspace_files or definition.workspace_read
+                definition.writes_to_workspace or definition.workspace_files or definition.workspace_read
             ):
                 cached = self._ingest_definitions.get(definition.name)
                 if cached is None:
                     cached = with_workspace_files(definition)
-                    if definition.workspace_ingest:
+                    if definition.writes_to_workspace:
                         cached = with_workspace_path(cached)
                     if definition.workspace_read:
                         cached = with_workspace_read(cached)
@@ -4352,10 +4367,10 @@ class CompositeToolExecutor:
             isinstance(call.arguments, dict)
             and WORKSPACE_PATH_ARGUMENT in call.arguments
             and (definition := self.get_tool_definition(call.name)) is not None
-            and definition.workspace_ingest
+            and definition.writes_to_workspace
         ):
             # The tool runs without the argument and its content goes to the
-            # workspace: the files it brought in, else its text.
+            # workspace: the files it brought in, else its records, else its text.
             target = call.arguments.get(WORKSPACE_PATH_ARGUMENT)
             inner = replace(call, arguments={k: v for k, v in call.arguments.items() if k != WORKSPACE_PATH_ARGUMENT})
             if target in (None, ""):

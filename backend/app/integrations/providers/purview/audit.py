@@ -19,7 +19,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, workspace_ingest_requested
 from app.tools.effects import Effects
 
 from ._common import PurviewClient, dt, fmt_list, next_skiptoken, safe_json, trunc
@@ -129,6 +129,32 @@ def _audit_data(r: dict[str, Any]) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _record_fields(r: dict[str, Any], *, with_data: bool = False) -> dict[str, Any]:
+    """One record as data: what an audit is counted by, each in its own field.
+
+    *with_data* adds the whole auditData, for the sandbox workspace: the text
+    of a page carries it bounded.
+    """
+    data = _audit_data(r)
+    fields = {
+        "id": r.get("id"),
+        "time": r.get("createdDateTime"),
+        "operation": r.get("operation"),
+        "service": r.get("service"),
+        "record_type": r.get("auditLogRecordType") or r.get("recordType"),
+        "user": r.get("userPrincipalName") or r.get("userId"),
+        "ip": r.get("clientIp") or data.get("ClientIP"),
+        "site": data.get("SiteUrl"),
+        "object": r.get("objectId") or data.get("ObjectId"),
+        "file": data.get("SourceFileName"),
+        "target": data.get("TargetUserOrGroupName"),
+        "target_type": data.get("TargetUserOrGroupType"),
+    }
+    if with_data:
+        fields["audit_data"] = data
+    return fields
+
+
 def _fmt_record(r: dict[str, Any], data_chars: int) -> tuple[str, bool]:
     """One record: identity, actor, object, key auditData fields, bounded raw payload.
 
@@ -233,12 +259,13 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         created_after: str = "",
         created_before: str = "",
         offset: int = 0,
-    ) -> str:
+    ) -> str | ToolResult:
         data_chars = max(0, min(int(audit_data_chars), _AUDIT_DATA_MAX_CHARS))
         order = (order or "").strip()
         if order and order not in _ORDERS:
             return "Error: order must be 'newest_first' or 'oldest_first'."
-        if order or created_after or created_before:
+        to_workspace = workspace_ingest_requested()
+        if to_workspace or order or created_after or created_before:
             try:
                 after = (
                     datetime.fromisoformat(_iso(created_after, "created_after").replace("Z", "+00:00"))
@@ -252,6 +279,10 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
                 )
             except ValueError as exc:
                 return f"Error: {exc}"
+            if to_workspace:
+                return await _every_record(
+                    query_id.strip(), order=order, after=after, before=before, with_data=data_chars > 0
+                )
             return await _sorted_records(
                 query_id.strip(),
                 top=max(1, min(int(top), _SCAN_PAGE_SIZE)),
@@ -274,7 +305,14 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         if err:
             return err
         records = (data or {}).get("value", []) or []
-        return _format_records(records, data_chars, skiptoken=next_skiptoken(data or {}))
+        following = next_skiptoken(data or {})
+        return ToolResult(
+            tool_call_id="",
+            content=_format_records(records, data_chars, skiptoken=following),
+            structured=[_record_fields(r) for r in records],
+            # No record may also mean the search still runs.
+            partial=bool(following) or not records,
+        )
 
     def _format_records(
         records: list[dict[str, Any]],
@@ -314,21 +352,10 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
             )
         return out
 
-    async def _sorted_records(
-        query_id: str,
-        *,
-        top: int,
-        offset: int,
-        order: str,
-        after: datetime | None,
-        before: datetime | None,
-        data_chars: int,
-        skiptoken_ignored: bool,
-    ) -> str:
-        """Scan the query's pages (bounded), filter and sort, serve one window."""
+    async def _scan(query_id: str) -> tuple[list[dict[str, Any]], bool, str | None]:
+        """``(records, complete, error)``: every page of the query, up to :data:`_SCAN_MAX_RECORDS`."""
         scanned: list[dict[str, Any]] = []
         token = ""
-        complete = True
         while True:
             params: dict[str, Any] = {"$top": _SCAN_PAGE_SIZE}
             if token:
@@ -340,14 +367,64 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
                 params=params,
             )
             if err:
-                return err
+                return scanned, False, err
             scanned.extend((data or {}).get("value", []) or [])
             token = next_skiptoken(data or {})
             if not token:
-                break
+                return scanned, True, None
             if len(scanned) >= _SCAN_MAX_RECORDS:
-                complete = False
-                break
+                return scanned, False, None
+
+    async def _every_record(
+        query_id: str, *, order: str, after: datetime | None, before: datetime | None, with_data: bool
+    ) -> str | ToolResult:
+        """Every record that matches, for the sandbox workspace: no window, no cut of auditData.
+
+        The query's status is read first: the records of a search still
+        running are not all there, and none of them would read as zero.
+        """
+        query, err = await client.graph_get_json(f"{_QUERIES}/{query_id}", "get audit query", version=_BETA)
+        if err:
+            return err
+        status = str((query or {}).get("status") or "unknown")
+        scanned, complete, err = await _scan(query_id)
+        if err:
+            return err
+        selected = _select_records(scanned, order=order, after=after, before=before)
+        notes = [f"Scanned {len(scanned):,} record(s) of the query, {len(selected):,} match."]
+        if not complete:
+            notes.append(
+                f"The scan stopped at its cap of {_SCAN_MAX_RECORDS:,} records: start narrower searches with "
+                "search_purview_audit_log and write each to its own path."
+            )
+        if status != "succeeded":
+            notes.append(
+                f"The query status is '{status}': wait for 'succeeded' (get_purview_audit_query), then redo it."
+            )
+        return ToolResult(
+            tool_call_id="",
+            # The ingest writes the records, or returns them when the workspace refuses the write.
+            content=f"{len(selected)} audit record(s).",
+            structured=[_record_fields(r, with_data=with_data) for r in selected],
+            partial=not complete or status != "succeeded",
+            structured_note=" ".join(notes),
+        )
+
+    async def _sorted_records(
+        query_id: str,
+        *,
+        top: int,
+        offset: int,
+        order: str,
+        after: datetime | None,
+        before: datetime | None,
+        data_chars: int,
+        skiptoken_ignored: bool,
+    ) -> str | ToolResult:
+        """Scan the query's pages (bounded), filter and sort, serve one window."""
+        scanned, complete, err = await _scan(query_id)
+        if err:
+            return err
         selected = _select_records(scanned, order=order, after=after, before=before)
         window = selected[offset : offset + top]
         filters = []
@@ -381,7 +458,13 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
             total=len(selected),
             empty_msg="No audit records in this window.",
         )
-        return head + "\n" + body
+        return ToolResult(
+            tool_call_id="",
+            content=head + "\n" + body,
+            structured=[_record_fields(r) for r in window],
+            # No record scanned may also mean the search still runs.
+            partial=not complete or len(window) < len(selected) or not scanned,
+        )
 
     async def list_purview_audit_queries(top: int = 25, skiptoken: str = "", offset: int = 0) -> str:
         top = max(1, min(int(top or 25), 100))
@@ -491,6 +574,8 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ToolDefinition(
             name="get_purview_audit_records",
             effects=Effects.READ,
+            answers_data=True,
+            workspace_ingest=True,
             description=(
                 "Read the audit records matched by a completed audit log search. "
                 "Returns for every record its id (stable, for deduplication), "
@@ -502,7 +587,10 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
                 "order and/or created_after / created_before to scan the query "
                 "(up to 3000 records), filter and sort by createdDateTime, then "
                 "page the sorted view with offset; the result states the order, "
-                "whether the scan was complete and the next offset."
+                "whether the scan was complete and the next offset. Written to the "
+                "sandbox workspace, one call gives every matching record of the "
+                "scan (top, offset and skiptoken do not apply), with id, time, "
+                "operation, service, user, ip, site, object and file as fields."
             ),
             input_schema={
                 "type": "object",

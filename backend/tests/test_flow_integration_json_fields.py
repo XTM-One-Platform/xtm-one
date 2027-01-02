@@ -133,6 +133,7 @@ async def test_an_answered_error_publishes_no_fields(monkeypatch):
 def test_the_catalog_declares_the_data_outputs():
     outputs = {o.name: o for o in get_node_kind("integration").output_variables}
 
-    assert list(outputs) == ["result", "fields", "items"]
+    assert list(outputs) == ["result", "fields", "items", "partial", "partial_note"]
     assert outputs["fields"].type == "object"
     assert outputs["items"].type == "list"
+    assert outputs["partial"].type == "boolean"

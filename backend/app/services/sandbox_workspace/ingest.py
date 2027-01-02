@@ -20,6 +20,9 @@ brings into the turn, then hands the result here. What is written:
 - the files the call brought in (a download, a fetched response, the raw
   bytes a renderer registered when :func:`~app.tools.base.workspace_ingest_requested`),
   one at the path, several under it as a directory;
+- otherwise the records of a list tool (``ToolResult.structured`` is a list),
+  one JSON object per line, so code or ``sandbox_grep(group_by=...)`` counts
+  them (#7578);
 - otherwise the result's text, as UTF-8.
 
 A PDF or Office document among the files also lands as its text layer,
@@ -33,14 +36,18 @@ searched in code.
 The model gets the path, size and sha256 back instead of the content, so a
 repository file crosses the context zero times instead of twice. A call that
 failed is returned as it was, with nothing written; a workspace that refuses
-the write (quota) says so and returns nothing either.
+the write (quota) says so and returns nothing either. A list's answer also
+gives the number of records, and says when the list is not complete.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import posixpath
+from dataclasses import replace
+from typing import Any
 
 from app.core.utils import format_exception_message
 from app.services.sandbox_workspace import metrics
@@ -123,6 +130,41 @@ async def _with_text_layers(payloads: list[tuple[str, bytes, object]]) -> tuple[
             taken.add(text_path.casefold())
             out.append((text_path, encoded))
     return out, notes
+
+
+#: Line breaks JSON leaves as they are in a string and ``str.splitlines`` cuts at.
+_LINE_BREAKS = str.maketrans({"\x85": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"})
+
+
+def _record_lines(records: list[Any]) -> bytes:
+    """*records* as JSON Lines: one JSON value per line, whatever its strings hold."""
+    lines = (json.dumps(record, ensure_ascii=False, default=str).translate(_LINE_BREAKS) for record in records)
+    return "".join(f"{line}\n" for line in lines).encode("utf-8", errors="replace")
+
+
+def _record_notes(result: ToolResult, records: list[Any], done: str = "written") -> list[str]:
+    """What the answer says of the *records* written: their count, and whether the list is complete."""
+    count = len(records)
+    notes = [f"{count:,} record{'' if count == 1 else 's'} {done}, one JSON object per line."]
+    note = result.structured_note.strip()
+    if result.partial:
+        notes.append(f"NOT COMPLETE: {note or f'the source holds more than what was {done}.'}")
+    elif note:
+        notes.append(note)
+    return notes
+
+
+def _not_written(result: ToolResult, reason: object, files: list[Any]) -> ToolResult:
+    """*result* when the workspace takes nothing: what would have been written is returned instead.
+
+    A list tool may answer a ``to_workspace_path`` call with a receipt, so its
+    records are returned, never that text alone.
+    """
+    ignored = f"[to_workspace_path ignored: {reason}.]"
+    if files or not isinstance(result.structured, list):
+        return replace(result, content=f"{result.content}\n\n{ignored}")
+    notes = " ".join(_record_notes(result, result.structured, "returned"))
+    return replace(result, content=f"{ignored}\n{notes}\n\n{_record_lines(result.structured).decode()}".rstrip())
 
 
 async def read_ref_bytes(ref: object, file_context: FileContext | None) -> bytes:
@@ -587,12 +629,7 @@ class WorkspaceIngestor:
             metrics.operation("ingest", "tool_error")
             return result
         if not self.session.available:
-            return ToolResult(
-                tool_call_id=result.tool_call_id,
-                content=f"{result.content}\n\n[to_workspace_path ignored: {self.session.unavailable_reason}.]",
-                files=result.files,
-                attachment_sentence=result.attachment_sentence,
-            )
+            return _not_written(result, self.session.unavailable_reason, [*captured, *(result.files or [])])
         rel = normalize(path)
         notes: list[str] = []
         files: list = []
@@ -623,7 +660,11 @@ class WorkspaceIngestor:
                 written = [(p, len(d)) for p, d in payloads]
                 shas = await self.session.entries()
             else:
-                data = (result.content or "").encode("utf-8")
+                if isinstance(result.structured, list):
+                    data = _record_lines(result.structured)
+                    notes = _record_notes(result, result.structured)
+                else:
+                    data = (result.content or "").encode("utf-8")
                 _entry, plan = await self.session.put_bytes(rel, data, operation="ingest")
                 written = [(rel, len(data))]
                 shas = await self.session.entries()
@@ -638,12 +679,7 @@ class WorkspaceIngestor:
             )
         except (WorkspaceUnavailableError, WorkspacePathError) as exc:
             metrics.operation("ingest", "refused")
-            return ToolResult(
-                tool_call_id=result.tool_call_id,
-                content=f"{result.content}\n\n[to_workspace_path ignored: {exc}.]",
-                files=result.files,
-                attachment_sentence=result.attachment_sentence,
-            )
+            return _not_written(result, exc, files)
         except Exception as exc:
             logger.warning(
                 "Writing %s's content to the sandbox workspace failed: %s", call.name, format_exception_message(exc)

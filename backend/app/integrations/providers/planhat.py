@@ -40,7 +40,7 @@ from uuid import uuid4
 
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, workspace_ingest_requested
 from app.tools.effects import Effects
 
 _PROVIDER = "Planhat"
@@ -73,6 +73,10 @@ def _validate_planhat_id(raw_id: Any, entity: str, lookup_hint: str, tool: str) 
 
 
 # ── Formatting helpers ────────────────────────────────────────────────────
+
+
+#: The fields a line of the company list shows, kept as its data.
+_COMPANY_LINE_FIELDS = ("_id", "name", "h", "csmScore", "mrr", "phase", "status")
 
 
 def _fmt_company(c: dict) -> str:
@@ -293,6 +297,8 @@ def _fmt_conversation_detail(c: dict) -> str:
 # ``_Resource`` table below, so an object differs from another only by its route,
 # its fields and what a line of its list shows.
 
+#: The most companies one ``/companies`` call returns.
+_COMPANIES_PER_CALL = 2000
 _PH_COMPANY_HINT = "list_planhat_companies or search_planhat_companies"
 
 # Planhat counts the dates of an invoice or a timesheet in days since 1970-01-01.
@@ -2242,8 +2248,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
 
     # ── Company tools ─────────────────────────────────────────────────────
 
-    async def list_planhat_companies(count: int = 20, sort: str = "-mrr") -> str:
-        """List companies in Planhat with health, MRR, phase, and status."""
+    async def list_planhat_companies(count: int = 20, sort: str = "-mrr") -> str | ToolResult:
+        """List companies in Planhat with health, MRR, phase, and status.
+
+        Planhat gives no total: a list as long as what was asked (or as the
+        most one call returns) may have a rest, so it is partial. The data
+        beside the text holds the fields of its lines; the sandbox workspace
+        gets each company whole, as Planhat returns it.
+        """
         async with egress_client(timeout=30) as client:
             resp, err = await safe_request(
                 client,
@@ -2256,7 +2268,27 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             )
             if err:
                 return err
-            return format_entity_list(resp.json(), _fmt_company, noun="company")
+            companies = resp.json() if resp is not None else None
+        if not isinstance(companies, list):
+            return "Error: unexpected Planhat answer to the company list."
+        note = ""
+        if len(companies) >= min(int(count), _COMPANIES_PER_CALL):
+            note = f"The list stops at {len(companies):,} companies and Planhat gives no total, so more may exist: " + (
+                "a call returns no more, read the other end with the opposite sort."
+                if len(companies) >= _COMPANIES_PER_CALL
+                else f"raise count (max {_COMPANIES_PER_CALL:,})."
+            )
+        return ToolResult(
+            tool_call_id="",
+            content=format_entity_list(companies, _fmt_company, noun="company"),
+            structured=(
+                companies
+                if workspace_ingest_requested()
+                else [{key: c.get(key) for key in _COMPANY_LINE_FIELDS} for c in companies]
+            ),
+            partial=bool(note),
+            structured_note=note,
+        )
 
     async def get_planhat_company(company_id: str) -> str:
         """Get detailed information about a specific company by ID."""
@@ -2892,6 +2924,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="list_planhat_companies",
             effects=Effects.READ,
+            answers_data=True,
+            workspace_ingest=True,
             description="List companies in Planhat with health score (0-100), CSM score, MRR, phase, and status.",
             priority=0,
             input_schema={

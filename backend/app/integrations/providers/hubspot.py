@@ -205,18 +205,44 @@ def _named(tool: str, handler: Callable[..., Awaitable[Any]]) -> Callable[..., A
     return run
 
 
-def _search_result(text: str, records: list[dict[str, Any]]) -> ToolResult:
+def _search_result(
+    text: str,
+    records: list[dict[str, Any]],
+    *,
+    total: int,
+    start: Any = "",
+    after: str = "",
+    err: str | None = None,
+) -> ToolResult:
     """A search answer: *text* for the model, the records listed as its structured value.
 
     An assignment's gate check (``non_empty`` / ``empty`` / a path condition)
     tests the structured value, never the text: "Found 0 tickets" is a
     non-empty string, and a text-only answer left the check unevaluated, so the
     run went ahead on an empty pipeline. Nothing found is ``[]``.
+
+    The list is partial when records that match *total* come after it: a next
+    cursor (*after*), a page that failed (*err*), or a total past what the call
+    reached from *start*, its own cursor (a search cursor is the record offset).
     """
     structured = [
         {"id": r.get("id"), "properties": dict(r.get("properties") or {})} for r in records if isinstance(r, dict)
     ]
-    return ToolResult(tool_call_id="", content=text, structured=structured)
+    cursor = _coerce_scalar_str(start) or ""
+    reached = (int(cursor) if cursor.isdecimal() else 0) + len(records)
+    partial = bool(err or after or total > reached)
+    notes: list[str] = []
+    if partial:
+        notes.append(f"{total:,} match in HubSpot.")
+        if err:
+            notes.append(f"Stopped early: {err.splitlines()[0]}")
+        if after:
+            notes.append(f"Call again with after={after} for the rest, with another path to keep this file.")
+        elif not err:
+            notes.append("HubSpot gave no next page: narrow the filters to read the rest.")
+    return ToolResult(
+        tool_call_id="", content=text, structured=structured, partial=partial, structured_note=" ".join(notes)
+    )
 
 
 def _is_read(method: str, url: str) -> bool:
@@ -831,7 +857,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if err:
             text += f"\nStopped early: {err.splitlines()[0]}"
         note = "" if raw_values else activity.labels_note("contacts")
-        return _search_result(text + (f"\n{note}" if note and results else ""), results)
+        return _search_result(
+            text + (f"\n{note}" if note and results else ""), results, total=total, start=after, after=paging, err=err
+        )
 
     async def create_hubspot_contact(
         email: str,
@@ -995,7 +1023,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         )
         if err:
             text += f"\nStopped early: {err.splitlines()[0]}"
-        return _search_result(text, results)
+        return _search_result(text, results, total=total, start=after, after=paging, err=err)
 
     async def create_hubspot_company(
         name: str,
@@ -1210,7 +1238,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         )
         if err:
             text += f"\nStopped early: {err.splitlines()[0]}"
-        return _search_result(text, results)
+        return _search_result(text, results, total=total, start=after, after=paging, err=err)
 
     async def create_hubspot_deal(
         dealname: str,
@@ -1799,7 +1827,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         )
         if err:
             text += f"\nStopped early: {err.splitlines()[0]}"
-        return _search_result(text, results)
+        return _search_result(text, results, total=total, start=after, after=paging, err=err)
 
     async def get_hubspot_ticket(
         ticket_id: str, associations: str = "", raw_values: bool = False, properties: str = ""
@@ -2609,6 +2637,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             name="search_hubspot_companies",
             effects=Effects.READ,
             answers_data=True,
+            workspace_ingest=True,
             description=(
                 "Search, filter, and list HubSpot companies. Each line: name, domain, industry, country, lifecycle "
                 "stage, owner (name), created, plus the properties named in properties. "
