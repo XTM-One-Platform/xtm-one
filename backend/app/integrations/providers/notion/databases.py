@@ -41,6 +41,18 @@ _QUERY_OUTPUT_FORMATS = ("text", "json")
 # ── Filter type-mismatch diagnosis helpers ────────────────────────────────────
 
 
+def _query_gaps(records: list[dict[str, Any]], *, count: int, more: bool, incomplete: bool) -> list[str]:
+    """Why the rows of a query are not all of it, a sentence each; empty when they are."""
+    gaps: list[str] = []
+    if more:
+        gaps.append(f"More rows match than count={count}: raise count.")
+    if incomplete:
+        gaps.append("Notion stopped the query early: narrow the filter.")
+    if cut := sum(1 for record in records if record.get("truncated")):
+        gaps.append(f"{cut} row(s) hold a property cut at 25 references, named in their truncated field.")
+    return gaps
+
+
 def _row_record(row: dict[str, Any]) -> dict[str, Any]:
     """One query result as data: a page's row, else the id and type of what Notion listed."""
     if row.get("object") == "page":
@@ -711,37 +723,34 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     break
                 payload["start_cursor"] = data["next_cursor"]
 
+            more = more_in_notion or len(all_results) > count
+
             if workspace_ingest_requested():
                 if not rows_read:
                     return "Error: Notion answered without a list of rows, so nothing was written to the workspace."
                 rows = all_results[:count]
                 records = [_row_record(r) for r in rows]
-                cut = sum(1 for record in records if record.get("truncated"))
-                notes = [fp_note] if fp_note else []
-                if more_in_notion or len(all_results) > count:
-                    notes.append(f"More rows match than count={count}: raise count.")
-                if incomplete:
-                    notes.append("Notion stopped the query early: narrow the filter.")
-                if cut:
-                    notes.append(f"{cut} row(s) hold a property cut at 25 references, named in their truncated field.")
+                gaps = _query_gaps(records, count=count, more=more, incomplete=incomplete)
                 return ToolResult(
                     tool_call_id="",
                     # The ingest writes the rows, or returns them when the workspace refuses the write.
                     content=f"{len(records)} row(s).",
                     structured=records,
-                    partial=bool(incomplete or more_in_notion or len(all_results) > count or cut),
-                    structured_note=" ".join(notes),
+                    partial=bool(gaps),
+                    structured_note=" ".join([fp_note, *gaps] if fp_note else gaps),
                 )
 
             if fmt == "json":
                 rows = all_results[:count]
-                return json.dumps(
-                    {
-                        "results": [_page_row_json(r) for r in rows if r.get("object") == "page"],
-                        "has_more": more_in_notion or len(all_results) > count,
-                        "note": fp_note or None,
-                    },
-                    default=str,
+                page_rows = [_page_row_json(r) for r in rows if r.get("object") == "page"]
+                answer = {"results": page_rows, "has_more": more, "note": fp_note or None}
+                gaps = _query_gaps(page_rows, count=count, more=more, incomplete=incomplete)
+                return ToolResult(
+                    tool_call_id="",
+                    content=json.dumps(answer, default=str),
+                    structured=answer,
+                    partial=bool(gaps),
+                    structured_note=" ".join(gaps),
                 )
 
             if not all_results:
@@ -750,7 +759,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     tool_call_id="",
                     content="\n\n".join(part for part in (fp_note, "No entries found in this database.") if part),
                     structured=[] if rows_read else None,
-                    partial=incomplete or more_in_notion,
+                    partial=incomplete or more,
+                    structured_note=" ".join(_query_gaps([], count=count, more=more, incomplete=incomplete)),
                 )
 
             trimmed = all_results[:count]
@@ -850,16 +860,13 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             )
             # The same rows as data, for a gate check or a flow; the model reads the text.
             records = [_row_record(r) for r in trimmed]
+            gaps = _query_gaps(records, count=count, more=more, incomplete=incomplete)
             return ToolResult(
                 tool_call_id="",
                 content="\n\n".join([fp_note, *lines] if fp_note else lines),
                 structured=records if rows_read else None,
-                partial=(
-                    incomplete
-                    or more_in_notion
-                    or len(all_results) > count
-                    or any(record.get("truncated") for record in records)
-                ),
+                partial=bool(gaps),
+                structured_note=" ".join(gaps),
             )
 
     async def list_notion_databases(count: int = 20) -> str:

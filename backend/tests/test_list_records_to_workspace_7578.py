@@ -447,6 +447,30 @@ async def test_a_flow_sees_that_a_planhat_list_stops_at_its_count(
     assert ("more may exist" in outputs["partial_note"]) is partial
 
 
+@pytest.mark.parametrize(
+    ("count", "stopped", "note"),
+    [(1, False, "More rows match than count=1"), (5, True, "Notion stopped the query early"), (5, False, "")],
+    ids=["more rows than count", "stopped early", "complete"],
+)
+async def test_a_flow_sees_whether_notion_json_rows_are_complete(
+    monkeypatch: pytest.MonkeyPatch, count: int, stopped: bool, note: str
+) -> None:
+    def answer(path: str, _sent: dict[str, Any]) -> dict[str, Any]:
+        if path.endswith("/query"):
+            status = {"request_status": {"type": "incomplete"}} if stopped else {}
+            return {"results": [_row(1), _row(2)], "has_more": False, **status}
+        return {"data_sources": [{"id": "ds-1"}]}
+
+    _serve(monkeypatch, answer)
+    outputs = await _flow_outputs(
+        monkeypatch, "notion", "query_notion_database", database_id=_DATABASE, count=count, output_format="json"
+    )
+    assert json.loads(outputs["result"]) == outputs["fields"]
+    assert outputs["fields"]["has_more"] is (count == 1)
+    assert outputs["partial"] is bool(note)
+    assert outputs["partial_note"].startswith(note) and bool(outputs["partial_note"]) is bool(note)
+
+
 async def test_a_flow_sees_the_purview_scan_cap(monkeypatch: pytest.MonkeyPatch, store: MemoryWorkspaceStore) -> None:
     monkeypatch.setattr(audit, "_SCAN_MAX_RECORDS", 150)
     _purview(monkeypatch, 175)

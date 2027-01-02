@@ -79,7 +79,7 @@ def _page(page_id: str, properties: dict | None = None) -> dict:
     }
 
 
-def _handler():
+def _handler() -> Any:
     executor = _SafeIntegrationExecutor()
     build_tools("fake-token", executor)
     return executor._handlers["query_notion_database"]
@@ -122,7 +122,7 @@ async def test_json_rows_carry_every_property_and_fetch_no_page_content() -> Non
     with patch("app.integrations.providers.notion._common.safe_request", new=fake):
         result = await _handler()(database_id="db-1", output_format="json")
 
-    assert json.loads(result) == {
+    assert json.loads(result.content) == {
         "results": [
             {
                 "id": "p1",
@@ -149,7 +149,7 @@ async def test_json_follows_pages_up_to_count_and_says_more_remain() -> None:
     calls: list[tuple[str, str]] = []
     fake = _fake_notion([[_page("p1"), _page("p2")], [_page("p3"), _page("p4")]], calls)
     with patch("app.integrations.providers.notion._common.safe_request", new=fake):
-        result = json.loads(await _handler()(database_id="db-1", output_format="json", count=3))
+        result = json.loads((await _handler()(database_id="db-1", output_format="json", count=3)).content)
 
     assert [row["id"] for row in result["results"]] == ["p1", "p2", "p3"]
     assert result["has_more"] is True
@@ -160,7 +160,7 @@ async def test_json_reads_every_page_when_count_covers_them() -> None:
     calls: list[tuple[str, str]] = []
     fake = _fake_notion([[_page("p1")], [_page("p2")]], calls)
     with patch("app.integrations.providers.notion._common.safe_request", new=fake):
-        result = json.loads(await _handler()(database_id="db-1", output_format="json", count=10))
+        result = json.loads((await _handler()(database_id="db-1", output_format="json", count=10)).content)
 
     assert [row["id"] for row in result["results"]] == ["p1", "p2"]
     assert result["has_more"] is False
@@ -173,7 +173,7 @@ async def test_json_answers_an_empty_database_with_an_empty_list() -> None:
     with patch("app.integrations.providers.notion._common.safe_request", new=fake):
         result = await _handler()(database_id="db-1", output_format="JSON")
 
-    assert json.loads(result) == {"results": [], "has_more": False, "note": None}
+    assert json.loads(result.content) == {"results": [], "has_more": False, "note": None}
 
 
 @pytest.mark.asyncio
@@ -185,7 +185,7 @@ async def test_a_property_notion_cut_at_25_references_is_named() -> None:
     calls: list[tuple[str, str]] = []
     fake = _fake_notion([[_page("p1", {"Blocked By": relation, "Owner": people})]], calls)
     with patch("app.integrations.providers.notion._common.safe_request", new=fake):
-        row = json.loads(await _handler()(database_id="db-1", output_format="json"))["results"][0]
+        row = json.loads((await _handler()(database_id="db-1", output_format="json")).content)["results"][0]
 
     assert row["truncated"] == ["Blocked By"]
     assert row["properties"]["Blocked By"] == [f"r{i}" for i in range(25)]
@@ -228,7 +228,7 @@ async def test_a_withheld_name_keeps_the_json_readable() -> None:
     with patch("app.integrations.providers.notion._common.safe_request", new=fake):
         result = await _handler()(database_id="db-1", output_format="json")
 
-    assert json.loads(result)["results"][0]["properties"] == {
+    assert json.loads(result.content)["results"][0]["properties"] == {
         "Owner": [{"id": "u9", "name": None}],
         "Notes": "@Anonymous",
     }
