@@ -16,6 +16,7 @@ from app.services.ctem.risks.decision_subject import Member
 from app.services.ctem.scoping import flaw_closes
 from app.services.ctem.scoping.advisory_members import SOURCE_BRANCH_EVIDENCE
 from app.services.ctem.signals import signal_listeners as listeners
+from app.services.ctem.signals import signals as ctem_signals
 
 OWN, GHSA, CVE = "AIKIDO-2026-1", "GHSA-aaaa-bbbb-cccc", "CVE-2026-1001"
 
@@ -96,4 +97,40 @@ async def test_a_delivery_naming_its_repository_has_its_branch_read_and_keeps_it
     assert evidence.get(SOURCE_BRANCH_EVIDENCE) == (answer or {}).get("branch")
     assert evidence["code_repo_name"] == "Org/app" and evidence["assets"] == ["Org/app", "7"]
     assert repo_names.UNRESOLVED_IDS_EVIDENCE not in evidence
+    repo_names.clear_cache()
+
+
+@pytest.mark.parametrize(
+    ("entry", "answer", "kept"),
+    [
+        (7, None, "support/1.x"),
+        (7, {"name": "app"}, "support/1.x"),
+        (7, {"name": "app", "branch": "support/2.x"}, "support/2.x"),
+        (8, None, None),
+    ],
+    ids=["read failed", "no branch given", "another branch given", "another entry"],
+)
+@pytest.mark.parametrize("oversized", [False, True])
+async def test_a_new_sighting_keeps_the_branch_read_before_on_the_same_entry(
+    entry: int, answer: dict[str, Any] | None, kept: str | None, oversized: bool
+) -> None:
+    async def seen(code_id: int, detail: dict[str, Any] | None) -> dict[str, Any]:
+        repo_names.clear_cache()
+
+        async def read(_integration: str, _path: str) -> dict[str, Any] | None:
+            return detail
+
+        body = {"id": 1, "type": "open_source", "code_repo_id": code_id, "code_repo_name": "Org/app"}
+        payload = {"event_type": "issue.open.created", "payload": body}
+        matched = listeners.match("aikido", "issue_open_created", payload)
+        assert matched is not None
+        await repo_names.enrich(matched[1], payload, "int-1", read=read)
+        evidence: dict[str, Any] = matched[1]["evidence"]
+        return evidence
+
+    before = await seen(7, {"name": "app", "branch": "support/1.x"})
+    again = await seen(entry, answer)
+    if oversized:
+        again["text"] = "x" * ctem_signals.MAX_EVIDENCE_CHARS
+    assert ctem_signals.merge_evidence(before, again).get(SOURCE_BRANCH_EVIDENCE) == kept
     repo_names.clear_cache()

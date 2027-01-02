@@ -16,6 +16,7 @@ from app.models.ctem_case import CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.services.ctem.assets import case_signal_devices, primary_assets, settled_devices, signal_facts
 from app.services.ctem.risks import advisory_names, case_keys, close_reasons
+from app.services.ctem.signals import scanned_entry
 from app.services.ctem.signals import signals as ctem_signals
 
 #: Open members a join compares against; a case past it joins the signal as its own row (never a wrong fold).
@@ -27,11 +28,11 @@ FOLDED_INTO = "folded_into_member"
 
 
 #: The evidence key of the source's own id of the entry (repository, branch, image) a finding sits on (#6580).
-SOURCE_ENTRY_EVIDENCE = "source_entry"
+SOURCE_ENTRY_EVIDENCE = scanned_entry.ENTRY
 
 
 #: The evidence key of the repository branch that entry scans, when the source gives it (#7583).
-SOURCE_BRANCH_EVIDENCE = "source_branch"
+SOURCE_BRANCH_EVIDENCE = scanned_entry.BRANCH
 
 
 #: ``(source, CVEs, assets)`` of a member signal (:func:`member_identity`).

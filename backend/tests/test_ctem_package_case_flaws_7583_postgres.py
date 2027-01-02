@@ -26,6 +26,7 @@ from app.models.ctem_signal import CtemSignal
 from app.services.ctem.cases import settled_recheck as recheck
 from app.services.ctem.scoping import case_relevance, decision_devices
 from app.services.ctem.scoping import scope_gate_store as store
+from app.services.ctem.signals import signals as ctem_signals
 from app.services.ctem.signals.case_link import COVERED_KIND
 from tests import test_ctem_settled_devices_6685_postgres as base
 from tests.scratch_database import scratch_database
@@ -247,6 +248,13 @@ async def test_a_branch_not_covered_or_not_read_opens_and_says_why(world: Any, b
     assert opened is not None
     [note] = await notes(world, opened.id)
     assert said in note
+
+
+async def test_a_covered_branch_stays_held_when_a_new_sighting_could_not_read_it(world: Any) -> None:
+    await closed(world, "not settled", finding(world), record={"branches": ["support/1.x"]})
+    signal = finding(world, entry=SUPPORT, branch="support/1.x")
+    signal.evidence = ctem_signals.merge_evidence(signal.evidence, finding(world, entry=SUPPORT).evidence)
+    assert await world.open(signal) is None
 
 
 async def test_the_branch_of_another_repository_covers_nothing(world: Any) -> None:
