@@ -19,6 +19,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
@@ -473,6 +474,12 @@ async def _scope_tiers_for(db: AsyncSession, user) -> tuple[list[uuid.UUID], lis
         [w.id for w in live],
         [w.id for w in live if can_manage(user, w, group_ids)],
     )
+
+
+async def viewer_scope(db: AsyncSession, user: Any) -> tuple[list[uuid.UUID], list[str]]:
+    """``(readable workspace ids, group ids)`` of *user*, for a page that asks several services the same (#6303)."""
+    workspaces, group_ids = await _visible_workspaces(db, user)
+    return [w.id for w in workspaces if not w.is_archived], group_ids
 
 
 async def workspace_scope_tiers(db: AsyncSession, user_id: str | None) -> tuple[list[uuid.UUID], list[uuid.UUID]]:

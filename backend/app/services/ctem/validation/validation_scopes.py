@@ -233,30 +233,38 @@ def candidate_scopes(
 async def sample_group_counts(
     db: AsyncSession, organization_id: uuid.UUID, group_ids: Iterable[str]
 ) -> dict[str, dict[str, Any]]:
-    """The inventory's OpenAEV groups among *group_ids*: ``{OpenAEV id: {name, asset_count}}``."""
-    from sqlalchemy import select
+    """The inventory's OpenAEV groups among *group_ids*: ``{OpenAEV id: {name, asset_count, active_count}}``.
 
-    from app.models.organization_asset_record import OrganizationAssetGroup
-    from app.services.inventory import asset_records as records
+    Records merged into one asset count once. ``active_count`` (#6272): the members whose OpenAEV executor is not
+    inactive. One statement on the members of these groups alone, never of every group (#6303).
+    """
+    from sqlalchemy import and_, func, select
+
+    from app.models.organization_asset_record import (
+        OrganizationAssetGroup,
+        OrganizationAssetGroupMember,
+        OrganizationAssetRecord,
+    )
+
+    grp, member, rec = OrganizationAssetGroup, OrganizationAssetGroupMember, OrganizationAssetRecord
 
     wanted = sorted({str(g) for g in group_ids if g})
     if not wanted:
         return {}
+    members = func.count(func.distinct(func.coalesce(rec.asset_id, rec.id)))
+    status = func.lower(func.coalesce(rec.fields["status"].astext, ""))
     rows = (
         await db.execute(
-            select(OrganizationAssetGroup.id, OrganizationAssetGroup.external_id, OrganizationAssetGroup.name).where(
-                OrganizationAssetGroup.organization_id == organization_id,
-                OrganizationAssetGroup.source == "openaev",
-                OrganizationAssetGroup.external_id.in_(wanted),
-            )
+            select(grp.external_id, grp.name, members, members.filter(status.notin_(sorted(INACTIVE_STATUSES))))
+            .outerjoin(member, member.group_id == grp.id)
+            .outerjoin(rec, and_(rec.id == member.record_id, rec.organization_id == organization_id))
+            .where(grp.organization_id == organization_id, grp.source == "openaev", grp.external_id.in_(wanted))
+            .group_by(grp.id, grp.external_id, grp.name)
         )
     ).all()
-    if not rows:
-        return {}
-    members = await records.group_member_counts(db, organization_id)
     return {
-        str(external_id): {"name": str(name), "asset_count": int(members.get(row_id, 0))}
-        for row_id, external_id, name in rows
+        str(external_id): {"name": str(name), "asset_count": int(members), "active_count": int(active)}
+        for external_id, name, members, active in rows
     }
 
 
@@ -300,61 +308,30 @@ async def asset_facts(
     return out
 
 
-async def active_member_counts(
-    db: AsyncSession, organization_id: uuid.UUID, group_ids: Iterable[str]
-) -> dict[str, int]:
-    """``{OpenAEV group id: members whose OpenAEV executor is not inactive}`` (#6272)."""
-    from sqlalchemy import func, select
-
-    from app.models.organization_asset_record import (
-        OrganizationAssetGroup,
-        OrganizationAssetGroupMember,
-        OrganizationAssetRecord,
-    )
-
-    grp, member, rec = OrganizationAssetGroup, OrganizationAssetGroupMember, OrganizationAssetRecord
-
-    wanted = sorted({str(g) for g in group_ids if g})
-    if not wanted:
-        return {}
-    status = func.lower(func.coalesce(rec.fields["status"].astext, ""))
-    rows = (
-        await db.execute(
-            select(grp.external_id, func.count(func.distinct(func.coalesce(rec.asset_id, rec.id))))
-            .join(member, member.group_id == grp.id)
-            .join(rec, rec.id == member.record_id)
-            .where(
-                grp.organization_id == organization_id,
-                grp.source == "openaev",
-                grp.external_id.in_(wanted),
-                status.notin_(sorted(INACTIVE_STATUSES)),
-            )
-            .group_by(grp.external_id)
-        )
-    ).all()
-    return {str(external_id): int(n) for external_id, n in rows}
+#: The profile fields the scopes are read from.
+PROFILE_FIELDS = ("validation_sample_groups",)
 
 
-async def for_assets(db: AsyncSession, organization_id: uuid.UUID, assets: Iterable[Any] | None) -> dict[str, Any]:
+async def for_assets(
+    db: AsyncSession, organization_id: uuid.UUID, assets: Iterable[Any] | None, *, profile: Any = None
+) -> dict[str, Any]:
     """The scopes of a case holding *assets*, read from the profile and the inventory (#6272).
 
-    Raises on a read that fails: the caller runs it in a savepoint and decides what a failure means.
+    *profile* carries :data:`PROFILE_FIELDS` when the caller read them already (#6303).
+    Raises on a read that fails: the caller decides what a failure means.
     """
     from app.services.organization import profile as org_context
 
     listed = [a for a in assets or [] if a]
-    row = await org_context.current_version(db, organization_id)
-    # Parsed once per saved version on this worker (#3164), not on every case read.
-    profile = await org_context.settings_profile(db, row)
-    samples = [g.model_dump() for g in profile.validation_sample_groups]
-    group_ids = [s["asset_group_id"] for s in samples]
-    counts = await sample_group_counts(db, organization_id, group_ids)
+    if profile is None:
+        profile = await org_context.fields_profile(db, organization_id, PROFILE_FIELDS)
+    samples = [g.model_dump() for g in profile.validation_sample_groups] if profile is not None else []
+    counts = await sample_group_counts(db, organization_id, [s["asset_group_id"] for s in samples])
     facts: dict[str, dict[str, Any]] = {}
-    active: dict[str, int] | None = None
     if 0 < len(listed) <= BOUNDED_MAX:
         ids = [str(a.get("asset_id")) for a in listed if isinstance(a, Mapping) and a.get("asset_id")]
         facts = await asset_facts(db, organization_id, ids)
-        active = await active_member_counts(db, organization_id, group_ids) if counts else {}
+    active = {group_id: int(held.get("active_count", 0)) for group_id, held in counts.items()}
     return candidate_scopes(listed, samples, counts, asset_facts=facts, active_members=active)
 
 
@@ -370,6 +347,21 @@ async def for_case(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -> 
     try:
         async with db.begin_nested():
             return await for_assets(db, organization_id, rendered.get("assets"))
+    except Exception:
+        logger.info("CTEM validation scopes unreadable for case %s", getattr(case, "id", None), exc_info=True)
+        return None
+
+
+async def for_page(db: AsyncSession, case: Any, rendered: Mapping[str, Any], profile: Any) -> dict[str, Any] | None:
+    """:func:`for_case` for a caller whose session ends with this read: no savepoint to send (#6303).
+
+    *profile* carries :data:`PROFILE_FIELDS`, ``None`` when no profile is saved.
+    """
+    from app.services.organization.profile import parse_profile
+
+    try:
+        held = profile if profile is not None else parse_profile({})
+        return await for_assets(db, case.organization_id, rendered.get("assets"), profile=held)
     except Exception:
         logger.info("CTEM validation scopes unreadable for case %s", getattr(case, "id", None), exc_info=True)
         return None

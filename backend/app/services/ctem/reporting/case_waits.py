@@ -33,6 +33,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -193,18 +194,24 @@ def _keep_oldest(found: dict[str, datetime | None], case_id: str, asked: datetim
 
 
 async def read(
-    db: AsyncSession, case_ids: Iterable[uuid.UUID], organization_id: object, *, now: datetime | None = None
+    db: AsyncSession,
+    case_ids: Iterable[uuid.UUID],
+    organization_id: object,
+    *,
+    now: datetime | None = None,
+    own_session: bool = False,
 ) -> WaitReads:
     """The store's part of the reading for a page of open cases, in a fixed number of statements.
 
     In a savepoint and never raising: a failed read leaves the caller's transaction usable and the rows say
-    what they know without it.
+    what they know without it. *own_session*: nothing else is in *db*'s transaction, which a failed read rolls
+    back whole, with no savepoint to send (#6303).
     """
     ids = list(case_ids)
     if not ids:
         return WaitReads()
     try:
-        async with db.begin_nested():
+        async with nullcontext() if own_session else db.begin_nested():
             cards = await stall.open_cards(db, ids)
             settled = await _held_cards(db, ids, cards)
             for case_id, asked in (await _linked_cards(db, {str(i) for i in ids})).items():
@@ -215,6 +222,8 @@ async def read(
                 behaviors = tb.of_rows(await tb.rows(db, organization_id))
     except Exception:
         logger.warning("CTEM cases: what they wait on could not be read", exc_info=True)
+        if own_session:
+            await db.rollback()
         return WaitReads(unread=True)
     return WaitReads(cards=cards, settled=settled, loops=loops, behaviors=behaviors)
 

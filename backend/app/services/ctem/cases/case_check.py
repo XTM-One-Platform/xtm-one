@@ -145,15 +145,26 @@ def hand_over_window(history: Iterable[Any], agent_id: str) -> timedelta:
 # -- asking ----------------------------------------------------------------------
 
 
-async def unavailable_now(db: AsyncSession, case: CtemCase, history: list[Any], now: datetime) -> dict[str, Any] | None:
-    """Why no check can be asked on the open *case* now: ``{reason, until}``, ``None`` when one can."""
+async def unavailable_now(
+    db: AsyncSession,
+    case: CtemCase,
+    history: list[Any],
+    now: datetime,
+    fleets: list[case_routing.CaseFleet] | None = None,
+) -> dict[str, Any] | None:
+    """Why no check can be asked on the open *case* now: ``{reason, until}``, ``None`` when one can.
+
+    *fleets* is ``case_routing.case_fleets`` when the caller read it already (#6303).
+    """
     view = _state(history, now)
     if view is not None and view["state"] == RUNNING:
         return {"reason": RUNNING, "until": None}
     asked = loop_requests.recent_loop_request(history, now, checks=True)
     if asked is not None:
         return {"reason": RECENT, "until": (asked + loop_requests.LOOP_REQUEST_WINDOW).isoformat()}
-    fleet = case_routing.owner_fleet(case.trigger_path, await case_routing.case_fleets(db))
+    fleet = case_routing.owner_fleet(
+        case.trigger_path, await case_routing.case_fleets(db) if fleets is None else fleets
+    )
     if fleet is None:
         return {"reason": NO_FLEET, "until": None}
     if not await _hears_checks(db, uuid.UUID(fleet.fleet_id)):
@@ -209,12 +220,18 @@ def _state(history: Iterable[Any], now: datetime) -> dict[str, Any] | None:
     return {**view, "state": FAILED} if now - asked_at >= ANSWER_WITHIN else view
 
 
-async def check_view(db: AsyncSession, case: CtemCase, history: list[Any], now: datetime) -> dict[str, Any]:
+async def check_view(
+    db: AsyncSession,
+    case: CtemCase,
+    history: list[Any],
+    now: datetime,
+    fleets: list[case_routing.CaseFleet] | None = None,
+) -> dict[str, Any]:
     """The check of *case* as its page draws it: the last one, and why none can be asked now if so."""
     last = _state(history, now)
     if case.state not in OPEN_STATES:
         return {"last": last, "unavailable": None}
-    return {"last": last, "unavailable": await unavailable_now(db, case, history, now)}
+    return {"last": last, "unavailable": await unavailable_now(db, case, history, now, fleets)}
 
 
 # -- the run ---------------------------------------------------------------------

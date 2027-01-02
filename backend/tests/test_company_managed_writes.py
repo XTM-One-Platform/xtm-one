@@ -253,6 +253,9 @@ _NOT_WRITER_GATED = {
         "list_visible_work_items_by_ids",
         # The workspaces a person reads, resolved once for several lists (#6303).
         "readable_workspaces_of",
+        # The open items under several key prefixes in one statement (#6303),
+        # read under the visibility clause of ``list_work_items``.
+        "list_open_by_prefix",
         "count_work_items",
         # One GROUP BY per field value over the same filters (#12105).
         "count_work_items_grouped",

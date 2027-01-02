@@ -2,11 +2,11 @@
 
 """The audit trail of a CTEM case as one viewer reads it (#1490).
 
-Wraps the pure ``ctem_case_audit`` with the reads it needs: which actor ids
-are people (``users``, with their names, #5355) and the names of the agents
-the viewer may see (``caller_visible_filter``: own, shared with them or a
-group, company-wide). Any other agent stays an unnamed ``agent`` actor: a name
-is never served to a viewer who could not open that agent elsewhere.
+Wraps the pure ``ctem_case_audit`` with the names it needs (``case_names``, read once for the
+whole page, #6303): which actor ids are people (#5355) and the names of the agents the viewer
+may see (``caller_visible_filter``: own, shared with them or a group, company-wide). Any other
+agent stays an unnamed ``agent`` actor: a name is never served to a viewer who could not open
+that agent elsewhere.
 
 #5355: an ``owner`` event's ``from`` and ``to`` are named (``from_name``,
 ``to_name``: a person's name, a team's name), and ``workers`` lists the agents
@@ -16,32 +16,16 @@ that wrote to the case, most active first, so the page never shows a raw id.
 from __future__ import annotations
 
 import json
-import uuid
 from collections import Counter
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.agent import Agent
-from app.models.group import Group
-from app.models.user import User
 from app.services.ctem.cases import case_audit as audit
+from app.services.ctem.cases.case_names import Names, Refs
 
 #: The prefix of a team owner in an ``owner`` event value (``case_owner.owner_value``, #5271).
 TEAM_PREFIX = "group:"
 #: The history kind of an edit of an accepted case's reason (``close_reasons.ACCEPTED_REASON_KIND``, #6126).
 ACCEPTED_REASON_KIND = "accepted_reason"
-
-
-def _ids(values: list[str]) -> list[uuid.UUID]:
-    out: list[uuid.UUID] = []
-    for value in values:
-        try:
-            out.append(uuid.UUID(value))
-        except (TypeError, ValueError):
-            continue
-    return out
 
 
 def owner_refs(history: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
@@ -105,33 +89,18 @@ def relayed_by(event: dict[str, Any]) -> str | None:
     return str(agent) if agent else None
 
 
-async def audit_trail(db: AsyncSession, history: list[dict[str, Any]], *, viewer_id: uuid.UUID) -> dict[str, Any]:
-    """``{history, phases, current_phase, workers}``: the served history annotated for this viewer."""
-    relays = {a for a in (relayed_by(e) for e in history) if a}
-    actor_ids = _ids(
-        sorted({e.get("actor") for e in history if e.get("actor") and e.get("actor") != "system"} | relays)
-    )
+def refs(history: list[dict[str, Any]]) -> Refs:
+    """The ids :func:`audit_trail` names (pure): an actor is a person or an agent, only the read says which."""
+    actors = {str(e["actor"]) for e in history if e.get("actor") and e["actor"] != "system"}
+    actors |= {a for a in (relayed_by(e) for e in history) if a}
     owner_people, owner_teams = owner_refs(history)
-    person_ids = _ids(sorted({str(i) for i in actor_ids} | owner_people))
-    names: dict[str, str] = {}
-    if person_ids:
-        rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(person_ids)))
-        names = {str(user_id): full_name for user_id, full_name in rows.all()}
-    people = {str(i) for i in actor_ids} & set(names)
-    agents: dict[str, str] = {}
-    if actor_ids:
-        from app.api.v1.helpers import caller_visible_filter, get_user_group_ids
+    return Refs(users=actors | owner_people, groups=owner_teams, agents=actors)
 
-        groups = await get_user_group_ids(db, viewer_id)
-        rows = await db.execute(
-            select(Agent.id, Agent.name).where(Agent.id.in_(actor_ids), caller_visible_filter(Agent, viewer_id, groups))
-        )
-        agents = {str(agent_id): name for agent_id, name in rows.all()}
-    teams: dict[str, str] = {}
-    team_ids = _ids(sorted(owner_teams))
-    if team_ids:
-        rows = await db.execute(select(Group.id, Group.name).where(Group.id.in_(team_ids)))
-        teams = {str(group_id): name for group_id, name in rows.all()}
+
+def audit_trail(history: list[dict[str, Any]], read: Names) -> dict[str, Any]:
+    """``{history, phases, current_phase, workers}``: the served history annotated with the names *read* (pure)."""
+    names, agents, teams = read.people, read.agents, read.teams
+    people = {str(e["actor"]) for e in history if e.get("actor")} & set(names)
     annotated = audit.annotate(history, people=people)
     for event in annotated:
         actor = event.get("actor") or ""

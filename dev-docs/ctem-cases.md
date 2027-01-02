@@ -431,9 +431,21 @@ whatever their number, so its time is the distance between the pod and the datab
   said, never shown as current, and is tried again after 30 s. The page reads the case again by itself until `current`.
 
 The log line also gives the statements and the database time of each phase (`database: case=6 stmts/127ms`); the read
-behind has its own line (`device list of`). Phases nest, and the times of concurrent sessions add up. The part of an open
-that stays live must keep few round trips: `test_ctem_case_page_round_trips_6303_postgres.py` adds 20 ms to every
-statement and bounds their number.
+behind has its own line (`device list of`). Phases nest, and the times of concurrent sessions add up.
+
+Everything else on the page is read live, and what several parts need is read once and passed on (#6303):
+
+- the workspaces and groups of the viewer (`workspaces.viewer_scope`), for the decision cards, the gate records and the
+  names;
+- the case, its history and the case fleets, for the owner line, the catch-up (`case_routing.catch_up_of_case`) and the
+  check;
+- the names of every person, team and agent shown (`cases/case_names.py`);
+- the settings shown, field by field (`organization.profile.fields_profile`), never the whole profile
+  (`current_version`: 11 statements).
+
+`test_ctem_case_page_round_trips_6303_postgres.py` adds 30 ms to every statement and fixes the number each phase sends, on
+a case that holds what production holds around one (`tests/ctem_case_page_world.py`: profile, fleet, gate, decisions,
+history). A new read of the page changes a figure there: first look for a phase that already has the answer.
 
 An upgrade case counts its own assets (#4871): the totals read the assets its
 signals name and the ones their gate decision proved (`inventory_scope` `case`;
@@ -792,10 +804,12 @@ the inventory reads (`running_versions`, `affected_assets`) and the settings
 reads (`ticketing`, `owner_fleet`) each on a session of their own. Its
 `Server-Timing` header names each group (`details-trail`, `details-inventory`,
 `details-settings`) beside the total `details` phase. The gate records and
-the other open decisions read the viewer's work items once, every `ctem:`
-item naming the case (`case_gate_records_view._items_by_key`, at most 5
-per key), never one `list_work_items` per gate key (#3164: ten reads, each on a
-session of its own, were about 0.6 s of `details-trail` on ctem.one).
+the other open decisions read the viewer's work items by exact key
+(`case_gate_records_view.read_cards`, at most 5 per key): one read for the
+gate keys, and one for the open items of the other keys when there are any,
+each with its own limit, never one `list_work_items` per gate key (#3164: ten
+reads, each on a session of its own, were about 0.6 s of `details-trail` on
+ctem.one).
 
 **The case read after a generation bump (#3164).** An older generation's view
 answers a case read when it judged every product member of the case: read,
@@ -3161,7 +3175,7 @@ The refusal names what holds the close, the answer read and why it does not lift
 
 **The target type follows the retarget (#6668).** A launch on `asset_ids` writes the assets on each inject and empties its asset groups (`simulations.sample_targets_change`). An inject whose content selects its targets by type (`target_selector`: Nuclei, Nmap, Shodan and any contract with that field) on `asset-groups` is set to `assets` in the same write, else OpenAEV finds the emptied group mandatory and ends the inject in ERROR before it runs. Any other type is left as stored. An inject on its own list (`manual`, `simulations.own_target_list`) is never retargeted: a case launch in place runs it on that list and the answer names it, a sample copy leaves it out and names it, since a copy measures only the sampled assets. The scenario inject reads carry no readiness, so it is read from the answer of that write (`inject_ready`, `inject_healthchecks`; `testing.readiness_line`): an inject that is still not ready is named with its missing field, and when none is ready nothing is launched. The new targets and type stay on the case scenario, together, for its later launches. `tests/test_openaev_launch_target_selector_6668.py`.
 
-**A bounded case offers its validation sample (#6272).** A bounded case no longer ignores `validation_sample_groups`: `candidate_scopes` lists `case_assets`, then `sample` with each configured group that the inventory holds and whose platform one of the case's assets runs (any held group when the platforms are unknown; a `Generic` group matches every platform), then `custom`. `recommended_because` says why one is recommended: the sample when it covers every platform the case's assets run, else the case's own assets. `rule` states how the suggestion is made; an organization decision or the agent's judgment wins over it; `left_out` names each group not offered with its reason (not in the inventory, another platform, no member, every member's OpenAEV executor inactive), and `case_assets.inactive_assets` names each case asset whose OpenAEV record says `inactive` or `stale`; it is not counted in the suggested run. The platform and the executor state are read from the inventory records (`os_family`, OpenAEV `status`, `validation_scopes.asset_facts`, `active_member_counts`). The validation card is completed from the same read (`services/ctem/validation/validation_scope_card.py`, after the scenario completion in `work_item._complete_case_ask`): it adds "Run on the sample (<group>, N devices)" when no agent option runs on a sample and "Run on another scope" (`needs_text`: the person types the scope, the gate is filed again, the case stays open), leads the context with `Validation scope:`, `Sample group not offered:` and `Executor inactive:` lines, and keeps the agent's recommendation. The sample is recommended when the agent recommended nothing, or when the validation gate waits for no person at the fleet's autonomy level and the agent recommended a run on other hosts. Answering one of those options stamps `scope`, `scope_label` and `asset_count` (or `rescope: true`) on `payload.answer`, the keywords `record_ctem_case_validation` takes. A close answered on a validation gate whose words ask for another scope (sample, scope, run on, other assets) is recorded `not_applied: rescope_requested` and never applied, so the case stays open and its threat package is kept; the same close answered again is the person's confirmation and is applied. A case already closed `not_relevant` through this path before the fix needs a manual reopen.
+**A bounded case offers its validation sample (#6272).** A bounded case no longer ignores `validation_sample_groups`: `candidate_scopes` lists `case_assets`, then `sample` with each configured group that the inventory holds and whose platform one of the case's assets runs (any held group when the platforms are unknown; a `Generic` group matches every platform), then `custom`. `recommended_because` says why one is recommended: the sample when it covers every platform the case's assets run, else the case's own assets. `rule` states how the suggestion is made; an organization decision or the agent's judgment wins over it; `left_out` names each group not offered with its reason (not in the inventory, another platform, no member, every member's OpenAEV executor inactive), and `case_assets.inactive_assets` names each case asset whose OpenAEV record says `inactive` or `stale`; it is not counted in the suggested run. The platform and the executor state are read from the inventory records (`os_family`, OpenAEV `status`, `validation_scopes.asset_facts`, `sample_group_counts`). The validation card is completed from the same read (`services/ctem/validation/validation_scope_card.py`, after the scenario completion in `work_item._complete_case_ask`): it adds "Run on the sample (<group>, N devices)" when no agent option runs on a sample and "Run on another scope" (`needs_text`: the person types the scope, the gate is filed again, the case stays open), leads the context with `Validation scope:`, `Sample group not offered:` and `Executor inactive:` lines, and keeps the agent's recommendation. The sample is recommended when the agent recommended nothing, or when the validation gate waits for no person at the fleet's autonomy level and the agent recommended a run on other hosts. Answering one of those options stamps `scope`, `scope_label` and `asset_count` (or `rescope: true`) on `payload.answer`, the keywords `record_ctem_case_validation` takes. A close answered on a validation gate whose words ask for another scope (sample, scope, run on, other assets) is recorded `not_applied: rescope_requested` and never applied, so the case stays open and its threat package is kept; the same close answered again is the person's confirmation and is applied. A case already closed `not_relevant` through this path before the fix needs a manual reopen.
 
 **Without OpenAEV the card offers no run (#7339).** `scope_card_ask.complete_gate_ask` leaves the ask as given when the module is not connected (`missing_scenario.validation_module_absent`): no sample, no re-scope, no "Validation scope" line beside "Validate manually" and "Close on evidence". A connection that cannot be read is not an absence.
 

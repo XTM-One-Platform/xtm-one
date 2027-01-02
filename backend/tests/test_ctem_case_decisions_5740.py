@@ -93,7 +93,13 @@ def listed(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]:
         return []
 
     monkeypatch.setattr(work_item_service, "readable_workspaces_of", no_workspaces)
+
+    async def fake_by_prefix(*, user_id: str, limits: dict[str, int], readable_workspaces: Any) -> list[dict[str, Any]]:
+        assert user_id == "viewer" and readable_workspaces == []
+        return [i for i in store["items"] if str(i["correlation_key"]).startswith(tuple(limits))]
+
     monkeypatch.setattr(work_item_service, "list_work_items", fake_list)
+    monkeypatch.setattr(work_item_service, "list_open_by_prefix", fake_by_prefix)
     monkeypatch.setattr(ctem_case, "derived_cases", no_derived)
     return store
 
@@ -278,8 +284,8 @@ async def test_an_unreadable_list_answers_empty(monkeypatch: pytest.MonkeyPatch)
     async def broken(**_kw: Any) -> list[dict[str, Any]]:
         raise RuntimeError("down")
 
-    monkeypatch.setattr(work_item_service, "list_work_items", broken)
-    assert await ctem_gate_order.case_decisions(CASE, user_id="viewer") == []
+    monkeypatch.setattr(work_item_service, "list_open_by_prefix", broken)
+    assert await ctem_gate_order.case_decisions(CASE, user_id="viewer", readable=[]) == []
 
 
 @pytest.mark.parametrize(

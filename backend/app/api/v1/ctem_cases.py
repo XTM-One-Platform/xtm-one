@@ -45,6 +45,7 @@ from app.services.ctem.assets import case_version_history as version_history
 from app.services.ctem.cases import (
     case_locks,
     case_merge,
+    case_names,
     case_publish,
     case_routing,
     case_stall,
@@ -72,6 +73,7 @@ from app.services.ctem.scoping import named_updates, pending_events, person_choi
 from app.services.ctem.signals import signals as signal_store
 from app.services.ctem.ticketing import ticketing
 from app.services.organizations import get_primary
+from app.services.workspaces import viewer_scope
 
 logger = logging.getLogger(__name__)
 
@@ -1837,17 +1839,19 @@ async def get_ctem_case(
         # #6303: the decision cards and the decision route need none of the details: read beside them, never
         # after them, one statement after the other (1.3 to 2.0 s of a cached open on ctem.one, where a
         # statement costs a pod about 20 ms).
-        trail, inventory, settings_of, scopes, decisions, (route, waits) = await asyncio.gather(
-            _trail_of(db, case, rendered, user.id),
+        # What the viewer may read is asked once for the whole page, on the request's session, which the trail uses next.
+        viewer = asyncio.create_task(_viewer_scope(db, user))
+        trail, inventory, loop, (scopes, ticketing_of), decisions, (route, waits) = await asyncio.gather(
+            _trail_of(db, case, rendered, user.id, viewer),
             _kept_inventory_of(case, rendered, events, user.id, started)
             if kept_devices
             else _inventory_of(case, rendered, events),
-            _settings_of(case),
-            _scopes_of(case, rendered),
-            _decisions_of(case, user.id),
+            _loop_of(case, rendered, events),
+            _settings_of(case, rendered),
+            _decisions_of(case, user.id, viewer),
             _route_and_waits_of(case, events),
         )
-    body = {**rendered, **trail, **inventory, **settings_of, **route}
+    body = {**rendered, **trail, **inventory, **loop, **ticketing_of, **route}
     # #6303: what runs once every detail is in had no phase, up to 1.2 s of an open that no line named.
     async with view_of.timed("assembly"):
         await _assembled(db, case, body, scopes=scopes, decisions=decisions, waits=waits, events=events)
@@ -1890,10 +1894,6 @@ async def _assembled(
     body["detection_rules"] = view_of.detection_rules_of(gaps)
     # The techniques a simulated attack ran undetected, still unanswered: a why-now reason of the header (#5284).
     body["detection_gaps_open"] = view_of.open_detection_gap_count(gaps)
-    # The decisive PIR of the relevance panel, named, its empty policy fields flagged (#5355), and the PIR
-    # match its signals were opened on (#6024): the header names it before any scoping verdict.
-    async with view_of.timed("pir"):
-        await view_of.with_case_pir(db, body, case)
     # #5740: every open decision card of the case keyed outside ``ctem:<x>:<case id>`` (an execution fault, a PIR
     # desk card, a detection gap card, a rule's production change), the readers ``pending_decisions`` merges, with
     # the viewer's visibility; an answered card stays listed, being applied, until its item is done or cancelled.
@@ -1904,10 +1904,6 @@ async def _assembled(
     body["waiting_on"] = ctem_gate_order.decisions_wait(body.get("waiting_on"), decisions, case.owner_user_id)
     # The list's own reading of what the case waits on (#7226): a card the viewer may not read is said, never named.
     body["waits_on"] = case_waits.reading(body, waits, datetime.now(UTC))
-    # The last check a person asked for, and whether one can be asked now (#7377).
-    from app.services.ctem.cases import case_check
-
-    body["check"] = await case_check.check_view(db, case, events, datetime.now(UTC))
 
 
 @router.get("/{case_id}/findings")
@@ -2002,13 +1998,27 @@ async def start_ctem_case_chat(
 detail_session = async_session
 
 
-async def _decisions_of(case: Any, viewer_id: uuid.UUID) -> list[dict[str, Any]]:
-    """The case's open decision cards the viewer reads (#5740); each reader opens its own session."""
+#: What a person reads, asked once per page: the workspace ids, then the group ids (#6303).
+ViewerScope = tuple[list[uuid.UUID], list[str]]
+
+
+async def _viewer_scope(db: AsyncSession, user: User) -> ViewerScope:
+    async with view_of.timed("viewer"):
+        return await viewer_scope(db, user)
+
+
+async def _decisions_of(case: Any, viewer_id: uuid.UUID, viewer: asyncio.Task[ViewerScope]) -> list[dict[str, Any]]:
+    """The case's open decision cards the viewer reads (#5740), on a session of their own."""
     from app.services.ctem.decisions import gate_order as ctem_gate_order
 
+    readable, _ = await viewer
     async with view_of.timed("decisions"):
         return await ctem_gate_order.case_decisions(
-            str(case.id), user_id=str(viewer_id), state=case.state, fixed_version=getattr(case, "fixed_version", None)
+            str(case.id),
+            user_id=str(viewer_id),
+            state=case.state,
+            fixed_version=getattr(case, "fixed_version", None),
+            readable=readable,
         )
 
 
@@ -2020,7 +2030,8 @@ async def _route_and_waits_of(case: Any, events: list[Any]) -> tuple[dict[str, A
 
     async with view_of.timed("decision-route"), detail_session() as db:
         route = await decision_route.route_decision(db, case)
-        waits = await case_waits.read(db, [case.id] if case.state in OPEN_STATES else [], case.organization_id)
+        waiting = [case.id] if case.state in OPEN_STATES else []
+        waits = await case_waits.read(db, waiting, case.organization_id, own_session=True)
     return {
         "decision_route": {"via": route.via, "recipient": route.recipient},
         decision_routing.OWNER_CANNOT_DECIDE: route.owner_cannot_decide,
@@ -2028,38 +2039,55 @@ async def _route_and_waits_of(case: Any, events: list[Any]) -> tuple[dict[str, A
     }, waits
 
 
-async def _waits_of(db: AsyncSession, rendered: dict[str, Any]) -> dict[str, Any]:
-    """What the loop waits on: the case's catch-up place or spent asks (#2811), its armed reminder (#4309)."""
+async def _loop_of(case: Any, rendered: dict[str, Any], events: list[Any]) -> dict[str, Any]:
+    """Who runs the case and what it waits on there, on one session: the fleet that owns it (#1390), its catch-up
+    place or spent asks (#2811), its armed reminder (#4309), the last check a person asked for (#7377).
+
+    The fleets are read once for the three that need them (#6303).
+    """
+    from app.services.ctem.cases import case_check
+
     asked = {key: rendered.get(key) for key in ("id", "state", "sla_due_at")}
     row = dict(asked)
-    async with view_of.timed("catch-up"):
-        await case_routing.with_catch_up(db, [row])
-    async with view_of.timed("next-check"):
-        await case_stall.with_next_check(db, [row])
-    return {key: value for key, value in row.items() if key not in asked}
+    async with detail_session() as db:
+        async with view_of.timed("fleets"):
+            fleets = await case_routing.case_fleets(db)
+            # {slug, name, active}; active false = no active fleet owns it.
+            owner = await case_routing.owner_view(db, case, fleets)
+        async with view_of.timed("catch-up"):
+            row.update(await case_routing.catch_up_of_case(db, case, events, fleets))
+        async with view_of.timed("next-check"):
+            await case_stall.with_next_check(db, [row])
+        async with view_of.timed("check"):
+            check = await case_check.check_view(db, case, events, datetime.now(UTC), fleets)
+    return {"owner_fleet": owner, "check": check, **{k: v for k, v in row.items() if k not in asked}}
 
 
-async def _trail_of(db: AsyncSession, case: Any, rendered: dict[str, Any], viewer_id: uuid.UUID) -> dict[str, Any]:
-    """The audit trail and the gate records, on the request's session (the records extend the trail), then what
-    the loop waits on (#6303: on the same connection, never one more for it)."""
+async def _trail_of(
+    db: AsyncSession, case: Any, rendered: dict[str, Any], viewer_id: uuid.UUID, viewer: asyncio.Task[ViewerScope]
+) -> dict[str, Any]:
+    """The audit trail and the decision records, on the request's session (the records extend the trail)."""
+    from app.services.ctem.cases import open_gates
+
+    readable, group_ids = await viewer
     async with view_of.timed("details-trail"):
+        case_id, history = str(case.id), rendered.get("history") or []
+        # The case's open decision keys, read once for both lists of records (#3164).
+        open_keys = await open_gates.open_gate_item_keys(db, case_id)
+        cards = await case_gates_view.read_cards(
+            db, case_id, viewer_id=viewer_id, open_keys=open_keys, readable=readable
+        )
+        # Every name of the trail and of the records, in one read (#6303).
+        named = case_audit_view.refs(history).add(case_gates_view.refs(cards, history))
+        names = await case_names.read(db, named, viewer_id=viewer_id, group_ids=group_ids)
         # The audit trail (#1490): each event with its CTEM phase, autonomy class and actor, and the phases.
-        audit = await case_audit_view.audit_trail(db, rendered.get("history") or [], viewer_id=viewer_id)
+        audit = case_audit_view.audit_trail(history, names)
         # One resolved decision record per gate (#1518): the decision row joined with the gate events;
         # the waiting gate events of the history carry the same record in ``answer``.
-        # The case's open decision keys, read once for both reads below (#3164).
-        from app.services.ctem.cases import open_gates
-
-        open_keys = await open_gates.open_gate_item_keys(db, str(case.id))
-        gate_records = await case_gates_view.gate_records(
-            db, str(case.id), audit["history"], viewer_id=viewer_id, open_keys=open_keys
-        )
+        gate_records = case_gates_view.gate_records(case_id, audit["history"], cards, names, open_keys)
         # The open decisions keyed outside the gate catalog (#2782): drawn with the same card, never twice.
-        others = await case_gates_view.other_decisions(db, str(case.id), viewer_id=viewer_id, open_keys=open_keys)
-        # #7356: the open cases that fix one of its CVEs with another update, on another product line.
-        same_flaw = await named_updates.same_flaw_cases(db, case)
-    trail = {**audit, "gates": gate_records, "other_decisions": others, "same_flaw_cases": same_flaw}
-    return {**trail, **await _waits_of(db, rendered)}
+        others = case_gates_view.other_decisions(case_id, cards, names)
+    return {**audit, "gates": gate_records, "other_decisions": others}
 
 
 async def _running_versions_of(case: Any) -> dict[str, Any] | None:
@@ -2213,33 +2241,37 @@ async def _crypto_of(
     return await crypto_store.components_for_case(db, getattr(case, "organization_id", None), names)
 
 
-async def _settings_of(case: Any) -> dict[str, Any]:
-    """The ticketing target and the owner fleet of the case, each on a session of its own (#3164)."""
+async def _settings_of(case: Any, rendered: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """The validation scopes of the case (#3052), then what the page adds to its body: the ticketing target, the
+    cases on the same flaw and the PIRs; on one session, beside the other details (#3164).
 
-    async def _ticketing() -> dict[str, Any]:
-        async with detail_session() as db:
-            return await ticketing.ticketing_target(db)
-
-    async def _owner() -> dict[str, Any]:
-        async with detail_session() as db:
-            # The fleet that runs the case (#1390): {slug, name, active}; active false = no active fleet owns it.
-            return await case_routing.owner_view(db, case)
-
-    async with view_of.timed("details-settings"):
-        target, owner = await asyncio.gather(_ticketing(), _owner())
-    return {"ticketing": target, "owner_fleet": owner}
-
-
-async def _scopes_of(case: Any, rendered: dict[str, Any]) -> dict[str, Any] | None:
-    """The validation scopes of the case (#3052), on a session of their own, beside the other details (#3164).
-
-    They read the case's own assets (``rendered``), never the copies the inventory read enriches:
+    The scopes read the case's own assets (``rendered``), never the copies the inventory read enriches:
     only their count matters, and the inventory read never adds or removes one.
     """
+    from app.services.ctem.ticketing import ticket_behaviors
     from app.services.ctem.validation import validation_scopes as ctem_validation_scopes
+    from app.services.organization.profile import fields_profile
 
-    async with view_of.timed("details-scopes"), detail_session() as db:
-        return await ctem_validation_scopes.for_case(db, case, rendered)
+    async with detail_session() as db:
+        async with view_of.timed("details-settings"):
+            # #6303: the settings the page shows, never the whole profile (11 statements, read twice).
+            profile = await fields_profile(db, case.organization_id, ctem_validation_scopes.PROFILE_FIELDS)
+            configured = (
+                profile is not None
+                and ticket_behaviors.of_rows(await ticket_behaviors.rows(db, case.organization_id)).any_configured
+            )
+            # #7356: the open cases that fix one of its CVEs with another update, on another product line.
+            same_flaw = await named_updates.same_flaw_cases(db, case)
+        # The decisive PIR of the relevance panel, named, its empty policy fields flagged (#5355), and the PIR
+        # match its signals were opened on (#6024): the header names it before any scoping verdict.
+        pir: dict[str, Any] = {"scoping": rendered.get("scoping")}
+        async with view_of.timed("pir"):
+            await view_of.with_case_pir(db, pir, case)
+        # Last: a scope read that fails ends this session's transaction.
+        async with view_of.timed("details-scopes"):
+            scopes = await ctem_validation_scopes.for_page(db, case, rendered, profile)
+    body = {"ticketing": ticketing.target_of(configured), "same_flaw_cases": same_flaw}
+    return scopes, {**body, "opening_pir": pir["opening_pir"]}
 
 
 @router.delete("/{case_id}")
