@@ -21,6 +21,7 @@ from app.tools.session_input import (
     INPUT_MOUNT_NAME,
     PROMPT_TASK_TEXT_MAX_CHARS,
     detach_input_document,
+    input_reference_block,
     prompt_safe_task_text,
 )
 
@@ -83,8 +84,37 @@ def test_a_long_task_without_a_document_is_capped_with_a_pointer() -> None:
     line = prompt_safe_task_text(task)
     assert line.startswith("y" * PROMPT_TASK_TEXT_MAX_CHARS)
     assert f"{PROMPT_TASK_TEXT_MAX_CHARS * 2:,} more characters cut" in line
-    assert "the whole task is the message you received" in line
+    assert line.endswith("more characters cut: the whole task is the message you received, read it there.]")
+    assert f"attachments/{INPUT_MOUNT_NAME}" not in line, "no document was detached: the file does not exist"
     assert len(line) < PROMPT_TASK_TEXT_MAX_CHARS + 300
+
+
+def test_a_cut_task_with_an_inline_document_points_to_the_message_only() -> None:
+    task = _INSTRUCTIONS + json.dumps(_bundle(6_000, objects=5))
+    assert PROMPT_TASK_TEXT_MAX_CHARS < len(task) < INPUT_INLINE_MAX_CHARS
+    line = prompt_safe_task_text(task)
+    cut = len(task) - PROMPT_TASK_TEXT_MAX_CHARS
+    assert line == (
+        task[:PROMPT_TASK_TEXT_MAX_CHARS]
+        + f" [... {cut:,} more characters cut: the whole task is the message you received, read it there.]"
+    )
+    assert f"attachments/{INPUT_MOUNT_NAME}" not in line
+
+
+def test_a_cut_task_with_a_detached_document_keeps_the_reference_block() -> None:
+    task, body = _task()
+    task += "\n" + "y" * (PROMPT_TASK_TEXT_MAX_CHARS * 2)
+    block = input_reference_block(json.loads(body), len(body))
+    messages = [SimpleNamespace(role="user", content=task)]
+    _document, detached = detach_input_document(messages)
+    assert detached
+    assert block in messages[0].content
+    line = prompt_safe_task_text(task)
+    assert block in line
+    # The file is named by the block alone, never again by the cut.
+    ending = line.rpartition(" [... ")[2]
+    assert ending.endswith("the whole task is the message you received, read it there.]")
+    assert f"attachments/{INPUT_MOUNT_NAME}" not in ending
 
 
 def test_a_short_task_and_a_small_document_are_copied_as_they_are() -> None:
