@@ -114,7 +114,7 @@ class _Splitter:
             if len(negated) > 1:
                 raise ODataFilterError(
                     "an 'or' or 'in' under 'not' cannot be split into one request each; "
-                    "write not (A or B) as not (A) and not (B)"
+                    "name the wanted values with 'eq' or 'in' instead"
                 )
             return [f"not ({negated[0]})"]
         start = self.position
@@ -162,6 +162,15 @@ class _Splitter:
             raise ODataFilterError(f"write the list as {operand} in ('A','B')")
         self.expanded_in = True
         return self._bounded([f"{operand} eq {value.text}" for value in values])
+
+
+def uses_operator(expression: str, operator: str) -> bool:
+    """Whether *expression* holds *operator* (``ne``) outside its quoted values.
+
+    For a service that does not apply an operator it accepts. Raises
+    :class:`ODataFilterError` when a quote is not closed.
+    """
+    return any(token.kind == "word" and token.text.lower() == operator for token in _tokens(expression))
 
 
 def split_alternatives(expression: str, *, limit: int) -> list[str]:

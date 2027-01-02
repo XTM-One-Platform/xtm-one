@@ -16,6 +16,7 @@ binds tighter than ``or``, parentheses group.
 It also drops matches the way a live tenant did on 2026-12-28 (#7061): an ``or`` of
 ``azureADDeviceId`` clauses answers the first one only, any other ``or`` naming
 ``azureADDeviceId`` or ``userPrincipalName`` answers nothing, and ``in`` is an HTTP 500.
+A ``ne`` condition is ignored, which gives the answers a live tenant gave (#7585).
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ DEVICES: list[dict[str, Any]] = [
         "operatingSystem": "macOS",
         "complianceState": "noncompliant",
         "managementAgent": "mdm",
+        "lastSyncDateTime": "2026-03-01T00:00:00Z",
     },
     {
         "id": "d-0003",
@@ -68,6 +70,7 @@ DEVICES: list[dict[str, Any]] = [
         "operatingSystem": "Windows",
         "complianceState": "noncompliant",
         "managementAgent": "eas",
+        "lastSyncDateTime": "2026-01-01T00:00:00Z",
     },
     {
         "id": "d-0009",
@@ -86,6 +89,8 @@ _TOKEN = re.compile(
     r"\s*(?:"
     r"startswith\((?P<prefix_of>\w+),'(?P<prefix>(?:[^']|'')*)'\)"
     r"|(?P<equal_to>\w+) eq '(?P<value>(?:[^']|'')*)'"
+    r"|(?P<ignored>\w+) ne '(?:[^']|'')*'"
+    r"|(?P<before>\w+) lt (?P<instant>[^\s()]+)"
     r"|(?P<keyword>(?:and|or)\b|\(|\))"
     r")"
 )
@@ -103,6 +108,10 @@ def _equals(prop: str, value: str) -> Predicate:
     return lambda device: str(device.get(prop, "")).lower() == value
 
 
+def _before(prop: str, instant: str) -> Predicate:
+    return lambda device: prop in device and device[prop] < instant
+
+
 def _tokens(expression: str) -> tuple[list[str | Predicate], list[str]]:
     """The tokens, and the property each one names (empty for a keyword)."""
     tokens: list[str | Predicate] = []
@@ -113,11 +122,15 @@ def _tokens(expression: str) -> tuple[list[str | Predicate], list[str]]:
         if match is None:
             raise ValueError(f"unknown clause at {expression[position:]!r}")
         position = match.end()
-        properties.append(match["prefix_of"] or match["equal_to"] or "")
+        properties.append(match["prefix_of"] or match["equal_to"] or match["ignored"] or match["before"] or "")
         if match["keyword"]:
             tokens.append(match["keyword"])
         elif match["prefix_of"]:
             tokens.append(_startswith(match["prefix_of"], _literal(match["prefix"])))
+        elif match["ignored"]:
+            tokens.append(lambda _device: True)
+        elif match["before"]:
+            tokens.append(_before(match["before"], match["instant"]))
         else:
             tokens.append(_equals(match["equal_to"], _literal(match["value"])))
     return tokens, properties
@@ -493,7 +506,7 @@ async def test_another_criterion_applies_to_every_clause(graph: FakeGraph) -> No
 @pytest.mark.parametrize(
     ("expression", "reason"),
     [
-        (f"not ({_A} or {_B})", "write not (A or B) as not (A) and not (B)"),
+        (f"not ({_A} or {_B})", "name the wanted values with 'eq' or 'in' instead"),
         ("tags/any(t: t eq 'a' or t eq 'b')", "make one call per value"),
         ("deviceName in ('A' 'B')", "write the list as deviceName in ('A','B')"),
         # Joined to the other criteria as it is, this one would escape them.
@@ -510,6 +523,56 @@ async def test_an_or_that_cannot_be_split_is_refused_before_the_call(
     assert result.is_error
     assert reason in result.content
     assert graph.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("criteria", [{}, {"operating_system": "macOS"}])
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "complianceState ne 'compliant'",
+        "complianceState NE 'compliant'",
+        "operatingSystem eq 'macOS' and complianceState ne 'compliant'",
+        "operatingSystem eq 'macOS' or complianceState ne 'compliant'",
+        "(complianceState ne 'compliant')",
+        "not (complianceState ne 'compliant')",
+        "serialNumber ne 'X'",
+        "lastSyncDateTime ne 2026-01-01T00:00:00Z",
+    ],
+)
+async def test_ne_is_refused_before_the_call(graph: FakeGraph, expression: str, criteria: dict[str, str]) -> None:
+    result = await _list_devices(filter=expression, **criteria)
+
+    assert result.is_error
+    assert "'ne' does not work on managed devices" in result.content
+    assert "complianceState in ('noncompliant','inGracePeriod')" in result.content
+    assert graph.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("deviceName eq 'a ne b'", set()),
+        ("startswith(deviceName,'DESK')", {"DESK-FILI-0003", "DESK-FILI-0004"}),
+        ("lastSyncDateTime lt 2026-02-01T00:00:00Z", {"DESK-FILI-0004"}),
+    ],
+)
+async def test_a_filter_without_ne_is_still_sent_as_given(
+    graph: FakeGraph, expression: str, expected: set[str]
+) -> None:
+    result = await _list_devices(filter=expression)
+
+    assert not result.is_error
+    assert graph.filters == [expression]
+    assert _device_names(result) == expected
+
+
+def test_the_filter_description_rules_out_ne_and_not() -> None:
+    tools = {tool.name: tool for tool in intune.build_tools("tok", CallableToolExecutor())}
+    description = tools["intune_list_devices"].input_schema["properties"]["filter"]["description"]
+
+    assert "'ne' and 'not' do not work" in description
 
 
 @pytest.mark.asyncio

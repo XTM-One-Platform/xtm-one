@@ -33,7 +33,7 @@ from app.integrations.http import (
     is_rate_limited_response,
     safe_request,
 )
-from app.integrations.odata_filter import ODataFilterError, split_alternatives
+from app.integrations.odata_filter import ODataFilterError, split_alternatives, uses_operator
 from app.integrations.providers.intune_management import _same_collection, management_tools
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
@@ -239,6 +239,24 @@ def _odata_quote(value: str) -> str:
     return value.replace("'", "''")
 
 
+def _device_alternatives(expression: str) -> list[str]:
+    """The requests the caller's ``$filter`` stands for, one per alternative.
+
+    Graph drops matches, with no error, from an ``or`` on some managedDevices properties
+    (#7061), so each alternative is a request of its own. A ``ne`` came back with the devices
+    it should leave out, or was rejected (#7585), so it is refused on every property.
+    """
+    if not expression:
+        return [""]
+    if uses_operator(expression, "ne"):
+        raise ODataFilterError(
+            "'ne' does not work on managed devices, the answer can hold the devices it should leave out; "
+            "name the wanted values with 'eq' or 'in' instead, "
+            "e.g. complianceState in ('noncompliant','inGracePeriod')"
+        )
+    return split_alternatives(expression, limit=_MAX_ALTERNATIVES)
+
+
 def _device_search_clause(search: str) -> str:
     """The ``$filter`` clause a free-text device search stands for.
 
@@ -425,10 +443,8 @@ def build_tools(
         user_principal_name: str = "",
     ) -> str:
         top = max(1, min(top, _MAX_LISTED_DEVICES))
-        # Graph drops matches, with no error, from an ``or`` on some managedDevices
-        # properties (#7061), so each alternative is a request of its own.
         try:
-            alternatives = split_alternatives(filter.strip(), limit=_MAX_ALTERNATIVES) if filter.strip() else [""]
+            alternatives = _device_alternatives(filter.strip())
         except ODataFilterError as exc:
             return f"Error: the filter was not sent to {_PROVIDER}: {exc}."
 
@@ -768,6 +784,7 @@ def build_tools(
                             "OData $filter expression, combined with the other criteria using 'and' "
                             "(e.g. \"managementAgent eq 'mdm'\"). Look up several devices in one call with 'or' or "
                             f"in ('A','B'), at most {_MAX_ALTERNATIVES} values. "
+                            "'ne' and 'not' do not work on managed devices: name the wanted values instead. "
                             f"Filterable: {', '.join(_FILTERABLE_DEVICE_PROPERTIES)}"
                         ),
                     },
