@@ -403,8 +403,8 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
             )
         return ToolResult(
             tool_call_id="",
-            # Read only when the workspace refused the write.
-            content=f"{len(selected)} audit record(s), not shown: call again without to_workspace_path to read them.",
+            # The ingest writes the records, or returns them when the workspace refuses the write.
+            content=f"{len(selected)} audit record(s).",
             structured=[_record_fields(r, with_data=with_data) for r in selected],
             partial=not complete or status != "succeeded",
             structured_note=" ".join(notes),

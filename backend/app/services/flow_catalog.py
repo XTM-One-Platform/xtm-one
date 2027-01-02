@@ -3681,6 +3681,17 @@ NODE_KINDS: tuple[NodeKind, ...] = (
                 "with Loop, or list one key with {{node.items.KEY}}.",
                 type=OUTPUT_LIST,
             ),
+            OutputVariable(
+                "partial",
+                "Partial",
+                "True when the operation says its fields or items are not all the source holds: a further page, a limit.",
+                type=OUTPUT_BOOLEAN,
+            ),
+            OutputVariable(
+                "partial_note",
+                "Partial note",
+                "Why the data is partial and how to read the rest. Empty when it is not.",
+            ),
         ),
         searchable_terms=(
             "github",

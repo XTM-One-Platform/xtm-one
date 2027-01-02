@@ -726,8 +726,8 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     notes.append(f"{cut} row(s) hold a property cut at 25 references, named in their truncated field.")
                 return ToolResult(
                     tool_call_id="",
-                    # Read only when the workspace refused the write.
-                    content=f"{len(records)} row(s), not shown: call again without to_workspace_path to read them.",
+                    # The ingest writes the rows, or returns them when the workspace refuses the write.
+                    content=f"{len(records)} row(s).",
                     structured=records,
                     partial=bool(incomplete or more_in_notion or len(all_results) > count or cut),
                     structured_note=" ".join(notes),

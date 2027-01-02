@@ -95,7 +95,10 @@ nothing, such as a `Script` that prints JSON.
     people and related pages by id) rather than text written for a reader.
     A list is `items`: the entities an OpenCTI listing found, each with its
     id, type and name. Give `{{list.items}}` to a `Loop`, or read one key
-    of every item with `{{list.items.name}}`.
+    of every item with `{{list.items.name}}`. `{{list.partial}}` is true when
+    the operation says it did not return everything (a further page, a
+    limit), and `{{list.partial_note}}` says why: test it with a condition
+    before a `Loop` that must see every item.
 
 !!! example "One OpenCTI RFI from several reports"
     A `Manual` trigger `start` declares the run's input, such as a

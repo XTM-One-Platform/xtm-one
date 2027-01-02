@@ -46,6 +46,7 @@ import contextlib
 import json
 import logging
 import posixpath
+from dataclasses import replace
 from typing import Any
 
 from app.core.utils import format_exception_message
@@ -141,16 +142,29 @@ def _record_lines(records: list[Any]) -> bytes:
     return "".join(f"{line}\n" for line in lines).encode("utf-8", errors="replace")
 
 
-def _record_notes(result: ToolResult, records: list[Any]) -> list[str]:
+def _record_notes(result: ToolResult, records: list[Any], done: str = "written") -> list[str]:
     """What the answer says of the *records* written: their count, and whether the list is complete."""
     count = len(records)
-    notes = [f"{count:,} record{'' if count == 1 else 's'} written, one JSON object per line."]
+    notes = [f"{count:,} record{'' if count == 1 else 's'} {done}, one JSON object per line."]
     note = result.structured_note.strip()
     if result.partial:
-        notes.append(f"NOT COMPLETE: {note or 'the source holds more than what was written.'}")
+        notes.append(f"NOT COMPLETE: {note or f'the source holds more than what was {done}.'}")
     elif note:
         notes.append(note)
     return notes
+
+
+def _not_written(result: ToolResult, reason: object, files: list[Any]) -> ToolResult:
+    """*result* when the workspace takes nothing: what would have been written is returned instead.
+
+    A list tool may answer a ``to_workspace_path`` call with a receipt, so its
+    records are returned, never that text alone.
+    """
+    ignored = f"[to_workspace_path ignored: {reason}.]"
+    if files or not isinstance(result.structured, list):
+        return replace(result, content=f"{result.content}\n\n{ignored}")
+    notes = " ".join(_record_notes(result, result.structured, "returned"))
+    return replace(result, content=f"{ignored}\n{notes}\n\n{_record_lines(result.structured).decode()}".rstrip())
 
 
 async def read_ref_bytes(ref: object, file_context: FileContext | None) -> bytes:
@@ -615,12 +629,7 @@ class WorkspaceIngestor:
             metrics.operation("ingest", "tool_error")
             return result
         if not self.session.available:
-            return ToolResult(
-                tool_call_id=result.tool_call_id,
-                content=f"{result.content}\n\n[to_workspace_path ignored: {self.session.unavailable_reason}.]",
-                files=result.files,
-                attachment_sentence=result.attachment_sentence,
-            )
+            return _not_written(result, self.session.unavailable_reason, [*captured, *(result.files or [])])
         rel = normalize(path)
         notes: list[str] = []
         files: list = []
@@ -670,12 +679,7 @@ class WorkspaceIngestor:
             )
         except (WorkspaceUnavailableError, WorkspacePathError) as exc:
             metrics.operation("ingest", "refused")
-            return ToolResult(
-                tool_call_id=result.tool_call_id,
-                content=f"{result.content}\n\n[to_workspace_path ignored: {exc}.]",
-                files=result.files,
-                attachment_sentence=result.attachment_sentence,
-            )
+            return _not_written(result, exc, files)
         except Exception as exc:
             logger.warning(
                 "Writing %s's content to the sandbox workspace failed: %s", call.name, format_exception_message(exc)

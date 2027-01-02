@@ -12,6 +12,7 @@ import json
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -20,6 +21,7 @@ import pytest
 from app.api.v1.integration_catalog import build_dummy_token
 from app.integrations.providers.purview import PurviewClient, audit
 from app.services.builtin_tools.media import build_code_interpreter_tool
+from app.services.flow_runner import FlowWalker
 from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
 from app.services.sandbox_workspace import local
 from app.services.sandbox_workspace import session as session_module
@@ -74,12 +76,15 @@ def _with_provider(provider: str) -> CompositeToolExecutor:
     return composite
 
 
-def _with_list(result: ToolResult, **declared: Any) -> CompositeToolExecutor:
-    """A composite whose ``list_things`` answers *result*."""
+def _with_list(
+    result: ToolResult, *, meanwhile: Callable[[], None] = lambda: None, **declared: Any
+) -> CompositeToolExecutor:
+    """A composite whose ``list_things`` answers *result*; *meanwhile* is what happens while it runs."""
     composite = _composite()
     executor = CallableToolExecutor()
 
     async def list_things() -> ToolResult:
+        meanwhile()
         return result
 
     executor.register("list_things", list_things)
@@ -173,6 +178,31 @@ async def test_a_file_the_call_brings_in_wins_over_its_records(store: MemoryWork
     result = await _to_workspace(_with_list(ToolResult("", "x", files=[ref], structured=[{"n": 1}])), "list_things")
     assert await _written(store) == b"raw"
     assert "record" not in result.content
+
+
+@pytest.mark.parametrize("refused_at", ["while the tool runs", "at the write"])
+async def test_records_the_workspace_refuses_are_returned(
+    monkeypatch: pytest.MonkeyPatch, store: MemoryWorkspaceStore, refused_at: str
+) -> None:
+    """A list tool may answer with a receipt: its records never end up neither written nor shown."""
+
+    async def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise session_module.WorkspaceUnavailableError("the store is down")
+
+    def go_down() -> None:
+        if refused_at == "at the write":
+            monkeypatch.setattr(session_module.WorkspaceSession, "put_bytes", refuse)
+        else:
+            monkeypatch.setattr(session_module.WorkspaceSession, "available", property(lambda _self: False))
+
+    rows = [{"n": 1}, {"n": 2}]
+    receipt = ToolResult("", "2 row(s).", structured=rows, partial=True, structured_note="Raise count.")
+    result = await _to_workspace(_with_list(receipt, meanwhile=go_down), "list_things")
+    assert "to_workspace_path ignored" in result.content
+    assert "2 records returned" in result.content and "NOT COMPLETE: Raise count." in result.content
+    assert [json.loads(line) for line in result.content.splitlines()[-2:]] == rows
+    assert result.structured == rows and result.partial
+    assert not store.records
 
 
 async def test_a_tool_of_personal_records_is_not_offered_the_argument(store: MemoryWorkspaceStore) -> None:
@@ -380,6 +410,51 @@ async def test_a_purview_search_still_running_never_reads_as_zero(
 
     shown = await _run(composite, "get_purview_audit_records", query_id="q-1")
     assert shown.structured == [] and shown.partial
+
+
+async def _flow_outputs(
+    monkeypatch: pytest.MonkeyPatch, provider: str, operation: str, **parameters: Any
+) -> dict[str, Any]:
+    """What a flow's Integration node publishes for *operation* of the real provider tools."""
+    integration = SimpleNamespace(id=uuid.uuid4(), provider=provider)
+
+    async def build(*_args: Any, **_kwargs: Any) -> tuple[list[ToolDefinition], _SafeIntegrationExecutor]:
+        inner = _SafeIntegrationExecutor()
+        return PROVIDER_TOOLS[provider](build_dummy_token(provider), inner, refresh_fn=lambda: None), inner
+
+    async def execute(_statement: Any) -> SimpleNamespace:
+        return SimpleNamespace(scalar_one_or_none=lambda: integration)
+
+    monkeypatch.setattr("app.services.integration_tools.build_integration_tools", build)
+    walker: Any = object.__new__(FlowWalker)
+    walker.db = SimpleNamespace(execute=execute)
+    walker.user = SimpleNamespace(id=uuid.uuid4())
+    walker._renderer = None
+    walker.state = {}
+    node = {"integration_id": str(integration.id), "operation": operation, "parameters": parameters}
+    outputs: dict[str, Any] = (await walker._exec_integration(node)).outputs
+    return outputs
+
+
+@pytest.mark.parametrize(("count", "partial"), [(2, True), (5, False)])
+async def test_a_flow_sees_that_a_planhat_list_stops_at_its_count(
+    monkeypatch: pytest.MonkeyPatch, count: int, partial: bool
+) -> None:
+    _serve(monkeypatch, lambda *_: [{"_id": "1", "name": "A"}, {"_id": "2", "name": "B"}])
+    outputs = await _flow_outputs(monkeypatch, "planhat", "list_planhat_companies", count=count)
+    assert [item["name"] for item in outputs["items"]] == ["A", "B"]
+    assert outputs["partial"] is partial
+    assert ("more may exist" in outputs["partial_note"]) is partial
+
+
+async def test_a_flow_sees_the_purview_scan_cap(monkeypatch: pytest.MonkeyPatch, store: MemoryWorkspaceStore) -> None:
+    monkeypatch.setattr(audit, "_SCAN_MAX_RECORDS", 150)
+    _purview(monkeypatch, 175)
+    outputs = await _flow_outputs(
+        monkeypatch, "purview", "get_purview_audit_records", query_id="q-1", order="newest_first", top=150
+    )
+    assert len(outputs["items"]) == 150
+    assert outputs["partial"] is True and outputs["partial_note"]
 
 
 async def test_a_purview_page_keeps_its_text_and_gains_its_records(

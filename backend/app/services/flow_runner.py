@@ -4741,7 +4741,10 @@ class FlowWalker:
         outputs = {"result": text, "_tainted": tainted}
         if result.is_error:
             return _NodeResult(outputs=outputs, warning=text[:2000], warning_kind="error_answer")
-        outputs.update(operation_data(result))
+        if data := operation_data(result):
+            # A Loop over the first page never passes for a Loop over the whole list.
+            note = result.structured_note or "The source holds more than what was read."
+            outputs.update(data, partial=result.partial, partial_note=note if result.partial else "")
         return _NodeResult(outputs=outputs)
 
     def _flow_call_mode(self, node: dict) -> str:
