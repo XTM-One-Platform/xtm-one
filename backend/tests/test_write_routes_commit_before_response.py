@@ -206,6 +206,10 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "asset_owners.lookup only reads (the users of some emails, the groups of some names); past the depth since "
         "a re-match that joins assets suggests the joined asset's owner again (#6627)"
     ),
+    r"depth limit at _records in app\.services\.ctem\.scoping\.decision_devices\.case_members": (
+        "#7583: what the members of a closed case carried, read when a code finding meets that case: SELECTs on the "
+        "case events and the signals only, nothing written through the session"
+    ),
     r"depth limit at _read_related in app\.services\.ctem\.scoping\.scope_gate_store\._read_related_bounded": (
         "#6359: the decision batch's related signals of its subjects, one SELECT per chunk in a savepoint under a "
         "transaction-local statement timeout given back after the read; a read only, nothing written"
